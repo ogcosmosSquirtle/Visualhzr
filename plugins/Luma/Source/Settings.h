@@ -50,7 +50,7 @@ namespace id
     LUMA_ID (scopeMs) LUMA_ID (scopeMode)
     LUMA_ID (xyAutoGain) LUMA_ID (xyDots)
     LUMA_ID (waveSeconds) LUMA_ID (loudMinutes)
-    LUMA_ID (autoReset) LUMA_ID (standby) LUMA_ID (smart) LUMA_ID (fps)
+    LUMA_ID (autoReset) LUMA_ID (standby) LUMA_ID (smart) LUMA_ID (fps) LUMA_ID (diag)
     LUMA_ID (width) LUMA_ID (height)
     LUMA_ID (miniOpen) LUMA_ID (miniX) LUMA_ID (miniY) LUMA_ID (miniW) LUMA_ID (miniDock)
     #undef LUMA_ID
@@ -87,6 +87,7 @@ public:
         def (id::standby, true);
         def (id::smart, true);
         def (id::fps, 60);
+        def (id::diag, false);
         def (id::width, 980);
         def (id::height, 620);
         def (id::miniOpen, false);

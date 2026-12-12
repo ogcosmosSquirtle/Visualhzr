@@ -45,6 +45,14 @@ void VisualAnalyzer::ensureFft (int order)
     tmpR.assign ((size_t) fftSize, 0.0f);
 }
 
+bool VisualAnalyzer::peekStandby()
+{
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    const auto bc = proc.engine.out.blockCounter.load (std::memory_order_acquire);
+    if (bc != lastBlockCounter) { lastBlockCounter = bc; lastBlockSeenMs = now; }
+    return proc.engine.out.silent.load (std::memory_order_relaxed) || (now - lastBlockSeenMs) > 300.0;
+}
+
 //==============================================================================
 void VisualAnalyzer::tick()
 {
@@ -120,7 +128,10 @@ void VisualAnalyzer::updateMeters (float dt)
     m.correlation = o.correlation.load();
     m.width       = o.width.load();
     m.balance     = o.balance.load();
-    m.balanceDb   = (ms[0] > 1.0e-10f && ms[1] > 1.0e-10f) ? 10.0f * std::log10 (ms[1] / ms[0]) : 0.0f;
+    // R vs L energy in dB; a silent side counts as -40 dB (hard-panned / one channel missing)
+    m.balanceDb   = (ms[0] + ms[1] > 1.0e-10f)
+                        ? juce::jlimit (-40.0f, 40.0f, 10.0f * std::log10 ((ms[1] + 1.0e-14f) / (ms[0] + 1.0e-14f)))
+                        : 0.0f;
     m.seconds     = o.measuredSeconds.load();
     m.clipCount   = o.clipCount.load();
     m.silent      = o.silent.load() || idle;
@@ -258,8 +269,14 @@ void VisualAnalyzer::updateAlerts (float dt)
     // 6. stereo balance
     if (live && std::abs (m.balanceDb) > 1.5f) balanceMs += dt; else balanceMs = juce::jmax (0.0f, balanceMs - dt);
     if (balanceMs > 1500.0f)
-        alerts.push_back ({ Alert::Kind::balance, 1, juce::String ("Leans ") + (m.balanceDb < 0 ? "left " : "right ") + juce::String (std::abs (m.balanceDb), 1) + " dB",
-                            "One side is consistently louder than the other.", ViewType::xy, 5 });
+    {
+        const bool oneSide = std::abs (m.balanceDb) >= 30.0f;
+        const juce::String side = m.balanceDb < 0 ? "left" : "right";
+        alerts.push_back ({ Alert::Kind::balance, oneSide ? 2 : 1,
+                            oneSide ? "Only " + side + " channel" : "Leans " + side + " " + juce::String (std::abs (m.balanceDb), 1) + " dB",
+                            oneSide ? "The other channel is silent: check panning, routing or a mono source on one side."
+                                    : "One side is consistently louder than the other.", ViewType::xy, 5 });
+    }
 
     std::stable_sort (alerts.begin(), alerts.end(), [] (const Alert& a, const Alert& b) { return a.severity > b.severity; });
 }

@@ -41,7 +41,7 @@ compressão excessiva (PLR baixo) · desequilíbrio L/R. Um clique leva-te ao ec
 * Botão direito em qualquer ecrã → opções desse ecrã e “mostrar aqui” outro ecrã.
 * Tooltips explicativos em tudo; guia rápido na primeira utilização.
 * Split‑screen (dois ecrãs lado a lado), freeze, janela redimensionável (guarda o tamanho).
-* Atalhos: `1‑6` ecrãs · `S` split · `F` freeze · `R` reset · `M` mini bar · `T` tema · `G` definições · `H` guia · `Esc`.
+* Atalhos: `1‑6` ecrãs · `S` split · `F` freeze · `R` reset · `M` mini bar · `T` tema · `G` definições · `H` guia · `D` diagnóstico · `Esc`.
 
 ### Precisão (verificado automaticamente — `tests/EngineTests.cpp`)
 Casos de teste ao estilo EBU Tech 3341/3342 a 44.1, 48 e 96 kHz: seno 1 kHz −23 dBFS → −23.0 LUFS (±0.05),
@@ -87,9 +87,16 @@ Os plugins ficam em `build/plugins/Luma/Luma_artefacts/Release/`. Com `-DSUITE_C
 são copiados diretamente para as pastas do sistema.
 
 Ferramentas de desenvolvimento (`-DSUITE_BUILD_TOOLS=ON`):
-* `LumaTests` — testes de precisão + benchmark de CPU.
+* `LumaTests` — testes de precisão + benchmark de CPU. `LumaTests ficheiro.wav ...` mede ficheiros.
 * `Luma Preview` — corre a interface com um sinal sintético (sem placa de som) e grava screenshots:
   `"Luma Preview" --shot ecra.png --view 2 --theme Carbon --split --minibar`
+
+### Testar em uso real
+* **[TESTING.md](TESTING.md)** — plano de testes passo a passo (smoke test, precisão, tempo real, situações reais, particularidades de cada DAW).
+* **Sinais de referência** — `tools/test-signals/make_test_signals.py` gera 8 WAV com valores esperados conhecidos ([EXPECTED.md](tools/test-signals/EXPECTED.md)); o CI publica-os prontos como artifact `Luma-test-signals`.
+* **Diagnóstico no plugin** — tecla **D** mostra um overlay com DAW, formato, sample rate, buffer, fps, custo da UI e carga DSP; **Definições → About → COPY DIAGNOSTICS** copia um relatório para colar no bug report.
+* **Issues** — modelos prontos em português para *Bug* e *Ideia/melhoria*.
+* **Releases** — `git tag v0.1.1 && git push --tags` publica automaticamente uma Release com os zips de Windows, macOS e Linux.
 
 ---
 
@@ -108,6 +115,7 @@ plugins/Luma/Source/
   dsp/VisualAnalyzer.*      thread de UI: FFT, balística, motor de contexto (alertas)
   ui/                       editor, 6 ecrãs, blocos, painéis, mini bar
 tools/Preview/              app de preview/screenshots
+tools/test-signals/         gerador de WAV de referência + valores esperados
 tests/                      testes de medição
 ```
 Um novo plugin do pack = nova pasta em `plugins/` que liga `suite_core`; herda automaticamente

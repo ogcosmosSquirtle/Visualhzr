@@ -1,0 +1,20 @@
+name: Ideia / melhoria
+description: Algo que tornaria o Luma mais útil ou mais intuitivo
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Que situação queres resolver?
+      description: "Ex.: quando estou a masterizar quero ver X sem ter de..."
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Como imaginas a solução?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área
+      options: ["Ecrãs / visualização", "Medidores / loudness", "Mini bar", "Temas", "Alertas de contexto", "Desempenho", "Outra"]

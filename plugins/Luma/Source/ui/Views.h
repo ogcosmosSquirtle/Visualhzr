@@ -79,7 +79,7 @@ protected:
     void layoutChanged() override   { phosphor = {}; }
 private:
     juce::Image phosphor;
-    float gain = 1.0f;
+    float gain = 1.0f, pixelScale = 1.0f;
     uint64_t lastFrame = 0;
 };
 

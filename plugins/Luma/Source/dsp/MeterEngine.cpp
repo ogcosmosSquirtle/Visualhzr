@@ -240,7 +240,8 @@ void MeterEngine::process (const float* left, const float* right, int n) noexcep
     const double denom = std::sqrt (msL * msR);
     const bool hasEnergy = (msL + msR) > 1.0e-9;          // ≈ -90 dBFS
     if (hasEnergy)
-        corrHold = denom > 1.0e-12 ? (float) juce::jlimit (-1.0, 1.0, lr / denom) : 1.0f;
+        // one channel silent: correlation is undefined -> show 0 (as reference meters do)
+        corrHold = denom > 1.0e-12 ? (float) juce::jlimit (-1.0, 1.0, lr / denom) : 0.0f;
     out.correlation.store (hasEnergy ? corrHold : 1.0f, std::memory_order_relaxed);
 
     const double mid  = (msL + msR + 2.0 * lr) * 0.25;

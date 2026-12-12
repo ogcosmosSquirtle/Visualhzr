@@ -1,3 +1,4 @@
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <dsp/MeterEngine.h>
 #include <cstdio>
 
@@ -27,8 +28,42 @@ static void run (MeterEngine& e, double fs, double seconds, Gen&& gen)
 
 static float dbToGain (double db) { return (float) std::pow (10.0, db / 20.0); }
 
-int main()
+/** LumaTests file1.wav file2.wav ... : prints what the engine measures on each file. */
+static int analyseFiles (int argc, char** argv)
 {
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    for (int a = 1; a < argc; ++a)
+    {
+        juce::File f (juce::File::getCurrentWorkingDirectory().getChildFile (argv[a]));
+        std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (f));
+        if (reader == nullptr) { std::printf ("cannot read %s\n", argv[a]); continue; }
+
+        MeterEngine e; e.prepare (reader->sampleRate, (int) reader->numChannels);
+        juce::AudioBuffer<float> buf ((int) reader->numChannels, 512);
+        float minCorr = 1.0f;
+        bool sawSilent = false;
+        for (juce::int64 pos = 0; pos < reader->lengthInSamples; pos += 512)
+        {
+            const int n = (int) std::min<juce::int64> (512, reader->lengthInSamples - pos);
+            reader->read (&buf, 0, n, pos, true, true);
+            e.process (buf.getReadPointer (0), buf.getReadPointer (buf.getNumChannels() > 1 ? 1 : 0), n);
+            minCorr = juce::jmin (minCorr, e.out.correlation.load());
+            sawSilent = sawSilent || e.out.silent.load();
+        }
+        const auto tp = suite::gainToDb (e.out.truePeakMax.load()), sp = suite::gainToDb (e.out.samplePeakMax.load());
+        std::printf ("%-60s M %6.1f  S %6.1f  Mmax %6.1f  I %6.1f  LRA %4.1f  TP %5.1f  SP %5.1f  PLR %4.1f  corr(end) %+.2f  corr(min) %+.2f  silentSeen %d\n",
+                     f.getFileName().toRawUTF8(), e.out.momentary.load(), e.out.shortTerm.load(), e.out.momentaryMax.load(),
+                     e.out.integrated.load(), e.out.lra.load(), tp, sp, tp - e.out.integrated.load(),
+                     e.out.correlation.load(), minCorr, sawSilent ? 1 : 0);
+    }
+    return 0;
+}
+
+int main (int argc, char** argv)
+{
+    if (argc > 1) return analyseFiles (argc, argv);
+
     const double twoPi = juce::MathConstants<double>::twoPi;
 
     for (double fs : { 44100.0, 48000.0, 96000.0 })
@@ -93,6 +128,12 @@ int main()
             run (e, fs, 2.0, [&] (int64_t i, float& l, float& r) { l = 0.3f * (float) std::sin (twoPi * 440.0 * (double) i / fs); r = -l; });
             check ("anti-phase: correlation", e.out.correlation.load(), -1.0, 0.01);
             check ("anti-phase: width (side share)", e.out.width.load(), 1.0, 0.01);
+        }
+        {
+            MeterEngine e; e.prepare (fs, 2);
+            run (e, fs, 2.0, [&] (int64_t i, float& l, float& r) { l = 0.3f * (float) std::sin (twoPi * 440.0 * (double) i / fs); r = 0.0f; });
+            check ("left channel only: correlation (undefined -> 0)", e.out.correlation.load(), 0.0, 0.001);
+            check ("left channel only: balance (-1 = hard left)", e.out.balance.load(), -1.0, 0.001);
         }
         {
             MeterEngine e; e.prepare (fs, 2);

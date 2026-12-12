@@ -86,6 +86,9 @@ private:
                      smoothing { { "Fast", "Med", "Slow" } },
                      fps { { "30 fps", "60 fps" } };
     juce::TextButton resetMeters { "RESET METERS" }, defaults { "DEFAULTS" };
+    juce::Label version;
+    juce::ToggleButton diag { "Performance overlay (D)" };
+    juce::TextButton copyDiag { "COPY DIAGNOSTICS" };
 
     std::vector<Row> rows;
     juce::Viewport viewport;

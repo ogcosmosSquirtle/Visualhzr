@@ -2,6 +2,7 @@
 // device needed) and optionally saves screenshots.  Used for development,
 // visual regression checks and marketing images.
 
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <PluginProcessor.h>
 #include <ui/PluginEditor.h>
 
@@ -14,9 +15,33 @@ class ProgrammeSignal
 public:
     double sr = 48000.0;
     bool hot = false, phaseIssue = false;
+    juce::AudioBuffer<float> file;      // if set, this file is looped instead of the groove
+    int filePos = 0;
+
+    bool loadFile (const juce::File& f)
+    {
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+        if (r == nullptr) return false;
+        file.setSize (2, (int) r->lengthInSamples);
+        r->read (&file, 0, (int) r->lengthInSamples, 0, true, true);
+        sr = r->sampleRate;
+        return true;
+    }
 
     void render (float* L, float* R, int n)
     {
+        if (file.getNumSamples() > 0)
+        {
+            for (int i = 0; i < n; ++i, filePos = (filePos + 1) % file.getNumSamples())
+            {
+                L[i] = file.getSample (0, filePos);
+                R[i] = file.getSample (1, filePos);
+            }
+            return;
+        }
+
         const double beat = 60.0 / 120.0;
         static const double roots[] = { 55.0, 43.654, 65.406, 48.999 };
         static const double chord[][3] = { { 220.0, 261.63, 329.63 }, { 174.61, 220.0, 261.63 }, { 261.63, 329.63, 392.0 }, { 196.0, 246.94, 293.66 } };
@@ -153,6 +178,8 @@ public:
             s.set (luma::id::height, v.fromFirstOccurrenceOf ("x", false, true).getIntValue());
         }
 
+        if (auto w = arg ("--wav"); w.isNotEmpty())
+            signal.loadFile (juce::File::getCurrentWorkingDirectory().getChildFile (w));
         signal.hot = args.contains ("--hot");
         signal.phaseIssue = args.contains ("--phase");
         pump = std::make_unique<AudioPump> (*proc, signal);

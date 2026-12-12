@@ -37,7 +37,7 @@ private:
     juce::ComponentDragger dragger;
     juce::VBlankAttachment vblank;
     uint32_t frameIndex = 0;
-    bool overClose = false;
+    bool overClose = false, wasStandby = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MiniBar)
 };

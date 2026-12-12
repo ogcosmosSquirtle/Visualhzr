@@ -80,7 +80,7 @@ public:
         draw::label (g, p.name, nameArea, active ? theme()[Role::label] : theme()[Role::labelDim], 9.5f,
                      juce::Justification::centred, active);
         if (isUser)
-            draw::label (g, "user", nameArea.withTrimmedTop (-getHeight() + 22.0f).removeFromTop (10.0f).withTrimmedRight (6.0f),
+            draw::label (g, "user", getLocalBounds().toFloat().reduced (9.0f, 5.0f).removeFromTop (9.0f),
                          p[Role::labelDim], 7.5f, juce::Justification::topRight, false);
     }
 

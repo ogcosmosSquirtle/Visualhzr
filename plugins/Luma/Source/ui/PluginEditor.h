@@ -31,6 +31,7 @@ public:
     ~LumaEditor() override;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
     void mouseDown (const juce::MouseEvent&) override   { grabKeyboardFocus(); }
@@ -46,6 +47,7 @@ private:
     void setOverlay (Overlay);
     void layoutOverlay();
     void setFocusSlot (int);
+    juce::Rectangle<int> diagBounds() const;
 
     void themeChanged() override   { repaint(); }
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
@@ -71,6 +73,11 @@ private:
     juce::VBlankAttachment vblank;
     uint32_t frameIndex = 0;
     bool wasStandby = false, constructed = false;
+
+    // performance overlay (D)
+    float workMs = 0.0f, measuredFps = 0.0f;
+    int framesCounted = 0;
+    double fpsWindowStart = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LumaEditor)
 };

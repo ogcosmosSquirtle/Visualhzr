@@ -62,6 +62,9 @@ public:
     bool isAlertActiveForBlock (int block, int& severity) const noexcept;
 
     bool isStandby() const noexcept                     { return meters.silent || meters.hostIdle; }
+
+    /** Very cheap standby check (two atomics), safe to call on every vblank. */
+    bool peekStandby();
     double getSampleRate() const noexcept;
 
     // --- spectrum (dB per FFT bin, slope applied) ---------------------------

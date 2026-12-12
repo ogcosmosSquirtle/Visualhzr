@@ -1,0 +1,74 @@
+name: Bug
+description: Algo não funciona como devia (crash, valor errado, problema visual, lentidão...)
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado! Quanto mais preciso, mais depressa se corrige.
+        Dica: no Luma carrega **G → About → COPY DIAGNOSTICS** e cola abaixo.
+  - type: textarea
+    id: what
+    attributes:
+      label: O que aconteceu
+      description: Descreve o problema. O que esperavas que acontecesse?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Passos para repetir
+      placeholder: |
+        1. Inserir o Luma no master
+        2. Abrir o ecrã X-Y
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: Acontece sempre?
+      options:
+        - Sempre
+        - Às vezes
+        - Só aconteceu uma vez
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Gravidade
+      options:
+        - Crash do DAW / perda de trabalho
+        - Medição errada
+        - Funcionalidade não funciona
+        - Visual / texto / layout
+        - Desempenho (lento, cliques, CPU)
+        - Sugestão de melhoria pequena
+    validations:
+      required: true
+  - type: input
+    id: daw
+    attributes:
+      label: DAW e versão
+      placeholder: "Ableton Live 12.1.5"
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Formato
+      options: ["VST3", "AU", "LV2", "Standalone", "Não sei"]
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnóstico (COPY DIAGNOSTICS)
+      description: Colado a partir de Definições → About → COPY DIAGNOSTICS.
+      render: text
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots, vídeo ou relatório de crash
+      description: Arrasta ficheiros para aqui. Crash no macOS → ~/Library/Logs/DiagnosticReports.

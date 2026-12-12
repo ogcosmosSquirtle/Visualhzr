@@ -1,10 +1,13 @@
 name: build
 
-# Builds every plugin format on every OS, runs the measurement tests and
-# validates the plugins with pluginval.  Download the results from the
-# "Artifacts" section of each run.
+# On every push: builds every plugin format on Windows, macOS and Linux, runs the
+# measurement tests, validates the plugins with pluginval and uploads ready-to-
+# install zips (Actions -> run -> Artifacts).
+# Pushing a tag like v0.1.0 also publishes them as a GitHub Release.
 on:
   push:
+    branches: ["**"]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -18,14 +21,17 @@ jobs:
         include:
           - name: macOS (AU, VST3, Standalone - universal)
             os: macos-14
+            slug: macOS
             pluginval: pluginval_macOS.zip
             pv_bin: pluginval.app/Contents/MacOS/pluginval
           - name: Windows (VST3, Standalone)
             os: windows-latest
+            slug: Windows
             pluginval: pluginval_Windows.zip
             pv_bin: pluginval.exe
           - name: Linux (VST3, LV2, Standalone)
             os: ubuntu-24.04
+            slug: Linux
             pluginval: pluginval_Linux.zip
             pv_bin: pluginval
 
@@ -51,7 +57,8 @@ jobs:
         run: |
           EXTRA=""
           if [ "$RUNNER_OS" == "Linux" ]; then EXTRA="-G Ninja"; fi
-          cmake -S . -B build $EXTRA -DCMAKE_BUILD_TYPE=Release -DSUITE_BUILD_TOOLS=ON
+          BUILD_ID="${GITHUB_REF_NAME}-${GITHUB_SHA::7}"
+          cmake -S . -B build $EXTRA -DCMAKE_BUILD_TYPE=Release -DSUITE_BUILD_TOOLS=ON -DSUITE_BUILD_ID="$BUILD_ID"
 
       - name: Build
         run: cmake --build build --config Release --parallel 4
@@ -62,36 +69,112 @@ jobs:
           BIN=$(find build/tests -type f \( -name LumaTests -o -name LumaTests.exe \) | head -1)
           "$BIN"
 
+      - name: Locate build output
+        id: out
+        shell: bash
+        run: |
+          ART=$(find build -type d -name "Luma_artefacts" | head -1)/Release
+          echo "art=$ART" >> "$GITHUB_OUTPUT"
+          ls -la "$ART"
+
+      - name: Sign (ad-hoc, macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # ad-hoc signature: required on Apple Silicon, enough for personal testing.
+          # For distribution replace "-" with a Developer ID and notarize.
+          shopt -s nullglob
+          ART="${{ steps.out.outputs.art }}"
+          for b in "$ART"/AU/*.component "$ART"/VST3/*.vst3 "$ART"/Standalone/*.app; do
+            codesign --force --deep --sign - "$b"
+          done
+
       - name: Validate with pluginval
         shell: bash
         run: |
           curl -sSfL -o pv.zip "https://github.com/Tracktion/pluginval/releases/latest/download/${{ matrix.pluginval }}"
           unzip -q pv.zip
-          VST3=$(find build -type d -name "Luma.vst3" -path "*Release*" | head -1)
+          VST3=$(find "${{ steps.out.outputs.art }}/VST3" -maxdepth 1 -name "Luma.vst3" | head -1)
           if [ "$RUNNER_OS" == "Linux" ]; then
-            xvfb-run -a ./${{ matrix.pv_bin }} --strictness-level 10 --validate-in-process --validate "$VST3"
+            xvfb-run -a ./${{ matrix.pv_bin }} --strictness-level 10 --validate-in-process --output-dir pv-logs --validate "$VST3"
           else
-            ./${{ matrix.pv_bin }} --strictness-level 10 --skip-gui-tests --validate-in-process --validate "$VST3"
+            ./${{ matrix.pv_bin }} --strictness-level 10 --skip-gui-tests --validate-in-process --output-dir pv-logs --validate "$VST3"
           fi
           if [ "$RUNNER_OS" == "macOS" ]; then
-            AU=$(find build -type d -name "Luma.component" -path "*Release*" | head -1)
-            mkdir -p ~/Library/Audio/Plug-Ins/Components && cp -R "$AU" ~/Library/Audio/Plug-Ins/Components/
+            mkdir -p ~/Library/Audio/Plug-Ins/Components
+            cp -R "${{ steps.out.outputs.art }}/AU/Luma.component" ~/Library/Audio/Plug-Ins/Components/
             killall -9 AudioComponentRegistrar || true
             auval -a | grep -i luma || true
-            ./${{ matrix.pv_bin }} --strictness-level 10 --skip-gui-tests --validate ~/Library/Audio/Plug-Ins/Components/Luma.component
+            ./${{ matrix.pv_bin }} --strictness-level 10 --skip-gui-tests --output-dir pv-logs --validate ~/Library/Audio/Plug-Ins/Components/Luma.component
           fi
 
-      - name: Collect
+      - name: Upload pluginval logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluginval-logs-${{ matrix.slug }}
+          path: pv-logs
+          if-no-files-found: ignore
+
+      - name: Package
+        id: pkg
         shell: bash
         run: |
-          mkdir -p dist
-          ART=$(find build -type d -name "Luma_artefacts" | head -1)
+          ART="${{ steps.out.outputs.art }}"
+          NAME="Luma-${GITHUB_REF_NAME//\//-}-${{ matrix.slug }}"
+          mkdir -p "pkg/$NAME"
           for d in VST3 AU LV2 Standalone; do
-            if [ -d "$ART/Release/$d" ]; then cp -R "$ART/Release/$d" dist/; fi
+            if [ -d "$ART/$d" ]; then cp -R "$ART/$d" "pkg/$NAME/"; fi
           done
-          cp README.md dist/ || true
+          cp README.md TESTING.md "pkg/$NAME/" 2>/dev/null || true
+          cd pkg
+          # zip ourselves so executable bits and bundle structure survive the download
+          if [ "$RUNNER_OS" == "macOS" ]; then
+            ditto -c -k --keepParent "$NAME" "$NAME.zip"
+          elif [ "$RUNNER_OS" == "Windows" ]; then
+            7z a -tzip "$NAME.zip" "$NAME" > /dev/null
+          else
+            zip -q -r -y "$NAME.zip" "$NAME"
+          fi
+          echo "zip=pkg/$NAME.zip" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Luma-${{ runner.os }}
+          name: ${{ steps.pkg.outputs.name }}
+          path: ${{ steps.pkg.outputs.zip }}
+          compression-level: 0
+
+      - name: Reference test signals (WAV + expected values)
+        if: runner.os == 'Linux'
+        run: |
+          python3 tools/test-signals/make_test_signals.py pkg/Luma-test-signals
+          cp tools/test-signals/EXPECTED.md pkg/Luma-test-signals/
+          ./build/tests/LumaTests_artefacts/Release/LumaTests pkg/Luma-test-signals/*.wav | tee pkg/Luma-test-signals/measured-by-ci.txt
+          cd pkg && zip -q -r Luma-test-signals.zip Luma-test-signals
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: Luma-test-signals
+          path: pkg/Luma-test-signals.zip
+          compression-level: 0
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
           path: dist
+          pattern: Luma-*
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          prerelease: true
+          generate_release_notes: true

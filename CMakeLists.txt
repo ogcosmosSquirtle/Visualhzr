@@ -25,6 +25,7 @@ set(SUITE_COMPANY_NAME   "Luma Audio"          CACHE STRING "Vendor name shown i
 set(SUITE_MANUFACTURER   "Lmau"                CACHE STRING "4-char manufacturer code (1 uppercase min.)")
 set(SUITE_BUNDLE_PREFIX  "com.lumaaudio"       CACHE STRING "Reverse-DNS bundle prefix")
 set(SUITE_COMPANY_URL    "https://example.com" CACHE STRING "Vendor website")
+set(SUITE_BUILD_ID       "local"               CACHE STRING "Build identifier shown in diagnostics (CI passes the git commit)")
 
 # ---- Optional formats ---------------------------------------------------------
 set(SUITE_AAX_SDK_PATH "" CACHE PATH "Path to the Avid AAX SDK (enables the AAX/Pro Tools build)")

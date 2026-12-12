@@ -1,0 +1,63 @@
+# Plano de testes — Luma
+
+Objetivo: encontrar falhas antes de distribuir. Faz por esta ordem; cada bloco leva 5–15 min.
+Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim deste ficheiro.
+
+## 0. Preparação
+- [ ] Instala a build mais recente (GitHub → *Actions* → último run verde → *Artifacts*, ou *Releases*). Ver o README para as pastas.
+- [ ] No DAW faz *rescan* de plugins. Confirma em **Definições (G) → About** a versão/build (ex.: `0.1.0 (main-a1b2c3d)`).
+- [ ] Liga o **overlay de performance** com a tecla **D** (ou em Definições). Mostra DAW, formato, sample rate, buffer, fps, custo da UI e carga DSP.
+- [ ] Descarrega o artifact **Luma-test-signals** (ficheiros WAV de referência + `EXPECTED.md`).
+
+## 1. Smoke test (em cada DAW que uses)
+- [ ] Inserir o Luma no **master**, carregar play: medidores e ecrãs reagem.
+- [ ] Abrir e fechar a janela **10×** seguidas, com o áudio a tocar.
+- [ ] Redimensionar a janela (canto inferior direito) para o mínimo e para ecrã inteiro.
+- [ ] Percorrer os 6 ecrãs (teclas 1–6), split (S), freeze (F), tema (T), definições (G), guia (H).
+- [ ] Clicar em cada bloco de medição (abre o ecrã certo) e duplo clique (reset).
+- [ ] Botão direito em cada ecrã: experimentar as opções.
+- [ ] **Gravar o projeto, fechar e reabrir** → mesmo ecrã, mesmo alvo, mesmo tamanho de janela; a mini bar volta a abrir se estava aberta.
+- [ ] Remover o plugin da pista com a janela aberta. Fechar o projeto com a mini bar aberta. **Sem crash.**
+
+## 2. Precisão (com os sinais de teste)
+- [ ] Os 8 ficheiros dão os valores do `EXPECTED.md` (±0.2 LU, ±0.3 dB).
+- [ ] Compara numa música real com outro medidor em que confies (medidor do DAW, Youlean Loudness Meter, etc.): Integrated e True peak devem coincidir dentro de ±0.3.
+- [ ] Mudar o alvo na linha de baixo (Streaming / Apple / Club...) muda as cores e os alertas de acordo.
+
+## 3. "Sempre ligado" e reação em tempo real
+- [ ] Fecha a janela, toca 30 s, reabre: Integrated já tem os 30 s medidos.
+- [ ] Bypass do plugin no DAW: continua a medir (é só um observador; o áudio não muda).
+- [ ] Silêncio > 0,5 s → "standby"; o primeiro som acorda os medidores **instantaneamente**.
+- [ ] Parar o transporte: estado "idle" (se o DAW deixar de enviar áudio). Play → reset automático do Integrated (se *auto-reset* ligado).
+- [ ] **Mini bar (M)**: abre, arrasta, encaixa no topo/base do ecrã, fica por cima de tudo; fecha a janela do plugin e a mini bar continua a funcionar. Muda o tema: a mini bar acompanha.
+
+## 4. Situações de uso real (onde aparecem os bugs)
+- [ ] **Sessão pesada**: projeto com muitas pistas/plugins; ver a carga DSP no overlay (deve ficar ≈ 0,1–0,5 %) e que o DAW não dá cliques/xruns.
+- [ ] **Várias instâncias**: Luma em 10 pistas ao mesmo tempo, janelas abertas. Mudar o tema numa → todas mudam.
+- [ ] **Buffer size**: 32, 64, 128 ... 2048 amostras (overlay mostra o valor). Sem cliques, medidores coerentes.
+- [ ] **Sample rate**: 44.1 / 48 / 88.2 / 96 / 192 kHz; o seno de 1 kHz continua a dar -23.0.
+- [ ] **Export/bounce offline** (mais rápido que tempo real): overlay mostra `OFFLINE`; o Integrated no fim = loudness do ficheiro exportado.
+- [ ] **Pista mono**: o plugin carrega e mede (só 1 canal).
+- [ ] **Monitores**: mover a janela/mini bar entre dois ecrãs; ecrãs com escala 125/150/200 % (Windows) e Retina (Mac): texto nítido, nada cortado.
+- [ ] **Teclado**: atalhos com a janela focada; ver se o DAW "rouba" alguma tecla (anotar quais).
+- [ ] **Longa duração**: deixar a tocar 1–2 h (ou em loop). Memória do DAW estável, sem abrandamentos.
+- [ ] **Suspensão do computador** com o projeto aberto; ao voltar, tudo funciona.
+
+### Particularidades por DAW
+| DAW | O que testar especificamente |
+|---|---|
+| Ableton Live | Desligar/ligar o *device*; *Freeze/Flatten* da pista; arrastar o plugin entre pistas. |
+| FL Studio | Mixer insert e master; "Make unique"; janela *detached*; *Smart disable* ligado. |
+| Logic Pro (AU) | Pistas sem seleção (Logic suspende processamento); *Bounce in place*; *auval* sem erros. |
+| Cubase / Nuendo | Opção "Suspend VST3 processing when no audio signals are received". |
+| Reaper | *Anticipative FX processing*; render com `Dry run`; várias janelas flutuantes. |
+| Studio One | *Low latency monitoring*; *Transform to audio*. |
+| Bitwig | Modos *plug-in hosting* (Within Bitwig / Together / By manufacturer / Individually). |
+| Pro Tools | Ainda não suportado (precisa de AAX). |
+
+## 5. Como reportar um bug
+1. Abre o Luma → **G** (Definições) → **About → COPY DIAGNOSTICS** (copia versão, DAW, formato, sistema, sample rate, buffer, carga e definições).
+2. GitHub → **Issues → New issue → Bug**. Cola o diagnóstico, descreve os passos para repetir, o que esperavas e o que aconteceu. Um screenshot ou vídeo curto ajuda muito.
+3. Se o DAW **crashou**: anexa o relatório de crash
+   - macOS: `~/Library/Logs/DiagnosticReports/` (ficheiro com o nome do DAW, `.ips`)
+   - Windows: o DAW costuma gravar um `.dmp`/log na sua pasta de dados; também *Visualizador de Eventos → Registos do Windows → Aplicação*.

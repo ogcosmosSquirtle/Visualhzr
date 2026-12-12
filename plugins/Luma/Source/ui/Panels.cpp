@@ -264,6 +264,19 @@ SettingsPanel::SettingsPanel (LumaProcessor& p) : proc (p)
         syncFromSettings();
     };
 
+    version.setText ("Luma " + LumaProcessor::getVersionString(), juce::dontSendNotification);
+    version.setFont (suite::mono (12.0f));
+    version.setTooltip ("Include this when you report a bug");
+    diag.setTooltip ("Shows frame rate, UI cost, DSP load, host, format and audio settings over the display");
+    diag.onClick = [this] { proc.settings.set (id::diag, diag.getToggleState()); if (auto* parent = getParentComponent()) parent->repaint(); };
+    copyDiag.setTooltip ("Copies a technical report (version, DAW, format, OS, sample rate, block size, load, settings) to paste into a bug report");
+    copyDiag.onClick = [this]
+    {
+        juce::SystemClipboard::copyTextToClipboard (proc.getDiagnostics());
+        copyDiag.setButtonText ("COPIED");
+        juce::Timer::callAfterDelay (1500, [sp = juce::Component::SafePointer<juce::TextButton> (&copyDiag)] { if (sp) sp->setButtonText ("COPY DIAGNOSTICS"); });
+    };
+
     rows = {
         { "Target",        &target,        28, "Loudness" },
         { "Custom",        &customLufs,    28, "" },
@@ -279,6 +292,9 @@ SettingsPanel::SettingsPanel (LumaProcessor& p) : proc (p)
         { "Frame rate",    &fps,           26, "" },
         { "",              &resetMeters,   28, "Actions" },
         { "",              &defaults,      28, "" },
+        { "",              &version,       22, "About" },
+        { "",              &copyDiag,      28, "" },
+        { "",              &diag,          26, "" },
     };
     for (auto& r : rows) content.addAndMakeVisible (r.comp);
 
@@ -312,6 +328,8 @@ void SettingsPanel::syncFromSettings()
     resolution.setSelected (s.getInt (id::fftOrder) - 11, juce::dontSendNotification);
     smoothing.setSelected (s.getInt (id::specSmoothing), juce::dontSendNotification);
     fps.setSelected (s.getInt (id::fps) <= 30 ? 0 : 1, juce::dontSendNotification);
+    diag.setToggleState (s.getBool (id::diag), juce::dontSendNotification);
+    version.setColour (juce::Label::textColourId, theme()[suite::Role::label]);
     repaint();
 }
 
@@ -408,7 +426,7 @@ void HelpOverlay::paint (juce::Graphics& g)
     g.setFont (suite::mono (12.0f));
     g.setColour (t[Role::label]);
     g.drawFittedText ("1-6 displays    S split    F freeze    R reset loudness\n"
-                      "M mini bar      T theme    G settings  H this guide    Esc close",
+                      "M mini bar      T theme    G settings  H this guide    D diagnostics",
                       r.removeFromTop (40.0f).toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
 
     suite::draw::label (g, "click anywhere to start", r.removeFromBottom (14.0f), t[Role::labelDim], 9.0f, juce::Justification::centredRight, false);

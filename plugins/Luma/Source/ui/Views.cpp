@@ -149,7 +149,8 @@ void ScopeDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 
     g.setColour (t[Role::screenText].withAlpha (0.5f));
     g.setFont (suite::mono (9.5f));
-    g.drawText (juce::String (ms / 10.0f, ms < 20.0f ? 1 : 0) + " ms/div", r.reduced (10.0f, 6.0f), juce::Justification::bottomRight);
+    const auto shownMs = (float) span * 1000.0f / juce::jmax (1.0f, sr);
+    g.drawText (juce::String (shownMs / 10.0f, shownMs < 20.0f ? 1 : 0) + " ms/div", r.reduced (10.0f, 6.0f), juce::Justification::bottomRight);
 
     // trigger: last rising zero-crossing (on mid) that leaves `span` samples after it
     const auto& L = an.latestL; const auto& R = an.latestR;
@@ -236,10 +237,14 @@ void XYDisplay::frame()
 
     const auto& t = theme();
     auto area = getLocalBounds().toFloat().reduced (2.5f);
-    const int w = juce::jmax (8, (int) area.getWidth()), h = juce::jmax (8, (int) area.getHeight() - 22);
+    // render at the physical pixel density (crisp on Retina / HiDPI), capped for CPU
+    pixelScale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+    const int lw = juce::jmax (8, (int) area.getWidth()), lh = juce::jmax (8, (int) area.getHeight() - 22);
+    const int w = juce::roundToInt ((float) lw * pixelScale), h = juce::roundToInt ((float) lh * pixelScale);
     if (! phosphor.isValid() || phosphor.getWidth() != w || phosphor.getHeight() != h)
     {
-        phosphor = juce::Image (juce::Image::ARGB, w, h, true);
+        // software image: we read/modify pixels every frame, never round-trip through the GPU
+        phosphor = juce::Image (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
     }
 
     // fade previous frames (afterglow), framerate-independent
@@ -247,15 +252,17 @@ void XYDisplay::frame()
         const auto keep = std::pow (juce::jlimit (0.0f, 0.97f, t.persistence), an.frameMs / 16.7f);
         juce::Image::BitmapData bd (phosphor, juce::Image::BitmapData::readWrite);
         const auto k = (uint32_t) (keep * 256.0f);
+        // premultiplied ARGB scaled two channels at a time (SWAR): ~4x faster than per-channel
         for (int y = 0; y < h; ++y)
         {
-            auto* line = reinterpret_cast<juce::PixelARGB*> (bd.getLinePointer (y));
+            auto* line = reinterpret_cast<uint32_t*> (bd.getLinePointer (y));
             for (int x = 0; x < w; ++x)
             {
-                auto& p = line[x];
-                if (p.getAlpha() == 0) continue;
-                p.setARGB ((juce::uint8) ((p.getAlpha() * k) >> 8), (juce::uint8) ((p.getRed() * k) >> 8),
-                           (juce::uint8) ((p.getGreen() * k) >> 8), (juce::uint8) ((p.getBlue() * k) >> 8));
+                const auto px = line[x];
+                if (px == 0) continue;
+                const auto rb = ((px & 0x00ff00ffu) * k >> 8) & 0x00ff00ffu;
+                const auto ag = (((px >> 8) & 0x00ff00ffu) * k) & 0xff00ff00u;
+                line[x] = (ag | rb) < 0x01000000u ? 0u : (ag | rb);   // drop invisible residue
             }
         }
     }
@@ -270,11 +277,12 @@ void XYDisplay::frame()
     const auto targetGain = settings.getBool (id::xyAutoGain) ? juce::jlimit (1.0f, 40.0f, 0.9f / peak) : 1.0f;
     gain += (targetGain - gain) * (targetGain < gain ? 0.5f : 0.05f);
 
-    const auto cx = (float) w * 0.5f, cy = (float) h * 0.5f;
-    const auto radius = juce::jmin ((float) w, (float) h) * 0.47f;
+    const auto cx = (float) lw * 0.5f, cy = (float) lh * 0.5f;
+    const auto radius = juce::jmin ((float) lw, (float) lh) * 0.47f;
     const auto k = gain * radius * 0.70710678f;
 
     juce::Graphics pg (phosphor);
+    pg.addTransform (juce::AffineTransform::scale (pixelScale));
     const bool dots = settings.getBool (id::xyDots);
     juce::Path p;
     for (int i = start; i < VisualAnalyzer::latestSize; ++i)
@@ -290,9 +298,16 @@ void XYDisplay::frame()
     if (dots) { pg.setColour (t[Role::beam].withAlpha (0.8f)); pg.fillPath (p); }
     else
     {
-        auto beamTheme = t;
-        beamTheme.glow *= 0.6f;
-        suite::draw::beam (pg, p, t[Role::beam].withAlpha (0.75f), beamTheme, 0.8f);
+        // the afterglow already blooms the trace: one soft halo + a thin core is enough
+        // (wide multi-pass strokes into an offscreen image are the expensive part)
+        const juce::PathStrokeType::JointStyle joint = juce::PathStrokeType::beveled;
+        if (t.glow > 0.05f)
+        {
+            pg.setColour (t[Role::beam].withAlpha (0.22f * t.glow));
+            pg.strokePath (p, juce::PathStrokeType (t.beamWidth * 2.4f, joint));
+        }
+        pg.setColour (t[Role::beam].withAlpha (0.8f));
+        pg.strokePath (p, juce::PathStrokeType (juce::jmax (0.8f, t.beamWidth * 0.75f), joint));
     }
 
     repaint();
@@ -322,8 +337,11 @@ void XYDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     g.drawText ("S", juce::Rectangle<float> (20, 12).withCentre ({ c.x - radius - 10.0f, c.y }), juce::Justification::centred);
 
     if (phosphor.isValid())
-        g.drawImageAt (phosphor, (int) std::round (getLocalBounds().toFloat().reduced (2.5f).getX()),
-                                 (int) std::round (getLocalBounds().toFloat().reduced (2.5f).getY()));
+    {
+        const auto origin = getLocalBounds().toFloat().reduced (2.5f).getTopLeft();
+        g.drawImage (phosphor, juce::Rectangle<float> (origin.x, origin.y,
+                                                       (float) phosphor.getWidth() / pixelScale, (float) phosphor.getHeight() / pixelScale));
+    }
 
     // correlation bar
     auto bar = r.removeFromBottom (22.0f).reduced (14.0f, 7.0f);
@@ -551,7 +569,7 @@ void SpectrogramDisplay::frame()
     const int w = juce::jmax (8, (int) area.getWidth()), h = juce::jmax (8, (int) area.getHeight());
     if (! image.isValid() || image.getWidth() != w || image.getHeight() != h)
     {
-        image = juce::Image (juce::Image::RGB, w, h, false);
+        image = juce::Image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
         image.clear (image.getBounds(), theme()[Role::screen]);
         writeX = 0;
     }

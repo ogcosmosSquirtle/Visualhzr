@@ -64,6 +64,17 @@ public:
 
     std::atomic<bool> hostIsPlaying { false };
 
+    //==========================================================================
+    // Diagnostics (for testing in real sessions and for bug reports)
+    juce::AudioProcessLoadMeasurer loadMeasurer;     // audio-thread cost vs. block budget
+    std::atomic<int> lastBlockSize { 0 }, maxBlockSize { 0 };
+    std::atomic<int> preparedBlockSize { 0 };
+    std::atomic<uint32_t> prepareCount { 0 };
+
+    /** Multi-line report: version, host, format, OS, audio config, load, settings. */
+    juce::String getDiagnostics() const;
+    static juce::String getVersionString();
+
 private:
     template <typename Sample>
     void analyse (juce::AudioBuffer<Sample>&);

@@ -37,11 +37,14 @@ MiniBar::~MiniBar()
 
 void MiniBar::onFrame()
 {
-    proc.analyzer.tick();
-    const bool standby = proc.analyzer.isStandby() && proc.settings.getBool (id::standby);
+    const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby();
     ++frameIndex;
-    if (frameIndex % (standby ? 6u : (proc.settings.getInt (id::fps) <= 30 ? 2u : 1u)) == 0)
+    if (standby != wasStandby || frameIndex % (standby ? 6u : (proc.settings.getInt (id::fps) <= 30 ? 2u : 1u)) == 0)
+    {
+        wasStandby = standby;
+        proc.analyzer.tick();
         repaint();
+    }
 }
 
 juce::Rectangle<float> MiniBar::closeArea() const

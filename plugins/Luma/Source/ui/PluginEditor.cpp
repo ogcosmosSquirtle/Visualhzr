@@ -70,18 +70,31 @@ void LumaEditor::onFrame()
 {
     auto& an = proc.analyzer;
 
-    // cheap check every vblank so we wake up instantly on signal
-    const bool standbyAllowed = settings.getBool (id::standby);
-    an.tick();
-    const bool standby = standbyAllowed && an.isStandby();
+    // cheap check every vblank (two atomics) so we wake up instantly on signal;
+    // the real work only happens on frames that are drawn
+    const bool standby = settings.getBool (id::standby) && an.peekStandby();
 
     ++frameIndex;
     const auto divider = standby ? 6u : (settings.getInt (id::fps) <= 30 ? 2u : 1u);
     if (! (standby != wasStandby) && (frameIndex % divider) != 0) return;
     wasStandby = standby;
 
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    an.tick();
     for (auto& d : displays)
         if (d != nullptr && d->isVisible()) d->frame();
+    const auto work = (float) (juce::Time::getMillisecondCounterHiRes() - t0);
+    workMs += (work - workMs) * 0.1f;
+
+    ++framesCounted;
+    if (t0 - fpsWindowStart >= 1000.0)
+    {
+        measuredFps = (float) (framesCounted * 1000.0 / (t0 - fpsWindowStart));
+        framesCounted = 0;
+        fpsWindowStart = t0;
+    }
+    if (settings.getBool (id::diag))
+        repaint (diagBounds());
 
     levels.repaint();
     for (auto* b : blocks) b->repaint();
@@ -203,6 +216,40 @@ void LumaEditor::paint (juce::Graphics& g)
     suite::draw::chassis (g, getLocalBounds().toFloat(), theme());
 }
 
+juce::Rectangle<int> LumaEditor::diagBounds() const
+{
+    const auto area = displays[0] != nullptr ? displays[0]->getBounds() : getLocalBounds();
+    return { area.getX() + 10, area.getBottom() - 74, juce::jmin (430, area.getWidth() - 20), 64 };
+}
+
+void LumaEditor::paintOverChildren (juce::Graphics& g)
+{
+    if (! settings.getBool (id::diag) || overlay == Overlay::help) return;
+
+    const auto& t = theme();
+    auto r = diagBounds().toFloat();
+    g.setColour (t[Role::screen].withAlpha (0.88f));
+    g.fillRoundedRectangle (r, 5.0f);
+    g.setColour (t[Role::accent].withAlpha (0.6f));
+    g.drawRoundedRectangle (r.reduced (0.5f), 5.0f, 1.0f);
+
+    const auto& m = proc.analyzer.meters;
+    juce::String l1, l2, l3;
+    l1 << "Luma " << LumaProcessor::getVersionString() << "  |  " << juce::AudioProcessor::getWrapperTypeDescription (proc.wrapperType)
+       << "  |  " << juce::PluginHostType().getHostDescription();
+    l2 << juce::String (proc.getSampleRate() / 1000.0, 1) << " kHz  |  block " << proc.lastBlockSize.load() << " (max " << proc.maxBlockSize.load()
+       << ")  |  " << proc.getTotalNumInputChannels() << " ch" << (proc.isNonRealtime() ? "  |  OFFLINE" : "")
+       << (m.hostIdle ? "  |  host idle" : "");
+    l3 << "UI " << juce::roundToInt (measuredFps) << " fps  |  frame work " << juce::String (workMs, 2) << " ms  |  DSP "
+       << juce::String (proc.loadMeasurer.getLoadAsPercentage(), 2) << " %  |  xruns " << proc.loadMeasurer.getXRunCount();
+
+    g.setFont (suite::mono (11.0f));
+    g.setColour (t[Role::screenText]);
+    auto text = r.reduced (10.0f, 6.0f);
+    for (auto* line : { &l1, &l2, &l3 })
+        g.drawText (*line, text.removeFromTop (17.0f), juce::Justification::centredLeft, true);
+}
+
 void LumaEditor::resized()
 {
     if (constructed)
@@ -261,6 +308,7 @@ bool LumaEditor::keyPressed (const juce::KeyPress& k)
         case 'm': proc.setMiniBarVisible (! proc.isMiniBarVisible()); return true;
         case 't': setOverlay (overlay == Overlay::theme ? Overlay::none : Overlay::theme); return true;
         case 'g': setOverlay (overlay == Overlay::settings ? Overlay::none : Overlay::settings); return true;
+        case 'd': settings.set (id::diag, ! settings.getBool (id::diag)); repaint(); return true;
         case 'h':
         case '?': setOverlay (overlay == Overlay::help ? Overlay::none : Overlay::help); return true;
         default: break;
