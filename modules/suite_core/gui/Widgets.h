@@ -1,0 +1,63 @@
+#pragma once
+
+namespace suite
+{
+
+enum class Icon { palette, gear, popout, freeze, reset, split, help, close, save, importFile, exportFile, trash, wand, pin, target };
+
+/** Draws one of the built-in vector icons, centred in r. */
+void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour c, float stroke = 1.5f);
+
+//==============================================================================
+/** Square icon button with hover + toggle state, themed. */
+class IconButton : public juce::Button,
+                   private ThemeListener
+{
+public:
+    IconButton (Icon i, const juce::String& tooltip, bool isToggle = false);
+    void setIcon (Icon i)   { icon = i; repaint(); }
+
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+
+private:
+    void themeChanged() override   { repaint(); }
+    Icon icon;
+};
+
+//==============================================================================
+/** Row of mutually-exclusive options (tabs). */
+class Segmented : public juce::Component,
+                  public juce::SettableTooltipClient,
+                  private ThemeListener
+{
+public:
+    explicit Segmented (juce::StringArray items, juce::StringArray tooltips = {});
+
+    void setSelected (int index, juce::NotificationType n = juce::sendNotification);
+    int  getSelected() const noexcept   { return selected; }
+
+    /** Number shown as a small hint under each item (e.g. keyboard shortcut). */
+    void setShowShortcuts (bool s)   { showShortcuts = s; repaint(); }
+    void setStyle (bool asTabs)      { tabStyle = asTabs; repaint(); }
+    /** Abbreviations used automatically when the full labels do not fit. */
+    void setShortItems (juce::StringArray s)  { shortItems = std::move (s); repaint(); }
+
+    std::function<void (int)> onChange;
+
+    void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;
+
+private:
+    void themeChanged() override   { repaint(); }
+    int indexAt (juce::Point<int>) const;
+    juce::Rectangle<float> itemBounds (int i) const;
+
+    juce::StringArray items, tips, shortItems;
+    int selected = 0, hovered = -1;
+    bool showShortcuts = false, tabStyle = true;
+};
+
+} // namespace suite

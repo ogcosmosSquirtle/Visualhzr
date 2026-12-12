@@ -1,0 +1,111 @@
+#pragma once
+
+#include "../PluginProcessor.h"
+
+namespace luma
+{
+
+//==============================================================================
+/** Logo, display tabs, live signal LED and the tool buttons. */
+class TopBar : public juce::Component,
+               private suite::ThemeListener
+{
+public:
+    explicit TopBar (LumaProcessor&);
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    suite::Segmented tabs { viewNames(), viewTooltips() };
+    suite::IconButton splitButton  { suite::Icon::split,   "Split screen: two displays side by side (S)", true };
+    suite::IconButton freezeButton { suite::Icon::freeze,  "Freeze the displays (F). Meters keep measuring.", true };
+    suite::IconButton miniButton   { suite::Icon::popout,  "Mini bar: a compact always-on-top meter strip that stays open while you work (M)", true };
+    suite::IconButton themeButton  { suite::Icon::palette, "Theme: presets, colours, glow... (T)", true };
+    suite::IconButton settingsButton { suite::Icon::gear,  "Settings: targets, analyser, behaviour (G)", true };
+    suite::IconButton helpButton   { suite::Icon::help,    "Quick guide and shortcuts (H)", true };
+
+private:
+    void themeChanged() override   { repaint(); }
+    LumaProcessor& proc;
+};
+
+//==============================================================================
+/** The context line: what matters right now, the active target, the session clock. */
+class StatusBar : public juce::Component,
+                  public juce::SettableTooltipClient,
+                  private suite::ThemeListener
+{
+public:
+    explicit StatusBar (LumaProcessor&);
+
+    void paint (juce::Graphics&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override  { hoverZone = 0; repaint(); }
+
+    std::function<void (ViewType)> onInspect;
+
+private:
+    void themeChanged() override   { repaint(); }
+    juce::Rectangle<float> targetChip() const;
+    juce::Rectangle<float> resetChip() const;
+
+    LumaProcessor& proc;
+    int hoverZone = 0;   // 1 alert, 2 target, 3 auto-reset
+};
+
+//==============================================================================
+/** Settings side panel. */
+class SettingsPanel : public juce::Component,
+                      private suite::ThemeListener
+{
+public:
+    explicit SettingsPanel (LumaProcessor&);
+
+    std::function<void()> onClose;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void syncFromSettings();
+
+    static constexpr int preferredWidth = 330;
+
+private:
+    void themeChanged() override   { repaint(); }
+
+    struct Row { juce::String label; juce::Component* comp; int height; juce::String section; };
+
+    LumaProcessor& proc;
+    suite::IconButton closeButton { suite::Icon::close, "Close settings (G)" };
+
+    juce::ComboBox target;
+    juce::Slider customLufs, customCeiling;
+    juce::ToggleButton autoReset { "Reset integrated on play" }, smart { "Smart alerts" }, standby { "Standby when silent" }, peakHold { "Spectrum peak hold" };
+    suite::Segmented specMode { { "Mid", "L / R", "M / S" } },
+                     slope { { "0", "3", "4.5", "6" } },
+                     resolution { { "2k", "4k", "8k", "16k" } },
+                     smoothing { { "Fast", "Med", "Slow" } },
+                     fps { { "30 fps", "60 fps" } };
+    juce::TextButton resetMeters { "RESET METERS" }, defaults { "DEFAULTS" };
+
+    std::vector<Row> rows;
+    juce::Viewport viewport;
+    juce::Component content;
+};
+
+//==============================================================================
+/** First-run guide + shortcuts, dismissed with a click. */
+class HelpOverlay : public juce::Component,
+                    private suite::ThemeListener
+{
+public:
+    HelpOverlay();
+    std::function<void()> onClose;
+    void paint (juce::Graphics&) override;
+    void mouseUp (const juce::MouseEvent&) override   { if (onClose) onClose(); }
+    bool keyPressed (const juce::KeyPress&) override  { if (onClose) onClose(); return true; }
+
+private:
+    void themeChanged() override   { repaint(); }
+};
+
+} // namespace luma

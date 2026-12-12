@@ -1,0 +1,365 @@
+#include "MeterBlocks.h"
+
+namespace luma
+{
+using suite::Role;
+
+static const char* blockTitle (MeterBlock::Kind k)
+{
+    switch (k)
+    {
+        case MeterBlock::Kind::momentary:   return "Momentary";
+        case MeterBlock::Kind::shortTerm:   return "Short-term";
+        case MeterBlock::Kind::integrated:  return "Integrated";
+        case MeterBlock::Kind::truePeak:    return "True peak";
+        case MeterBlock::Kind::dynamics:    return "Dynamics";
+        case MeterBlock::Kind::correlation: return "Correlation";
+    }
+    return "";
+}
+
+static const char* blockHelp (MeterBlock::Kind k)
+{
+    switch (k)
+    {
+        case MeterBlock::Kind::momentary:   return "Loudness of the last 400 ms (LUFS). Reacts fast: good for single hits and phrases.\nClick: loudness history.";
+        case MeterBlock::Kind::shortTerm:   return "Loudness of the last 3 s (LUFS). The number to watch while mixing.\nClick: loudness history.";
+        case MeterBlock::Kind::integrated:  return "Gated loudness of everything since the last reset (EBU R128). Resets automatically when you press play.\nClick: history. Double-click: reset.";
+        case MeterBlock::Kind::truePeak:    return "Highest inter-sample peak since reset (dBTP), compared to your ceiling.\nClick: waveform. Double-click: reset.";
+        case MeterBlock::Kind::dynamics:    return "PLR: true-peak max minus integrated loudness. Low values = heavily limited. LRA = loudness range.\nClick: waveform. Double-click: reset.";
+        case MeterBlock::Kind::correlation: return "Phase correlation: +1 mono, 0 wide, negative = cancels in mono.\nClick: X-Y display.";
+    }
+    return "";
+}
+
+MeterBlock::MeterBlock (LumaProcessor& p, Kind k) : proc (p), kind (k)
+{
+    setTooltip (blockHelp (k));
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+juce::Colour MeterBlock::statusColour (float& bar, juce::String& value, juce::String& unit, juce::String& foot) const
+{
+    const auto& t = theme();
+    const auto& m = proc.analyzer.meters;
+    const auto target = proc.settings.targetLufs();
+    const auto ceiling = proc.settings.ceiling();
+
+    auto loudColour = [&] (float v)
+    {
+        if (v <= -70.0f) return t[Role::labelDim];
+        const auto d = v - target;
+        if (d > 3.0f) return t[Role::bad];
+        if (d > 1.0f) return t[Role::warn];
+        if (d >= -1.0f) return t[Role::good];
+        return t[Role::labelDim];
+    };
+    auto lufsText = [] (float v) { return v <= -70.0f ? juce::String ("--.-") : juce::String (v, 1); };
+    auto barFor = [&] (float v) { return juce::jlimit (0.0f, 1.0f, (v - (target - 24.0f)) / 30.0f); };
+
+    switch (kind)
+    {
+        case Kind::momentary:
+            value = lufsText (m.momentary); unit = "LUFS"; bar = barFor (m.momentary);
+            foot = "max " + lufsText (m.momentaryMax);
+            return loudColour (m.momentary);
+
+        case Kind::shortTerm:
+            value = lufsText (m.shortTerm); unit = "LUFS"; bar = barFor (m.shortTerm);
+            foot = "max " + lufsText (m.shortTermMax);
+            return loudColour (m.shortTerm);
+
+        case Kind::integrated:
+        {
+            value = lufsText (m.integrated); unit = "LUFS"; bar = barFor (m.integrated);
+            const auto secs = (int) m.seconds;
+            foot = juce::String::formatted ("%02d:%02d", secs / 60, secs % 60);
+            if (m.integrated > -70.0f)
+                foot << "  " << (m.integrated - target >= 0 ? "+" : "") << juce::String (m.integrated - target, 1) << " LU";
+            return loudColour (m.integrated);
+        }
+
+        case Kind::truePeak:
+        {
+            const auto v = m.truePeakMaxDb;
+            value = suite::draw::db (v, 1, -100.0f);
+            unit = "dBTP";
+            bar = juce::jlimit (0.0f, 1.0f, (juce::jmax (m.truePeakDb[0], m.truePeakDb[1]) + 30.0f) / 33.0f);
+            foot = "ceil " + juce::String (ceiling, 1);
+            if (m.clipCount > 0) foot << "  clips " << juce::String ((int) m.clipCount);
+            if (v > ceiling) return t[Role::bad];
+            if (v > ceiling - 1.0f) return t[Role::warn];
+            return v <= -100.0f ? t[Role::labelDim] : t[Role::good];
+        }
+
+        case Kind::dynamics:
+        {
+            const bool valid = m.integrated > -70.0f && m.truePeakMaxDb > -100.0f;
+            value = valid ? juce::String (m.plr, 1) : juce::String ("--.-");
+            unit = "PLR";
+            bar = valid ? juce::jlimit (0.0f, 1.0f, m.plr / 20.0f) : 0.0f;
+            foot = "LRA " + juce::String (m.lra, 1) + " LU";
+            if (! valid) return t[Role::labelDim];
+            if (m.plr < 6.0f) return t[Role::bad];
+            if (m.plr < 8.0f) return t[Role::warn];
+            return t[Role::good];
+        }
+
+        case Kind::correlation:
+        {
+            const auto c = m.correlation;
+            value = (c >= 0 ? "+" : "") + juce::String (c, 2);
+            unit = "";
+            bar = (c + 1.0f) * 0.5f;
+            foot = "width " + juce::String (juce::roundToInt (m.width * 100.0f)) + "%";
+            if (m.silent) return t[Role::labelDim];
+            if (c < 0.0f) return t[Role::bad];
+            if (c < 0.3f) return t[Role::warn];
+            return t[Role::good];
+        }
+    }
+    return t[Role::labelDim];
+}
+
+void MeterBlock::paint (juce::Graphics& g)
+{
+    const auto& t = theme();
+    auto r = getLocalBounds().toFloat().reduced (1.0f);
+
+    float bar = 0; juce::String value, unit, foot;
+    const auto status = statusColour (bar, value, unit, foot);
+
+    int severity = 0;
+    const bool alert = proc.analyzer.isAlertActiveForBlock ((int) kind, severity);
+    const auto alertCol = severity >= 2 ? t[Role::bad] : (severity == 1 ? t[Role::warn] : t[Role::accent]);
+    pulse = alert ? 0.5f + 0.5f * std::sin ((float) juce::Time::getMillisecondCounter() * 0.008f) : 0.0f;
+
+    suite::draw::card (g, r, t, alert || hover, alert ? alertCol.withAlpha (0.55f + 0.45f * pulse) : t[Role::label].withAlpha (0.35f));
+    if (alert)
+    {
+        g.setColour (alertCol.withAlpha (0.06f + 0.06f * pulse));
+        g.fillRoundedRectangle (r, t.cornerRadius);
+    }
+
+    auto content = r.reduced (10.0f, 7.0f);
+    const auto small = content.getHeight() < 60.0f;
+
+    auto top = content.removeFromTop (12.0f);
+    suite::draw::label (g, blockTitle (kind), top, t[Role::labelDim], 9.0f);
+    suite::draw::led (g, { top.getRight() - 4.0f, top.getCentreY() }, 3.2f, status, status != t[Role::labelDim], t);
+
+    auto footArea = content.removeFromBottom (small ? 10.0f : 12.0f);
+    auto barArea = content.removeFromBottom (small ? 6.0f : 8.0f).reduced (0, small ? 1.0f : 2.0f);
+
+    // big value
+    const auto valueH = juce::jlimit (14.0f, 34.0f, content.getHeight() * 0.92f);
+    auto valueFont = suite::mono (valueH, true);
+    const auto unitFont = suite::labelFont (juce::jmax (8.0f, valueH * 0.32f), false);
+    auto unitW = unit.isEmpty() ? 0.0f : suite::textWidth (unitFont, unit) + 6.0f;
+    // shrink if too wide for the block
+    while (suite::textWidth (valueFont, value) + unitW > content.getWidth() && valueFont.getHeight() > 10.0f)
+        valueFont = suite::mono (valueFont.getHeight() - 1.0f, true);
+
+    g.setColour (status == t[Role::labelDim] ? t[Role::label].withAlpha (0.55f) : t[Role::label]);
+    g.setFont (valueFont);
+    auto valueArea = content;
+    g.drawText (value, valueArea.removeFromLeft (content.getWidth() - unitW), juce::Justification::centredLeft, false);
+    g.setFont (unitFont);
+    g.setColour (t[Role::labelDim]);
+    g.drawText (unit, valueArea.withTrimmedBottom (valueH * 0.12f), juce::Justification::bottomLeft, false);
+
+    // bar
+    g.setColour (t[Role::chassisEdge].withAlpha (0.6f));
+    g.fillRoundedRectangle (barArea, barArea.getHeight() * 0.5f);
+    if (kind == Kind::correlation)
+    {
+        const auto zx = barArea.getCentreX(), x = barArea.getX() + bar * barArea.getWidth();
+        g.setColour (status);
+        g.fillRoundedRectangle (juce::Rectangle<float>::leftTopRightBottom (juce::jmin (zx, x), barArea.getY(), juce::jmax (zx, x), barArea.getBottom()), barArea.getHeight() * 0.5f);
+        g.setColour (t[Role::labelDim]);
+        g.fillRect (zx - 0.5f, barArea.getY() - 1.5f, 1.0f, barArea.getHeight() + 3.0f);
+    }
+    else
+    {
+        g.setColour (status.withAlpha (0.9f));
+        g.fillRoundedRectangle (barArea.withWidth (juce::jmax (barArea.getHeight(), barArea.getWidth() * bar)), barArea.getHeight() * 0.5f);
+
+        if (kind == Kind::momentary || kind == Kind::shortTerm || kind == Kind::integrated)
+        {
+            // target tick (target sits at 24/30 of the bar)
+            const auto tx = barArea.getX() + barArea.getWidth() * (24.0f / 30.0f);
+            g.setColour (t[Role::label]);
+            g.fillRect (tx - 0.75f, barArea.getY() - 2.0f, 1.5f, barArea.getHeight() + 4.0f);
+        }
+        else if (kind == Kind::truePeak)
+        {
+            const auto tx = barArea.getX() + barArea.getWidth() * juce::jlimit (0.0f, 1.0f, (proc.settings.ceiling() + 30.0f) / 33.0f);
+            g.setColour (t[Role::bad]);
+            g.fillRect (tx - 0.75f, barArea.getY() - 2.0f, 1.5f, barArea.getHeight() + 4.0f);
+        }
+    }
+
+    g.setFont (suite::mono (small ? 8.5f : 9.5f));
+    g.setColour (t[Role::labelDim]);
+    g.drawText (foot, footArea, juce::Justification::centredLeft, true);
+
+    if (hover)
+        suite::draw::label (g, kind == Kind::momentary || kind == Kind::shortTerm || kind == Kind::correlation ? "inspect" : "inspect / 2x reset",
+                            footArea, t[Role::accent].withAlpha (0.8f), 7.5f, juce::Justification::centredRight, false);
+}
+
+void MeterBlock::mouseUp (const juce::MouseEvent& e)
+{
+    if (! e.mouseWasClicked() || e.getNumberOfClicks() > 1 || onInspect == nullptr) return;
+    switch (kind)
+    {
+        case Kind::momentary:
+        case Kind::shortTerm:
+        case Kind::integrated:  onInspect (ViewType::loudness); break;
+        case Kind::truePeak:
+        case Kind::dynamics:    onInspect (ViewType::waveform); break;
+        case Kind::correlation: onInspect (ViewType::xy); break;
+    }
+}
+
+void MeterBlock::mouseDoubleClick (const juce::MouseEvent&)
+{
+    switch (kind)
+    {
+        case Kind::integrated:
+        case Kind::dynamics:   proc.engine.requestReset(); break;
+        case Kind::truePeak:   proc.engine.requestTruePeakReset(); proc.analyzer.clearClips(); break;
+        case Kind::momentary:
+        case Kind::shortTerm:
+        case Kind::correlation: break;
+    }
+}
+
+//==============================================================================
+LevelsPanel::LevelsPanel (LumaProcessor& p) : proc (p)
+{
+    setTooltip ("Peak (bright) and RMS (solid) levels in dBFS, with peak hold.\nThe third bar is momentary loudness with your target marked.\nClick to clear holds and clip lights.");
+}
+
+float LevelsPanel::yFor (float db, juce::Rectangle<float> r) const
+{
+    // slightly expanded top: more resolution where it matters
+    const auto n = juce::jlimit (0.0f, 1.0f, (db - minDb) / (maxDb - minDb));
+    return r.getBottom() - r.getHeight() * std::pow (n, 1.35f);
+}
+
+void LevelsPanel::drawBar (juce::Graphics& g, juce::Rectangle<float> r, float peakDb, float rmsDb, float holdDb, bool clip)
+{
+    const auto& t = theme();
+    g.setColour (t[Role::screen]);
+    g.fillRoundedRectangle (r, 2.0f);
+
+    const auto grad = t.meterGradient ({ 0, yFor (minDb, r) }, { 0, yFor (0.0f, r) });
+
+    // peak (translucent) then RMS (solid) on top
+    {
+        juce::Graphics::ScopedSaveState s (g);
+        g.reduceClipRegion (r.withTop (yFor (peakDb, r)).toNearestInt());
+        g.setGradientFill (grad);
+        g.setOpacity (0.45f);
+        g.fillRect (r);
+    }
+    {
+        juce::Graphics::ScopedSaveState s (g);
+        g.reduceClipRegion (r.withTop (yFor (rmsDb, r)).toNearestInt());
+        g.setGradientFill (grad);
+        g.fillRect (r);
+    }
+
+    // segment gaps for an instrument look
+    g.setColour (t[Role::screen].withAlpha (0.55f));
+    for (float y = r.getBottom() - 3.0f; y > r.getY(); y -= 3.0f)
+        g.fillRect (r.getX(), y, r.getWidth(), 1.0f);
+
+    if (holdDb > minDb)
+    {
+        g.setColour (holdDb >= 0.0f ? t[Role::bad] : t[Role::label]);
+        g.fillRect (r.getX(), yFor (holdDb, r) - 1.0f, r.getWidth(), 2.0f);
+    }
+
+    suite::draw::led (g, { r.getCentreX(), r.getY() - 8.0f }, 3.0f, t[Role::bad], clip, t);
+}
+
+void LevelsPanel::paint (juce::Graphics& g)
+{
+    const auto& t = theme();
+    const auto& m = proc.analyzer.meters;
+    auto r = getLocalBounds().toFloat();
+
+    suite::draw::card (g, r.reduced (1.0f), t);
+    auto content = r.reduced (10.0f, 8.0f);
+    suite::draw::label (g, "Levels", content.removeFromTop (12.0f), t[Role::labelDim], 9.0f);
+
+    auto numbers = content.removeFromBottom (30.0f);
+    content.removeFromTop (16.0f);   // room for clip LEDs
+
+    const auto scaleW = 22.0f;
+    const auto barW = juce::jmin (16.0f, (content.getWidth() - scaleW - 12.0f) / 3.0f);
+    auto lBar = content.removeFromLeft (barW);
+    content.removeFromLeft (3.0f);
+    auto rBar = content.removeFromLeft (barW);
+    auto scale = content.removeFromLeft (scaleW);
+    content.removeFromLeft (2.0f);
+    auto mBar = content.removeFromLeft (barW);
+
+    drawBar (g, lBar, m.peakDb[0], m.rmsDb[0], m.holdDb[0], m.clip[0]);
+    drawBar (g, rBar, m.peakDb[1], m.rmsDb[1], m.holdDb[1], m.clip[1]);
+
+    // scale
+    g.setFont (suite::mono (8.5f));
+    for (float db : { 0.0f, -3.0f, -6.0f, -10.0f, -15.0f, -20.0f, -30.0f, -40.0f, -60.0f })
+    {
+        const auto y = yFor (db, lBar);
+        g.setColour (t[Role::labelDim]);
+        g.drawText (juce::String ((int) std::abs (db)), juce::Rectangle<float> (scale.getX(), y - 6.0f, scale.getWidth(), 12.0f), juce::Justification::centred);
+    }
+
+    // momentary loudness bar (LUFS on the same axis) + target marker
+    {
+        const auto target = proc.settings.targetLufs();
+        g.setColour (t[Role::screen]);
+        g.fillRoundedRectangle (mBar, 2.0f);
+        const auto mv = m.momentary;
+        const auto col = mv > target + 3.0f ? t[Role::bad] : (mv > target + 1.0f ? t[Role::warn] : (mv >= target - 1.0f ? t[Role::good] : t[Role::beam].withAlpha (0.8f)));
+        g.setColour (col);
+        g.fillRect (mBar.withTop (yFor (mv, mBar)));
+        g.setColour (t[Role::screen].withAlpha (0.55f));
+        for (float y = mBar.getBottom() - 3.0f; y > mBar.getY(); y -= 3.0f)
+            g.fillRect (mBar.getX(), y, mBar.getWidth(), 1.0f);
+        g.setColour (t[Role::accent]);
+        const auto ty = yFor (target, mBar);
+        juce::Path tri;
+        tri.addTriangle (mBar.getRight() + 1.0f, ty, mBar.getRight() + 6.0f, ty - 4.0f, mBar.getRight() + 6.0f, ty + 4.0f);
+        g.fillPath (tri);
+        g.fillRect (mBar.getX(), ty - 0.75f, mBar.getWidth(), 1.5f);
+    }
+
+    g.setFont (suite::labelFont (8.5f));
+    g.setColour (t[Role::labelDim]);
+    g.drawText ("L", lBar.withY (lBar.getBottom() + 2.0f).withHeight (11.0f), juce::Justification::centred);
+    g.drawText ("R", rBar.withY (rBar.getBottom() + 2.0f).withHeight (11.0f), juce::Justification::centred);
+    g.drawText ("M", mBar.withY (mBar.getBottom() + 2.0f).withHeight (11.0f), juce::Justification::centred);
+
+    numbers.removeFromTop (12.0f);
+    g.setFont (suite::mono (10.0f, true));
+    g.setColour (t[Role::label]);
+    const auto hold = juce::jmax (m.holdDb[0], m.holdDb[1]);
+    g.drawText ("pk " + suite::draw::db (hold, 1, -90.0f), numbers.removeFromTop (12.0f), juce::Justification::centredLeft);
+    g.setColour (t[Role::labelDim]);
+    g.setFont (suite::mono (9.5f));
+    g.drawText ("rms " + suite::draw::db (juce::jmax (m.rmsDb[0], m.rmsDb[1]), 1, -90.0f), numbers, juce::Justification::centredLeft);
+}
+
+void LevelsPanel::mouseUp (const juce::MouseEvent& e)
+{
+    if (! e.mouseWasClicked()) return;
+    proc.analyzer.resetPeakHolds();
+    proc.analyzer.clearClips();
+}
+
+} // namespace luma

@@ -1,0 +1,139 @@
+# LUMA — visualizador de áudio e medidor de loudness em tempo real
+
+Plugin **VST3 / AU / LV2 / Standalone** (AAX preparado) para Windows, macOS e Linux.
+A ideia é ser uma alternativa ao MiniMeters, com uma interface de instrumento de laboratório
+(chassis + ecrã com feixe de fósforo), inspirada na praticidade do Re‑vision mas com
+identidade visual própria.
+
+> Nome provisório: **Luma**. O nome, o fabricante e os códigos do plugin estão num só sítio
+> (`CMakeLists.txt` → *Brand identity*), por isso mudar a marca demora um minuto.
+
+![Luma](docs/screenshots/main-cream.png)
+
+---
+
+## O que faz
+
+| | |
+|---|---|
+| **6 ecrãs** | Osciloscópio com trigger (a forma de onda fica parada) · X‑Y/goniómetro com rasto de fósforo · Espectro (hover mostra Hz + nota musical + dB) · Espectrograma · Histórico de loudness vs alvo · Histórico de waveform com zonas de clip |
+| **6 blocos de medição** | Momentary · Short‑term · Integrated (EBU R128 com gating) · True peak (oversampling 4×) · Dinâmica (PLR + LRA) · Correlação/largura |
+| **Níveis** | Barras L/R com peak + RMS + hold + LEDs de clip, e barra de loudness com o alvo marcado |
+| **Mini bar** | Faixa compacta, sempre por cima, que fica aberta mesmo com a janela do plugin fechada. Arrasta‑se e encaixa nos bordos do ecrã (estilo MiniMeters) |
+| **Temas** | 7 presets, editor de todas as cores, “**uma cor → tema completo**”, brilho, espessura do feixe, rasto de fósforo, arredondamento, scanlines CRT. Guardar / importar / exportar `.json`. O tema é **partilhado por todas as instâncias e por todos os plugins do futuro pack**, ao vivo |
+| **Alvos de loudness** | Streaming −14 · Apple −16 · Loud master −9 · Club −7 · EBU R128 −23 · ATSC −24 · Mixing −18 · Custom. Todas as cores (verde/âmbar/vermelho) adaptam‑se ao alvo |
+
+### Sempre ligado, sempre pronto
+* O motor de medição corre **no thread de áudio, o tempo todo** — também com a janela fechada e com o plugin em *bypass*. Quando abres a janela, os valores já estão atualizados.
+* Custo: **≈0,23 % de um core** (medido: 60 s de áudio estéreo 48 kHz em 135 ms).
+* A análise visual (FFT, etc.) só corre quando há algo visível, e uma só vez por frame mesmo com a janela principal e a mini bar abertas.
+* **Standby automático**: após 0,4 s de silêncio os ecrãs abrandam (menos CPU) e **acordam no bloco de áudio seguinte**. Também deteta quando o DAW deixa de enviar áudio (“idle”).
+* **Reset automático do integrado** sempre que carregas play no DAW (desligável).
+* Zero latência, áudio 100 % intocado, suporta processamento em precisão dupla.
+
+### Motor de contexto (“smart alerts”)
+A linha de baixo diz-te **o que precisa de atenção agora**, e o bloco correspondente acende:
+true peak acima do teto · problemas de fase · short‑term acima do alvo · integrado acima/abaixo do alvo ·
+compressão excessiva (PLR baixo) · desequilíbrio L/R. Um clique leva-te ao ecrã que explica o problema.
+
+### Intuitivo
+* Clicar num bloco → abre o ecrã que o explica. Duplo clique → reset.
+* Botão direito em qualquer ecrã → opções desse ecrã e “mostrar aqui” outro ecrã.
+* Tooltips explicativos em tudo; guia rápido na primeira utilização.
+* Split‑screen (dois ecrãs lado a lado), freeze, janela redimensionável (guarda o tamanho).
+* Atalhos: `1‑6` ecrãs · `S` split · `F` freeze · `R` reset · `M` mini bar · `T` tema · `G` definições · `H` guia · `Esc`.
+
+### Precisão (verificado automaticamente — `tests/EngineTests.cpp`)
+Casos de teste ao estilo EBU Tech 3341/3342 a 44.1, 48 e 96 kHz: seno 1 kHz −23 dBFS → −23.0 LUFS (±0.05),
+gating absoluto/relativo, LRA 10.0 LU, true peak inter‑sample, correlação ±1, deteção de silêncio, entrada mono.
+O VST3 passa o **pluginval no nível de rigor máximo (10)**, incluindo os testes do editor.
+
+---
+
+## Instalar (uso pessoal / teste)
+
+### Opção A — descarregar do GitHub Actions (recomendado)
+1. Põe este repositório no GitHub (privado serve). O workflow `.github/workflows/build.yml` compila
+   automaticamente para **Windows, macOS (Apple Silicon + Intel) e Linux**, corre os testes e o pluginval.
+2. Em *Actions* → último run → *Artifacts*, descarrega `Luma-Windows`, `Luma-macOS` ou `Luma-Linux`.
+3. Copia para a pasta de plugins:
+
+| Sistema | Formato | Pasta |
+|---|---|---|
+| Windows | `Luma.vst3` | `C:\Program Files\Common Files\VST3\` |
+| macOS | `Luma.component` (AU — Logic, GarageBand) | `~/Library/Audio/Plug-Ins/Components/` |
+| macOS | `Luma.vst3` | `~/Library/Audio/Plug-Ins/VST3/` |
+| Linux | `Luma.vst3` / `Luma.lv2` | `~/.vst3/` / `~/.lv2/` |
+
+No macOS, como os binários de teste não estão assinados, remove a quarentena uma vez:
+```bash
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/Luma.component ~/Library/Audio/Plug-Ins/VST3/Luma.vst3
+```
+
+4. No DAW: re‑scan de plugins e insere o **Luma** no **master** (ou em qualquer pista/bus).
+   Ableton, FL Studio, Cubase, Studio One, Reaper, Bitwig (VST3) · Logic/GarageBand (AU) · Ardour (LV2).
+   Pro Tools precisa de AAX (ver abaixo).
+
+### Opção B — compilar localmente
+Requisitos: CMake ≥ 3.22 e um compilador C++20 (Xcode no macOS, Visual Studio 2022 no Windows, GCC/Clang no Linux).
+O JUCE 9 é descarregado automaticamente.
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+```
+```bash
+cmake --build build --config Release --parallel
+```
+Os plugins ficam em `build/plugins/Luma/Luma_artefacts/Release/`. Com `-DSUITE_COPY_AFTER_BUILD=ON`
+são copiados diretamente para as pastas do sistema.
+
+Ferramentas de desenvolvimento (`-DSUITE_BUILD_TOOLS=ON`):
+* `LumaTests` — testes de precisão + benchmark de CPU.
+* `Luma Preview` — corre a interface com um sinal sintético (sem placa de som) e grava screenshots:
+  `"Luma Preview" --shot ecra.png --view 2 --theme Carbon --split --minibar`
+
+---
+
+## Estrutura (pensada para o pack de plugins)
+
+```
+CMakeLists.txt              marca, formatos, JUCE, módulos partilhados
+modules/suite_core/         ← partilhado por TODOS os plugins do pack
+  theme/                    Theme (papéis de cor), ThemeManager (sincronizado entre instâncias/plugins)
+  gui/                      LookAndFeel, fontes, widgets, desenho (feixe, ecrã CRT), editor de temas
+  realtime/                 ring buffer lock-free, helpers atómicos, balística
+resources/fonts/            JetBrains Mono (SIL OFL 1.1)
+plugins/Luma/Source/
+  PluginProcessor.*         transparente, mede sempre (também em bypass), mini bar
+  dsp/MeterEngine.*         thread de áudio: BS.1770-4 / R128, true peak, correlação, históricos
+  dsp/VisualAnalyzer.*      thread de UI: FFT, balística, motor de contexto (alertas)
+  ui/                       editor, 6 ecrãs, blocos, painéis, mini bar
+tools/Preview/              app de preview/screenshots
+tests/                      testes de medição
+```
+Um novo plugin do pack = nova pasta em `plugins/` que liga `suite_core`; herda automaticamente
+temas, look & feel, fontes e o tema ativo do utilizador.
+
+### Formato de tema (`.json`)
+Guardado em `~/Library/Application Support/LumaSuite/Themes` (macOS), `%APPDATA%\LumaSuite\Themes` (Windows),
+`~/.config/LumaSuite/Themes` (Linux). Cores por papel semântico (`chassis`, `screen`, `beam`, `accent`, `good`,
+`warn`, `bad`, `meterLow/Mid/High`, …) + `glow`, `beamWidth`, `persistence`, `cornerRadius`, `scanlines`.
+São ficheiros pequenos e partilháveis entre utilizadores.
+
+---
+
+## Do uso pessoal à distribuição comercial
+
+| Passo | Notas |
+|---|---|
+| **Licença JUCE** | O JUCE é AGPLv3 *ou* licença comercial JUCE 9. Para vender em código fechado, escolhe o escalão comercial adequado em juce.com. |
+| **VST3** | O SDK da Steinberg é agora MIT — sem contrato extra. Usar o logótipo VST tem regras próprias. |
+| **macOS** | Conta Apple Developer: assinar (Developer ID) + notarizar; instalador `.pkg`. |
+| **Windows** | Certificado de assinatura de código; instalador (Inno Setup / WiX). |
+| **Pro Tools (AAX)** | Conta de developer Avid + SDK AAX (`-DSUITE_AAX_SDK_PATH=...`) + assinatura PACE/iLok. |
+| **Licenciamento** | Ativação/serial (JUCE `juce_product_unlocking` ou serviço próprio) — idealmente partilhado pelo pack, em `suite_core`. |
+| **Identidade** | Nome final, códigos de fabricante/plugin únicos (registar em Steinberg/Apple não é obrigatório mas os códigos não podem colidir). |
+
+## Créditos
+* Fonte: JetBrains Mono — SIL Open Font License 1.1 (`resources/fonts/OFL.txt`).
+* Framework: JUCE 9.
+* Inspiração de usabilidade: Re‑vision (ATRUM LAB) e MiniMeters. Nenhum asset, logótipo ou código destes produtos é usado.

@@ -1,0 +1,107 @@
+#pragma once
+
+#include <suite_core/suite_core.h>
+#include "../Settings.h"
+
+namespace luma
+{
+
+class LumaProcessor;
+
+//==============================================================================
+/** Display-ready meter values (with ballistics) for one UI frame. */
+struct MeterSnapshot
+{
+    std::array<float, 2> peakDb { -120, -120 }, holdDb { -120, -120 }, rmsDb { -120, -120 }, truePeakDb { -120, -120 };
+    std::array<bool, 2>  clip { false, false };
+
+    float momentary = -120, shortTerm = -120, integrated = -120, lra = 0;
+    float momentaryMax = -120, shortTermMax = -120;
+    float truePeakMaxDb = -120, samplePeakMaxDb = -120;
+    float plr = 0;                   // peak-to-loudness ratio (TP max - integrated)
+    float correlation = 1, width = 0, balance = 0, balanceDb = 0;
+    double seconds = 0;
+    uint32_t clipCount = 0;
+
+    bool silent = true;              // no signal for a moment
+    bool hostIdle = true;            // host is not calling the plugin (stopped / suspended)
+    bool playing = false;
+};
+
+//==============================================================================
+/** "Context engine": what deserves the user's attention right now. */
+struct Alert
+{
+    enum class Kind { truePeak, phase, tooLoud, integratedHigh, integratedLow, squashed, balance };
+    Kind kind;
+    int severity = 1;                // 0 info, 1 caution, 2 problem
+    juce::String title, detail;
+    ViewType inspect = ViewType::spectrum;
+    int block = -1;                  // meter block to highlight (0..5)
+};
+
+//==============================================================================
+/**
+    UI-side analysis shared by every window of one plugin instance (main
+    editor + mini bar).  Runs on the message thread, only while something is
+    visible, and computes each frame once no matter how many windows ask.
+*/
+class VisualAnalyzer
+{
+public:
+    explicit VisualAnalyzer (LumaProcessor&);
+
+    /** Call once per display frame from every consumer; work happens once per frame. */
+    void tick();
+
+    bool frozen = false;
+
+    MeterSnapshot meters;
+    std::vector<Alert> alerts;                          // sorted, most important first
+    const Alert* topAlert() const noexcept              { return alerts.empty() ? nullptr : &alerts.front(); }
+    bool isAlertActiveForBlock (int block, int& severity) const noexcept;
+
+    bool isStandby() const noexcept                     { return meters.silent || meters.hostIdle; }
+    double getSampleRate() const noexcept;
+
+    // --- spectrum (dB per FFT bin, slope applied) ---------------------------
+    int  fftSize = 0;
+    float binHz = 0;
+    std::vector<float> specA, specB, specPeak, specRaw;   // A = mid/left, B = side/right (if enabled)
+    bool hasSecondTrace = false;
+    uint64_t frameCounter = 0;                            // increments every computed frame
+
+    // --- most recent raw samples for scopes ---------------------------------
+    static constexpr int latestSize = 16384;
+    std::vector<float> latestL, latestR;
+
+    float frameMs = 16.7f;
+
+    void resetPeakHolds();
+    void clearClips()   { meters.clip = { false, false }; }
+
+private:
+    void updateMeters (float dtMs);
+    void updateSpectrum (float dtMs);
+    void updateAlerts (float dtMs);
+    void ensureFft (int order);
+
+    LumaProcessor& proc;
+    double lastTickMs = 0;
+    uint32_t lastBlockCounter = 0;
+    double lastBlockSeenMs = 0;
+
+    std::unique_ptr<juce::dsp::FFT> fft;
+    int fftOrder = 0;
+    std::vector<float> window, fftBufA, fftBufB, tmpL, tmpR;
+    float windowNorm = 1.0f;
+
+    std::array<float, 2> holdTimerMs { 0, 0 };
+
+    // alert timers
+    float phaseMs = 0, loudMs = 0, balanceMs = 0;
+    double lastTpOverMs = -1.0e9;
+    float lastTpOverDb = -120;
+};
+
+} // namespace luma

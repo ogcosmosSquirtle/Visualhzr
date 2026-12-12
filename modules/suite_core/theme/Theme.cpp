@@ -1,0 +1,178 @@
+namespace suite
+{
+
+const RoleInfo& getRoleInfo (Role r)
+{
+    static const RoleInfo infos[numRoles] =
+    {
+        { "chassis",     "Chassis",        "Surface",  "Main body of the plugin" },
+        { "chassisEdge", "Edges",          "Surface",  "Borders, separators and display bezels" },
+        { "screen",      "Display",        "Surface",  "Background of every display" },
+        { "grid",        "Grid",           "Surface",  "Grid lines and scales inside displays" },
+        { "label",       "Text",           "Text",     "Primary text on the chassis" },
+        { "labelDim",    "Text (dim)",     "Text",     "Secondary text, units, hints" },
+        { "screenText",  "Display text",   "Text",     "Numbers and scales inside displays" },
+        { "beam",        "Beam",           "Signal",   "Main trace: mid, left channel, spectrum" },
+        { "beamAlt",     "Beam (alt)",     "Signal",   "Second trace: side, right channel, peak hold" },
+        { "accent",      "Accent",         "Signal",   "Selection and active controls" },
+        { "good",        "OK",             "Status",   "Value is inside the target" },
+        { "warn",        "Caution",        "Status",   "Value is approaching a limit" },
+        { "bad",         "Over",           "Status",   "Clipping, phase problems, over target" },
+        { "meterLow",    "Meter low",      "Meters",   "Bottom of the meter gradient" },
+        { "meterMid",    "Meter mid",      "Meters",   "Middle of the meter gradient" },
+        { "meterHigh",   "Meter high",     "Meters",   "Top of the meter gradient" },
+    };
+    return infos[juce::jlimit (0, numRoles - 1, (int) r)];
+}
+
+//==============================================================================
+juce::Colour Theme::meterColourAt (float norm) const noexcept
+{
+    norm = juce::jlimit (0.0f, 1.0f, norm);
+    const auto lo = (*this)[Role::meterLow], mid = (*this)[Role::meterMid], hi = (*this)[Role::meterHigh];
+    return norm < 0.7f ? lo.interpolatedWith (mid, norm / 0.7f)
+                       : mid.interpolatedWith (hi, (norm - 0.7f) / 0.3f);
+}
+
+juce::ColourGradient Theme::meterGradient (juce::Point<float> bottom, juce::Point<float> top) const
+{
+    juce::ColourGradient grad ((*this)[Role::meterLow], bottom, (*this)[Role::meterHigh], top, false);
+    grad.addColour (0.70, (*this)[Role::meterMid]);
+    grad.addColour (0.88, (*this)[Role::meterMid].interpolatedWith ((*this)[Role::meterHigh], 0.35f));
+    return grad;
+}
+
+bool Theme::operator== (const Theme& o) const noexcept
+{
+    return name == o.name && colours == o.colours && juce::exactlyEqual (glow, o.glow) && juce::exactlyEqual (beamWidth, o.beamWidth)
+        && juce::exactlyEqual (persistence, o.persistence) && juce::exactlyEqual (cornerRadius, o.cornerRadius) && scanlines == o.scanlines;
+}
+
+//==============================================================================
+juce::var Theme::toVar() const
+{
+    auto* root = new juce::DynamicObject();
+    root->setProperty ("format", "suite-theme");
+    root->setProperty ("version", 1);
+    root->setProperty ("name", name);
+
+    auto* cols = new juce::DynamicObject();
+    for (int i = 0; i < numRoles; ++i)
+        cols->setProperty (getRoleInfo ((Role) i).id, "#" + colours[(size_t) i].toDisplayString (true));
+    root->setProperty ("colours", juce::var (cols));
+
+    root->setProperty ("glow", glow);
+    root->setProperty ("beamWidth", beamWidth);
+    root->setProperty ("persistence", persistence);
+    root->setProperty ("cornerRadius", cornerRadius);
+    root->setProperty ("scanlines", scanlines);
+    return juce::var (root);
+}
+
+juce::String Theme::toJson() const
+{
+    return juce::JSON::toString (toVar(), false);
+}
+
+static juce::Colour parseColour (const juce::var& v, juce::Colour fallback)
+{
+    auto s = v.toString().trim().removeCharacters ("#");
+    if (s.length() == 6) s = "FF" + s;
+    if (s.length() != 8 || ! s.containsOnly ("0123456789abcdefABCDEF")) return fallback;
+    return juce::Colour ((juce::uint32) s.getHexValue64());
+}
+
+Theme Theme::fromVar (const juce::var& v, const Theme& fallback)
+{
+    Theme t = fallback;
+    t.isFactory = false;
+    if (! v.isObject()) return t;
+
+    t.name = v.getProperty ("name", fallback.name).toString().substring (0, 48);
+    if (auto cols = v.getProperty ("colours", {}); cols.isObject())
+        for (int i = 0; i < numRoles; ++i)
+            t.colours[(size_t) i] = parseColour (cols.getProperty (getRoleInfo ((Role) i).id, {}), fallback.colours[(size_t) i]);
+
+    t.glow         = juce::jlimit (0.0f, 1.0f,  (float) v.getProperty ("glow", fallback.glow));
+    t.beamWidth    = juce::jlimit (0.5f, 4.0f,  (float) v.getProperty ("beamWidth", fallback.beamWidth));
+    t.persistence  = juce::jlimit (0.0f, 0.95f, (float) v.getProperty ("persistence", fallback.persistence));
+    t.cornerRadius = juce::jlimit (0.0f, 16.0f, (float) v.getProperty ("cornerRadius", fallback.cornerRadius));
+    t.scanlines    = (bool) v.getProperty ("scanlines", fallback.scanlines);
+    return t;
+}
+
+Theme Theme::fromJson (const juce::String& json, const Theme& fallback)
+{
+    return fromVar (juce::JSON::parse (json), fallback);
+}
+
+//==============================================================================
+namespace
+{
+    using C = juce::Colour;
+    C hex (juce::uint32 rgb) { return C (0xff000000u | rgb); }
+
+    Theme make (const char* name,
+                std::initializer_list<juce::uint32> rgb,
+                float glow, float width, float persistence, float corner, bool scan)
+    {
+        Theme t;
+        t.name = name;
+        t.isFactory = true;
+        size_t i = 0;
+        for (auto c : rgb) t.colours[i++] = hex (c);
+        jassert (i == (size_t) numRoles);
+        t.glow = glow; t.beamWidth = width; t.persistence = persistence; t.cornerRadius = corner; t.scanlines = scan;
+        return t;
+    }
+}
+
+const std::vector<Theme>& Theme::factoryPresets()
+{
+    //                      chassis   edge      screen    grid      label     labelDim  scrText   beam      beamAlt   accent    good      warn      bad       mLow      mMid      mHigh
+    static const std::vector<Theme> presets
+    {
+        make ("Lab Cream",  { 0xE6DECB, 0xBDB39C, 0x16181A, 0x2A2F32, 0x2A2723, 0x7C7466, 0xC8C1AD, 0xF3EAD2, 0xE3A35A, 0xD4552B, 0x5E9F59, 0xD99A2E, 0xD0412A, 0x6FA56B, 0xE0B342, 0xD8452B }, 0.55f, 1.6f, 0.60f, 6.0f, false),
+        make ("Carbon",     { 0x151515, 0x2B2B2B, 0x0A0A0A, 0x1E1E1E, 0xE7E3D9, 0x7F7B74, 0xBDB8AC, 0xF2EEE4, 0x8DB6FF, 0xFF6B3D, 0x6BCB77, 0xFFC24B, 0xFF5A4E, 0x5FBF6C, 0xF2C94C, 0xFF5A4E }, 0.50f, 1.5f, 0.55f, 6.0f, false),
+        make ("Phosphor",   { 0x1A201B, 0x2F3B31, 0x040A05, 0x123019, 0xB9E2BF, 0x5F8166, 0x7CFF9A, 0x66FF8C, 0x2CD9A3, 0x9CFF6A, 0x66FF8C, 0xE6FF6A, 0xFF5F4A, 0x2FBF5A, 0xC8FF4A, 0xFF5F4A }, 0.80f, 1.6f, 0.75f, 4.0f, true),
+        make ("Amber",      { 0x1F1913, 0x3B2F23, 0x0C0805, 0x2C1E10, 0xF1D8B2, 0x8B7459, 0xFFB347, 0xFFB347, 0xFF7A2F, 0xFFCC66, 0xC9D96B, 0xFFCC66, 0xFF5533, 0xD98C2B, 0xFFC04D, 0xFF5533 }, 0.75f, 1.6f, 0.70f, 4.0f, true),
+        make ("Arctic",     { 0xE8ECF0, 0xC2CAD2, 0x0F1721, 0x1F2C3A, 0x1C2632, 0x6A7685, 0xBFD6EA, 0x7FE3FF, 0xC79BFF, 0x2F7BFF, 0x2FBF8A, 0xF2A93B, 0xEF4B5B, 0x34C3A0, 0x7FC8FF, 0xEF4B5B }, 0.55f, 1.5f, 0.55f, 8.0f, false),
+        make ("Dusk",       { 0x221E2B, 0x3A3347, 0x0F0C15, 0x241E31, 0xE9E1F5, 0x8D83A0, 0xD8C8FF, 0xFF8AD8, 0x8AB4FF, 0xFF5FA8, 0x7AE0B5, 0xFFC46B, 0xFF5470, 0x8A7CFF, 0xFF8AD8, 0xFF5470 }, 0.65f, 1.6f, 0.60f, 10.0f, false),
+        make ("Signal",     { 0x000000, 0xFFFFFF, 0x000000, 0x3A3A3A, 0xFFFFFF, 0xC4C4C4, 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0xFFFF00, 0x00FF66, 0xFFAA00, 0xFF3355, 0x00FF66, 0xFFFF00, 0xFF3355 }, 0.0f,  2.0f, 0.30f, 2.0f, false),
+    };
+    return presets;
+}
+
+Theme Theme::defaultTheme()
+{
+    return factoryPresets().front();
+}
+
+Theme Theme::derivedFrom (juce::Colour accent, bool light, const juce::String& newName)
+{
+    const auto h = accent.getHue();
+    const auto s = juce::jlimit (0.35f, 1.0f, accent.getSaturation());
+    auto hsb = [] (float hue, float sat, float bri) { return juce::Colour::fromHSV (std::fmod (hue + 1.0f, 1.0f), sat, bri, 1.0f); };
+
+    Theme t;
+    t.name = newName;
+    t[Role::chassis]     = light ? hsb (h, 0.10f, 0.91f) : hsb (h, 0.18f, 0.12f);
+    t[Role::chassisEdge] = light ? hsb (h, 0.14f, 0.74f) : hsb (h, 0.18f, 0.22f);
+    t[Role::screen]      = hsb (h, 0.30f, 0.06f);
+    t[Role::grid]        = hsb (h, 0.30f, 0.19f);
+    t[Role::label]       = light ? hsb (h, 0.20f, 0.16f) : hsb (h, 0.08f, 0.92f);
+    t[Role::labelDim]    = light ? hsb (h, 0.12f, 0.48f) : hsb (h, 0.10f, 0.55f);
+    t[Role::screenText]  = hsb (h, 0.18f, 0.82f);
+    t[Role::beam]        = hsb (h, s * 0.55f, 1.0f);
+    t[Role::beamAlt]     = hsb (h + 0.5f, s * 0.6f, 1.0f);
+    t[Role::accent]      = accent;
+    t[Role::good]        = hsb (0.36f, 0.55f, 0.80f);
+    t[Role::warn]        = hsb (0.11f, 0.75f, 0.95f);
+    t[Role::bad]         = hsb (0.01f, 0.78f, 0.95f);
+    t[Role::meterLow]    = hsb (h, s * 0.7f, 0.75f);
+    t[Role::meterMid]    = hsb (h + 0.08f, s * 0.5f, 1.0f);
+    t[Role::meterHigh]   = t[Role::bad];
+    return t;
+}
+
+} // namespace suite

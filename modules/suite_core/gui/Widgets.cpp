@@ -1,0 +1,273 @@
+namespace suite
+{
+
+void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::Colour c, float stroke)
+{
+    using juce::Path;
+    const auto s = juce::jmin (area.getWidth(), area.getHeight());
+    auto r = juce::Rectangle<float> (s, s).withCentre (area.getCentre()).reduced (s * 0.18f);
+    const auto x = r.getX(), y = r.getY(), w = r.getWidth(), h = r.getHeight();
+    auto px = [&] (float fx) { return x + fx * w; };
+    auto py = [&] (float fy) { return y + fy * h; };
+
+    Path p;
+    bool fill = false;
+
+    switch (icon)
+    {
+        case Icon::palette:
+        {
+            p.addEllipse (r);
+            const float d = w * 0.16f;
+            Path dots;
+            dots.addEllipse (px (0.28f) - d * 0.5f, py (0.35f) - d * 0.5f, d, d);
+            dots.addEllipse (px (0.50f) - d * 0.5f, py (0.22f) - d * 0.5f, d, d);
+            dots.addEllipse (px (0.72f) - d * 0.5f, py (0.35f) - d * 0.5f, d, d);
+            dots.addEllipse (px (0.66f) - d * 0.6f, py (0.68f) - d * 0.6f, d * 1.2f, d * 1.2f);
+            g.setColour (c);
+            g.fillPath (dots);
+            break;
+        }
+        case Icon::gear:
+        {
+            const auto cx = r.getCentreX(), cy = r.getCentreY();
+            const auto ro = w * 0.5f, ri = w * 0.36f;
+            for (int i = 0; i < 16; ++i)
+            {
+                const auto a = juce::MathConstants<float>::twoPi * (float) i / 16.0f;
+                const auto rad = (i % 2 == 0) ? ro : ri;
+                const auto a2 = a + juce::MathConstants<float>::twoPi / 32.0f * ((i % 2 == 0) ? 1.0f : -1.0f) * 0.0f;
+                const auto pt = juce::Point<float> (cx + rad * std::sin (a2), cy - rad * std::cos (a2));
+                if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt);
+            }
+            p.closeSubPath();
+            p.addEllipse (juce::Rectangle<float> (w * 0.32f, w * 0.32f).withCentre ({ cx, cy }));
+            break;
+        }
+        case Icon::popout:
+            p.addRoundedRectangle (x, py (0.25f), w * 0.75f, h * 0.75f, 2.0f);
+            p.startNewSubPath (px (0.45f), py (0.55f));
+            p.lineTo (px (1.0f), py (0.0f));
+            p.startNewSubPath (px (0.62f), py (0.0f));
+            p.lineTo (px (1.0f), py (0.0f));
+            p.lineTo (px (1.0f), py (0.38f));
+            break;
+        case Icon::freeze:
+            p.addRoundedRectangle (px (0.18f), y, w * 0.2f, h, 1.5f);
+            p.addRoundedRectangle (px (0.62f), y, w * 0.2f, h, 1.5f);
+            fill = true;
+            break;
+        case Icon::reset:
+            p.addCentredArc (r.getCentreX(), r.getCentreY(), w * 0.45f, h * 0.45f, 0.0f, 0.6f, juce::MathConstants<float>::twoPi - 0.2f, true);
+            p.startNewSubPath (px (0.55f), py (0.02f));
+            p.lineTo (px (0.70f), py (0.06f));
+            p.lineTo (px (0.58f), py (0.24f));
+            break;
+        case Icon::split:
+            p.addRoundedRectangle (r, 2.0f);
+            p.startNewSubPath (r.getCentreX(), y);
+            p.lineTo (r.getCentreX(), r.getBottom());
+            break;
+        case Icon::help:
+            p.addEllipse (r);
+            p.startNewSubPath (px (0.36f), py (0.38f));
+            p.cubicTo (px (0.36f), py (0.15f), px (0.66f), py (0.15f), px (0.66f), py (0.36f));
+            p.cubicTo (px (0.66f), py (0.50f), px (0.50f), py (0.50f), px (0.50f), py (0.64f));
+            p.addEllipse (px (0.50f) - 1.0f, py (0.78f) - 1.0f, 2.0f, 2.0f);
+            break;
+        case Icon::close:
+            p.startNewSubPath (px (0.15f), py (0.15f)); p.lineTo (px (0.85f), py (0.85f));
+            p.startNewSubPath (px (0.85f), py (0.15f)); p.lineTo (px (0.15f), py (0.85f));
+            break;
+        case Icon::save:
+            p.addRoundedRectangle (r, 2.0f);
+            p.addRectangle (px (0.25f), y, w * 0.5f, h * 0.3f);
+            p.addRectangle (px (0.22f), py (0.55f), w * 0.56f, h * 0.45f);
+            break;
+        case Icon::importFile:
+        case Icon::exportFile:
+        {
+            const bool in = icon == Icon::importFile;
+            p.startNewSubPath (x, py (0.65f)); p.lineTo (x, r.getBottom()); p.lineTo (r.getRight(), r.getBottom()); p.lineTo (r.getRight(), py (0.65f));
+            p.startNewSubPath (r.getCentreX(), y); p.lineTo (r.getCentreX(), py (0.7f));
+            const auto tipY = in ? py (0.7f) : y;
+            const auto dir  = in ? -1.0f : 1.0f;
+            p.startNewSubPath (px (0.3f), tipY + dir * h * 0.2f); p.lineTo (r.getCentreX(), tipY); p.lineTo (px (0.7f), tipY + dir * h * 0.2f);
+            break;
+        }
+        case Icon::trash:
+            p.startNewSubPath (x, py (0.18f)); p.lineTo (r.getRight(), py (0.18f));
+            p.startNewSubPath (px (0.35f), py (0.18f)); p.lineTo (px (0.38f), y); p.lineTo (px (0.62f), y); p.lineTo (px (0.65f), py (0.18f));
+            p.startNewSubPath (px (0.12f), py (0.18f)); p.lineTo (px (0.2f), r.getBottom()); p.lineTo (px (0.8f), r.getBottom()); p.lineTo (px (0.88f), py (0.18f));
+            break;
+        case Icon::wand:
+            p.startNewSubPath (x, r.getBottom()); p.lineTo (px (0.7f), py (0.3f));
+            p.startNewSubPath (px (0.78f), y); p.lineTo (px (0.78f), py (0.22f));
+            p.startNewSubPath (px (0.67f), py (0.11f)); p.lineTo (px (0.89f), py (0.11f));
+            p.startNewSubPath (px (0.3f), py (0.05f)); p.lineTo (px (0.3f), py (0.2f));
+            p.startNewSubPath (px (0.92f), py (0.55f)); p.lineTo (px (0.92f), py (0.7f));
+            break;
+        case Icon::pin:
+            p.addEllipse (px (0.25f), y, w * 0.5f, h * 0.5f);
+            p.startNewSubPath (r.getCentreX(), py (0.5f)); p.lineTo (r.getCentreX(), r.getBottom());
+            break;
+        case Icon::target:
+            p.addEllipse (r);
+            p.addEllipse (r.reduced (w * 0.25f));
+            p.startNewSubPath (r.getCentreX(), y - 2.0f); p.lineTo (r.getCentreX(), y + h * 0.2f);
+            p.startNewSubPath (r.getCentreX(), r.getBottom() - h * 0.2f); p.lineTo (r.getCentreX(), r.getBottom() + 2.0f);
+            break;
+    }
+
+    g.setColour (c);
+    if (fill) g.fillPath (p);
+    else      g.strokePath (p, juce::PathStrokeType (stroke, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+//==============================================================================
+IconButton::IconButton (Icon i, const juce::String& tip, bool isToggle)
+    : juce::Button (tip), icon (i)
+{
+    setTooltip (tip);
+    setClickingTogglesState (isToggle);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void IconButton::paintButton (juce::Graphics& g, bool hi, bool down)
+{
+    const auto& t = theme();
+    auto r = getLocalBounds().toFloat().reduced (1.0f);
+    const bool on = getToggleState();
+
+    if (on || hi)
+    {
+        g.setColour (on ? t[Role::accent].withAlpha (hi ? 0.28f : 0.2f) : t[Role::label].withAlpha (0.07f));
+        g.fillRoundedRectangle (r, juce::jmin (6.0f, t.cornerRadius));
+    }
+    if (on)
+    {
+        g.setColour (t[Role::accent].withAlpha (0.7f));
+        g.drawRoundedRectangle (r, juce::jmin (6.0f, t.cornerRadius), 1.0f);
+    }
+
+    auto c = on ? t[Role::accent] : (hi ? t[Role::label] : t[Role::labelDim]);
+    if (down) c = c.withMultipliedAlpha (0.7f);
+    if (! isEnabled()) c = c.withMultipliedAlpha (0.4f);
+    drawIcon (g, icon, r.reduced (r.getWidth() * 0.12f), c, 1.5f);
+}
+
+//==============================================================================
+Segmented::Segmented (juce::StringArray i, juce::StringArray t)
+    : items (std::move (i)), tips (std::move (t))
+{
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void Segmented::setSelected (int index, juce::NotificationType n)
+{
+    index = juce::jlimit (0, juce::jmax (0, items.size() - 1), index);
+    if (index == selected) return;
+    selected = index;
+    repaint();
+    if (n != juce::dontSendNotification && onChange) onChange (selected);
+}
+
+juce::Rectangle<float> Segmented::itemBounds (int i) const
+{
+    auto r = getLocalBounds().toFloat();
+    if (items.isEmpty()) return {};
+
+    if (shortItems.size() == items.size())
+        return { r.getX() + r.getWidth() * (float) i / (float) items.size(), r.getY(), r.getWidth() / (float) items.size(), r.getHeight() };
+
+    // width proportional to text length so short labels don't waste space
+    float total = 0.0f;
+    for (auto& s : items) total += (float) s.length() + 3.0f;
+    float x = r.getX();
+    for (int k = 0; k < i; ++k) x += r.getWidth() * ((float) items[k].length() + 3.0f) / total;
+    const auto w = r.getWidth() * ((float) items[i].length() + 3.0f) / total;
+    return { x, r.getY(), w, r.getHeight() };
+}
+
+int Segmented::indexAt (juce::Point<int> p) const
+{
+    for (int i = 0; i < items.size(); ++i)
+        if (itemBounds (i).contains (p.toFloat())) return i;
+    return -1;
+}
+
+void Segmented::paint (juce::Graphics& g)
+{
+    const auto& t = theme();
+    const auto fontH = juce::jlimit (9.0f, 12.0f, (float) getHeight() * 0.42f);
+
+    if (! tabStyle)
+    {
+        g.setColour (t[Role::chassisEdge].withAlpha (0.5f));
+        g.fillRoundedRectangle (getLocalBounds().toFloat(), juce::jmin (6.0f, t.cornerRadius));
+    }
+
+    for (int i = 0; i < items.size(); ++i)
+    {
+        auto r = itemBounds (i);
+        const bool sel = i == selected, hov = i == hovered;
+
+        if (tabStyle)
+        {
+            if (sel)
+            {
+                g.setColour (t[Role::accent].withAlpha (0.14f));
+                g.fillRoundedRectangle (r.reduced (1.0f, 2.0f), juce::jmin (5.0f, t.cornerRadius));
+                g.setColour (t[Role::accent]);
+                g.fillRoundedRectangle (r.reduced (r.getWidth() * 0.2f, 0).removeFromBottom (2.0f), 1.0f);
+            }
+            else if (hov)
+            {
+                g.setColour (t[Role::label].withAlpha (0.06f));
+                g.fillRoundedRectangle (r.reduced (1.0f, 2.0f), juce::jmin (5.0f, t.cornerRadius));
+            }
+        }
+        else if (sel)
+        {
+            g.setColour (t[Role::accent]);
+            g.fillRoundedRectangle (r.reduced (2.0f), juce::jmin (5.0f, t.cornerRadius));
+        }
+
+        auto textCol = sel ? (tabStyle ? t[Role::label] : t[Role::accent].contrasting (0.9f))
+                           : (hov ? t[Role::label] : t[Role::labelDim]);
+        auto text = items[i];
+        if (shortItems.size() == items.size() && textWidth (labelFont (fontH, sel), text.toUpperCase()) > r.getWidth() - 6.0f)
+            text = shortItems[i];
+        draw::label (g, text, r, textCol, fontH, juce::Justification::centred, sel);
+
+        if (showShortcuts && getHeight() > 26)
+            draw::label (g, juce::String (i + 1), r.withTrimmedTop (r.getHeight() * 0.62f), t[Role::labelDim].withAlpha (0.6f), 8.0f, juce::Justification::centred, false);
+    }
+}
+
+void Segmented::mouseMove (const juce::MouseEvent& e)
+{
+    const auto h = indexAt (e.getPosition());
+    if (h != hovered) { hovered = h; repaint(); }
+}
+
+void Segmented::mouseExit (const juce::MouseEvent&)
+{
+    hovered = -1;
+    repaint();
+}
+
+void Segmented::mouseDown (const juce::MouseEvent& e)
+{
+    if (auto i = indexAt (e.getPosition()); i >= 0)
+        setSelected (i);
+}
+
+juce::String Segmented::getTooltip()
+{
+    const auto i = hovered >= 0 ? hovered : -1;
+    if (i >= 0 && i < tips.size()) return tips[i];
+    return SettableTooltipClient::getTooltip();
+}
+
+} // namespace suite

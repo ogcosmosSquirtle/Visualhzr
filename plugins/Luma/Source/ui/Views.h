@@ -1,0 +1,148 @@
+#pragma once
+
+#include "../PluginProcessor.h"
+
+namespace luma
+{
+
+//==============================================================================
+/**
+    Base of every display ("screen").  Draws the recessed CRT-like glass with
+    the active theme, clips the content, shows standby / freeze states and
+    offers a right-click menu with the options of that display.
+*/
+class Display : public juce::Component,
+                public juce::SettableTooltipClient,
+                protected suite::ThemeListener
+{
+public:
+    explicit Display (LumaProcessor&);
+
+    /** Called once per frame after the analyser has been updated. */
+    virtual void frame()                        { repaint(); }
+    virtual ViewType type() const = 0;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseEnter (const juce::MouseEvent&) override   { hovering = true;  repaint(); }
+    void mouseExit (const juce::MouseEvent&) override    { hovering = false; mousePos.reset(); repaint(); }
+    void mouseMove (const juce::MouseEvent& e) override  { mousePos = e.position; }
+
+    bool focused = false, showFocus = false;
+    std::function<void()> onFocus;
+    std::function<void (ViewType)> onSwitch;   // "show another display here"
+
+protected:
+    virtual void paintScreen (juce::Graphics&, juce::Rectangle<float>) = 0;
+    virtual void fillMenu (juce::PopupMenu&) {}
+    virtual void layoutChanged() {}
+    void themeChanged() override   { layoutChanged(); repaint(); }
+
+    void drawHint (juce::Graphics&, juce::Rectangle<float> area, const juce::String& text);
+    void addToggle (juce::PopupMenu&, const juce::String& name, const juce::Identifier& key);
+    void addChoice (juce::PopupMenu&, const juce::String& name, const juce::Identifier& key, const juce::StringArray& labels, const juce::Array<juce::var>& values);
+
+    LumaProcessor& proc;
+    VisualAnalyzer& an;
+    Settings& settings;
+    juce::Rectangle<float> inner;
+    std::optional<juce::Point<float>> mousePos;
+    bool hovering = false;
+};
+
+std::unique_ptr<Display> createDisplay (ViewType, LumaProcessor&);
+
+//==============================================================================
+class ScopeDisplay : public Display
+{
+public:
+    using Display::Display;
+    ViewType type() const override { return ViewType::scope; }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+protected:
+    void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
+    void fillMenu (juce::PopupMenu&) override;
+private:
+    float gain = 1.0f;
+};
+
+class XYDisplay : public Display
+{
+public:
+    using Display::Display;
+    ViewType type() const override { return ViewType::xy; }
+    void frame() override;
+protected:
+    void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
+    void fillMenu (juce::PopupMenu&) override;
+    void layoutChanged() override   { phosphor = {}; }
+private:
+    juce::Image phosphor;
+    float gain = 1.0f;
+    uint64_t lastFrame = 0;
+};
+
+class SpectrumDisplay : public Display
+{
+public:
+    using Display::Display;
+    ViewType type() const override { return ViewType::spectrum; }
+protected:
+    void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
+    void fillMenu (juce::PopupMenu&) override;
+    void layoutChanged() override   { grid = {}; }
+private:
+    juce::Path buildCurve (const std::vector<float>&, juce::Rectangle<float>, bool closeForFill) const;
+    float xForFreq (float f, juce::Rectangle<float> r) const;
+    float freqForX (float x, juce::Rectangle<float> r) const;
+    float yForDb (float db, juce::Rectangle<float> r) const;
+    juce::Image grid;
+    juce::String gridKey;
+};
+
+class SpectrogramDisplay : public Display
+{
+public:
+    using Display::Display;
+    ViewType type() const override { return ViewType::spectrogram; }
+    void frame() override;
+protected:
+    void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
+    void fillMenu (juce::PopupMenu&) override;
+    void layoutChanged() override   { image = {}; lut.clear(); }
+private:
+    void buildLut();
+    juce::Image image;
+    int writeX = 0;
+    uint64_t lastFrame = 0;
+    std::vector<juce::PixelARGB> lut;
+};
+
+class LoudnessDisplay : public Display
+{
+public:
+    using Display::Display;
+    ViewType type() const override { return ViewType::loudness; }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+protected:
+    void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
+    void fillMenu (juce::PopupMenu&) override;
+private:
+    std::vector<LoudnessPoint> points;
+};
+
+class WaveformDisplay : public Display
+{
+public:
+    using Display::Display;
+    ViewType type() const override { return ViewType::waveform; }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+protected:
+    void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
+    void fillMenu (juce::PopupMenu&) override;
+private:
+    std::vector<WavePoint> points;
+};
+
+} // namespace luma

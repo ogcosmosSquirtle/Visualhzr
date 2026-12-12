@@ -1,0 +1,153 @@
+#include <dsp/MeterEngine.h>
+#include <cstdio>
+
+using luma::MeterEngine;
+
+static int failures = 0;
+static void check (const char* name, double value, double expected, double tol)
+{
+    const bool ok = std::abs (value - expected) <= tol;
+    if (! ok) ++failures;
+    std::printf ("[%s] %-48s %9.3f  (expected %.3f +/- %.2f)\n", ok ? " OK " : "FAIL", name, value, expected, tol);
+}
+
+/** Feeds a generator for `seconds` in 512-sample blocks. */
+template <typename Gen>
+static void run (MeterEngine& e, double fs, double seconds, Gen&& gen)
+{
+    std::vector<float> l (512), r (512);
+    const auto total = (int64_t) (fs * seconds);
+    for (int64_t pos = 0; pos < total; pos += 512)
+    {
+        const int n = (int) std::min<int64_t> (512, total - pos);
+        for (int i = 0; i < n; ++i) gen (pos + i, l[(size_t) i], r[(size_t) i]);
+        e.process (l.data(), r.data(), n);
+    }
+}
+
+static float dbToGain (double db) { return (float) std::pow (10.0, db / 20.0); }
+
+int main()
+{
+    const double twoPi = juce::MathConstants<double>::twoPi;
+
+    for (double fs : { 44100.0, 48000.0, 96000.0 })
+    {
+        std::printf ("\n--- %.0f Hz ---\n", fs);
+
+        // EBU 3341 #1: stereo 1 kHz sine at -23 dBFS -> -23.0 LUFS (M, S, I)
+        {
+            MeterEngine e; e.prepare (fs, 2);
+            const auto a = dbToGain (-23.0);
+            run (e, fs, 20.0, [&] (int64_t i, float& l, float& r) { l = r = a * (float) std::sin (twoPi * 1000.0 * (double) i / fs); });
+            check ("1k sine -23 dBFS: momentary", e.out.momentary.load(), -23.0, 0.1);
+            check ("1k sine -23 dBFS: short-term", e.out.shortTerm.load(), -23.0, 0.1);
+            check ("1k sine -23 dBFS: integrated", e.out.integrated.load(), -23.0, 0.1);
+            check ("1k sine -23 dBFS: correlation", e.out.correlation.load(), 1.0, 0.001);
+        }
+
+        // EBU 3341 #3-ish: gating. 10 s @ -36, 60 s @ -23, 10 s @ -36 -> -23.0
+        {
+            MeterEngine e; e.prepare (fs, 2);
+            run (e, fs, 80.0, [&] (int64_t i, float& l, float& r)
+            {
+                const double t = (double) i / fs;
+                const auto a = dbToGain (t < 10.0 || t >= 70.0 ? -36.0 : -23.0);
+                l = r = a * (float) std::sin (twoPi * 1000.0 * t);
+            });
+            check ("gated programme: integrated", e.out.integrated.load(), -23.0, 0.1);
+        }
+
+        // relative gate: 20 s @ -72 (absolute-gated) + 20 s @ -23
+        {
+            MeterEngine e; e.prepare (fs, 2);
+            run (e, fs, 40.0, [&] (int64_t i, float& l, float& r)
+            {
+                const double t = (double) i / fs;
+                l = r = dbToGain (t < 20.0 ? -72.0 : -23.0) * (float) std::sin (twoPi * 1000.0 * t);
+            });
+            check ("absolute gate -70: integrated", e.out.integrated.load(), -23.0, 0.1);
+        }
+
+        // true peak: fs/4 sine with 45 deg phase -> samples at 0.707, true peak 1.0 (0 dBTP)
+        {
+            MeterEngine e; e.prepare (fs, 2);
+            run (e, fs, 1.0, [&] (int64_t i, float& l, float& r)
+            {
+                l = r = (float) std::sin (twoPi * 0.25 * (double) i + juce::MathConstants<double>::pi / 4.0);
+            });
+            check ("fs/4 sine 45deg: sample peak dBFS", suite::gainToDb (e.out.samplePeakMax.load()), -3.01, 0.05);
+            check ("fs/4 sine 45deg: true peak dBTP", suite::gainToDb (e.out.truePeakMax.load()), 0.0, 0.5);
+        }
+
+        // true peak, 997 Hz at -6 dBFS: TP must equal sample peak (within 0.2)
+        {
+            MeterEngine e; e.prepare (fs, 2);
+            run (e, fs, 2.0, [&] (int64_t i, float& l, float& r) { l = r = 0.5f * (float) std::sin (twoPi * 997.0 * (double) i / fs); });
+            check ("997 Hz -6 dBFS: true peak", suite::gainToDb (e.out.truePeakMax.load()), -6.02, 0.2);
+        }
+
+        // correlation / balance / width
+        {
+            MeterEngine e; e.prepare (fs, 2);
+            run (e, fs, 2.0, [&] (int64_t i, float& l, float& r) { l = 0.3f * (float) std::sin (twoPi * 440.0 * (double) i / fs); r = -l; });
+            check ("anti-phase: correlation", e.out.correlation.load(), -1.0, 0.01);
+            check ("anti-phase: width (side share)", e.out.width.load(), 1.0, 0.01);
+        }
+        {
+            MeterEngine e; e.prepare (fs, 2);
+            juce::Random rnd (7);
+            run (e, fs, 3.0, [&] (int64_t, float& l, float& r) { l = rnd.nextFloat() - 0.5f; r = rnd.nextFloat() - 0.5f; });
+            check ("uncorrelated noise: correlation", e.out.correlation.load(), 0.0, 0.08);
+        }
+
+        // silence detection: wakes within one block
+        {
+            MeterEngine e; e.prepare (fs, 2);
+            run (e, fs, 1.0, [&] (int64_t, float& l, float& r) { l = r = 0.0f; });
+            const bool asleep = e.out.silent.load();
+            std::vector<float> l (64, 0.1f), r (64, 0.1f);
+            e.process (l.data(), r.data(), 64);
+            const bool awake = ! e.out.silent.load();
+            check ("standby after silence, awake after 64 samples", (asleep && awake) ? 1.0 : 0.0, 1.0, 0.0);
+        }
+
+        // mono input: a mono -23 dBFS 1 kHz sine = -26 LUFS (single channel)
+        {
+            MeterEngine e; e.prepare (fs, 1);
+            const auto a = dbToGain (-23.0);
+            run (e, fs, 10.0, [&] (int64_t i, float& l, float& r) { l = r = a * (float) std::sin (twoPi * 1000.0 * (double) i / fs); });
+            check ("mono channel 1k -23 dBFS: integrated", e.out.integrated.load(), -26.01, 0.1);
+        }
+    }
+
+    // LRA: 20 s @ -20 + 20 s @ -30 (EBU 3342 #1 style -> 10 LU)
+    {
+        const double fs = 48000.0;
+        MeterEngine e; e.prepare (fs, 2);
+        run (e, fs, 40.0, [&] (int64_t i, float& l, float& r)
+        {
+            const double t = (double) i / fs;
+            l = r = dbToGain (t < 20.0 ? -20.0 : -30.0) * (float) std::sin (twoPi * 1000.0 * t);
+        });
+        std::printf ("\n");
+        check ("LRA 20s@-20 + 20s@-30", e.out.lra.load(), 10.0, 0.2);
+    }
+
+    // CPU: how much of one core the always-on engine needs
+    {
+        const double fs = 48000.0;
+        MeterEngine e; e.prepare (fs, 2);
+        juce::Random rnd (1);
+        std::vector<float> l (512), r (512);
+        for (size_t i = 0; i < 512; ++i) { l[i] = rnd.nextFloat() - 0.5f; r[i] = rnd.nextFloat() - 0.5f; }
+        const int blocks = (int) (fs * 60.0 / 512.0);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        for (int b = 0; b < blocks; ++b) e.process (l.data(), r.data(), 512);
+        const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        std::printf ("\nCPU: 60 s of stereo 48 kHz audio processed in %.1f ms  ->  %.3f %% of one core\n", ms, ms / 600.0);
+    }
+
+    std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL TESTS PASSED" : "SOME TESTS FAILED", failures, failures == 1 ? "" : "s");
+    return failures == 0 ? 0 : 1;
+}

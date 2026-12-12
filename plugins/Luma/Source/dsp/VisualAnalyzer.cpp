@@ -1,0 +1,267 @@
+#include "VisualAnalyzer.h"
+#include "../PluginProcessor.h"
+
+namespace luma
+{
+
+VisualAnalyzer::VisualAnalyzer (LumaProcessor& p) : proc (p)
+{
+    latestL.assign ((size_t) latestSize, 0.0f);
+    latestR.assign ((size_t) latestSize, 0.0f);
+    ensureFft (13);
+}
+
+double VisualAnalyzer::getSampleRate() const noexcept
+{
+    return proc.engine.getSampleRate();
+}
+
+void VisualAnalyzer::ensureFft (int order)
+{
+    order = juce::jlimit (11, 14, order);
+    if (order == fftOrder && fft != nullptr) return;
+
+    fftOrder = order;
+    fftSize = 1 << order;
+    fft = std::make_unique<juce::dsp::FFT> (order);
+
+    window.resize ((size_t) fftSize);
+    double sum = 0;
+    for (int i = 0; i < fftSize; ++i)
+    {
+        window[(size_t) i] = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) (fftSize - 1));
+        sum += window[(size_t) i];
+    }
+    windowNorm = (float) (2.0 / sum);   // full-scale sine reads 0 dB
+
+    const auto bins = (size_t) (fftSize / 2 + 1);
+    fftBufA.assign ((size_t) fftSize * 2, 0.0f);
+    fftBufB.assign ((size_t) fftSize * 2, 0.0f);
+    specA.assign (bins, -120.0f);
+    specB.assign (bins, -120.0f);
+    specPeak.assign (bins, -120.0f);
+    specRaw.assign (bins, -120.0f);
+    tmpL.assign ((size_t) fftSize, 0.0f);
+    tmpR.assign ((size_t) fftSize, 0.0f);
+}
+
+//==============================================================================
+void VisualAnalyzer::tick()
+{
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    const auto dt = now - lastTickMs;
+    if (dt < 9.0) return;                  // another window already updated this frame
+    lastTickMs = now;
+    frameMs = (float) juce::jlimit (1.0, 100.0, dt);
+
+    // has the host stopped calling us? (transport stopped + plugin suspended)
+    const auto bc = proc.engine.out.blockCounter.load (std::memory_order_acquire);
+    if (bc != lastBlockCounter) { lastBlockCounter = bc; lastBlockSeenMs = now; }
+    meters.hostIdle = (now - lastBlockSeenMs) > 300.0;
+
+    updateMeters (frameMs);
+    updateAlerts (frameMs);
+
+    if (frozen) return;
+
+    proc.ring.copyLatest (latestL.data(), latestR.data(), latestSize);
+    updateSpectrum (frameMs);
+    ++frameCounter;
+}
+
+void VisualAnalyzer::resetPeakHolds()
+{
+    meters.holdDb = { -120, -120 };
+    std::fill (specPeak.begin(), specPeak.end(), -120.0f);
+}
+
+//==============================================================================
+void VisualAnalyzer::updateMeters (float dt)
+{
+    auto& o = proc.engine.out;
+    auto& m = meters;
+    const bool idle = m.hostIdle;
+
+    const float pk[2]  = { o.peakL.exchange (0.0f), o.peakR.exchange (0.0f) };
+    const float tpk[2] = { o.truePeakL.exchange (0.0f), o.truePeakR.exchange (0.0f) };
+    const float ms[2]  = { idle ? 0.0f : o.msL.load(), idle ? 0.0f : o.msR.load() };
+
+    const float fallDbPerMs = 0.024f;      // 24 dB/s, smooth but responsive
+    for (int c = 0; c < 2; ++c)
+    {
+        const auto p = suite::gainToDb (pk[c]);
+        m.peakDb[(size_t) c] = p >= m.peakDb[(size_t) c] ? p : juce::jmax (p, m.peakDb[(size_t) c] - fallDbPerMs * dt);
+
+        const auto tp = suite::gainToDb (tpk[c]);
+        m.truePeakDb[(size_t) c] = tp >= m.truePeakDb[(size_t) c] ? tp : juce::jmax (tp, m.truePeakDb[(size_t) c] - fallDbPerMs * dt);
+
+        const auto r = suite::powerToDb (ms[c]);
+        m.rmsDb[(size_t) c] += (r - m.rmsDb[(size_t) c]) * suite::Ballistics::coeffFor (r > m.rmsDb[(size_t) c] ? 15.0f : 120.0f, dt);
+
+        // peak hold: 1.5 s, then falls
+        auto& hold = m.holdDb[(size_t) c];
+        auto& timer = holdTimerMs[(size_t) c];
+        if (p >= hold) { hold = p; timer = 0; }
+        else if ((timer += dt) > 1500.0f) hold = juce::jmax (p, hold - 0.03f * dt);
+
+        if (pk[c] >= 1.0f) m.clip[(size_t) c] = true;
+    }
+
+    auto lufs = [idle] (float v) { return idle ? -120.0f : v; };
+    m.momentary    = lufs (o.momentary.load());
+    m.shortTerm    = lufs (o.shortTerm.load());
+    m.integrated   = o.integrated.load();
+    m.lra          = o.lra.load();
+    m.momentaryMax = o.momentaryMax.load();
+    m.shortTermMax = o.shortTermMax.load();
+    m.truePeakMaxDb   = suite::gainToDb (o.truePeakMax.load());
+    m.samplePeakMaxDb = suite::gainToDb (o.samplePeakMax.load());
+    m.plr = (m.integrated > -70.0f && m.truePeakMaxDb > -100.0f) ? m.truePeakMaxDb - m.integrated : 0.0f;
+    m.correlation = o.correlation.load();
+    m.width       = o.width.load();
+    m.balance     = o.balance.load();
+    m.balanceDb   = (ms[0] > 1.0e-10f && ms[1] > 1.0e-10f) ? 10.0f * std::log10 (ms[1] / ms[0]) : 0.0f;
+    m.seconds     = o.measuredSeconds.load();
+    m.clipCount   = o.clipCount.load();
+    m.silent      = o.silent.load() || idle;
+    m.playing     = proc.hostIsPlaying.load();
+}
+
+//==============================================================================
+void VisualAnalyzer::updateSpectrum (float dt)
+{
+    const auto& s = proc.settings;
+    ensureFft (s.getInt (id::fftOrder));
+
+    const auto mode = s.getInt (id::specMode);       // 0 mid, 1 L/R, 2 M/S
+    hasSecondTrace = mode != 0;
+    const auto sr = (float) getSampleRate();
+    binHz = sr / (float) fftSize;
+
+    // take the newest fftSize samples
+    const auto offset = latestSize - fftSize;
+    const float* L = latestL.data() + juce::jmax (0, offset);
+    const float* R = latestR.data() + juce::jmax (0, offset);
+
+    for (int i = 0; i < fftSize; ++i)
+    {
+        float a, b;
+        if (mode == 1) { a = L[i]; b = R[i]; }
+        else           { a = 0.5f * (L[i] + R[i]); b = 0.5f * (L[i] - R[i]); }
+        fftBufA[(size_t) i] = a * window[(size_t) i];
+        fftBufB[(size_t) i] = b * window[(size_t) i];
+    }
+    std::fill (fftBufA.begin() + fftSize, fftBufA.end(), 0.0f);
+    fft->performFrequencyOnlyForwardTransform (fftBufA.data(), true);
+    if (hasSecondTrace)
+    {
+        std::fill (fftBufB.begin() + fftSize, fftBufB.end(), 0.0f);
+        fft->performFrequencyOnlyForwardTransform (fftBufB.data(), true);
+    }
+
+    const auto slope = s.getFloat (id::slope);       // dB / octave tilt around 1 kHz
+    const auto smoothing = s.getInt (id::specSmoothing);
+    const float releaseMs = smoothing == 0 ? 60.0f : (smoothing == 1 ? 220.0f : 650.0f);
+    const float relC = suite::Ballistics::coeffFor (releaseMs, dt);
+    const float atkC = suite::Ballistics::coeffFor (smoothing == 2 ? 40.0f : 10.0f, dt);
+    const float peakFall = 0.012f * dt;              // 12 dB/s
+    const bool  doPeak = s.getBool (id::peakHold);
+
+    const int bins = fftSize / 2 + 1;
+    for (int k = 1; k < bins; ++k)
+    {
+        const auto f = (float) k * binHz;
+        const auto tilt = slope * std::log2 (juce::jmax (1.0f, f) / 1000.0f);
+
+        const auto da = suite::gainToDb (fftBufA[(size_t) k] * windowNorm, -150.0f) + tilt;
+        specRaw[(size_t) k] = da;
+        auto& va = specA[(size_t) k];
+        va += (da - va) * (da > va ? atkC : relC);
+
+        if (hasSecondTrace)
+        {
+            const auto db2 = suite::gainToDb (fftBufB[(size_t) k] * windowNorm, -150.0f) + tilt;
+            auto& vb = specB[(size_t) k];
+            vb += (db2 - vb) * (db2 > vb ? atkC : relC);
+        }
+
+        if (doPeak)
+        {
+            auto& pk = specPeak[(size_t) k];
+            pk = juce::jmax (va, pk - peakFall);
+        }
+    }
+    specA[0] = specA[1]; specB[0] = specB[1]; specPeak[0] = specPeak[1]; specRaw[0] = specRaw[1];
+}
+
+//==============================================================================
+bool VisualAnalyzer::isAlertActiveForBlock (int block, int& severity) const noexcept
+{
+    for (auto& a : alerts)
+        if (a.block == block) { severity = a.severity; return true; }
+    return false;
+}
+
+void VisualAnalyzer::updateAlerts (float dt)
+{
+    alerts.clear();
+    const auto& s = proc.settings;
+    if (! s.getBool (id::smart)) return;
+
+    const auto& m = meters;
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    const auto target = s.targetLufs();
+    const auto ceiling = s.ceiling();
+    const bool live = ! m.silent;
+
+    // 1. true peak over the ceiling (instant, stays visible 2.5 s)
+    const auto tpNow = juce::jmax (m.truePeakDb[0], m.truePeakDb[1]);
+    if (tpNow > ceiling + 0.05f && live) { lastTpOverMs = now; lastTpOverDb = juce::jmax (lastTpOverDb, tpNow); }
+    if (now - lastTpOverMs < 2500.0)
+        alerts.push_back ({ Alert::Kind::truePeak, 2, "True peak " + suite::draw::db (lastTpOverDb, 1) + " dBTP",
+                            "Over your " + juce::String (ceiling, 1) + " dBTP ceiling: risk of distortion after encoding.",
+                            ViewType::waveform, 3 });
+    else
+        lastTpOverDb = -120.0f;
+
+    // 2. phase problems
+    if (live && m.correlation < -0.1f) phaseMs += dt; else phaseMs = juce::jmax (0.0f, phaseMs - 2.0f * dt);
+    if (phaseMs > 400.0f)
+        alerts.push_back ({ Alert::Kind::phase, m.correlation < -0.3f ? 2 : 1, "Phase " + juce::String (m.correlation, 2),
+                            "Left and right are cancelling: this part will lose energy in mono.", ViewType::xy, 5 });
+
+    // 3. louder than the target
+    if (live && m.shortTerm > target + 1.5f) loudMs += dt; else loudMs = juce::jmax (0.0f, loudMs - dt);
+    if (loudMs > 2000.0f)
+        alerts.push_back ({ Alert::Kind::tooLoud, 1, "Short-term +" + juce::String (m.shortTerm - target, 1) + " LU",
+                            "Above the " + s.targetName() + " target (" + juce::String (target, 0) + " LUFS): platforms will turn it down.",
+                            ViewType::loudness, 1 });
+
+    // 4. integrated vs target (after enough material)
+    if (m.seconds > 20.0 && m.integrated > -70.0f)
+    {
+        const auto diff = m.integrated - target;
+        if (diff > 1.0f)
+            alerts.push_back ({ Alert::Kind::integratedHigh, 1, "Integrated +" + juce::String (diff, 1) + " LU",
+                                "Whole programme is louder than " + s.targetName() + ".", ViewType::loudness, 2 });
+        else if (diff < -2.0f)
+            alerts.push_back ({ Alert::Kind::integratedLow, 0, "Integrated " + juce::String (diff, 1) + " LU",
+                                "Quieter than " + s.targetName() + ": there is room to push.", ViewType::loudness, 2 });
+
+        // 5. over-compression
+        if (m.plr > 0.0f && m.plr < 6.0f)
+            alerts.push_back ({ Alert::Kind::squashed, 1, "PLR " + juce::String (m.plr, 1) + " dB",
+                                "Very little peak-to-loudness ratio: heavily limited, transients may feel flat.",
+                                ViewType::waveform, 4 });
+    }
+
+    // 6. stereo balance
+    if (live && std::abs (m.balanceDb) > 1.5f) balanceMs += dt; else balanceMs = juce::jmax (0.0f, balanceMs - dt);
+    if (balanceMs > 1500.0f)
+        alerts.push_back ({ Alert::Kind::balance, 1, juce::String ("Leans ") + (m.balanceDb < 0 ? "left " : "right ") + juce::String (std::abs (m.balanceDb), 1) + " dB",
+                            "One side is consistently louder than the other.", ViewType::xy, 5 });
+
+    std::stable_sort (alerts.begin(), alerts.end(), [] (const Alert& a, const Alert& b) { return a.severity > b.severity; });
+}
+
+} // namespace luma

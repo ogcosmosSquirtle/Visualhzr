@@ -1,0 +1,214 @@
+// Luma Preview — runs the plugin with a synthetic programme signal (no audio
+// device needed) and optionally saves screenshots.  Used for development,
+// visual regression checks and marketing images.
+
+#include <PluginProcessor.h>
+#include <ui/PluginEditor.h>
+
+namespace
+{
+//==============================================================================
+/** A small 120 BPM groove: kick, snare, hats, bass and a stereo pad. */
+class ProgrammeSignal
+{
+public:
+    double sr = 48000.0;
+    bool hot = false, phaseIssue = false;
+
+    void render (float* L, float* R, int n)
+    {
+        const double beat = 60.0 / 120.0;
+        static const double roots[] = { 55.0, 43.654, 65.406, 48.999 };
+        static const double chord[][3] = { { 220.0, 261.63, 329.63 }, { 174.61, 220.0, 261.63 }, { 261.63, 329.63, 392.0 }, { 196.0, 246.94, 293.66 } };
+
+        for (int i = 0; i < n; ++i, t += 1.0 / sr)
+        {
+            const auto barPos = std::fmod (t, beat * 4.0);
+            const auto bar = (int) std::fmod (t / (beat * 4.0), 4.0);
+            const auto inBeat = std::fmod (t, beat);
+            const auto beatIdx = (int) (barPos / beat);
+            const auto in8th = std::fmod (t, beat * 0.5);
+
+            // kick
+            const auto kEnv = std::exp (-inBeat * 14.0);
+            kickPhase += juce::MathConstants<double>::twoPi * (48.0 + 90.0 * std::exp (-inBeat * 30.0)) / sr;
+            const auto kick = std::sin (kickPhase) * kEnv * 0.85;
+
+            // snare on 2 & 4
+            const auto sEnv = (beatIdx % 2 == 1) ? std::exp (-inBeat * 18.0) : 0.0;
+            const auto noise = rng.nextDouble() * 2.0 - 1.0;
+            const auto snare = (noise * 0.5 + std::sin (juce::MathConstants<double>::twoPi * 185.0 * inBeat) * 0.5) * sEnv * 0.5;
+
+            // hats (high-passed noise)
+            const auto hEnv = std::exp (-in8th * 60.0);
+            const auto hp = noise - lastNoise; lastNoise = noise;
+            const auto hat = hp * hEnv * 0.12;
+
+            // bass: filtered saw
+            bassPhase += roots[bar] / sr; bassPhase -= std::floor (bassPhase);
+            const auto saw = bassPhase * 2.0 - 1.0;
+            bassLp += (saw - bassLp) * 0.02;
+            const auto bass = bassLp * 0.5 * (0.6 + 0.4 * std::exp (-in8th * 6.0));
+
+            // pad: detuned between L and R for width
+            double padL = 0, padR = 0;
+            for (int k = 0; k < 3; ++k)
+            {
+                padPhaseL[k] += chord[bar][k] / sr;        padPhaseL[k] -= std::floor (padPhaseL[k]);
+                padPhaseR[k] += chord[bar][k] * 1.004 / sr; padPhaseR[k] -= std::floor (padPhaseR[k]);
+                padL += std::sin (juce::MathConstants<double>::twoPi * padPhaseL[k]);
+                padR += std::sin (juce::MathConstants<double>::twoPi * padPhaseR[k]);
+            }
+            const auto trem = 0.75 + 0.25 * std::sin (t * 1.3);
+            padL *= 0.06 * trem; padR *= 0.06 * trem;
+            if (phaseIssue) padR = -padL * 1.6;
+
+            auto l = kick + snare * 0.9 + hat * 0.6 + bass + padL;
+            auto r = kick + snare * 0.9 + hat * 1.0 + bass + padR;
+
+            const auto gain = hot ? 2.6 : 0.5;
+            l *= gain; r *= gain;
+            if (hot) { l = std::tanh (l * 1.2) * 1.12; r = std::tanh (r * 1.2) * 1.12; }
+            L[i] = (float) l; R[i] = (float) r;
+        }
+    }
+
+private:
+    double t = 0, kickPhase = 0, bassPhase = 0, bassLp = 0, lastNoise = 0;
+    double padPhaseL[3] {}, padPhaseR[3] {};
+    juce::Random rng { 1234 };
+};
+
+//==============================================================================
+class AudioPump : private juce::HighResolutionTimer
+{
+public:
+    AudioPump (luma::LumaProcessor& p, ProgrammeSignal& s) : proc (p), sig (s)
+    {
+        proc.setPlayConfigDetails (2, 2, sig.sr, block);
+        proc.prepareToPlay (sig.sr, block);
+        buffer.setSize (2, block);
+        start = juce::Time::getMillisecondCounterHiRes();
+        startTimer (5);
+    }
+    ~AudioPump() override   { stopTimer(); }
+
+    std::atomic<bool> running { true };
+
+private:
+    void hiResTimerCallback() override
+    {
+        if (! running) return;
+        const auto due = (juce::int64) ((juce::Time::getMillisecondCounterHiRes() - start) * 0.001 * sig.sr);
+        while (rendered + block <= due)
+        {
+            sig.render (buffer.getWritePointer (0), buffer.getWritePointer (1), block);
+            proc.processBlock (buffer, midi);
+            rendered += block;
+        }
+    }
+
+    luma::LumaProcessor& proc;
+    ProgrammeSignal& sig;
+    static constexpr int block = 512;
+    juce::AudioBuffer<float> buffer;
+    juce::MidiBuffer midi;
+    double start = 0;
+    juce::int64 rendered = 0;
+};
+
+//==============================================================================
+class PreviewApp : public juce::JUCEApplication
+{
+public:
+    const juce::String getApplicationName() override    { return "Luma Preview"; }
+    const juce::String getApplicationVersion() override { return "0.1"; }
+    bool moreThanOneInstanceAllowed() override          { return true; }
+
+    void initialise (const juce::String& cmd) override
+    {
+        args = juce::StringArray::fromTokens (cmd, true);
+        auto arg = [this] (const juce::String& k, const juce::String& def = {}) {
+            const auto i = args.indexOf (k);
+            return i >= 0 && i + 1 < args.size() ? args[i + 1].unquoted() : def;
+        };
+
+        juce::Desktop::setMousePosition ({ 4000, 4000 });   // no hover/tooltips in screenshots
+        juce::SharedResourcePointer<suite::ThemeManager> tm;
+        tm->getSuiteSettings().setValue ("lumaGuideSeen", true);
+        if (auto name = arg ("--theme"); name.isNotEmpty())
+            for (auto& t : tm->getAllThemes())
+                if (t.name.equalsIgnoreCase (name)) tm->setCurrent (t);
+
+        proc = std::make_unique<luma::LumaProcessor>();
+        auto& s = proc->settings;
+        if (auto v = arg ("--view"); v.isNotEmpty())  s.set (luma::id::viewA, v.getIntValue());
+        if (auto v = arg ("--viewB"); v.isNotEmpty()) s.set (luma::id::viewB, v.getIntValue());
+        s.set (luma::id::split, args.contains ("--split"));
+        if (auto v = arg ("--target"); v.isNotEmpty()) s.set (luma::id::target, v.getIntValue());
+        if (auto v = arg ("--specMode"); v.isNotEmpty()) s.set (luma::id::specMode, v.getIntValue());
+        if (auto v = arg ("--size"); v.isNotEmpty())
+        {
+            s.set (luma::id::width, v.upToFirstOccurrenceOf ("x", false, true).getIntValue());
+            s.set (luma::id::height, v.fromFirstOccurrenceOf ("x", false, true).getIntValue());
+        }
+
+        signal.hot = args.contains ("--hot");
+        signal.phaseIssue = args.contains ("--phase");
+        pump = std::make_unique<AudioPump> (*proc, signal);
+
+        window = std::make_unique<juce::DocumentWindow> ("Luma Preview", juce::Colours::black, juce::DocumentWindow::allButtons);
+        window->setUsingNativeTitleBar (false);
+        window->setTitleBarHeight (0);
+        editor.reset (proc->createEditor());
+        window->setContentNonOwned (editor.get(), true);
+        window->setTopLeftPosition (0, 0);
+        window->setVisible (true);
+
+        if (args.contains ("--minibar")) proc->setMiniBarVisible (true);
+
+        if (auto k = arg ("--key"); k.isNotEmpty())
+            juce::Timer::callAfterDelay (400, [this, k] { editor->keyPressed (juce::KeyPress (k[0], 0, k[0])); });
+
+        if (auto shot = arg ("--shot"); shot.isNotEmpty())
+        {
+            const auto after = juce::jmax (0.5, arg ("--after", "4").getDoubleValue());
+            const auto scale = juce::jmax (1.0f, arg ("--scale", "1").getFloatValue());
+            juce::Timer::callAfterDelay ((int) (after * 1000.0), [this, shot, scale]
+            {
+                save (editor->createComponentSnapshot (editor->getLocalBounds(), true, scale), shot);
+                if (auto* mb = proc->getMiniBar())
+                    save (mb->createComponentSnapshot (mb->getLocalBounds(), true, scale), shot.replace (".png", "-minibar.png"));
+                quit();
+            });
+        }
+    }
+
+    void shutdown() override
+    {
+        pump.reset();
+        if (window) window->clearContentComponent();
+        editor.reset();
+        window.reset();
+        proc.reset();
+    }
+
+private:
+    static void save (const juce::Image& img, const juce::String& path)
+    {
+        juce::File f (juce::File::getCurrentWorkingDirectory().getChildFile (path));
+        f.deleteFile();
+        juce::FileOutputStream out (f);
+        juce::PNGImageFormat().writeImageToStream (img, out);
+    }
+
+    juce::StringArray args;
+    ProgrammeSignal signal;
+    std::unique_ptr<luma::LumaProcessor> proc;
+    std::unique_ptr<AudioPump> pump;
+    std::unique_ptr<juce::DocumentWindow> window;
+    std::unique_ptr<juce::AudioProcessorEditor> editor;
+};
+} // namespace
+
+START_JUCE_APPLICATION (PreviewApp)

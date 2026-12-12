@@ -1,0 +1,165 @@
+#pragma once
+
+#include <suite_core/suite_core.h>
+
+namespace luma
+{
+
+//==============================================================================
+/** Single-writer history ring for small POD records (audio thread -> UI). */
+template <typename T, size_t Capacity>
+class HistoryRing
+{
+    static_assert ((Capacity & (Capacity - 1)) == 0, "Capacity must be a power of two");
+public:
+    void push (const T& v) noexcept
+    {
+        const auto w = writeIndex.load (std::memory_order_relaxed);
+        data[(size_t) (w & (Capacity - 1))] = v;
+        writeIndex.store (w + 1, std::memory_order_release);
+    }
+
+    uint64_t size() const noexcept   { return writeIndex.load (std::memory_order_acquire); }
+
+    /** Copies up to n most recent entries (oldest first); returns count. */
+    int copyLatest (T* dest, int n) const noexcept
+    {
+        const auto w = size();
+        const auto count = (int) juce::jmin<uint64_t> ((uint64_t) n, juce::jmin<uint64_t> (w, Capacity - 64));
+        for (int i = 0; i < count; ++i)
+            dest[i] = data[(size_t) ((w - (uint64_t) count + (uint64_t) i) & (Capacity - 1))];
+        return count;
+    }
+
+    void clear() noexcept   { writeIndex.store (0, std::memory_order_release); }
+
+    static constexpr size_t capacity = Capacity;
+
+private:
+    std::array<T, Capacity> data {};
+    std::atomic<uint64_t> writeIndex { 0 };
+};
+
+struct LoudnessPoint { float momentary = -120.0f, shortTerm = -120.0f; };
+struct WavePoint     { float minL = 0, maxL = 0, minR = 0, maxR = 0, rms = 0; };
+
+//==============================================================================
+/**
+    Everything that must keep measuring even when no window is open runs here,
+    on the audio thread: sample/true peak, RMS, BS.1770-4 / EBU R128 loudness
+    (momentary, short-term, gated integrated, LRA), stereo correlation/width/
+    balance, clip counting, silence detection, and the loudness + waveform
+    histories.
+
+    Real-time safe: no locks, no allocation in process(); results are published
+    through atomics and wait-free rings.
+*/
+class MeterEngine
+{
+public:
+    MeterEngine();
+
+    void prepare (double sampleRate, int numInputChannels);
+    void process (const float* left, const float* right, int numSamples) noexcept;
+
+    /** Any thread: integrated loudness, LRA, maxima and clip counters restart. */
+    void requestReset() noexcept           { resetRequested.store (true); }
+    void requestTruePeakReset() noexcept   { tpResetRequested.store (true); }
+
+    double getSampleRate() const noexcept  { return fs; }
+
+    //==========================================================================
+    struct Published
+    {
+        // "since last read" values: the UI exchanges them with 0
+        std::atomic<float> peakL { 0 }, peakR { 0 };
+        std::atomic<float> truePeakL { 0 }, truePeakR { 0 };
+
+        // continuous values
+        std::atomic<float> msL { 0 }, msR { 0 };                 // mean square, ~300 ms
+        std::atomic<float> momentary { -120 }, shortTerm { -120 }, integrated { -120 }, lra { 0 };
+        std::atomic<float> momentaryMax { -120 }, shortTermMax { -120 };
+        std::atomic<float> truePeakMax { 0 }, samplePeakMax { 0 }; // linear, since reset
+        std::atomic<float> correlation { 1 }, width { 0 }, balance { 0 };
+        std::atomic<uint32_t> clipCount { 0 };
+        std::atomic<double> measuredSeconds { 0 };                 // time integrated so far
+        std::atomic<bool> silent { true };
+        std::atomic<uint32_t> blockCounter { 0 };
+    } out;
+
+    HistoryRing<LoudnessPoint, 8192> loudnessHistory;   // 10 points / s  (~13 min)
+    HistoryRing<WavePoint, 8192>     waveHistory;       // 1 point / 256 samples (~45 s @ 48 kHz)
+
+    static float energyToLufs (double e) noexcept   { return e > 1.0e-12 ? (float) (-0.691 + 10.0 * std::log10 (e)) : -120.0f; }
+
+private:
+    //==========================================================================
+    struct Biquad
+    {
+        double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+        inline double process (double x) noexcept
+        {
+            const double y = b0 * x + z1;
+            z1 = b1 * x - a1 * y + z2;
+            z2 = b2 * x - a2 * y;
+            return y;
+        }
+        void reset() noexcept { z1 = z2 = 0; }
+    };
+
+    struct TruePeakDetector
+    {
+        void prepare (int oversampling, const std::vector<float>& coeffs, int tapsPerPhase);
+        float process (float x) noexcept;   // returns max |interpolated| for this input sample
+        void reset() noexcept;
+
+        int os = 1, taps = 1, pos = 0;
+        const std::vector<float>* h = nullptr;
+        std::array<float, 64> hist {};      // 2 * taps (mirrored for contiguous reads)
+    };
+
+    static constexpr int histBins = 1000;   // 0.1 LU from -70 LUFS to +30 LUFS
+    static int binFor (float lufs) noexcept  { return juce::jlimit (0, histBins - 1, (int) ((lufs + 70.0f) * 10.0f)); }
+
+    void doReset() noexcept;
+    void finishSubBlock() noexcept;
+    float computeIntegrated() const noexcept;
+    float computeLRA() const noexcept;
+
+    double fs = 48000.0;
+    int numChannels = 2;
+
+    Biquad kPreL, kPreR, kRlbL, kRlbR;
+
+    // 100 ms sub-blocks
+    int subBlockLen = 4800, subBlockPos = 0;
+    double subSum = 0.0;
+    std::array<double, 30> subEnergies {};
+    int subWrite = 0, subCount = 0, subsSinceReset = 0;
+
+    std::array<uint32_t, histBins> intHist {}, lraHist {};
+    std::array<double, histBins> binEnergy {};
+    std::array<double, histBins> intEnergySum {};   // exact energy per bin (bins only quantise the gate)
+    uint64_t intBlocks = 0, lraBlocks = 0;
+    uint64_t samplesSinceReset = 0;
+
+    // true peak
+    std::vector<float> tpCoeffs;
+    TruePeakDetector tpL, tpR;
+
+    // smoothing (≈300 ms)
+    double msCoeff = 0.0, msStateL = 0, msStateR = 0, lrState = 0;
+    float corrHold = 1.0f;
+
+    // waveform history chunks
+    int waveChunkPos = 0;
+    WavePoint waveAcc;
+    double waveRmsAcc = 0.0;
+
+    // silence detection
+    int silentSamples = 0;
+
+    std::atomic<bool> resetRequested { false }, tpResetRequested { false };
+};
+
+} // namespace luma
