@@ -418,9 +418,22 @@ void VisualhzrProcessor::dockPanel (juce::Component* window)
 
         // put it back where it was: the page it came from, same relative position
         auto list = pages::load (settings);
-        const auto page = juce::isPositiveAndBelow (spec.homePage, (int) list.size())
-                              ? spec.homePage
-                              : juce::jlimit (0, (int) list.size() - 1, settings.getInt (id::page));
+        int page = juce::isPositiveAndBelow (spec.homePage, (int) list.size()) ? spec.homePage : -1;
+        if (page < 0)
+        {
+            // detached by an older version (no page remembered): the built-in page with a slot for
+            // this very display at this very spot is where it came from (e.g. All)
+            float best = 0.03f;
+            for (int i = 0; i < juce::jmin (5, (int) list.size()); ++i)
+                for (const auto& d : pages::defaultPage (i).panels)
+                {
+                    if (d.kind != spec.kind || d.type != spec.type) continue;
+                    const auto diff = std::abs (d.rel.getX() - spec.rel.getX()) + std::abs (d.rel.getY() - spec.rel.getY())
+                                    + std::abs (d.rel.getWidth() - spec.rel.getWidth()) + std::abs (d.rel.getHeight() - spec.rel.getHeight());
+                    if (diff < best) { best = diff; page = i; }
+                }
+        }
+        if (page < 0) page = juce::jlimit (0, (int) list.size() - 1, settings.getInt (id::page));
         if (spec.rel.isEmpty()) spec.rel = { 0.25f, 0.2f, 0.5f, 0.5f };
         spec.homePage = -1;
         list[(size_t) page].panels.push_back (spec);

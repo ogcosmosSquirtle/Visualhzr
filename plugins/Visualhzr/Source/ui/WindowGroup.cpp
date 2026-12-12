@@ -229,4 +229,56 @@ juce::Rectangle<int> WindowGroupDrag::unstuckBounds (juce::Component& w, const s
     return r.translated (snapDistance + 26, snapDistance + 26).expanded (m);
 }
 
+//==============================================================================
+void GroupResize::begin (juce::Component& w, const std::vector<juce::Component*>& all)
+{
+    primary = &w;
+    startBody = WindowGroupDrag::bodyOf (w);
+    members.clear();
+    for (auto* c : WindowGroupDrag::groupOf (w, all))
+        if (c != &w)
+            members.push_back ({ c, WindowGroupDrag::bodyOf (*c), marginOf (*c), (bool) c->getProperties().getWithDefault ("vhzFixedSize", false) });
+}
+
+std::vector<juce::Component*> GroupResize::outsiders (const std::vector<juce::Component*>& all) const
+{
+    std::vector<juce::Component*> v;
+    for (auto* c : all)
+        if (c != primary && std::none_of (members.begin(), members.end(), [c] (const Member& m) { return m.c == c; }))
+            v.push_back (c);
+    return v;
+}
+
+void GroupResize::apply (juce::Rectangle<int> newBounds)
+{
+    if (primary == nullptr) return;
+    const auto nb = newBounds.reduced (marginOf (*primary));
+    const int dl = nb.getX() - startBody.getX(), dr = nb.getRight() - startBody.getRight();
+    const int dt = nb.getY() - startBody.getY(), db = nb.getBottom() - startBody.getBottom();
+    const auto& S = startBody;
+
+    for (auto& m : members)
+    {
+        const auto b = m.body;
+        int l = b.getX(), r = b.getRight(), t = b.getY(), bot = b.getBottom();
+
+        if (! m.fixed)
+        {
+            // edges lined up with mine follow mine: a row keeps one height, a column one width
+            if (std::abs (b.getY() - S.getY()) <= 2)           t += dt;
+            if (std::abs (b.getBottom() - S.getBottom()) <= 2) bot += db;
+            if (std::abs (b.getX() - S.getX()) <= 2)           l += dl;
+            if (std::abs (b.getRight() - S.getRight()) <= 2)   r += dr;
+        }
+        // windows beyond the edge I moved slide with it, so nothing comes unstuck
+        if (b.getX() >= S.getRight() - 2)        { l += dr; r += dr; }
+        else if (b.getRight() <= S.getX() + 2)   { l += dl; r += dl; }
+        if (b.getY() >= S.getBottom() - 2)       { t += db; bot += db; }
+        else if (b.getBottom() <= S.getY() + 2)  { t += dt; bot += dt; }
+
+        if (r - l < 60 || bot - t < 40) continue;          // never squash a neighbour to nothing
+        m.c->setBounds (juce::Rectangle<int>::leftTopRightBottom (l, t, r, bot).expanded (m.margin));
+    }
+}
+
 } // namespace visualhzr

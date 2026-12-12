@@ -1036,6 +1036,7 @@ public:
         setTooltip (z == zPin ? "Always on top" : z == zClose ? "Put back into the plugin window"
                   : z == zUnstick ? "Unstick: separate this window from the ones it is glued to"
                   : z == 16 ? "Drag: move (with its group).  Shift+drag: only this window.  Alt+drag: no magnet."
+                  : (z != 0 && z < 16) ? "Resize (the group follows).  Shift/Ctrl+resize: only this window.  Alt: no magnet."
                             : juce::String());
         owner.updateHover();
     }
@@ -1051,6 +1052,8 @@ public:
         startMouse = e.getScreenPosition();
         if (zone == 16)
             group.begin (owner, owner.proc.getFloatingWindows(), startMouse, e.mods.isShiftDown(), e.mods.isAltDown());
+        else if (! (e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown()))
+            groupResize.begin (owner, owner.proc.getFloatingWindows());     // the group resizes together
         for (auto* w : owner.proc.getFloatingWindows()) if (w != nullptr) w->repaint();
     }
 
@@ -1065,11 +1068,15 @@ public:
         if (zone & 2) r.setRight (startBounds.getRight() + d.x);
         if (zone & 4) r.setTop (startBounds.getY() + d.y);
         if (zone & 8) r.setBottom (startBounds.getBottom() + d.y);
+        const auto all = owner.proc.getFloatingWindows();
         if (! e.mods.isAltDown())
-            r = WindowGroupDrag::snapResize (r, zone, owner, owner.proc.getFloatingWindows());
+            r = WindowGroupDrag::snapResize (r, zone, owner, groupResize.isActive() ? groupResize.outsiders (all) : all);
         const auto minSize = minSizeFor (owner.spec.kind) + juce::Point<int> (2 * FloatingPanel::margin, 2 * FloatingPanel::margin);
         if (r.getWidth() >= minSize.x && r.getHeight() >= minSize.y)
+        {
             owner.setBounds (r);
+            if (groupResize.isActive()) groupResize.apply (r);
+        }
     }
 
     void mouseUp (const juce::MouseEvent& e) override
@@ -1078,6 +1085,7 @@ public:
         {
             active = false;
             group.end();
+            groupResize.end();
             owner.proc.saveFloating();
             for (auto* w : owner.proc.getFloatingWindows()) if (w != nullptr) w->repaint();
             repaint();
@@ -1094,6 +1102,7 @@ public:
 private:
     FloatingPanel& owner;
     WindowGroupDrag group;
+    GroupResize groupResize;
     int zone = 0, hover = 0;
     juce::Rectangle<int> startBounds;
     juce::Point<int> startMouse;

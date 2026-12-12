@@ -51,12 +51,41 @@ public:
 
     static constexpr int snapDistance = 14;
 
+    /** Windows that must keep their size when a group is resized (the mini bar). */
+    static void setFixedSize (juce::Component& c)   { c.getProperties().set ("vhzFixedSize", true); }
+
 private:
     juce::Component* primary = nullptr;
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> members;   // moved together (start bounds)
     std::vector<juce::Rectangle<int>> targets;                                // everything else
     juce::Point<int> startMouse;
     bool snapping = true;
+};
+
+//==============================================================================
+/**
+    Resizing a window that is in a group resizes the group with it:
+      - edges lined up with the edge being dragged follow it (a row shares its
+        height, a column its width);
+      - windows beyond the dragged edge slide along, so the group stays glued.
+    Shift / Ctrl + resize changes only that window (the caller simply does not use this).
+*/
+class GroupResize
+{
+public:
+    void begin (juce::Component& w, const std::vector<juce::Component*>& all);
+    void apply (juce::Rectangle<int> newBoundsOfDragged);
+    void end()                                       { members.clear(); primary = nullptr; }
+    bool isActive() const noexcept                   { return primary != nullptr; }
+
+    /** Everything that is not in the group (what the dragged edge may snap to). */
+    std::vector<juce::Component*> outsiders (const std::vector<juce::Component*>& all) const;
+
+private:
+    struct Member { juce::Component* c; juce::Rectangle<int> body; int margin; bool fixed; };
+    juce::Component* primary = nullptr;
+    juce::Rectangle<int> startBody;
+    std::vector<Member> members;
 };
 
 } // namespace visualhzr

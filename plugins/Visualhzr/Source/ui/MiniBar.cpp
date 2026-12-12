@@ -16,6 +16,7 @@ MiniBar::MiniBar (VisualhzrProcessor& p)
     styleFlags |= juce::ComponentPeer::windowIsTemporary;    // no taskbar button
    #endif
     addToDesktop (styleFlags);
+    WindowGroupDrag::setFixedSize (*this);     // in a group it slides along, it is never stretched
     setAlwaysOnTop (true);
 
     const auto display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
