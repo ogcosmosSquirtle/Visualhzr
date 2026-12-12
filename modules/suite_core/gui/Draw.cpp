@@ -447,6 +447,11 @@ void card (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool hig
 
 void CardCache::draw (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, const juce::Component& owner)
 {
+    if (inTransparentWindow (owner))
+    {
+        card (g, r, t);          // detached windows: drawn live (no cached image)
+        return;
+    }
     const auto scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (&owner));
     if (! image.isValid() || r != lastRect || ! juce::exactlyEqual (scale, lastScale))
     {

@@ -65,6 +65,12 @@ struct State
 
     // comic
     juce::Image halftone;
+    struct Boom { float x = 0, y = 0, size = 0; double start = 0; int seed = 0; };
+    std::vector<Boom> booms;                  // comic explosions on the big hits
+    struct Note { float x = 0, y = 0, drift = 0; double start = 0; int kind = 0; };
+    std::vector<Note> notes;                  // music notes rising from the mic
+    float comicBeat = 0.0f, noteAcc = 0.0f;
+    double lastBoom = -10.0, lastBolt = -10.0;
     int word = -1;
     double wordStart = -10.0;
     juce::Point<float> wordPos;

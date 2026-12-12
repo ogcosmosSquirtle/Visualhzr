@@ -621,7 +621,7 @@ namespace
     /** The villain: hood, riveted metal mask with a talking jaw plate, and a mic. Original design.
         Drawn like a printed comic: flat colours, solid black shadows (spot blacks), rim light,
         hatching on the metal, heavy ink outlines.  Light comes from the upper left. */
-    void villain (juce::Graphics& g, Point<float> base, float H, float jaw, float beat, const Theme& t, double seconds)
+    void villain (juce::Graphics& g, Point<float> base, float H, float jaw, float beat, const Theme& t, double seconds, float rage = 0.0f)
     {
         const auto ink = Colour (0xff0b0b0b);
         const auto cloth = t[Role::chassisEdge].darker (0.55f).withSaturation (0.3f).withBrightness (0.28f);
@@ -721,6 +721,14 @@ namespace
         eyes.startNewSubPath (P (-12, -71)); eyes.lineTo (P (-3, -69)); eyes.lineTo (P (-3, -66)); eyes.lineTo (P (-12, -67)); eyes.closeSubPath();
         eyes.startNewSubPath (P (12, -71));  eyes.lineTo (P (3, -69));  eyes.lineTo (P (3, -66));  eyes.lineTo (P (12, -67));  eyes.closeSubPath();
         g.setColour (ink); g.fillPath (eyes);
+        if (rage > 0.01f)
+        {
+            // clipping makes him furious: the eyes burn red
+            g.setColour (Colour (0xffff2a1a).withAlpha (rage));
+            g.fillPath (eyes);
+            g.setColour (Colour (0xffff2a1a).withAlpha (0.35f * rage));
+            g.strokePath (eyes, juce::PathStrokeType (3.0f * s));
+        }
         g.setColour (white);
         g.fillEllipse (Rectangle<float> (1.5f * s, 1.5f * s).withCentre (P (-9, -68.5f)));
         g.fillEllipse (Rectangle<float> (1.5f * s, 1.5f * s).withCentre (P (6, -68.5f)));
@@ -765,6 +773,195 @@ namespace
             g.fillRect (mic.getX() + 4.0f * s, mic.getY() + (2.5f + (float) i * 3.0f) * s, mic.getWidth() - 5.5f * s, juce::jmax (0.8f, 0.5f * s));
     }
 
+    /** A comic explosion: flash, jagged fireball in layers, flying debris, then smoke puffs. */
+    void comicBoom (juce::Graphics& g, Point<float> c, float size, float age, int seed, const Theme& t)
+    {
+        const auto ink = Colour (0xff0b0b0b);
+        const auto red = t[Role::accent], yellow = t[Role::warn], paper = t[Role::chassis];
+        const auto orange = red.interpolatedWith (yellow, 0.5f);
+        juce::Random rng (seed);
+
+        auto jagged = [&] (float radius, int points, float jitter)
+        {
+            Path p;
+            for (int i = 0; i < points * 2; ++i)
+            {
+                const float a = (float) i / (float) (points * 2) * 2.0f * pi + (float) seed * 0.37f;
+                const float rr = radius * ((i % 2 == 0) ? 1.0f - jitter * rng.nextFloat() : 0.55f + 0.1f * rng.nextFloat());
+                const Point<float> q { c.x + std::cos (a) * rr, c.y + std::sin (a) * rr };
+                if (i == 0) p.startNewSubPath (q); else p.lineTo (q);
+            }
+            p.closeSubPath();
+            return p;
+        };
+
+        // smoke (second half): grey puffs drifting up, outlined in ink
+        if (age > 0.3f)
+        {
+            const float k = juce::jlimit (0.0f, 1.0f, (age - 0.3f) / 0.9f);
+            const float alpha = 1.0f - k;
+            for (int i = 0; i < 7; ++i)
+            {
+                const float a = (float) i / 7.0f * 2.0f * pi + (float) seed;
+                const float d = size * (0.4f + 0.7f * k);
+                const float pr = size * (0.25f + 0.2f * hash (seed + i)) * (0.7f + 0.6f * k);
+                const auto pc = Point<float> (c.x + std::cos (a) * d * 0.8f, c.y + std::sin (a) * d * 0.5f - size * 0.6f * k);
+                g.setColour (paper.darker (0.25f).withAlpha (alpha));
+                g.fillEllipse (Rectangle<float> (pr * 2.0f, pr * 2.0f).withCentre (pc));
+                g.setColour (ink.withAlpha (alpha));
+                g.drawEllipse (Rectangle<float> (pr * 2.0f, pr * 2.0f).withCentre (pc), 1.6f);
+            }
+        }
+        if (age > 0.9f) return;
+
+        const float grow = easeOutBack (juce::jlimit (0.0f, 1.0f, age / 0.18f));
+        const float fade = age > 0.6f ? 1.0f - (age - 0.6f) / 0.3f : 1.0f;
+        juce::Graphics::ScopedSaveState ss (g);
+        g.setOpacity (juce::jlimit (0.0f, 1.0f, fade));
+
+        const auto outer = jagged (size * grow, 11, 0.35f);
+        g.setColour (ink);
+        g.fillPath (outer, juce::AffineTransform::translation (size * 0.07f, size * 0.07f));     // print shadow
+        g.setColour (red);       g.fillPath (outer);
+        g.setColour (orange);    g.fillPath (jagged (size * 0.72f * grow, 9, 0.3f));
+        g.setColour (yellow);    g.fillPath (jagged (size * 0.48f * grow, 8, 0.25f));
+        if (age < 0.25f)
+        {
+            g.setColour (juce::Colours::white.withAlpha (1.0f - age / 0.25f));
+            g.fillPath (jagged (size * 0.3f * grow, 7, 0.2f));
+        }
+        g.setColour (ink);
+        g.strokePath (outer, juce::PathStrokeType (2.6f, juce::PathStrokeType::mitered));
+
+        // debris flying out
+        for (int i = 0; i < 9; ++i)
+        {
+            const float a = (float) i / 9.0f * 2.0f * pi + hash (seed + i * 3) * 0.6f;
+            const float d = size * (0.9f + 1.4f * age / 0.9f) * (0.7f + 0.5f * hash (seed + i));
+            const auto pc = Point<float> (c.x + std::cos (a) * d, c.y + std::sin (a) * d + size * 1.2f * age * age);
+            Path chunk;
+            const float cs = size * (0.06f + 0.05f * hash (seed + i * 7));
+            chunk.addTriangle (-cs, -cs * 0.6f, cs, -cs * 0.2f, -cs * 0.2f, cs);
+            chunk.applyTransform (juce::AffineTransform::rotation (age * 9.0f + (float) i).translated (pc));
+            g.setColour (ink);
+            g.fillPath (chunk);
+        }
+    }
+
+    /** Zig-zag lightning bolt from `a` to `b`, yellow with an ink outline. */
+    void comicBolt (juce::Graphics& g, Point<float> a, Point<float> b, float width, int seed, Colour fill)
+    {
+        juce::Random rng (seed);
+        const auto d = b - a;
+        const auto len = d.getDistanceFromOrigin();
+        const Point<float> n { -d.y / len, d.x / len };
+        Path left, right;
+        std::vector<Point<float>> spine;
+        for (int i = 0; i <= 6; ++i)
+        {
+            const float u = (float) i / 6.0f;
+            const float off = (i == 0 || i == 6) ? 0.0f : (rng.nextFloat() - 0.5f) * len * 0.25f;
+            spine.push_back (a + d * u + n * off);
+        }
+        Path bolt;
+        for (size_t i = 0; i < spine.size(); ++i)
+        {
+            const float w = width * (1.0f - (float) i / (float) spine.size());
+            const auto p = spine[i] + n * w;
+            if (i == 0) bolt.startNewSubPath (p); else bolt.lineTo (p);
+        }
+        for (size_t i = spine.size(); i-- > 0;)
+            bolt.lineTo (spine[i] - n * (width * (1.0f - (float) i / (float) spine.size()) * 0.4f));
+        bolt.closeSubPath();
+        g.setColour (Colour (0xff0b0b0b));
+        g.fillPath (bolt, juce::AffineTransform::translation (3.0f, 3.0f));
+        g.setColour (fill);
+        g.fillPath (bolt);
+        g.setColour (Colour (0xff0b0b0b));
+        g.strokePath (bolt, juce::PathStrokeType (2.0f, juce::PathStrokeType::mitered));
+    }
+
+    /** An eighth note (head + stem + flag) in ink. */
+    void musicNote (juce::Graphics& g, Point<float> p, float size, int kind, Colour ink, float alpha)
+    {
+        g.setColour (ink.withAlpha (alpha));
+        const float hw = size * 0.55f, hh = size * 0.4f;
+        Path head;
+        head.addEllipse (-hw * 0.5f, -hh * 0.5f, hw, hh);
+        head.applyTransform (juce::AffineTransform::rotation (-0.4f).translated (p));
+        g.fillPath (head);
+        const Point<float> top { p.x + hw * 0.42f, p.y - size * 1.2f };
+        g.drawLine (p.x + hw * 0.42f, p.y - hh * 0.1f, top.x, top.y, juce::jmax (1.2f, size * 0.1f));
+        if (kind == 1)
+        {
+            // two beamed notes
+            const Point<float> p2 { p.x + size * 0.9f, p.y - size * 0.15f };
+            Path h2 = head; h2.applyTransform (juce::AffineTransform::translation (p2 - p));
+            g.fillPath (h2);
+            g.drawLine (p2.x + hw * 0.42f, p2.y - hh * 0.1f, p2.x + hw * 0.42f, top.y - size * 0.15f, juce::jmax (1.2f, size * 0.1f));
+            g.drawLine (top.x, top.y, p2.x + hw * 0.42f, top.y - size * 0.15f, juce::jmax (2.0f, size * 0.22f));
+        }
+        else
+        {
+            Path flag;
+            flag.startNewSubPath (top);
+            flag.quadraticTo (top.x + size * 0.45f, top.y + size * 0.25f, top.x + size * 0.3f, top.y + size * 0.65f);
+            g.strokePath (flag, juce::PathStrokeType (juce::jmax (1.2f, size * 0.12f)));
+        }
+    }
+
+    /** Close-up inset panel: the speaker cone pumping with the bass. */
+    void speakerInset (juce::Graphics& g, Rectangle<float> box, const Input& in, const Theme& t, float pump)
+    {
+        const auto ink = Colour (0xff0b0b0b);
+        g.setColour (ink);
+        g.fillRect (box.translated (5.0f, 5.0f));
+        g.setColour (t[Role::chassis].brighter (0.04f));
+        g.fillRect (box);
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (box.toNearestInt());
+            // dot screen in the inset
+            g.setColour (t[Role::accent].withAlpha (0.35f));
+            for (float y = box.getY() + 4.0f; y < box.getBottom(); y += 7.0f)
+                for (float x = box.getX() + 4.0f + (std::fmod (y, 14.0f) < 7.0f ? 0.0f : 3.5f); x < box.getRight(); x += 7.0f)
+                    g.fillEllipse (x - 1.3f, y - 1.3f, 2.6f, 2.6f);
+            const auto c = box.getCentre().translated (-box.getWidth() * 0.1f, box.getHeight() * 0.05f);
+            const float R = juce::jmin (box.getWidth(), box.getHeight()) * 0.36f;
+            // motion rings when it pumps
+            g.setColour (ink.withAlpha (0.6f * pump));
+            for (int i = 1; i <= 3; ++i)
+            {
+                Path arc;
+                const float rr = R * (1.12f + 0.12f * (float) i + 0.15f * pump);
+                arc.addCentredArc (c.x, c.y, rr, rr, 0.0f, 0.5f, 2.3f, true);
+                arc.addCentredArc (c.x, c.y, rr, rr, 0.0f, 3.6f, 5.4f, true);
+                g.strokePath (arc, juce::PathStrokeType (2.0f));
+            }
+            const float cone = R * (0.95f + 0.12f * pump);
+            g.setColour (Colour (0xff2b2b2b));
+            g.fillEllipse (Rectangle<float> (cone * 2.0f, cone * 2.0f).withCentre (c));
+            g.setColour (Colour (0xff555555));
+            g.fillEllipse (Rectangle<float> (cone * 1.4f, cone * 1.4f).withCentre (c));
+            g.setColour (Colour (0xff1a1a1a));
+            g.fillEllipse (Rectangle<float> (cone * 0.55f, cone * 0.55f).withCentre (c));
+            g.setColour (juce::Colours::white.withAlpha (0.8f));
+            g.fillEllipse (Rectangle<float> (cone * 0.16f, cone * 0.12f).withCentre (c.translated (-cone * 0.12f, -cone * 0.12f)));
+            g.setColour (ink);
+            g.drawEllipse (Rectangle<float> (cone * 2.0f, cone * 2.0f).withCentre (c), 2.4f);
+            g.drawEllipse (Rectangle<float> (cone * 1.4f, cone * 1.4f).withCentre (c), 1.6f);
+            if (pump > 0.45f)
+            {
+                const auto f = sans (juce::jmax (10.0f, box.getHeight() * 0.22f));
+                extrudedText (g, "WUB!", Rectangle<float> (box.getWidth() * 0.5f, f.getHeight() * 1.2f).withPosition (box.getRight() - box.getWidth() * 0.5f, box.getY() + 4.0f),
+                              f, t[Role::warn], ink, ink, 2.0f, { 1.0f, 1.0f });
+            }
+        }
+        g.setColour (ink);
+        g.drawRect (box, 2.5f);
+        juce::ignoreUnused (in);
+    }
+
     void paintComic (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg, bool characters)
     {
         const auto paper = t[Role::chassis];
@@ -802,11 +999,79 @@ namespace
             g.fillPath (lines);
         }
 
-        // villain
+        // explosions on the big hits, away from the villain
+        const bool hit = in.beat > 0.95f && st.comicBeat <= 0.95f;
+        st.comicBeat = in.beat;
+        if (hit && ! in.silent && in.level > 0.3f && in.seconds - st.lastBoom > 0.45 && st.booms.size() < 3)
+        {
+            State::Boom b;
+            const bool leftSide = bg ? true : st.rng.nextBool();
+            b.x = leftSide ? 0.06f + 0.26f * st.rng.nextFloat() : 0.68f + 0.26f * st.rng.nextFloat();
+            if (bg) b.x = 0.05f + 0.55f * st.rng.nextFloat();
+            b.y = 0.2f + 0.5f * st.rng.nextFloat();
+            b.size = juce::jmin (r.getWidth(), r.getHeight()) * (0.1f + 0.08f * st.rng.nextFloat()) * (0.7f + 0.6f * in.level);
+            b.start = in.seconds;
+            b.seed = st.rng.nextInt (100000);
+            st.booms.push_back (b);
+            st.lastBoom = in.seconds;
+        }
+        st.booms.erase (std::remove_if (st.booms.begin(), st.booms.end(), [&] (const State::Boom& b) { return in.seconds - b.start > 1.3; }), st.booms.end());
+        for (auto& b : st.booms)
+            comicBoom (g, { r.getX() + b.x * r.getWidth(), r.getY() + b.y * r.getHeight() }, b.size, (float) (in.seconds - b.start), b.seed, t);
+
+        // villain (furious when it clips)
         st.jaw = smooth (st.jaw, in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.mid * 1.4f + in.level * 0.4f), st.dt, 45.0f);
         const float H = juce::jmin (r.getHeight() * 0.9f, r.getWidth() * (bg ? 0.4f : 0.9f));
+        if (in.clip) st.lastBolt = in.seconds;
+        const float rage = juce::jlimit (0.0f, 1.0f, 1.0f - (float) (in.seconds - st.lastBolt) / 1.2f);
         if (characters)
-            villain (g, { focus.x, r.getBottom() + 2.0f }, H, st.jaw, in.beat, t, in.seconds);
+            villain (g, { focus.x, r.getBottom() + 2.0f }, H, st.jaw, in.beat, t, in.seconds, rage);
+
+        // lightning strikes on clipping
+        if (rage > 0.55f && std::fmod (in.seconds * 14.0, 1.0) < 0.65)
+        {
+            const auto head = Point<float> (focus.x, r.getBottom() - H * 0.75f);
+            comicBolt (g, { r.getX() + r.getWidth() * 0.08f, r.getY() }, head.translated (-H * 0.2f, -H * 0.05f), juce::jmax (6.0f, H * 0.06f),
+                       (int) (in.seconds * 10.0), t[Role::warn]);
+            comicBolt (g, { r.getRight() - r.getWidth() * 0.06f, r.getY() }, head.translated (H * 0.2f, -H * 0.08f), juce::jmax (6.0f, H * 0.06f),
+                       (int) (in.seconds * 10.0) + 7, t[Role::warn]);
+        }
+
+        // music notes rising from the mic while he raps
+        if (characters)
+        {
+            if (! in.silent && st.jaw > 0.3f)
+            {
+                st.noteAcc += st.dt * (2.0f + 6.0f * in.mid);
+                while (st.noteAcc >= 1.0f && st.notes.size() < 14)
+                {
+                    st.noteAcc -= 1.0f;
+                    State::Note n;
+                    n.x = (focus.x - r.getX()) / r.getWidth() + 0.18f * H / r.getWidth();
+                    n.y = (r.getBottom() - H * 0.48f - r.getY()) / r.getHeight();
+                    n.drift = (st.rng.nextFloat() - 0.3f) * 0.12f;
+                    n.start = in.seconds;
+                    n.kind = st.rng.nextInt (2);
+                    st.notes.push_back (n);
+                }
+            }
+            st.notes.erase (std::remove_if (st.notes.begin(), st.notes.end(), [&] (const State::Note& n) { return in.seconds - n.start > 1.8; }), st.notes.end());
+            for (auto& n : st.notes)
+            {
+                const float age = (float) (in.seconds - n.start);
+                const auto p = Point<float> (r.getX() + (n.x + n.drift * age + std::sin (age * 5.0f + (float) n.kind) * 0.015f) * r.getWidth(),
+                                             r.getY() + (n.y - 0.22f * age) * r.getHeight());
+                musicNote (g, p, juce::jmax (8.0f, H * 0.06f), n.kind, Colour (0xff0b0b0b), juce::jlimit (0.0f, 1.0f, 1.6f - age));
+            }
+        }
+
+        // close-up inset: the speaker pumping with the bass
+        if (characters && ! bg && r.getWidth() > 260.0f)
+        {
+            const auto box = Rectangle<float> (r.getWidth() * 0.24f, r.getHeight() * 0.3f)
+                                 .withPosition (r.getX() + 12.0f, r.getBottom() - r.getHeight() * 0.3f - 14.0f);
+            speakerInset (g, box, in, t, juce::jlimit (0.0f, 1.0f, in.low * 0.7f + in.beat * 0.6f));
+        }
 
         // onomatopoeia bursts on the hits; KRAK on clipping
         if (in.clip && in.seconds - st.lastWord > 0.5)

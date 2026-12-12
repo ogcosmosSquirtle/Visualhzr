@@ -173,6 +173,7 @@ protected:
 private:
     void paintMeter (juce::Graphics&, juce::Rectangle<float>, float vuDbfs, float& needle, bool peakLed, const juce::String& label);
     juce::Image renderFace (juce::Rectangle<float> area, const juce::String& label);
+    void drawFace (juce::Graphics&, juce::Rectangle<float> faceAtOrigin, const juce::String& label);
     std::array<juce::Image, 2> faces;     // static meter faces (scale, print), per meter
     std::array<float, 2> needles { 0.0f, 0.0f };
     std::array<float, 2> peakTimer { 0.0f, 0.0f };

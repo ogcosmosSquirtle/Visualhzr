@@ -43,10 +43,16 @@ void Display::rebuildBackdrop()
 void Display::paint (juce::Graphics& g)
 {
     const auto& t = theme();
-    if (! backdrop.isValid()) rebuildBackdrop();
-
     const auto bounds = getLocalBounds().toFloat();
-    g.drawImage (backdrop, bounds);   // bezel, vignette, grime, HUD: one blit per frame
+    // detached (transparent) windows draw the bezel live: cached images went missing there on Windows
+    const bool live = suite::draw::inTransparentWindow (*this);
+    if (live)
+        inner = suite::draw::screen (g, bounds.reduced (1.0f), t);
+    else
+    {
+        if (! backdrop.isValid()) rebuildBackdrop();
+        g.drawImage (backdrop, bounds);   // bezel, vignette, grime, HUD: one blit per frame
+    }
 
     {
         juce::Graphics::ScopedSaveState s (g);
@@ -87,7 +93,14 @@ void Display::paint (juce::Graphics& g)
             }
         }
     }
-    g.drawImage (overlay, bounds);    // glass + scanlines
+    if (live)
+    {
+        juce::Graphics::ScopedSaveState s (g);
+        g.reduceClipRegion (suite::draw::shape (inner, t));
+        suite::draw::screenOverlay (g, inner, t);
+    }
+    else
+        g.drawImage (overlay, bounds);    // glass + scanlines
 
     // title chip: "03 // SPECTRUM"
     const auto title = juce::String ((int) type() + 1).paddedLeft ('0', 2) + " // " + viewNames()[(int) type()];
@@ -495,45 +508,54 @@ void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     const auto& t = theme();
     auto plot = r.withTrimmedBottom (16.0f).withTrimmedRight (28.0f).withTrimmedTop (18.0f);
 
-    // cached grid
-    const auto key = juce::String (getWidth()) + "x" + juce::String (getHeight()) + settings.get (id::specFloor).toString();
-    if (! grid.isValid() || key != gridKey)
+    // grid: cached, or drawn live in detached (transparent) windows
+    auto drawGrid = [&] (juce::Graphics& gg)
     {
-        gridKey = key;
-        grid = suite::draw::cacheImage (*this, juce::Image::ARGB, getWidth(), getHeight(), true);
-        juce::Graphics gg (grid);
-        gg.setFont (suite::mono (9.0f));
-        const float freqs[] = { 20.f, 30.f, 40.f, 50.f, 60.f, 70.f, 80.f, 90.f, 100.f, 200.f, 300.f, 400.f, 500.f, 600.f, 700.f, 800.f, 900.f, 1000.f,
-                                2000.f, 3000.f, 4000.f, 5000.f, 6000.f, 7000.f, 8000.f, 9000.f, 10000.f, 20000.f };
-        const bool majors[]  = { 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1 };
-        for (size_t fi = 0; fi < std::size (freqs); ++fi)
+    gg.setFont (suite::mono (9.0f));
+    const float freqs[] = { 20.f, 30.f, 40.f, 50.f, 60.f, 70.f, 80.f, 90.f, 100.f, 200.f, 300.f, 400.f, 500.f, 600.f, 700.f, 800.f, 900.f, 1000.f,
+                            2000.f, 3000.f, 4000.f, 5000.f, 6000.f, 7000.f, 8000.f, 9000.f, 10000.f, 20000.f };
+    const bool majors[]  = { 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1 };
+    for (size_t fi = 0; fi < std::size (freqs); ++fi)
+    {
+        const auto f = freqs[fi];
+        const bool major = majors[fi];
+        gg.setColour (major ? t[Role::grid].brighter (0.15f) : t[Role::grid].withAlpha (0.5f));
+        const auto x = xForFreq (f, plot);
+        drawVLine (gg, x, plot);
+        if (major)
         {
-            const auto f = freqs[fi];
-            const bool major = majors[fi];
-            gg.setColour (major ? t[Role::grid].brighter (0.15f) : t[Role::grid].withAlpha (0.5f));
-            const auto x = xForFreq (f, plot);
-            drawVLine (gg, x, plot);
-            if (major)
-            {
-                gg.setColour (t[Role::screenText].withAlpha (0.5f));
-                const auto txt = f >= 1000.f ? juce::String ((int) (f / 1000.f)) + "k" : juce::String ((int) f);
-                auto lr = juce::Rectangle<float> (32, 14).withCentre ({ x, plot.getBottom() + 8.0f });
-                if (lr.getX() < plot.getX()) lr.setX (plot.getX() + 2.0f);
-                if (lr.getRight() > plot.getRight()) lr.setX (plot.getRight() - lr.getWidth());
-                gg.drawText (txt, lr, juce::Justification::centred);
-            }
-        }
-        const auto floor = settings.getFloat (id::specFloor);
-        for (float db = 0.0f; db >= floor; db -= (floor < -100.0f ? 24.0f : 12.0f))
-        {
-            const auto y = yForDb (db, plot);
-            gg.setColour (t[Role::grid].withAlpha (db > -0.5f ? 1.0f : 0.7f));
-            drawHLine (gg, y, plot);
-            gg.setColour (t[Role::screenText].withAlpha (0.45f));
-            gg.drawText (juce::String ((int) db), juce::Rectangle<float> (plot.getRight() + 2.0f, y - 7.0f, 24.0f, 14.0f), juce::Justification::centredLeft);
+            gg.setColour (t[Role::screenText].withAlpha (0.5f));
+            const auto txt = f >= 1000.f ? juce::String ((int) (f / 1000.f)) + "k" : juce::String ((int) f);
+            auto lr = juce::Rectangle<float> (32, 14).withCentre ({ x, plot.getBottom() + 8.0f });
+            if (lr.getX() < plot.getX()) lr.setX (plot.getX() + 2.0f);
+            if (lr.getRight() > plot.getRight()) lr.setX (plot.getRight() - lr.getWidth());
+            gg.drawText (txt, lr, juce::Justification::centred);
         }
     }
-    g.drawImageAt (grid, 0, 0);
+    const auto floor = settings.getFloat (id::specFloor);
+    for (float db = 0.0f; db >= floor; db -= (floor < -100.0f ? 24.0f : 12.0f))
+    {
+        const auto y = yForDb (db, plot);
+        gg.setColour (t[Role::grid].withAlpha (db > -0.5f ? 1.0f : 0.7f));
+        drawHLine (gg, y, plot);
+        gg.setColour (t[Role::screenText].withAlpha (0.45f));
+        gg.drawText (juce::String ((int) db), juce::Rectangle<float> (plot.getRight() + 2.0f, y - 7.0f, 24.0f, 14.0f), juce::Justification::centredLeft);
+    }
+    };
+    if (suite::draw::inTransparentWindow (*this))
+        drawGrid (g);
+    else
+    {
+        const auto key = juce::String (getWidth()) + "x" + juce::String (getHeight()) + settings.get (id::specFloor).toString();
+        if (! grid.isValid() || key != gridKey)
+        {
+            gridKey = key;
+            grid = suite::draw::cacheImage (*this, juce::Image::ARGB, getWidth(), getHeight(), true);
+            juce::Graphics gg (grid);
+            drawGrid (gg);
+        }
+        g.drawImageAt (grid, 0, 0);
+    }
 
     const auto peakPath = settings.getBool (id::peakHold) ? buildCurve (an.specPeak, plot, false) : juce::Path();
     const auto fill = buildCurve (an.specA, plot, true);

@@ -56,17 +56,22 @@ void VUDisplay::fillMenu (juce::PopupMenu& m)
 
 juce::Image VUDisplay::renderFace (juce::Rectangle<float> area, const juce::String& label)
 {
-    const auto& t = theme();
-    const bool classic = vu::classicFace (settings);
-    const auto pal = vu::palette (t, classic);
     const float scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
 
     auto img = suite::draw::cacheImage (*this, juce::Image::ARGB, juce::roundToInt (area.getWidth() * scale),
                                         juce::roundToInt (area.getHeight() * scale), true);
     juce::Graphics g (img);
     g.addTransform (juce::AffineTransform::scale (scale));
+    drawFace (g, area.withZeroOrigin(), label);
+    return img;
+}
 
-    const auto r = area.withZeroOrigin();
+void VUDisplay::drawFace (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& label)
+{
+    const auto& t = theme();
+    const bool classic = vu::classicFace (settings);
+    const auto pal = vu::palette (t, classic);
+
     const auto corner = juce::jmin (6.0f, r.getHeight() * 0.05f);
 
     // face: backlit card, brighter in the middle, darker at the edges
@@ -174,7 +179,6 @@ juce::Image VUDisplay::renderFace (juce::Rectangle<float> area, const juce::Stri
     // edge shadow (the face sits behind a window)
     g.setColour (juce::Colours::black.withAlpha (0.35f));
     g.drawRoundedRectangle (r.reduced (0.5f), corner, 1.0f);
-    return img;
 }
 
 void VUDisplay::paintMeter (juce::Graphics& g, juce::Rectangle<float> face, float vuDbfs, float& needle, bool peakLed, const juce::String& label)
@@ -184,11 +188,20 @@ void VUDisplay::paintMeter (juce::Graphics& g, juce::Rectangle<float> face, floa
     const auto pal = vu::palette (t, classic);
     const int idx = label == "R" ? 1 : 0;
 
-    auto& img = faces[(size_t) idx];
-    const float scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
-    if (! img.isValid() || img.getWidth() != juce::roundToInt (face.getWidth() * scale) || img.getHeight() != juce::roundToInt (face.getHeight() * scale))
-        img = renderFace (face, label);
-    g.drawImage (img, face);
+    if (suite::draw::inTransparentWindow (*this))
+    {
+        juce::Graphics::ScopedSaveState ss (g);       // detached window: draw the face live
+        g.setOrigin (face.getPosition().toInt());
+        drawFace (g, face.withZeroOrigin(), label);
+    }
+    else
+    {
+        auto& img = faces[(size_t) idx];
+        const float scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+        if (! img.isValid() || img.getWidth() != juce::roundToInt (face.getWidth() * scale) || img.getHeight() != juce::roundToInt (face.getHeight() * scale))
+            img = renderFace (face, label);
+        g.drawImage (img, face);
+    }
 
     // needle (ballistics already done by the audio engine; this only clamps to the stops)
     const auto ref = settings.getFloat (id::vuRef);
