@@ -25,13 +25,13 @@ void Display::rebuildBackdrop()
     const int w = juce::jmax (1, juce::roundToInt ((float) getWidth() * backdropScale));
     const int h = juce::jmax (1, juce::roundToInt ((float) getHeight() * backdropScale));
 
-    backdrop = juce::Image (juce::Image::ARGB, w, h, true);
+    backdrop = suite::draw::cacheImage (*this, juce::Image::ARGB, w, h, true);
     {
         juce::Graphics g (backdrop);
         g.addTransform (juce::AffineTransform::scale (backdropScale));
         inner = suite::draw::screen (g, getLocalBounds().toFloat().reduced (1.0f), t);
     }
-    overlay = juce::Image (juce::Image::ARGB, w, h, true);
+    overlay = suite::draw::cacheImage (*this, juce::Image::ARGB, w, h, true);
     {
         juce::Graphics g (overlay);
         g.addTransform (juce::AffineTransform::scale (backdropScale));
@@ -500,7 +500,7 @@ void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     if (! grid.isValid() || key != gridKey)
     {
         gridKey = key;
-        grid = juce::Image (juce::Image::ARGB, getWidth(), getHeight(), true);
+        grid = suite::draw::cacheImage (*this, juce::Image::ARGB, getWidth(), getHeight(), true);
         juce::Graphics gg (grid);
         gg.setFont (suite::mono (9.0f));
         const float freqs[] = { 20.f, 30.f, 40.f, 50.f, 60.f, 70.f, 80.f, 90.f, 100.f, 200.f, 300.f, 400.f, 500.f, 600.f, 700.f, 800.f, 900.f, 1000.f,
@@ -619,11 +619,31 @@ void SpectrogramDisplay::frame()
     const int w = juce::jmax (8, (int) area.getWidth()), h = juce::jmax (8, (int) area.getHeight());
     if (! image.isValid() || image.getWidth() != w || image.getHeight() != h)
     {
-        image = juce::Image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
-        image.clear (image.getBounds(), theme()[Role::screen]);
+        // new size: resample what we have (oldest column on the left) instead of starting over
+        std::vector<uint8_t> resized ((size_t) (w * h), 0);
+        if (! history.empty() && histW > 0 && histH > 0)
+            for (int x = 0; x < w; ++x)
+            {
+                const int src = (writeX + x * histW / w) % histW;
+                for (int y = 0; y < h; ++y)
+                    resized[(size_t) (y * w + x)] = history[(size_t) ((y * histH / h) * histW + src)];
+            }
+        history = std::move (resized);
+        histW = w; histH = h;
         writeX = 0;
+        image = juce::Image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
+        recolour = true;
     }
     if (lut.empty()) buildLut();
+    if (recolour)
+    {
+        // theme changed (or new size): paint the whole history again with the new colours
+        juce::Image::BitmapData all (image, juce::Image::BitmapData::writeOnly);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                all.setPixelColour (x, y, juce::Colour (lut[history[(size_t) (y * w + x)]]));
+        recolour = false;
+    }
 
     const auto floor = settings.getFloat (id::specFloor);
     const auto& spec = an.specRaw;
@@ -639,7 +659,9 @@ void SpectrogramDisplay::frame()
         float v = -200.0f;
         for (int b = b0; b <= b1 && b < bins; ++b) v = juce::jmax (v, spec[(size_t) b]);
         const auto n = juce::jlimit (0.0f, 1.0f, (v - floor) / (0.0f - floor));
-        bd.setPixelColour (0, y, juce::Colour (lut[(size_t) (n * 255.0f)]));
+        const auto level = (uint8_t) (n * 255.0f);
+        history[(size_t) (y * w + writeX)] = level;
+        bd.setPixelColour (0, y, juce::Colour (lut[level]));
     }
     writeX = (writeX + 1) % w;
     repaint();

@@ -121,10 +121,13 @@ public:
 protected:
     void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
     void fillMenu (juce::PopupMenu&) override;
-    void layoutChanged() override   { image = {}; lut.clear(); }
+    void layoutChanged() override   { lut.clear(); recolour = true; }   // keeps the history (theme change, resize)
 private:
     void buildLut();
     juce::Image image;
+    std::vector<uint8_t> history;          // the spectrogram as data (0..255 per pixel): survives theme changes
+    int histW = 0, histH = 0;
+    bool recolour = false;
     int writeX = 0;
     uint64_t lastFrame = 0;
     std::vector<juce::PixelARGB> lut;

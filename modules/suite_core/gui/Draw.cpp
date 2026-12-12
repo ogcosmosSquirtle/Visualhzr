@@ -133,6 +133,23 @@ const juce::Image& Textures::wood()
 namespace draw
 {
 
+bool inTransparentWindow (const juce::Component& c)
+{
+    if (auto* top = c.getTopLevelComponent())
+        if (auto* peer = top->getPeer())
+            return (peer->getStyleFlags() & juce::ComponentPeer::windowIsSemiTransparent) != 0;
+    return false;
+}
+
+juce::Image cacheImage (const juce::Component& c, juce::Image::PixelFormat format, int width, int height, bool clear)
+{
+    width = juce::jmax (1, width);
+    height = juce::jmax (1, height);
+    if (inTransparentWindow (c))
+        return juce::Image (format, width, height, clear, juce::SoftwareImageType());
+    return juce::Image (format, width, height, clear);
+}
+
 juce::Path shape (juce::Rectangle<float> r, const Theme& t, float extraInset)
 {
     r = r.reduced (extraInset);
@@ -435,7 +452,7 @@ void CardCache::draw (juce::Graphics& g, juce::Rectangle<float> r, const Theme& 
     {
         lastRect = r;
         lastScale = scale;
-        image = juce::Image (juce::Image::ARGB, juce::jmax (1, juce::roundToInt (r.getRight() * scale)),
+        image = cacheImage (owner, juce::Image::ARGB, juce::jmax (1, juce::roundToInt (r.getRight() * scale)),
                              juce::jmax (1, juce::roundToInt (r.getBottom() * scale)), true);
         juce::Graphics ig (image);
         ig.addTransform (juce::AffineTransform::scale (scale));
@@ -768,6 +785,8 @@ namespace
 
     float waterLineFor (juce::Rectangle<float> area)   { return area.getBottom() - juce::jlimit (16.0f, 34.0f, area.getHeight() * 0.12f); }
 }
+
+const std::vector<juce::Point<float>>& dolphinDotPoints()   { return dolphinDots(); }
 
 juce::AffineTransform dolphin (juce::Graphics& g, juce::Rectangle<float> area, double seconds, juce::Colour c, const Theme& t)
 {

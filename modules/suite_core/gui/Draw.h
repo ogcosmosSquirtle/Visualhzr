@@ -19,6 +19,14 @@ private:
 namespace suite::draw
 {
 
+/** True if `c` lives in a window with per-pixel transparency (the detached monitors).  On Windows
+    those are drawn through a different Direct2D path that cannot show GPU images made elsewhere. */
+bool inTransparentWindow (const juce::Component& c);
+
+/** An image for caching drawings that `c` will paint: a plain memory image in transparent windows,
+    the platform's fastest kind everywhere else. */
+juce::Image cacheImage (const juce::Component& c, juce::Image::PixelFormat, int width, int height, bool clear);
+
 /** Outline of a panel in the theme's style: cut corners (chamfer) or rounded. */
 juce::Path shape (juce::Rectangle<float> r, const Theme& t, float extraInset = 0.0f);
 
@@ -90,6 +98,9 @@ void cockpit (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t);
     bottom of `area`; t in seconds.  Returns where the dolphin is (unit space -> screen) so a
     caller can make it dissolve later. */
 juce::AffineTransform dolphin (juce::Graphics& g, juce::Rectangle<float> area, double seconds, juce::Colour c, const Theme& t);
+
+/** The dots that draw the dolphin, in its own unit space (about 2 units long, facing right). */
+const std::vector<juce::Point<float>>& dolphinDotPoints();
 
 /** The dolphin's dots flying from `pose` into the waveform when sound arrives.
     progress 0..1; wave = newest samples (any length), drawn across `area`. */

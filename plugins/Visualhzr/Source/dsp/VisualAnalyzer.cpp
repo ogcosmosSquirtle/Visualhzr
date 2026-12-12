@@ -124,6 +124,7 @@ void VisualAnalyzer::updateScene (float dt)
         s.beat *= std::exp (-dt / 180.0f);
 
     s.clip = juce::jmax (meters.peakDb[0], meters.peakDb[1]) >= -0.05f;
+    s.balance += (juce::jlimit (-1.0f, 1.0f, s.silent ? 0.0f : meters.balance) - s.balance) * juce::jlimit (0.0f, 1.0f, dt / 300.0f);
 
     // 24 log-spaced bands (40 Hz .. 16 kHz) from the FFT, when a scene asked for it
     const bool haveSpectrum = nowMs < spectrumWantedUntil && fftSize > 0 && (int) specRaw.size() >= fftSize / 2 + 1 && binHz > 0.0f;

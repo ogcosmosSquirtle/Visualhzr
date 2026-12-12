@@ -118,7 +118,7 @@ Theme Theme::fromVar (const juce::var& v, const Theme& fallback)
     t.graticule    = (bool) v.getProperty ("graticule", fallback.graticule);
     t.backdrop     = juce::jlimit (0, 3, (int) v.getProperty ("backdrop", fallback.backdrop));
     t.mascot       = juce::jlimit (0, 1, (int) v.getProperty ("mascot", fallback.mascot));
-    t.scene        = juce::jlimit (0, 3, (int) v.getProperty ("scene", fallback.scene));
+    t.scene        = juce::jlimit (0, (int) scene::numKinds - 1, (int) v.getProperty ("scene", fallback.scene));
     return t;
 }
 
@@ -176,9 +176,9 @@ const std::vector<Theme>& Theme::factoryPresets()
         withStyle (make ("Oscilloscope", { 0xC4C8CB, 0x8C9398, 0x0A1A1A, 0x2E5F52, 0x15191C, 0x3C5A86, 0x9BF2C8, 0x66FFA8, 0xFFD35C, 0x2B5EA6, 0x2F9E5C, 0xD4881C, 0xC62F28, 0x2F9E5C, 0xE0C040, 0xC62F28 }, 0.85f, 1.4f, 0.80f, 6.0f, false, 0.12f, 0.0f, false),
                    Theme::brushedFace, false, true, 2, 0),
         withStyle (make ("Fighter Jet",  { 0x2A2F33, 0x474E54, 0x030805, 0x0E3318, 0xD9DED6, 0x808A82, 0x4DFF88, 0x44FF7C, 0xFFB31A, 0xFFCC00, 0x44FF7C, 0xFFB31A, 0xFF2F2F, 0x2FD36A, 0xFFCC00, 0xFF2F2F }, 0.75f, 1.3f, 0.60f, 2.0f, false, 0.40f, 7.0f, true),
-                   Theme::plainFace, false, false, 3, 0),
+                   Theme::plainFace, false, false, 3, 0, 4),
         withStyle (make ("Dolphin",      { 0x0A0B0E, 0x25272E, 0x03141A, 0x0A2C33, 0xD8E8FF, 0x6D7787, 0x58E8FF, 0x39E6FF, 0xFF4FD8, 0xFF2A2A, 0x39FFB0, 0xFFCF3A, 0xFF2A4A, 0x1FD1FF, 0x7CFF6A, 0xFF2A4A }, 0.85f, 1.6f, 0.60f, 10.0f, false, 0.04f, 0.0f, false),
-                   Theme::glossyFace, true, false, 2, 1),
+                   Theme::glossyFace, true, false, 2, 1, 5),
         withStyle (make ("Tower Boot",   { 0x05070F, 0x1A2140, 0x02040C, 0x0F1838, 0xDFE8FF, 0x6A7499, 0x9FB8FF, 0x8FB7FF, 0xC9A7FF, 0x3D7BFF, 0x6FE0FF, 0xFFD36A, 0xFF4F6D, 0x2B5CFF, 0x8FB7FF, 0xFF4F6D }, 0.95f, 1.5f, 0.70f, 4.0f, false, 0.10f, 0.0f, false),
                    Theme::frostedFace, false, false, 1, 0),
         // themes with a living scene (scene::Kind) behind the panels and in the Art monitor

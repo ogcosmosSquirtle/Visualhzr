@@ -58,9 +58,15 @@ namespace
     }
 
     /** A vertical gradient rendered once per size (blitting is ~8x cheaper than filling a gradient). */
-    juce::Image gradientImage (Rectangle<int> size, Colour top, Colour bottom, float bottomAt)
+    juce::Image newImage (const State& st, juce::Image::PixelFormat f, Rectangle<int> size, bool clear)
     {
-        juce::Image img (juce::Image::RGB, juce::jmax (1, size.getWidth()), juce::jmax (1, size.getHeight()), false);
+        const int w = juce::jmax (1, size.getWidth()), h = juce::jmax (1, size.getHeight());
+        return st.softwareImages ? juce::Image (f, w, h, clear, juce::SoftwareImageType()) : juce::Image (f, w, h, clear);
+    }
+
+    juce::Image gradientImage (const State& st, Rectangle<int> size, Colour top, Colour bottom, float bottomAt)
+    {
+        auto img = newImage (st, juce::Image::RGB, size, false);
         juce::Graphics g (img);
         g.setGradientFill (juce::ColourGradient (top, 0.0f, 0.0f, bottom, 0.0f, (float) size.getHeight() * bottomAt, false));
         g.fillAll();
@@ -76,21 +82,222 @@ namespace
     }
 
     //==========================================================================
-    //  1  HYPERDRIVE: the spectrum as a 3D terrain flying towards the viewer
+    //  TERRAIN: the music as a 3D landscape flying towards the viewer
+    //  (Hyperdrive and the Fighter Jet POV).  Low frequencies rise next to the
+    //  road, highs on the far sides; past the music rows a grid plain runs on
+    //  to the horizon under a haze, so the land never ends.
+    //==========================================================================
+    struct TerrainLook
+    {
+        Colour line, hot, ground, pulse, haze;
+        float camH = 2.4f;              // camera height (world units)
+        float horizon = 0.5f;           // horizon position, 0..1 of the area height
+        float halfWidth = 18.0f;        // half width of the music terrain
+        float heightScale = 1.0f;       // mountains
+        float speed = 1.0f;
+        float valley = 0.12f;           // flat road / canyon in the middle (0..1 of the half width)
+        int numRows = 40;
+        float extend = 0.0f;            // draw this far beyond the area (when the view is rolled)
+    };
+
+    void drawTerrain (juce::Graphics& g, Rectangle<float> r, const Input& in, State& st, const TerrainLook& L, bool bg)
+    {
+        constexpr int cols = 27;
+        const float spacing = 1.0f, z0 = 1.2f;
+        const int numRows = L.numRows;
+        const float horizonY = r.getY() + r.getHeight() * L.horizon;
+        const float f = r.getWidth() * 0.55f;
+        const float fillBottom = r.getBottom() + 4.0f + L.extend;
+        auto project = [&] (float x, float y, float z) { return Point<float> (r.getCentreX() + x / z * f, horizonY + (L.camH - y) / z * f); };
+
+        if ((int) st.rows.size() != numRows)
+        {
+            st.rows.assign ((size_t) numRows, {});
+            for (auto& row : st.rows) row.fill (0.0f);
+        }
+        const float speed = L.speed * ((bg ? 3.5f : 5.0f) + 12.0f * in.level + 8.0f * in.beat);
+        st.scroll += st.dt * speed;
+        const bool haveBands = std::any_of (in.bands.begin(), in.bands.end(), [] (float b) { return b > 0.001f; });
+        while (st.scroll >= spacing)
+        {
+            st.scroll -= spacing;
+            std::array<float, 33> row {};
+            for (int c = 0; c < cols; ++c)
+            {
+                const float side = std::abs ((float) c - (float) (cols / 2)) / (float) (cols / 2);    // 0 centre .. 1 edge
+                const float n = st.rng.nextFloat();
+                if (side < L.valley)
+                {
+                    const int k = juce::jlimit (0, 63, (int) ((float) c / (float) (cols - 1) * 63.0f));
+                    row[(size_t) c] = 0.25f * std::abs (in.wave[(size_t) k]) * (0.4f + in.level);
+                    continue;
+                }
+                const float m = juce::jlimit (0.0f, 1.0f, (side - L.valley) / (1.0f - L.valley));
+                float band;
+                if (haveBands)
+                {
+                    const float pos = m * 23.0f;
+                    const int i0 = (int) pos;
+                    const float fr = pos - (float) i0;
+                    band = in.bands[(size_t) i0] * (1.0f - fr) + in.bands[(size_t) juce::jmin (23, i0 + 1)] * fr;
+                }
+                else
+                    band = m < 0.33f ? in.low : (m < 0.66f ? in.mid : in.high);
+                const float ramp = juce::jlimit (0.0f, 1.0f, (side - L.valley) / 0.18f);
+                row[(size_t) c] = L.heightScale * ramp * (0.2f + 5.2f * std::pow (band, 1.35f) * (0.8f + 0.2f * n) + 0.5f * n * m);
+            }
+            st.rows.erase (st.rows.begin());
+            st.rows.push_back (row);
+        }
+
+        // every beat sends a wave of light from the horizon towards you
+        if (in.beat > 0.95f && st.lastBeat <= 0.95f)
+            for (auto& p : st.pulses)
+                if (p < 0.0f) { p = z0 + (float) numRows * spacing; break; }
+        st.lastBeat = in.beat;
+        for (auto& p : st.pulses)
+            if (p >= 0.0f) { p -= st.dt * (18.0f + speed); if (p < 0.4f) p = -1.0f; }
+
+        // the plain beyond the music rows: a perspective grid running to the horizon
+        const float zFar = z0 + (float) (numRows - 1) * spacing - st.scroll;
+        {
+            g.setColour (L.ground);
+            g.fillRect (Rectangle<float> (r.getX() - L.extend, horizonY, r.getWidth() + 2.0f * L.extend, fillBottom - horizonY));
+            Path grid;
+            const float colStep = 2.0f * L.halfWidth / (float) (cols - 1);
+            for (int k = -60; k <= 60; ++k)
+            {
+                grid.startNewSubPath (project ((float) k * colStep, 0.0f, zFar));
+                grid.lineTo (project ((float) k * colStep, 0.0f, 900.0f));
+            }
+            const float frac = st.scroll / spacing;
+            for (int k = 1; k < 18; ++k)
+            {
+                const float z = zFar * std::pow (1.2f, (float) k - frac);
+                grid.startNewSubPath (project (-2000.0f, 0.0f, z));
+                grid.lineTo (project (2000.0f, 0.0f, z));
+            }
+            g.setColour (L.line.withAlpha (0.2f));
+            g.strokePath (grid, juce::PathStrokeType (0.7f));
+            g.setColour (L.line.withAlpha (0.6f));
+            g.fillRect (r.getX() - L.extend, horizonY - 0.5f, r.getWidth() + 2.0f * L.extend, 1.0f);     // horizon line
+        }
+
+        const float hotLevel = 1.7f * L.heightScale;
+        std::array<Point<float>, 33> prev {};
+        std::array<float, 33> prevH {};
+        bool havePrev = false;
+        for (int i = numRows - 1; i >= 0; --i)       // far -> near
+        {
+            const float z = 1.2f + (float) i * spacing - st.scroll;
+            if (z < 0.3f) continue;
+            const auto& hs = st.rows[(size_t) i];
+            std::array<Point<float>, 33> pts {};
+            float maxH = 0.0f;
+            for (int c = 0; c < cols; ++c)
+            {
+                const float x = -L.halfWidth + 2.0f * L.halfWidth * (float) c / (float) (cols - 1);
+                pts[(size_t) c] = project (x, hs[(size_t) c], z);
+                maxH = juce::jmax (maxH, hs[(size_t) c]);
+            }
+            // how close is a beat wave to this row
+            float pulse = 0.0f;
+            for (auto p : st.pulses)
+                if (p >= 0.0f) pulse = juce::jmax (pulse, 1.0f - std::abs (p - z) / 1.3f);
+            pulse = juce::jlimit (0.0f, 1.0f, pulse);
+
+            // surface between this row and the farther one (strip fill: ~1x overdraw)
+            const auto stripCol = L.ground.interpolatedWith (L.hot, juce::jlimit (0.0f, 0.22f, maxH * 0.035f))
+                                        .interpolatedWith (L.pulse, 0.35f * pulse);
+            if (havePrev)
+            {
+                Path strip;
+                strip.startNewSubPath (pts[0]);
+                for (int c = 1; c < cols; ++c) strip.lineTo (pts[(size_t) c]);
+                for (int c = cols - 1; c >= 0; --c) strip.lineTo (prev[(size_t) c]);
+                strip.closeSubPath();
+                g.setColour (stripCol);
+                g.fillPath (strip);
+            }
+            if (i == 0 || z - spacing < 0.3f)
+            {
+                Path below;
+                below.startNewSubPath (pts[0].x, fillBottom);
+                for (int c = 0; c < cols; ++c) below.lineTo (pts[(size_t) c]);
+                below.lineTo (pts[cols - 1].x, fillBottom);
+                below.closeSubPath();
+                g.setColour (L.ground);
+                g.fillPath (below);
+            }
+
+            // lines: cool where it is low, hot (alt colour) on the crests
+            const float fade = 1.0f - (float) i / (float) numRows;
+            Path cool, hot;
+            for (int c = 1; c < cols; ++c)
+            {
+                auto& path = (hs[(size_t) c] + hs[(size_t) c - 1]) * 0.5f > hotLevel ? hot : cool;
+                path.startNewSubPath (pts[(size_t) c - 1]);
+                path.lineTo (pts[(size_t) c]);
+            }
+            if (havePrev)
+                for (int c = 0; c < cols; ++c)
+                {
+                    auto& path = (hs[(size_t) c] + prevH[(size_t) c]) * 0.5f > hotLevel ? hot : cool;
+                    path.startNewSubPath (pts[(size_t) c]);
+                    path.lineTo (prev[(size_t) c]);
+                }
+            const auto coolCol = L.line.interpolatedWith (L.pulse, pulse);
+            const auto hotCol  = L.hot.interpolatedWith (juce::Colours::white, 0.25f * pulse);
+            const float w = 0.7f + 0.8f * fade + 1.6f * pulse;
+            if (i < 8 || pulse > 0.05f)       // glow on the nearest rows and on the beat wave
+            {
+                g.setColour (coolCol.withAlpha ((0.10f + 0.25f * pulse) * juce::jmax (fade, pulse)));
+                g.strokePath (cool, juce::PathStrokeType (w * 3.0f));
+                g.setColour (hotCol.withAlpha (0.25f * juce::jmax (fade, 0.4f)));
+                g.strokePath (hot, juce::PathStrokeType (w * 3.5f));
+            }
+            g.setColour (coolCol.withAlpha (juce::jmin (1.0f, 0.25f + 0.65f * fade + 0.5f * pulse)));
+            g.strokePath (cool, juce::PathStrokeType (w));
+            g.setColour (hotCol.withAlpha (juce::jmin (1.0f, 0.45f + 0.55f * fade)));
+            g.strokePath (hot, juce::PathStrokeType (w * 1.15f));
+
+            // sparks on the highest peaks of the nearest rows
+            if (i < 12)
+                for (int c = 0; c < cols; ++c)
+                    if (hs[(size_t) c] > 3.2f * L.heightScale)
+                    {
+                        const float rr = 1.5f + fade * 2.5f;
+                        g.setColour (hotCol.withAlpha (0.3f * fade));
+                        g.fillEllipse (Rectangle<float> (rr * 4.0f, rr * 4.0f).withCentre (pts[(size_t) c]));
+                        g.setColour (juce::Colours::white.withAlpha (0.8f * fade));
+                        g.fillEllipse (Rectangle<float> (rr, rr).withCentre (pts[(size_t) c]));
+                    }
+
+            prev = pts;
+            prevH = hs;
+            havePrev = true;
+        }
+
+
+        // haze: the land melts into the horizon, new rows come out of it
+        {
+            const auto farY = project (0.0f, 0.0f, zFar).y;
+            const float bandH = juce::jmax (6.0f, (farY - horizonY) * 1.3f + 4.0f);
+            g.setGradientFill (juce::ColourGradient (L.haze.withAlpha (0.42f), 0.0f, horizonY - 2.0f, L.haze.withAlpha (0.0f), 0.0f, horizonY + bandH, false));
+            g.fillRect (Rectangle<float> (r.getX() - L.extend, horizonY - 2.0f, r.getWidth() + 2.0f * L.extend, bandH + 2.0f));
+        }
+    }
+
+    //==========================================================================
+    //  1  HYPERDRIVE
     //==========================================================================
     void paintHyperdrive (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg, bool characters)
     {
-        constexpr int cols = 27, numRows = 24;
-        const float spacing = 1.0f, halfWidth = 16.0f;
         const auto beam = t[Role::beam], alt = t[Role::beamAlt], accent = t[Role::accent];
-        const auto ground = t[Role::screen].darker (0.4f);
-
-        // sky
         const float horizonY = r.getY() + r.getHeight() * 0.5f;
         if (skyNeedsUpdate (st, r))
-            st.sky = gradientImage (r.toNearestInt(), t[Role::screen].darker (0.6f), accent.withMultipliedBrightness (0.45f).withMultipliedSaturation (0.8f), 0.5f);
+            st.sky = gradientImage (st, r.toNearestInt(), t[Role::screen].darker (0.6f), accent.withMultipliedBrightness (0.45f).withMultipliedSaturation (0.8f), 0.5f);
         g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
-        // stars
         for (int i = 0; i < 90; ++i)
         {
             const auto x = r.getX() + hash (i * 3) * r.getWidth();
@@ -117,157 +324,12 @@ namespace
             g.fillEllipse (Rectangle<float> (R * 2.8f, R * 2.8f).withCentre (c));
         }
 
-        // terrain rows: each new row is the spectrum right now; the rows travel towards you.
-        // Low frequencies rise next to the road, highs on the far sides; the road itself trembles with the waveform.
-        if (st.rows.size() != (size_t) numRows)
-        {
-            st.rows.assign ((size_t) numRows, {});
-            for (auto& row : st.rows) row.fill (0.0f);
-        }
-        const float speed = (bg ? 3.5f : 5.0f) + 12.0f * in.level + 8.0f * in.beat;
-        st.scroll += st.dt * speed;
-        const bool haveBands = std::any_of (in.bands.begin(), in.bands.end(), [] (float b) { return b > 0.001f; });
-        while (st.scroll >= spacing)
-        {
-            st.scroll -= spacing;
-            std::array<float, 33> row {};
-            for (int c = 0; c < cols; ++c)
-            {
-                const float side = std::abs ((float) c - (float) (cols / 2)) / (float) (cols / 2);    // 0 centre .. 1 edge
-                const float n = st.rng.nextFloat();
-                if (side < 0.12f)
-                {
-                    const int k = juce::jlimit (0, 63, (int) ((float) c / (float) (cols - 1) * 63.0f));
-                    row[(size_t) c] = 0.25f * std::abs (in.wave[(size_t) k]) * (0.4f + in.level);
-                    continue;
-                }
-                const float m = juce::jlimit (0.0f, 1.0f, (side - 0.12f) / 0.88f);
-                float band;
-                if (haveBands)
-                {
-                    const float pos = m * 23.0f;
-                    const int i0 = (int) pos;
-                    const float fr = pos - (float) i0;
-                    band = in.bands[(size_t) i0] * (1.0f - fr) + in.bands[(size_t) juce::jmin (23, i0 + 1)] * fr;
-                }
-                else
-                    band = m < 0.33f ? in.low : (m < 0.66f ? in.mid : in.high);
-                const float ramp = juce::jlimit (0.0f, 1.0f, (side - 0.12f) / 0.18f);
-                row[(size_t) c] = ramp * (0.2f + 5.2f * std::pow (band, 1.35f) * (0.8f + 0.2f * n) + 0.5f * n * m);
-            }
-            st.rows.erase (st.rows.begin());
-            st.rows.push_back (row);
-        }
 
-        // every beat sends a wave of light from the horizon towards you
-        if (in.beat > 0.95f && st.lastBeat <= 0.95f)
-            for (auto& p : st.pulses)
-                if (p < 0.0f) { p = 1.2f + (float) numRows * spacing; break; }
-        st.lastBeat = in.beat;
-        for (auto& p : st.pulses)
-            if (p >= 0.0f) { p -= st.dt * (18.0f + speed); if (p < 0.4f) p = -1.0f; }
-
-        // horizon line (behind the mountains)
-        g.setColour (beam.withAlpha (0.6f));
-        g.fillRect (r.getX(), horizonY - 0.5f, r.getWidth(), 1.0f);
-
-        const float camH = 2.4f, f = r.getWidth() * 0.55f;
-        auto project = [&] (float x, float y, float z) { return Point<float> (r.getCentreX() + x / z * f, horizonY + (camH - y) / z * f); };
-        const float hotLevel = 1.7f;
-
-        std::array<Point<float>, 33> prev {};
-        std::array<float, 33> prevH {};
-        bool havePrev = false;
-        for (int i = numRows - 1; i >= 0; --i)       // far -> near
-        {
-            const float z = 1.2f + (float) i * spacing - st.scroll;
-            if (z < 0.3f) continue;
-            const auto& hs = st.rows[(size_t) i];
-            std::array<Point<float>, 33> pts {};
-            float maxH = 0.0f;
-            for (int c = 0; c < cols; ++c)
-            {
-                const float x = -halfWidth + 2.0f * halfWidth * (float) c / (float) (cols - 1);
-                pts[(size_t) c] = project (x, hs[(size_t) c], z);
-                maxH = juce::jmax (maxH, hs[(size_t) c]);
-            }
-            // how close is a beat wave to this row
-            float pulse = 0.0f;
-            for (auto p : st.pulses)
-                if (p >= 0.0f) pulse = juce::jmax (pulse, 1.0f - std::abs (p - z) / 1.3f);
-            pulse = juce::jlimit (0.0f, 1.0f, pulse);
-
-            // surface between this row and the farther one (strip fill: ~1x overdraw)
-            const auto stripCol = ground.interpolatedWith (alt, juce::jlimit (0.0f, 0.22f, maxH * 0.035f))
-                                        .interpolatedWith (accent, 0.35f * pulse);
-            if (havePrev)
-            {
-                Path strip;
-                strip.startNewSubPath (pts[0]);
-                for (int c = 1; c < cols; ++c) strip.lineTo (pts[(size_t) c]);
-                for (int c = cols - 1; c >= 0; --c) strip.lineTo (prev[(size_t) c]);
-                strip.closeSubPath();
-                g.setColour (stripCol);
-                g.fillPath (strip);
-            }
-            if (i == 0 || z - spacing < 0.3f)
-            {
-                Path below;
-                below.startNewSubPath (pts[0].x, r.getBottom() + 4.0f);
-                for (int c = 0; c < cols; ++c) below.lineTo (pts[(size_t) c]);
-                below.lineTo (pts[cols - 1].x, r.getBottom() + 4.0f);
-                below.closeSubPath();
-                g.setColour (ground);
-                g.fillPath (below);
-            }
-
-            // lines: cool where it is low, hot (alt colour) on the crests
-            const float fade = 1.0f - (float) i / (float) numRows;
-            Path cool, hot;
-            for (int c = 1; c < cols; ++c)
-            {
-                auto& path = (hs[(size_t) c] + hs[(size_t) c - 1]) * 0.5f > hotLevel ? hot : cool;
-                path.startNewSubPath (pts[(size_t) c - 1]);
-                path.lineTo (pts[(size_t) c]);
-            }
-            if (havePrev)
-                for (int c = 0; c < cols; ++c)
-                {
-                    auto& path = (hs[(size_t) c] + prevH[(size_t) c]) * 0.5f > hotLevel ? hot : cool;
-                    path.startNewSubPath (pts[(size_t) c]);
-                    path.lineTo (prev[(size_t) c]);
-                }
-            const auto coolCol = beam.interpolatedWith (accent, pulse);
-            const auto hotCol  = alt.interpolatedWith (juce::Colours::white, 0.25f * pulse);
-            const float w = 0.7f + 0.8f * fade + 1.6f * pulse;
-            if (i < 8 || pulse > 0.05f)       // glow on the nearest rows and on the beat wave
-            {
-                g.setColour (coolCol.withAlpha ((0.10f + 0.25f * pulse) * juce::jmax (fade, pulse)));
-                g.strokePath (cool, juce::PathStrokeType (w * 3.0f));
-                g.setColour (hotCol.withAlpha (0.25f * juce::jmax (fade, 0.4f)));
-                g.strokePath (hot, juce::PathStrokeType (w * 3.5f));
-            }
-            g.setColour (coolCol.withAlpha (juce::jmin (1.0f, 0.25f + 0.65f * fade + 0.5f * pulse)));
-            g.strokePath (cool, juce::PathStrokeType (w));
-            g.setColour (hotCol.withAlpha (juce::jmin (1.0f, 0.45f + 0.55f * fade)));
-            g.strokePath (hot, juce::PathStrokeType (w * 1.15f));
-
-            // sparks on the highest peaks of the nearest rows
-            if (i < 12)
-                for (int c = 0; c < cols; ++c)
-                    if (hs[(size_t) c] > 3.2f)
-                    {
-                        const float rr = 1.5f + fade * 2.5f;
-                        g.setColour (hotCol.withAlpha (0.3f * fade));
-                        g.fillEllipse (Rectangle<float> (rr * 4.0f, rr * 4.0f).withCentre (pts[(size_t) c]));
-                        g.setColour (juce::Colours::white.withAlpha (0.8f * fade));
-                        g.fillEllipse (Rectangle<float> (rr, rr).withCentre (pts[(size_t) c]));
-                    }
-
-            prev = pts;
-            prevH = hs;
-            havePrev = true;
-        }
+        TerrainLook L;
+        L.line = beam; L.hot = alt; L.pulse = accent;
+        L.ground = t[Role::screen].darker (0.4f);
+        L.haze = accent.withMultipliedBrightness (0.55f);
+        drawTerrain (g, r, in, st, L, bg);
 
         // a wireframe icosahedron floating in the sky, pulsing with the beat
         if (characters)
@@ -294,13 +356,250 @@ namespace
     }
 
     //==========================================================================
+    //  4  FIGHTER JET: the same music terrain, seen from a cockpit
+    //==========================================================================
+    void hudText (juce::Graphics& g, const juce::String& text, Rectangle<float> r, Colour c, float size, juce::Justification j)
+    {
+        g.setFont (mono (size, true));
+        g.setColour (c);
+        g.drawText (text, r, j, false);
+    }
+
+    void paintFighter (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg, bool characters)
+    {
+        const auto hud = t[Role::beam], amber = t[Role::beamAlt], warn = t[Role::bad];
+        const auto scr = t[Role::screen];
+
+        // flight: bank with the stereo balance (and a slow weave), the nose pulls up on the beats
+        const float t0 = (float) in.seconds;
+        const float rollTarget = juce::jlimit (-0.6f, 0.6f, in.balance * 0.9f + std::sin (t0 * 0.23f) * 0.14f + std::sin (t0 * 0.71f) * 0.05f);
+        st.roll = smooth (st.roll, rollTarget, st.dt, 500.0f);
+        st.pitch = smooth (st.pitch, in.beat * 0.06f + in.level * 0.02f, st.dt, in.beat > st.pitch ? 60.0f : 260.0f);
+        const float horizon = 0.46f + st.pitch;
+        const Point<float> centre { r.getCentreX(), r.getY() + r.getHeight() * horizon };
+        const float ext = juce::jmax (r.getWidth(), r.getHeight()) * 0.6f;
+
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (r.toNearestInt());
+            g.addTransform (juce::AffineTransform::rotation (st.roll, centre.x, centre.y));
+            // night-vision sky
+            g.setColour (scr.darker (0.3f));
+            g.fillRect (r.expanded (ext));
+            g.setGradientFill (juce::ColourGradient (hud.withAlpha (0.0f), 0.0f, centre.y - r.getHeight() * 0.35f, hud.withAlpha (0.16f), 0.0f, centre.y, false));
+            g.fillRect (Rectangle<float> (r.getX() - ext, centre.y - r.getHeight() * 0.35f, r.getWidth() + 2.0f * ext, r.getHeight() * 0.35f));
+
+            TerrainLook L;
+            L.line = hud; L.hot = amber; L.pulse = juce::Colours::white.interpolatedWith (hud, 0.3f);
+            L.ground = scr.interpolatedWith (hud, 0.06f);
+            L.haze = hud.withMultipliedBrightness (0.5f);
+            L.camH = 5.0f; L.horizon = horizon; L.halfWidth = 24.0f; L.heightScale = 1.7f; L.speed = 1.7f; L.valley = 0.16f;
+            L.extend = ext;
+            drawTerrain (g, r, in, st, L, bg);
+
+            // pitch ladder (rolls with the world)
+            const float step = r.getHeight() * 0.12f;
+            for (int k = -3; k <= 3; ++k)
+            {
+                if (k == 0) continue;
+                const float y = centre.y - (float) k * step + st.pitch * r.getHeight();
+                const float w = r.getWidth() * 0.12f;
+                const auto col = hud.withAlpha (0.75f);
+                g.setColour (col);
+                if (k > 0)
+                {
+                    g.fillRect (centre.x - w * 1.6f, y, w, 1.2f);
+                    g.fillRect (centre.x + w * 0.6f, y, w, 1.2f);
+                }
+                else
+                    for (int d = 0; d < 4; ++d)
+                    {
+                        g.fillRect (centre.x - w * 1.6f + (float) d * w * 0.27f, y, w * 0.15f, 1.2f);
+                        g.fillRect (centre.x + w * 0.6f + (float) d * w * 0.27f, y, w * 0.15f, 1.2f);
+                    }
+                hudText (g, juce::String (std::abs (k) * 5), Rectangle<float> (26.0f, 12.0f).withCentre ({ centre.x - w * 1.85f, y }), col, 9.0f, juce::Justification::centred);
+                hudText (g, juce::String (std::abs (k) * 5), Rectangle<float> (26.0f, 12.0f).withCentre ({ centre.x + w * 1.85f, y }), col, 9.0f, juce::Justification::centred);
+            }
+        }
+
+        if (! characters) return;      // behind the panels: only the flight, no instruments
+
+        // fixed HUD: boresight, flight path marker, tapes, G, warnings
+        const auto hudCol = hud.withAlpha (0.9f);
+        const float u = juce::jmin (r.getWidth(), r.getHeight()) / 100.0f;
+        g.setColour (hudCol);
+        const Point<float> bore { r.getCentreX(), r.getY() + r.getHeight() * 0.46f };
+        {
+            Path wSym;
+            wSym.startNewSubPath (bore.x - 7.0f * u, bore.y); wSym.lineTo (bore.x - 3.5f * u, bore.y);
+            wSym.lineTo (bore.x - 1.75f * u, bore.y + 2.0f * u); wSym.lineTo (bore.x, bore.y);
+            wSym.lineTo (bore.x + 1.75f * u, bore.y + 2.0f * u); wSym.lineTo (bore.x + 3.5f * u, bore.y); wSym.lineTo (bore.x + 7.0f * u, bore.y);
+            g.strokePath (wSym, juce::PathStrokeType (1.4f));
+        }
+        {
+            // flight path marker drifts with the bank and the pull-ups
+            const Point<float> fpm { bore.x - st.roll * 18.0f * u, bore.y + 6.0f * u - st.pitch * r.getHeight() * 0.8f };
+            g.drawEllipse (Rectangle<float> (3.4f * u, 3.4f * u).withCentre (fpm), 1.4f);
+            g.drawLine (fpm.x - 5.0f * u, fpm.y, fpm.x - 1.7f * u, fpm.y, 1.4f);
+            g.drawLine (fpm.x + 1.7f * u, fpm.y, fpm.x + 5.0f * u, fpm.y, 1.4f);
+            g.drawLine (fpm.x, fpm.y - 1.7f * u, fpm.x, fpm.y - 3.6f * u, 1.4f);
+        }
+        // heading tape
+        {
+            const float heading = std::fmod (360.0f + t0 * 3.0f + st.roll * 40.0f, 360.0f);
+            auto tape = Rectangle<float> (r.getWidth() * 0.4f, 6.0f * u).withCentre ({ r.getCentreX(), r.getY() + 6.0f * u });
+            for (int d = -30; d <= 30; d += 5)
+            {
+                const float hd = std::floor (heading / 5.0f) * 5.0f + (float) d;
+                const float x = tape.getCentreX() + (hd - heading) / 30.0f * tape.getWidth() * 0.5f;
+                if (x < tape.getX() || x > tape.getRight()) continue;
+                const bool major = std::fmod (hd + 360.0f, 10.0f) < 0.5f;
+                g.fillRect (x, tape.getBottom() - (major ? 2.4f : 1.4f) * u, 1.0f, (major ? 2.4f : 1.4f) * u);
+                if (major) hudText (g, juce::String (((int) hd + 360) % 360 / 10).paddedLeft ('0', 2), Rectangle<float> (20.0f, 10.0f).withCentre ({ x, tape.getY() + 1.2f * u }), hudCol, 8.5f, juce::Justification::centred);
+            }
+            g.drawRect (Rectangle<float> (7.0f * u, 3.6f * u).withCentre ({ tape.getCentreX(), tape.getBottom() + 3.0f * u }), 1.0f);
+            hudText (g, juce::String ((int) heading).paddedLeft ('0', 3), Rectangle<float> (7.0f * u, 3.6f * u).withCentre ({ tape.getCentreX(), tape.getBottom() + 3.0f * u }), hudCol, 9.0f, juce::Justification::centred);
+        }
+        // speed (level) and altitude (bass) boxes
+        {
+            const int kts = 320 + (int) (in.level * 560.0f);
+            const int alt = 1200 + (int) (in.low * 9000.0f);
+            auto box = [&] (const juce::String& label, const juce::String& value, float x)
+            {
+                const auto b = Rectangle<float> (13.0f * u, 4.4f * u).withCentre ({ x, bore.y });
+                g.setColour (hudCol);
+                g.drawRect (b, 1.0f);
+                hudText (g, value, b, hudCol, 10.0f, juce::Justification::centred);
+                hudText (g, label, b.translated (0.0f, -4.6f * u), hud.withAlpha (0.7f), 8.0f, juce::Justification::centred);
+            };
+            box ("SPD", juce::String (kts), r.getX() + r.getWidth() * 0.16f);
+            box ("ALT", juce::String (alt), r.getRight() - r.getWidth() * 0.16f);
+            hudText (g, "G " + juce::String (1.0f + 6.5f * in.beat, 1), Rectangle<float> (14.0f * u, 4.0f * u).withPosition (r.getX() + r.getWidth() * 0.09f, r.getBottom() - 12.0f * u), hudCol, 10.0f, juce::Justification::centredLeft);
+            hudText (g, in.silent ? juce::String ("AUTOPILOT") : juce::String ("MASTER ARM"), Rectangle<float> (24.0f * u, 4.0f * u).withPosition (r.getRight() - r.getWidth() * 0.09f - 24.0f * u, r.getBottom() - 12.0f * u), hudCol, 9.0f, juce::Justification::centredRight);
+        }
+        // clipping: PULL UP
+        if (in.clip || in.seconds - st.lastClip < 0.9)
+        {
+            if (in.clip) st.lastClip = in.seconds;
+            if (std::fmod (in.seconds * 6.0, 1.0) < 0.6)
+            {
+                const auto b = Rectangle<float> (30.0f * u, 7.0f * u).withCentre ({ bore.x, bore.y + 16.0f * u });
+                g.setColour (warn.withAlpha (0.25f));
+                g.fillRect (b);
+                g.setColour (warn);
+                g.drawRect (b, 2.0f);
+                hudText (g, "PULL UP", b, warn, 14.0f, juce::Justification::centred);
+            }
+        }
+        juce::ignoreUnused (bg);
+    }
+
+    //==========================================================================
+    //  5  DOLPHIN: car-stereo dot display, a dolphin riding the sound waves
+    //==========================================================================
+    void lcdDot (juce::Graphics& g, Point<float> p, float d, Colour c)   { g.setColour (c); g.fillRect (p.x - d * 0.5f, p.y - d * 0.5f, d, d); }
+
+    void paintDolphinSea (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg, bool characters)
+    {
+        const auto c = t[Role::beam], alt = t[Role::beamAlt], scr = t[Role::screen];
+        g.setColour (scr);
+        g.fillRect (r);
+        const float d = juce::jlimit (2.0f, 4.0f, r.getHeight() / 110.0f);     // dot size
+        const float pitch = d * 1.6f;
+
+        // unlit LCD matrix
+        g.setColour (c.withAlpha (0.045f));
+        for (float y = r.getY() + pitch * 0.5f; y < r.getBottom(); y += pitch * 2.0f)
+            for (float x = r.getX() + pitch * 0.5f; x < r.getRight(); x += pitch * 2.0f)
+                g.fillRect (x, y, d, d);
+
+        // car-stereo spectrum: 16 dot bars along the top, with falling peak dots
+        {
+            const int bars = 16;
+            const auto top = r.withHeight (r.getHeight() * 0.28f).reduced (r.getWidth() * 0.06f, pitch * 2.0f);
+            const float bw = top.getWidth() / (float) bars;
+            const int rowsN = juce::jmax (4, (int) (top.getHeight() / pitch));
+            for (int b = 0; b < bars; ++b)
+            {
+                const float v = in.bands[(size_t) juce::jmin (23, b * 3 / 2)];
+                auto& pk = st.lcdPeaks[(size_t) b];
+                pk = juce::jmax (v, pk - st.dt * 0.6f);
+                const int lit = (int) (v * (float) rowsN), peakRow = (int) (pk * (float) rowsN);
+                for (int k = 0; k < rowsN; ++k)
+                {
+                    const bool on = k < lit, peak = k == peakRow && peakRow > 0;
+                    if (! on && ! peak) continue;
+                    for (float x = top.getX() + (float) b * bw + pitch * 0.5f; x < top.getX() + (float) (b + 1) * bw - pitch * 0.6f; x += pitch)
+                        lcdDot (g, { x, top.getBottom() - (float) k * pitch }, d, (k > rowsN * 3 / 4 || peak) ? alt : c.withAlpha (0.85f));
+                }
+            }
+        }
+
+        // the sea: dotted waves made of the sound, rolling to the left
+        const float water = r.getY() + r.getHeight() * 0.7f;
+        st.seaPhase += st.dt * (0.6f + 2.0f * in.level);
+        for (int layer = 0; layer < 3; ++layer)
+        {
+            const float y0 = water + (float) layer * pitch * 3.0f;
+            const float amp = r.getHeight() * (0.035f + 0.06f * in.level) * (1.0f - 0.25f * (float) layer);
+            for (float x = r.getX() + pitch * 0.5f; x < r.getRight(); x += pitch)
+            {
+                const float u = (x - r.getX()) / r.getWidth();
+                const int k = juce::jlimit (0, 63, (int) (std::fmod (u + st.seaPhase * 0.1f * (float) (layer + 1), 1.0f) * 63.0f));
+                const float y = y0 + in.wave[(size_t) k] * amp + std::sin (u * 9.0f + st.seaPhase * 2.0f + (float) layer) * amp * 0.4f;
+                lcdDot (g, { x, y }, d, c.withAlpha (0.75f - 0.2f * (float) layer));
+            }
+        }
+
+        if (! characters) return;
+
+        // the dolphin swims along and leaps on the beats
+        st.dolphinX += st.dt * (0.05f + 0.08f * in.level);
+        if (st.dolphinX > 1.25f) st.dolphinX = -0.25f;
+        if (st.jump < 0.0f && ! in.silent && in.beat > 0.9f && st.dolphinX > 0.05f && st.dolphinX < 0.8f)
+        {
+            st.jump = 0.0f;
+            st.jumpHeight = 0.25f + 0.4f * in.level;
+        }
+        const float size = juce::jlimit (14.0f, 70.0f, juce::jmin (r.getHeight() * 0.16f, r.getWidth() * 0.1f));
+        float y = water + size * 0.12f + std::sin ((float) in.seconds * 3.0f) * size * 0.06f;
+        float angle = std::sin ((float) in.seconds * 3.0f + 1.0f) * 0.08f;
+        if (st.jump >= 0.0f)
+        {
+            st.jump += st.dt / 1.1f;
+            const float j = juce::jlimit (0.0f, 1.0f, st.jump);
+            y -= std::sin (j * pi) * r.getHeight() * st.jumpHeight;
+            angle = -std::cos (j * pi) * 0.8f;
+            if (st.jump >= 1.0f) { st.jump = -1.0f; st.splash = (float) in.seconds; }
+        }
+        const float x = r.getX() + r.getWidth() * st.dolphinX;
+        const auto pose = juce::AffineTransform::scale (size, size).rotated (angle).translated (x, y);
+        for (const auto& p0 : draw::dolphinDotPoints())
+        {
+            const auto p = p0.transformedBy (pose);
+            const bool under = p.y > water + 2.0f;
+            lcdDot (g, p, d * 0.85f, under ? c.withAlpha (0.15f) : c);
+        }
+        // splash when it dives back in
+        const float sp = 1.0f - (float) (in.seconds - st.splash) / 0.6f;
+        if (sp > 0.0f)
+            for (int i = 0; i < 9; ++i)
+            {
+                const float a = pi * (0.1f + 0.8f * (float) i / 8.0f);
+                const float rr = size * (0.4f + 0.6f * (1.0f - sp));
+                lcdDot (g, { x + size * 0.3f - std::cos (a) * rr, water - std::sin (a) * rr * sp }, d, alt.withAlpha (sp));
+            }
+        juce::ignoreUnused (bg);
+    }
+
+    //==========================================================================
     //  2  COMIC: masked villain on the mic
     //==========================================================================
     const char* const comicWords[] = { "BOOM!", "BAM!", "POW!", "WHAM!", "THUD!", "BLAM!" };
 
     void makeHalftone (State& st, Rectangle<int> size, const Theme& t)
     {
-        st.halftone = juce::Image (juce::Image::ARGB, juce::jmax (1, size.getWidth()), juce::jmax (1, size.getHeight()), true);
+        st.halftone = newImage (st, juce::Image::ARGB, size, true);
         juce::Graphics g (st.halftone);
         const auto dot = t[Role::beamAlt].withAlpha (0.55f);
         const auto dot2 = t[Role::accent].withAlpha (0.45f);
@@ -802,7 +1101,7 @@ namespace
 
     void makeHills (State& st, Rectangle<int> size)
     {
-        st.hills = juce::Image (juce::Image::ARGB, juce::jmax (1, size.getWidth()), juce::jmax (1, size.getHeight()), true);
+        st.hills = newImage (st, juce::Image::ARGB, size, true);
         juce::Graphics g (st.hills);
         r3d::Camera cam;
         cam.view = size.withZeroOrigin().toFloat();
@@ -977,8 +1276,8 @@ namespace
         const float horizonY = r.getY() + r.getHeight() * 0.56f;
         if (skyNeedsUpdate (st, r))
         {
-            st.sky = gradientImage (r.toNearestInt(), dayTop, dayLow, 0.56f);
-            st.skyNight = gradientImage (r.toNearestInt(), nightTop, nightLow, 0.56f);
+            st.sky = gradientImage (st, r.toNearestInt(), dayTop, dayLow, 0.56f);
+            st.skyNight = gradientImage (st, r.toNearestInt(), nightTop, nightLow, 0.56f);
         }
         if (night < 0.99f) g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
         if (night > 0.01f)
@@ -1240,6 +1539,8 @@ void paint (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, cons
     switch (kind)
     {
         case comic:      paintComic (g, area, t, in, st, asBackground, characters); break;
+        case fighter:    paintFighter (g, area, t, in, st, asBackground, characters); break;
+        case dolphin:    paintDolphinSea (g, area, t, in, st, asBackground, characters); break;
         case farm:       paintFarm (g, area, t, in, st, asBackground, characters); break;
         case hyperdrive:
         default:         paintHyperdrive (g, area, t, in, st, asBackground, characters); break;

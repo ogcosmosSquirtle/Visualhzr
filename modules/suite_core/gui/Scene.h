@@ -18,12 +18,13 @@
 namespace suite::scene
 {
 
-enum Kind { none = 0, hyperdrive, comic, farm, numKinds };
+enum Kind { none = 0, hyperdrive, comic, farm, fighter, dolphin, numKinds };
 
-inline juce::StringArray names()   { return { "None", "Hyperdrive (3D terrain)", "Comic villain", "Boi Burro (ox + donkey)" }; }
+inline juce::StringArray names()   { return { "None", "Hyperdrive (3D terrain)", "Comic villain", "Boi Burro (ox + donkey)",
+                                              "Fighter jet (cockpit flight)", "Dolphin (car-stereo sea)" }; }
 
 /** True if this scene uses the spectrum bands (the host then keeps the FFT running). */
-inline bool needsSpectrum (int kind)   { return kind == hyperdrive; }
+inline bool needsSpectrum (int kind)   { return kind == hyperdrive || kind == fighter || kind == dolphin; }
 
 /** What the music is doing right now (all 0..1). */
 struct Input
@@ -34,6 +35,7 @@ struct Input
     float beat = 0.0f;             // transient pulse, decays after each hit
     bool clip = false;             // something just clipped
     bool silent = true;            // no audio (standby)
+    float balance = 0.0f;          // -1 left .. +1 right
 
     std::array<float, 24> bands {};   // spectrum, low -> high (log spaced), 0..1
     std::array<float, 64> wave {};    // the latest waveform, -1..1 (auto-gained)
@@ -52,6 +54,14 @@ struct State
     float scroll = 0.0f;
     std::array<float, 4> pulses { -1.0f, -1.0f, -1.0f, -1.0f };   // beat waves rushing towards the viewer (z)
     float lastBeat = 0.0f;
+
+    // fighter jet
+    float roll = 0.0f, pitch = 0.0f;
+    double lastClip = -10.0;
+
+    // dolphin sea
+    std::array<float, 16> lcdPeaks {};
+    float seaPhase = 0.0f, dolphinX = 0.1f, jump = -1.0f, jumpHeight = 0.3f, splash = -10.0f;
 
     // comic
     juce::Image halftone;
@@ -73,6 +83,7 @@ struct State
     double lastFlight = -10.0;
 
     juce::Rectangle<int> cachedFor;
+    bool softwareImages = false;      // set by the host when painting into a transparent window
 
     // pre-rendered skies (big gradients are expensive to fill every frame)
     juce::Image sky, skyNight;

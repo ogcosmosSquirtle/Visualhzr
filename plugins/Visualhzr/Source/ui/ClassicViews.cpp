@@ -61,8 +61,8 @@ juce::Image VUDisplay::renderFace (juce::Rectangle<float> area, const juce::Stri
     const auto pal = vu::palette (t, classic);
     const float scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
 
-    juce::Image img (juce::Image::ARGB, juce::jmax (1, juce::roundToInt (area.getWidth() * scale)),
-                     juce::jmax (1, juce::roundToInt (area.getHeight() * scale)), true);
+    auto img = suite::draw::cacheImage (*this, juce::Image::ARGB, juce::roundToInt (area.getWidth() * scale),
+                                        juce::roundToInt (area.getHeight() * scale), true);
     juce::Graphics g (img);
     g.addTransform (juce::AffineTransform::scale (scale));
 
@@ -485,6 +485,7 @@ void ArtDisplay::frame()
 void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto& t = theme();
+    state.softwareImages = suite::draw::inTransparentWindow (*this);
     suite::scene::paint (g, r, t, an.scene, state, t.scene != 0 ? t.scene : (int) suite::scene::hyperdrive, false);
 }
 
