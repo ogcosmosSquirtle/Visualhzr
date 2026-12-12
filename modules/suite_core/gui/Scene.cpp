@@ -850,11 +850,16 @@ namespace
             moon.addEllipse (Rectangle<float> (R * 1.6f, R * 1.6f).withCentre (orb));
             Path cut;
             cut.addEllipse (Rectangle<float> (R * 1.6f, R * 1.6f).withCentre (orb.translated (R * 0.55f, -R * 0.2f)));
-            g.setColour (Colour (0xfff3ecd2).withAlpha (night));
             {
+                // crescent: the moon, then the sky colour over its shadowed part
                 juce::Graphics::ScopedSaveState ss (g);
-                g.excludeClipRegion (cut.getBounds().toNearestInt());
+                g.reduceClipRegion (moon);
+                g.setColour (Colour (0xfff3ecd2).withAlpha (night));
                 g.fillPath (moon);
+                const float k = juce::jlimit (0.0f, 1.0f, (orb.y - r.getY()) / juce::jmax (1.0f, horizonY - r.getY()));
+                const auto skyAt = dayTop.interpolatedWith (dayLow, k).interpolatedWith (nightTop.interpolatedWith (nightLow, k), night);
+                g.setColour (skyAt);
+                g.fillPath (cut);
             }
         }
 
