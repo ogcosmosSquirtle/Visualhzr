@@ -44,7 +44,7 @@ void TopBar::paint (juce::Graphics& g)
     g.fillRect (r.removeFromBottom (1.0f));
 
     // logo: a beam glyph + wordmark, on a subtle plate so busy theme backgrounds never get in the way
-    const auto logoFontForPlate = suite::labelFont (14.0f, true).withExtraKerningFactor (0.16f);
+    const auto logoFontForPlate = suite::titleFont (19.0f);
     {
         const auto h = r.getHeight() - 16.0f;
         auto plate = juce::Rectangle<float> (h + 8.0f + suite::textWidth (logoFontForPlate, "VISUALHZR") + 14.0f, h + 6.0f)
@@ -71,7 +71,7 @@ void TopBar::paint (juce::Graphics& g)
 
     logo.removeFromLeft (8.0f);
     // "VISUAL" in the text colour, "HZR" in the accent: the name reads as two parts
-    const auto logoFont = suite::labelFont (14.0f, true).withExtraKerningFactor (0.16f);
+    const auto logoFont = suite::titleFont (19.0f);
     suite::draw::glitchText (g, "VISUAL", logo, t[Role::label], logoFont, juce::Justification::centredLeft, t.grit);
     suite::draw::glitchText (g, "HZR", logo.withTrimmedLeft (suite::textWidth (logoFont, "VISUAL")), t[Role::accent], logoFont,
                              juce::Justification::centredLeft, t.grit);
@@ -361,6 +361,11 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
         juce::Timer::callAfterDelay (1500, [sp = juce::Component::SafePointer<juce::TextButton> (&copyDiag)] { if (sp) sp->setButtonText ("COPY DIAGNOSTICS"); });
     };
 
+    ghostKey.setTooltip ("Shortcut that makes the detached monitors and the mini bar see-through and click-through, "
+                         "so you can use what is behind them (works from any app). Click, then press the keys. Right-click: default (Ctrl+Alt+V)");
+    ghostNow.setTooltip ("Detached monitors faint and click-through right now (same as the shortcut)");
+    ghostNow.onClick = [this] { juce::SharedResourcePointer<GhostMode> g; g->setActive (ghostNow.getToggleState()); };
+
     rows = {
         { "Target",        &target,        28, "Loudness" },
         { "Custom",        &customLufs,    28, "" },
@@ -374,6 +379,8 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
         { "",              &smart,         26, "Behaviour" },
         { "",              &standby,       26, "" },
         { "Frame rate",    &fps,           26, "" },
+        { "See-through",   &ghostKey,      28, "Floating windows" },
+        { "",              &ghostNow,      26, "" },
         { "",              &resetMeters,   28, "Actions" },
         { "",              &defaults,      28, "" },
         { "",              &version,       22, "About" },
@@ -413,6 +420,11 @@ void SettingsPanel::syncFromSettings()
     smoothing.setSelected (s.getInt (id::specSmoothing), juce::dontSendNotification);
     fps.setSelected (s.getInt (id::fps) <= 30 ? 0 : 1, juce::dontSendNotification);
     diag.setToggleState (s.getBool (id::diag), juce::dontSendNotification);
+    {
+        juce::SharedResourcePointer<GhostMode> g;
+        ghostNow.setToggleState (g->isActive(), juce::dontSendNotification);
+        ghostKey.refresh();
+    }
     version.setColour (juce::Label::textColourId, theme()[suite::Role::label]);
     repaint();
 }

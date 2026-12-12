@@ -5,6 +5,7 @@
 #include "RecordControl.h"
 #include "WindowGroup.h"
 #include "Liquid.h"
+#include "GhostMode.h"
 
 namespace visualhzr
 {
@@ -186,24 +187,33 @@ public:
     static constexpr int margin = LiquidField::floatingMargin;   // transparent, for the liquid sides
     juce::Rectangle<int> body() const   { return getLocalBounds().reduced (margin); }
 
+    /** Boi Burro's animals (processor's Roam) moved over this part of the screen: redraw it. */
+    void repaintRoam (juce::Rectangle<float> screenArea);
+
     PanelSpec spec;
 
 private:
     class Chrome;
+    class RoamLayer;
     void themeChanged() override;
     void onFrame();
     void updateHover();
     void rebuildContent();
 
+    void updateRecLeader();
+
     VisualhzrProcessor& proc;
+    GhostFollower ghost { *this };
     suite::SuiteLookAndFeel lnf;
     PanelContent content;
     RecordControl rec { proc };             // appears when the mouse is in its corner
     std::unique_ptr<Chrome> chrome;
+    std::unique_ptr<RoamLayer> roamLayer;   // the visiting animals, over the content
     std::unique_ptr<juce::VBlankAttachment> vblank;
     uint32_t frameIndex = 0;
     double lastDrawnMs = 0.0;
     bool hot = false, liquidWasMoving = false;
+    uint32_t recCheck = 0;
 };
 
 } // namespace visualhzr

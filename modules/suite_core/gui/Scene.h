@@ -18,13 +18,20 @@
 namespace suite::scene
 {
 
-enum Kind { none = 0, hyperdrive, comic, farm, fighter, dolphin, numKinds };
+enum Kind { none = 0, hyperdrive, comic, farm, fighter, dolphin, towers, aurora, lissajous, machine, skyline, tunnel,
+            highway, fractal, numKinds };
 
 inline juce::StringArray names()   { return { "None", "Hyperdrive (3D terrain)", "Comic villain", "Boi Burro (ox + donkey)",
-                                              "Fighter jet (cockpit flight)", "Dolphin (car-stereo sea)" }; }
+                                              "Fighter jet (cockpit flight)", "Dolphin (car-stereo sea)", "Light towers (3D)",
+                                              "Aurora", "Lissajous (CRT)", "Machine room", "Skyline", "Tunnel",
+                                              "Highway (night drive)", "Fractals" }; }
 
 /** True if this scene uses the spectrum bands (the host then keeps the FFT running). */
-inline bool needsSpectrum (int kind)   { return kind == hyperdrive || kind == fighter || kind == dolphin; }
+inline bool needsSpectrum (int kind)
+{
+    return kind == hyperdrive || kind == fighter || kind == dolphin || kind == towers || kind == aurora || kind == skyline || kind == tunnel
+        || kind == highway || kind == fractal;
+}
 
 /** What the music is doing right now (all 0..1). */
 struct Input
@@ -39,6 +46,7 @@ struct Input
 
     std::array<float, 24> bands {};   // spectrum, low -> high (log spaced), 0..1
     std::array<float, 64> wave {};    // the latest waveform, -1..1 (auto-gained)
+    std::array<float, 128> left {}, right {};   // the latest stereo samples (auto-gained), for X-Y figures
     bool wantsSpectrum = false;       // set by scenes that use `bands`
 };
 
@@ -57,7 +65,31 @@ struct State
 
     // fighter jet
     float roll = 0.0f, pitch = 0.0f;
+    juce::Image layer;                // the world drawn upright, rotated as a whole
     double lastClip = -10.0;
+
+    // new scenes
+    std::vector<juce::Path> trails;                 // lissajous afterglow
+    float spin = 0.0f, tunnelZ = 0.0f, gear = 0.0f, piston = 0.0f, gauge = 0.0f;
+    struct Spark { float x = 0, y = 0, vx = 0, vy = 0; double start = 0; };
+    std::vector<Spark> sparks;
+    std::array<float, 24> towerH {};
+
+    // highway
+    struct Car { float x = 0, z = 0, v = 0, brake = 0; int lane = 0, seed = 0; };
+    std::vector<Car> cars;
+    float travelled = 0.0f, speed = 20.0f, camX = 1.8f, steer = 0.0f, lean = 0.0f, rpm = 1.0f, spawnAcc = 0.0f;
+    float dice = 0.0f, diceV = 0.0f, lastCamX = 1.8f, hwBeat = 0.0f;
+    int myLane = 2, carGear = 3, carSeed = 0;
+    double lastLane = -10.0, shiftAt = -10.0;
+    juce::Image skyline;
+
+    // fractals
+    juce::Image fractal;
+    std::array<juce::PixelARGB, 256> palette {};
+    std::vector<juce::PixelARGB> fracBuf;     // the set before the soft blur
+    juce::uint32 paletteKey = 0;
+    float fracT = 0.0f, fracHue = 0.0f, fracZoom = 1.0f;
 
     // dolphin sea
     std::array<float, 16> lcdPeaks {};
@@ -88,6 +120,10 @@ struct State
     std::vector<Acorn> acorns;        // fall from the tree on the bass
     float millAngle = 0.0f, farmBeat = 0.0f;
     double lastFlight = -10.0;
+    bool oxAway = false, donkeyAway = false;   // out visiting other windows (see Roam): not drawn here
+    double chatStart = -10.0, nextChat = 0.0;  // the two chatting now and then
+    int chatDialog = -1, scold = 0;
+    // (a bird with mode 3 is away too)
 
     juce::Rectangle<int> cachedFor;
     bool softwareImages = false;      // set by the host when painting into a transparent window
@@ -101,5 +137,75 @@ struct State
     `characters`: false = only the landscape (when an Art monitor already shows the characters). */
 void paint (juce::Graphics&, juce::Rectangle<float> area, const Theme&, const Input&, State&, int kind, bool asBackground,
             bool characters = true);
+
+/**
+    Boi Burro beyond its frame.
+
+    When the Art monitor sits in a group of floating windows, now and then the ox
+    or the donkey walks out into the neighbouring windows (left / right), stays a
+    while looking at them and walks back; the birds of the cork oak fly across
+    the group, perch on the other windows and come home.  The animals keep their
+    size and pose, so they cross the seams between windows as if the group were
+    one big screen.
+
+    Screen coordinates throughout.  The home monitor calls update() every frame;
+    every window of the group paints what falls inside its body with paint().
+*/
+class Roam
+{
+public:
+    struct Window { juce::Rectangle<float> body; };
+
+    /** `scene`: where the Art scene is drawn (screen); `home`: that window's body;
+        `others`: the other windows of its group.  Moves `st`'s animals out and back. */
+    void update (juce::Rectangle<float> scene, juce::Rectangle<float> home, const std::vector<Window>& others,
+                 const Input&, State&);
+    /** Paints the animals that are out, clipped to `body` (screen); `g` draws in screen coordinates. */
+    void paint (juce::Graphics&, juce::Rectangle<float> body) const;
+    /** Everything back home at once (theme changed, the group split, the monitor closed). */
+    void stop (State&);
+
+    /** Screen area that changed since the last update (old + new positions): repaint it. */
+    juce::Rectangle<float> dirty() const noexcept   { return dirtyArea; }
+    bool isActive() const noexcept                  { return active; }
+
+    const void* owner = nullptr;      // the Art monitor that is "home" (one per plugin instance)
+
+    /** Something one of them says (speech bubble). */
+    struct Line { bool ox = false; juce::String text; double start = 0, length = 0; };
+
+    struct Walker
+    {
+        bool isOx = false;
+        int stage = 0;                // 0 home, 1 going, 2 visiting, 3 coming back
+        float x = 0, feetY = 0;       // relative to the home body's top-left
+        float scale = 1, dir = 1, walk = 0, target = 0, homeScale = 1, homeDir = 1;
+        double until = 0, arrived = 0;
+        int remark = -1;              // short bubble on arrival
+        bool turned = false;
+    };
+    struct Flyer
+    {
+        int bird = -1, stage = 1;     // 1 flying out, 2 perched, 3 flying back
+        juce::Point<float> from, to, pos;   // relative to the home body's top-left
+        float t = 0, length = 1, phase = 0, dir = 1;
+        double until = 0;
+    };
+
+private:
+    juce::Rectangle<float> walkerBounds (const Walker&) const;
+    void finish (State&);
+
+    juce::Rectangle<float> sceneArea, homeBody, dirtyArea, lastDrawn;
+    std::vector<Window> neighbours;
+    Walker ox, donkey;
+    std::vector<Flyer> flyers;
+    // pose shared with the scene (so the animals look the same everywhere)
+    float nod = 0, ear = 0, jaw = 0, tail = 0, unit = 1, birdScale = 1;
+    double seconds = 0, lastMs = 0, nextTrip = 0;   // lastMs: clock of the last update (s)
+    std::vector<Line> lines;          // what they are saying right now
+    bool active = false;
+    juce::Random rng { 77 };
+};
 
 } // namespace suite::scene

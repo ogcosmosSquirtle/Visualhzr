@@ -66,6 +66,7 @@ public:
     suite::StereoRing ring;
     ClipRecorder recorder;          // REC: what Visualhzr hears -> WAV clip (drag into the DAW)
     LiquidField liquid;             // "water drops" between floating windows that join
+    suite::scene::Roam roam;        // Boi Burro's animals visiting the windows of a group
 
     /** Starts or stops a recording; `owner` is the control that shows the resulting clip. */
     void toggleRecording (const void* owner);

@@ -188,6 +188,10 @@ public:
         sceneBox.setTooltip ("Living artwork that reacts to the music: behind the panels and in the Art monitor (+ > Art)");
         sceneBox.onChange = [this] { pushStyle(); };
         addAndMakeVisible (sceneBox);
+        artBox.addItemList (scene::names(), 1);
+        artBox.setTooltip ("What the Art monitor shows (+ > Art) when the theme has no scene behind the panels");
+        artBox.onChange = [this] { pushStyle(); };
+        addAndMakeVisible (artBox);
         for (auto* b : { &lcd, &grat, &mascot })
         {
             b->onClick = [this] { pushStyle(); };
@@ -225,7 +229,7 @@ public:
                 t.grit = manager->current().grit; t.chamfer = manager->current().chamfer; t.hud = manager->current().hud;
                 t.face = manager->current().face; t.segment = manager->current().segment; t.graticule = manager->current().graticule;
                 t.backdrop = manager->current().backdrop; t.mascot = manager->current().mascot;
-                t.scene = manager->current().scene;
+                t.scene = manager->current().scene; t.art = manager->current().art;
                 manager->setCurrent (t);
             });
         };
@@ -289,6 +293,7 @@ public:
         surface.setSelectedItemIndex (t.face, juce::dontSendNotification);
         background.setSelectedItemIndex (t.backdrop, juce::dontSendNotification);
         sceneBox.setSelectedItemIndex (t.scene, juce::dontSendNotification);
+        artBox.setSelectedItemIndex (t.art, juce::dontSendNotification);
         lcd.setToggleState (t.segment, juce::dontSendNotification);
         grat.setToggleState (t.graticule, juce::dontSendNotification);
         mascot.setToggleState (t.mascot == 1, juce::dontSendNotification);
@@ -378,6 +383,7 @@ public:
         styleRow (surface, "Surface");
         styleRow (background, "Background");
         styleRow (sceneBox, "Scene");
+        styleRow (artBox, "Art");
         scan.setBounds (r.getX(), y, r.getWidth() / 2, 26);
         hud.setBounds (r.getX() + r.getWidth() / 2, y, r.getWidth() / 2, 26);
         y += 30;
@@ -426,6 +432,7 @@ private:
         t.face = juce::jmax (0, surface.getSelectedItemIndex());
         t.backdrop = juce::jmax (0, background.getSelectedItemIndex());
         t.scene = juce::jmax (0, sceneBox.getSelectedItemIndex());
+        t.art = juce::jmax (0, artBox.getSelectedItemIndex());
         t.segment = lcd.getToggleState();
         t.graticule = grat.getToggleState();
         t.mascot = mascot.getToggleState() ? 1 : 0;
@@ -440,7 +447,7 @@ private:
     juce::OwnedArray<ColourRow> rows;
     juce::Slider glow, width, persistence, corner, grit, chamfer;
     juce::ToggleButton scan, lightBody, hud, lcd, grat, mascot;
-    juce::ComboBox surface, background, sceneBox;
+    juce::ComboBox surface, background, sceneBox, artBox;
     juce::TextButton oneColour { "ONE COLOUR" };
     std::vector<Section> sections;
     juce::HashMap<juce::String, int> groupLabels, styleLabels;

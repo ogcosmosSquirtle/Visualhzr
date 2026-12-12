@@ -204,14 +204,18 @@ class ArtDisplay : public Display
 {
 public:
     using Display::Display;
+    ~ArtDisplay() override;
     ViewType type() const override { return ViewType::art; }
     bool dimsInStandby() const override   { return false; }
     void frame() override;
 protected:
     void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
     void fillMenu (juce::PopupMenu&) override;
-    void layoutChanged() override   { state = {}; }
+    void layoutChanged() override;
 private:
+    /** Boi Burro in a group of floating windows: the animals go and visit the others. */
+    void updateRoam();
+    void endRoam (bool repaintOthers = true);
     suite::scene::State state;
     double lastPaintMs = 0.0;
 };

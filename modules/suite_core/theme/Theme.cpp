@@ -48,7 +48,7 @@ bool Theme::operator== (const Theme& o) const noexcept
         && juce::exactlyEqual (persistence, o.persistence) && juce::exactlyEqual (cornerRadius, o.cornerRadius) && scanlines == o.scanlines
         && juce::exactlyEqual (grit, o.grit) && juce::exactlyEqual (chamfer, o.chamfer) && hud == o.hud
         && face == o.face && segment == o.segment && graticule == o.graticule && backdrop == o.backdrop && mascot == o.mascot
-        && scene == o.scene;
+        && scene == o.scene && art == o.art;
 }
 
 //==============================================================================
@@ -78,6 +78,7 @@ juce::var Theme::toVar() const
     root->setProperty ("backdrop", backdrop);
     root->setProperty ("mascot", mascot);
     root->setProperty ("scene", scene);
+    root->setProperty ("art", art);
     return juce::var (root);
 }
 
@@ -119,6 +120,7 @@ Theme Theme::fromVar (const juce::var& v, const Theme& fallback)
     t.backdrop     = juce::jlimit (0, 3, (int) v.getProperty ("backdrop", fallback.backdrop));
     t.mascot       = juce::jlimit (0, 1, (int) v.getProperty ("mascot", fallback.mascot));
     t.scene        = juce::jlimit (0, (int) scene::numKinds - 1, (int) v.getProperty ("scene", fallback.scene));
+    t.art          = juce::jlimit (0, (int) scene::numKinds - 1, (int) v.getProperty ("art", fallback.art));
     return t;
 }
 
@@ -162,8 +164,10 @@ namespace
 const std::vector<Theme>& Theme::factoryPresets()
 {
     //                      chassis   edge      screen    grid      label     labelDim  scrText   beam      beamAlt   accent    good      warn      bad       mLow      mMid      mHigh
-    static const std::vector<Theme> presets
+    static const std::vector<Theme> presets = []
     {
+      std::vector<Theme> list
+      {
         //                                                                                                                                                                  glow  width  after  corner scan   grit  chamf  hud
         make ("Grime",      { 0x141618, 0x2D3236, 0x0A0C0D, 0x1B2226, 0xCFD2C8, 0x6E756F, 0x9DB5A2, 0xE4FF5E, 0x3ED6C8, 0xFF5F1F, 0x8FD14F, 0xFFB000, 0xFF3B30, 0x6FBF4A, 0xE4FF5E, 0xFF3B30 }, 0.70f, 1.5f, 0.65f, 3.0f, true,  0.65f, 9.0f, true),
         make ("Rust",       { 0x1A1512, 0x3A2C22, 0x0C0907, 0x2A1D14, 0xE8D7C3, 0x8C7560, 0xD9A066, 0xFF9A3D, 0x61C0B5, 0xFF4E1A, 0x9BCB5C, 0xFFC247, 0xFF3D2E, 0xB8742E, 0xFFB347, 0xFF3D2E }, 0.70f, 1.5f, 0.65f, 3.0f, true,  0.80f, 9.0f, true),
@@ -188,9 +192,30 @@ const std::vector<Theme>& Theme::factoryPresets()
                    Theme::comicFace, false, false, 2, 0, 2),
         withStyle (make ("Boi Burro",     { 0x6B4A2E, 0x3B2615, 0x1E2416, 0x34402A, 0xF6EAD2, 0xC9AE86, 0xE9DDB8, 0xF2C14E, 0x4E8FD6, 0xD9622B, 0x8DBF4A, 0xF2A93B, 0xD9452B, 0x8DBF4A, 0xF2C14E, 0xD9452B }, 0.45f, 1.7f, 0.60f, 5.0f, false, 0.35f, 0.0f, false),
                    Theme::woodFace, false, false, 2, 0, 3),
+        withStyle (make ("Night Drive",   { 0x121316, 0x2E3138, 0x05070A, 0x1A2230, 0xE8ECEF, 0x7D8790, 0xFF9A4A, 0xFF7A1A, 0x4FC3FF, 0xFF3B1F, 0x5EE08A, 0xFFB020, 0xFF2A2A, 0x4FC3FF, 0xFF9A3D, 0xFF2A2A }, 0.80f, 1.6f, 0.60f, 9.0f, false, 0.18f, 0.0f, false),
+                   Theme::glossyFace, true, false, 2, 0, scene::highway),
+        withStyle (make ("Fractal",       { 0x0B0A12, 0x2A2440, 0x05040A, 0x1D1830, 0xEDE7FF, 0x857DA3, 0xBFA8FF, 0x3DF5FF, 0xFF4FD8, 0xFFD84A, 0x4DFFA6, 0xFFB347, 0xFF4D6D, 0x3DF5FF, 0xB57BFF, 0xFF4FD8 }, 0.95f, 1.6f, 0.75f, 7.0f, false, 0.10f, 0.0f, false),
+                   Theme::frostedFace, false, false, 2, 0, scene::fractal),
         make ("Signal",     { 0x000000, 0xFFFFFF, 0x000000, 0x3A3A3A, 0xFFFFFF, 0xC4C4C4, 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0xFFFF00, 0x00FF66, 0xFFAA00, 0xFF3355, 0x00FF66, 0xFFFF00, 0xFF3355 }, 0.0f,  2.0f, 0.30f, 2.0f, false, 0.0f,  0.0f, false),
-    };
+      };
+      // every theme has its own Art monitor
+      const std::pair<const char*, int> arts[] = {
+          { "Grime", scene::machine }, { "Rust", scene::machine }, { "Lab Cream", scene::skyline }, { "Carbon", scene::skyline },
+          { "Phosphor", scene::lissajous }, { "Amber", scene::lissajous }, { "Arctic", scene::aurora }, { "Dusk", scene::tunnel },
+          { "Oscilloscope", scene::lissajous }, { "Tower Boot", scene::towers }, { "Signal", scene::skyline } };
+      for (auto& t : list)
+          for (auto& [name, kind] : arts)
+              if (t.name == name) t.art = kind;
+      return list;
+    }();
     return presets;
+}
+
+int Theme::artKind() const noexcept
+{
+    if (scene != 0) return scene;
+    if (art != 0)   return art;
+    return scene::hyperdrive;
 }
 
 Theme Theme::defaultTheme()

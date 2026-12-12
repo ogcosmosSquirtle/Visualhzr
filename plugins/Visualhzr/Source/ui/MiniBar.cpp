@@ -29,6 +29,7 @@ MiniBar::MiniBar (VisualhzrProcessor& p)
     }
     setTopLeftPosition (x, y);
     setVisible (true);
+    ghost.apply();
 }
 
 MiniBar::~MiniBar()

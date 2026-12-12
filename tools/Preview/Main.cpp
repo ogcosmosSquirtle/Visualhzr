@@ -5,6 +5,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <PluginProcessor.h>
 #include <ui/PluginEditor.h>
+#include <ui/Workspace.h>
 
 namespace
 {
@@ -173,13 +174,112 @@ public:
             for (auto& t : tm->getAllThemes())
                 if (t.name.equalsIgnoreCase (name)) tm->setCurrent (t);
 
+        if (args.contains ("--bench-anim"))
+        {
+            // one theme's Art scene over time with a synthetic song (frames every 2 s)
+            const auto name = arg ("--bench-anim");
+            auto themes = tm->getAllThemes();
+            auto t = themes[0];
+            for (auto& th : themes) if (th.name == name) t = th;
+            juce::Image img (juce::Image::RGB, 620, 420, true, juce::SoftwareImageType());
+            suite::scene::State st;
+            suite::scene::Input in;
+            const auto dir = juce::File (arg ("--bench-out"));
+            double ms = 0.0; int n = 0;
+            for (int i = 0; i < 30 * 24; ++i)
+            {
+                in.seconds = 10.0 + i / 30.0;
+                const float song = i < 60 ? 0.0f : 0.5f + 0.4f * std::sin ((float) i / 90.0f);
+                in.silent = song <= 0.0f;
+                in.level = song; in.low = song * (0.7f + 0.3f * std::sin ((float) i * 0.21f)); in.mid = song * 0.6f; in.high = song * 0.5f;
+                in.beat = (i % 15 == 0 && song > 0.0f) ? 1.0f : in.beat * 0.8f;
+                in.clip = (i % 240) == 200;
+                for (size_t b = 0; b < in.bands.size(); ++b) in.bands[b] = song * (0.8f - 0.5f * (float) b / 24.0f + 0.2f * std::sin ((float) b + (float) i * 0.1f));
+                for (size_t k = 0; k < in.wave.size(); ++k) in.wave[k] = song * std::sin ((float) k * 0.4f + (float) i * 0.3f);
+                juce::Graphics g (img);
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                suite::scene::paint (g, img.getBounds().toFloat(), t, in, st, t.artKind(), false);
+                ms += juce::Time::getMillisecondCounterHiRes() - t0; ++n;
+                if (i % 60 == 59 && dir.isDirectory())
+                {
+                    juce::FileOutputStream os (dir.getChildFile ("anim_" + juce::String (i / 60).paddedLeft ('0', 2) + ".png"));
+                    os.setPosition (0); os.truncate();
+                    juce::PNGImageFormat().writeImageToStream (img, os);
+                }
+            }
+            std::printf ("%s: %.2f ms/frame\n", t.name.toRawUTF8(), ms / n);
+            quit();
+            return;
+        }
+
+        if (args.contains ("--bench-roam"))
+        {
+            // Boi Burro visiting a group of windows: renders a fake "screen" with four bodies
+            auto themes = tm->getAllThemes();
+            auto t = themes[0];
+            for (auto& th : themes) if (th.artKind() == suite::scene::farm) t = th;
+            const juce::Rectangle<float> home (380, 120, 440, 300), left (100, 120, 280, 300), right (820, 120, 300, 220), below (820, 340, 300, 160);
+            const auto scene = home.reduced (8.0f).withTrimmedTop (16.0f);
+            std::vector<suite::scene::Roam::Window> others { { left }, { right }, { below } };
+            suite::scene::Roam roam;
+            suite::scene::State st;
+            suite::scene::Input in;
+            in.silent = false; in.level = 0.6f; in.low = 0.9f; in.mid = 0.5f; in.high = 0.6f;
+            juce::Image img (juce::Image::RGB, 1220, 540, true, juce::SoftwareImageType());
+            juce::Image sceneImg (juce::Image::RGB, (int) scene.getWidth(), (int) scene.getHeight(), true, juce::SoftwareImageType());
+            const auto dir = juce::File (arg ("--bench-out"));
+            int shot = 0;
+            double paintMs = 0.0; int paints = 0;
+            for (int i = 0; i < 30 * 40; ++i)          // 40 s at 30 fps
+            {
+                in.seconds = 10.0 + i / 30.0;
+                in.beat = (i % 15 == 0) ? 1.0f : in.beat * 0.8f;
+                in.clip = (i % 300) == 200;
+                {
+                    juce::Graphics sg (sceneImg);
+                    suite::scene::paint (sg, sceneImg.getBounds().toFloat(), t, in, st, suite::scene::farm, false);
+                }
+                roam.update (scene, home, others, in, st);
+                const bool wanted = i % 45 == 0;
+                if (! wanted) continue;
+                juce::Graphics g (img);
+                g.fillAll (juce::Colour (0xff202020));
+                for (auto r : { left, right, below })
+                {
+                    g.setColour (juce::Colour (0xff0b0f14));
+                    g.fillRect (r.reduced (1.0f));
+                    g.setColour (juce::Colour (0xff3a4048));
+                    g.drawRect (r, 1.0f);
+                }
+                g.setColour (juce::Colour (0xff0b0f14));
+                g.fillRect (home);
+                g.drawImageAt (sceneImg, (int) scene.getX(), (int) scene.getY());
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                for (auto r : { home, left, right, below })
+                    roam.paint (g, r);
+                paintMs += juce::Time::getMillisecondCounterHiRes() - t0; ++paints;
+                g.setColour (juce::Colours::white);
+                g.setFont (14.0f);
+                g.drawText (juce::String (in.seconds - 10.0, 1) + " s", 10, 10, 100, 20, juce::Justification::left);
+                if (dir.isDirectory())
+                {
+                    juce::FileOutputStream os (dir.getChildFile ("roam_" + juce::String (shot++).paddedLeft ('0', 3) + ".png"));
+                    os.setPosition (0); os.truncate();
+                    juce::PNGImageFormat().writeImageToStream (img, os);
+                }
+            }
+            std::printf ("roam paint (4 windows): %.2f ms\n", paintMs / juce::jmax (1, paints));
+            quit();
+            return;
+        }
+
         if (args.contains ("--bench-scenes"))
         {
             // CPU cost of one frame of every theme scene (full window, panel-sized and background)
             for (const auto& t : tm->getAllThemes())
             {
-                if (t.scene == 0) continue;
-                for (auto size : { juce::Rectangle<int> (0, 0, 620, 420), juce::Rectangle<int> (0, 0, 1280, 720) })
+                const int kind = t.artKind();
+                for (auto size : { juce::Rectangle<int> (0, 0, 620, 420) })
                 {
                     juce::Image img (juce::Image::RGB, size.getWidth(), size.getHeight(), true, juce::SoftwareImageType());
                     juce::Graphics g (img);
@@ -188,6 +288,7 @@ public:
                     in.silent = false; in.level = 0.6f; in.low = 0.7f; in.mid = 0.5f; in.high = 0.4f;
                     for (size_t b = 0; b < in.bands.size(); ++b) in.bands[b] = 0.75f - 0.5f * (float) b / 24.0f + 0.2f * std::sin ((float) b);
                     for (size_t k = 0; k < in.wave.size(); ++k) in.wave[k] = std::sin ((float) k * 0.4f);
+                    for (size_t k = 0; k < in.left.size(); ++k) { in.left[k] = 0.8f * std::sin ((float) k * 0.15f); in.right[k] = 0.7f * std::sin ((float) k * 0.1f + 0.6f); }
                     const int frames = 60;
                     double total = 0.0;
                     for (int i = 0; i < frames + 5; ++i)
@@ -195,7 +296,7 @@ public:
                         in.seconds = 10.0 + i / 60.0;
                         in.beat = (i % 20 == 0) ? 1.0f : in.beat * 0.8f;
                         const auto t0 = juce::Time::getMillisecondCounterHiRes();
-                        suite::scene::paint (g, size.toFloat(), t, in, st, t.scene, size.getWidth() > 1000);
+                        suite::scene::paint (g, size.toFloat(), t, in, st, kind, size.getWidth() > 1000);
                         if (i >= 5) total += juce::Time::getMillisecondCounterHiRes() - t0;
                     }
                     std::printf ("%-14s %4dx%-4d  %.2f ms/frame\n", t.name.toRawUTF8(), size.getWidth(), size.getHeight(), total / frames);
@@ -306,6 +407,24 @@ public:
         });
 
         if (args.contains ("--minibar")) proc->setMiniBarVisible (true);
+
+        if (args.contains ("--float-group"))
+        {
+            // three floating monitors side by side, bodies touching: Spectrum | Art | VU
+            const int m = visualhzr::FloatingPanel::margin;
+            auto spec = [] (visualhzr::ViewType v)
+            {
+                visualhzr::PanelSpec ps;
+                ps.kind = visualhzr::PanelKind::display;
+                ps.type = (int) v;
+                ps.rel = { 0.0f, 0.0f, 0.5f, 0.5f };
+                return ps.toVar();
+            };
+            const int x0 = 120, y0 = 420, h = 300;
+            proc->detachPanel (spec (visualhzr::ViewType::spectrum), { x0 - m, y0 - m, 300 + 2 * m, h + 2 * m });
+            proc->detachPanel (spec (visualhzr::ViewType::art),      { x0 + 300 - m, y0 - m, 440 + 2 * m, h + 2 * m });
+            proc->detachPanel (spec (visualhzr::ViewType::vu),       { x0 + 740 - m, y0 - m, 320 + 2 * m, 220 + 2 * m });
+        }
 
         if (auto secs = arg ("--record"); secs.isNotEmpty())
         {

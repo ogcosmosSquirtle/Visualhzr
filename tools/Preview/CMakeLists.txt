@@ -12,6 +12,8 @@ target_sources(VisualhzrPreview PRIVATE
     ${VHZ_SRC}/ui/PluginEditor.cpp
     ${VHZ_SRC}/ui/Views.cpp
     ${VHZ_SRC}/ui/ClassicViews.cpp
+    ${VHZ_SRC}/ui/GhostMode.cpp
+    ${VHZ_SRC}/ui/GhostMode_other.cpp
     ${VHZ_SRC}/ui/MeterBlocks.cpp
     ${VHZ_SRC}/ui/Panels.cpp
     ${VHZ_SRC}/ui/MiniBar.cpp

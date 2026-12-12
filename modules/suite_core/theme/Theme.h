@@ -62,6 +62,7 @@ struct Theme
     int   backdrop     = 0;      //        workspace background: 0 HUD grid, 1 light towers, 2 clean, 3 cockpit HUD
     int   mascot       = 0;      //        standby animation: 0 none, 1 dolphin
     int   scene        = 0;      //        animated art behind the panels and in the Art monitor (scene::Kind)
+    int   art          = 0;      //        what the Art monitor shows when there is no scene (0 = the scene / Hyperdrive)
 
     enum Face { plainFace = 0, brushedFace, glossyFace, frostedFace, comicFace, woodFace, numFaces };
 
@@ -71,6 +72,9 @@ struct Theme
     /** Smooth gradient low -> mid -> high, norm in 0..1 */
     juce::Colour meterColourAt (float norm) const noexcept;
     juce::ColourGradient meterGradient (juce::Point<float> bottom, juce::Point<float> top) const;
+
+    /** The scene the Art monitor shows. */
+    int artKind() const noexcept;
 
     bool isLightChassis() const noexcept   { return (*this)[Role::chassis].getPerceivedBrightness() > 0.5f; }
 

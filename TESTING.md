@@ -58,6 +58,10 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] **Teclado**: atalhos com a janela focada; ver se o DAW "rouba" alguma tecla (anotar quais).
 - [ ] **Longa duração**: deixar a tocar 1–2 h (ou em loop). Memória do DAW estável, sem abrandamentos.
 - [ ] **Suspensão do computador** com o projeto aberto; ao voltar, tudo funciona.
+- [ ] **Modo transparente**: com janelas destacadas no topo do ecrã, abrir o browser e carregar `Ctrl+Alt+V` → as janelas ficam quase transparentes e consegue-se clicar nos separadores / minimizar / ambiente de trabalho por trás delas. `Ctrl+Alt+V` outra vez → voltam ao normal. Mudar o atalho em Definições (G) → *Floating windows* e confirmar que o novo funciona.
+- [ ] **REC num grupo**: juntar 2–3 janelas destacadas → só a da direita mostra o REC (rato no canto); separar → cada uma volta a ter o seu.
+- [ ] **Boi Burro fora da moldura**: tema Boi Burro, destacar o monitor Art e juntar-lhe outras janelas lado a lado. Com música, ao fim de uns segundos o boi ou o burro vai a uma janela vizinha e volta; os pássaros voam para as outras janelas. Mover o grupo enquanto andam: acompanham. Separar o grupo ou mudar de tema: voltam logo para casa.
+- [ ] **Night Drive / Fractal**: monitor Art com música e em silêncio (o trânsito desaparece em silêncio); ver a carga de CPU no overlay (D).
 
 ### Particularidades por DAW
 | DAW | O que testar especificamente |

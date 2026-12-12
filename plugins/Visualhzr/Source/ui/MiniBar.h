@@ -2,6 +2,7 @@
 
 #include "../PluginProcessor.h"
 #include "WindowGroup.h"
+#include "GhostMode.h"
 
 namespace visualhzr
 {
@@ -27,6 +28,8 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
 
 private:
+    GhostFollower ghost { *this };
+
     void themeChanged() override   { repaint(); }
     void onFrame();
     void snapToEdges();

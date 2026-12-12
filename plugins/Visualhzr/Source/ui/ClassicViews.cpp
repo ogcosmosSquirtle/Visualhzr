@@ -1,4 +1,5 @@
 #include "Views.h"
+#include "Workspace.h"
 
 namespace visualhzr
 {
@@ -480,26 +481,72 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
 void ArtDisplay::fillMenu (juce::PopupMenu& m)
 {
     addToggle (m, "Animate the background behind the panels too", id::sceneAnim);
-    if (theme().scene == 0)
-        m.addItem ("This theme has no scene: showing Hyperdrive (pick one in the theme editor, T)", false, false, [] {});
+    m.addItem ("Showing: " + suite::scene::names()[theme().artKind()] + "  (change it in the theme editor, T)", false, false, [] {});
+}
+
+ArtDisplay::~ArtDisplay()
+{
+    endRoam (false);   // the other windows may be going away too: they clear themselves on their next frame
+}
+
+void ArtDisplay::layoutChanged()
+{
+    endRoam();
+    state = {};
 }
 
 void ArtDisplay::frame()
 {
-    const auto kind = theme().scene != 0 ? theme().scene : (int) suite::scene::hyperdrive;
+    const auto kind = theme().artKind();
     if (suite::scene::needsSpectrum (kind)) an.requestSpectrum();
     // 30 fps is plenty for the artwork (10 in standby): half the CPU of the meters' 60 fps
     const auto now = juce::Time::getMillisecondCounterHiRes();
     if (now - lastPaintMs < (an.isStandby() ? 100.0 : 32.0)) return;
     lastPaintMs = now;
+    updateRoam();
     repaint();
+}
+
+static void repaintRoamArea (VisualhzrProcessor& proc, juce::Rectangle<float> screenArea)
+{
+    if (screenArea.isEmpty()) return;
+    for (auto* w : proc.getFloatingWindows())
+        if (auto* fp = dynamic_cast<FloatingPanel*> (w))
+            fp->repaintRoam (screenArea);
+}
+
+void ArtDisplay::updateRoam()
+{
+    auto& roam = proc.roam;
+    if (roam.owner != nullptr && roam.owner != this) return;     // another Art monitor is home
+
+    auto* fp = findParentComponentOfClass<FloatingPanel>();
+    std::vector<suite::scene::Roam::Window> others;
+    if (fp != nullptr && isShowing() && theme().artKind() == suite::scene::farm)
+        for (auto* c : WindowGroupDrag::groupOf (*fp, proc.getFloatingWindows()))
+            if (c != fp && c->isShowing() && dynamic_cast<FloatingPanel*> (c) != nullptr)
+                others.push_back ({ WindowGroupDrag::bodyOf (*c).toFloat() });
+
+    if (others.empty()) { endRoam(); return; }
+    roam.owner = this;
+    roam.update (localAreaToGlobal (inner), WindowGroupDrag::bodyOf (*fp).toFloat(), others, an.scene, state);
+    repaintRoamArea (proc, roam.dirty());
+}
+
+void ArtDisplay::endRoam (bool repaintOthers)
+{
+    auto& roam = proc.roam;
+    if (roam.owner != this) return;
+    roam.stop (state);
+    roam.owner = nullptr;
+    if (repaintOthers) repaintRoamArea (proc, roam.dirty());
 }
 
 void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto& t = theme();
     state.softwareImages = suite::draw::inTransparentWindow (*this);
-    suite::scene::paint (g, r, t, an.scene, state, t.scene != 0 ? t.scene : (int) suite::scene::hyperdrive, false);
+    suite::scene::paint (g, r, t, an.scene, state, t.artKind(), false);
 }
 
 } // namespace visualhzr

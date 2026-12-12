@@ -909,8 +909,8 @@ void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, dou
     g.fillRect (area);
 
     // wordmark
-    const float size = juce::jlimit (20.0f, 64.0f, juce::jmin (area.getWidth() * 0.075f, area.getHeight() * 0.16f));
-    const auto font = labelFont (size, true).withExtraKerningFactor (0.18f);
+    const float size = juce::jlimit (26.0f, 84.0f, juce::jmin (area.getWidth() * 0.095f, area.getHeight() * 0.2f));
+    const auto font = titleFont (size);
     const float w1 = textWidth (font, name1), w2 = textWidth (font, name2);
     const float total = w1 + w2;
     const auto c = area.getCentre();
@@ -919,7 +919,7 @@ void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, dou
     glitchText (g, name2, line.withTrimmedLeft (w1), t[Role::accent], font, juce::Justification::centredLeft, t.grit * 0.6f);
 
     // "by hyzer", smaller, centred under the name
-    const auto small = labelFont (juce::jmax (9.0f, size * 0.3f), false).withExtraKerningFactor (0.35f);
+    const auto small = titleFont (juce::jmax (11.0f, size * 0.34f)).withExtraKerningFactor (0.12f);
     g.setFont (small);
     g.setColour (t[Role::labelDim]);
     g.drawText (byline, juce::Rectangle<float> (area.getWidth(), small.getHeight() * 1.6f).withCentre ({ c.x, line.getBottom() + small.getHeight() * 1.1f }),

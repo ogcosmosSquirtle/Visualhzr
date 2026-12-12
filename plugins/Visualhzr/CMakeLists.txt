@@ -43,6 +43,7 @@ target_sources(Visualhzr PRIVATE
     Source/ui/PluginEditor.cpp
     Source/ui/Views.cpp
     Source/ui/ClassicViews.cpp
+    Source/ui/GhostMode.cpp
     Source/ui/MeterBlocks.cpp
     Source/ui/Panels.cpp
     Source/ui/MiniBar.cpp
@@ -54,9 +55,9 @@ target_sources(Visualhzr PRIVATE
 
 # "what you hear" capture: WASAPI loopback on Windows, stub elsewhere (for now)
 if(WIN32)
-    target_sources(Visualhzr PRIVATE Source/audio/SystemAudioCapture_win.cpp)
+    target_sources(Visualhzr PRIVATE Source/audio/SystemAudioCapture_win.cpp Source/ui/GhostMode_win.cpp)
 else()
-    target_sources(Visualhzr PRIVATE Source/audio/SystemAudioCapture_stub.cpp)
+    target_sources(Visualhzr PRIVATE Source/audio/SystemAudioCapture_stub.cpp Source/ui/GhostMode_other.cpp)
 endif()
 
 target_include_directories(Visualhzr PRIVATE Source)

@@ -1109,6 +1109,33 @@ private:
 };
 
 //==============================================================================
+//==============================================================================
+/** Draws the Boi Burro animals and birds that are out visiting, over the panel's content. */
+class FloatingPanel::RoamLayer : public juce::Component
+{
+public:
+    explicit RoamLayer (VisualhzrProcessor& p) : proc (p)   { setInterceptsMouseClicks (false, false); }
+
+    void paint (juce::Graphics& g) override
+    {
+        if (! proc.roam.isActive()) return;
+        const auto origin = getScreenPosition().toFloat();
+        g.addTransform (juce::AffineTransform::translation (-origin.x, -origin.y));
+        proc.roam.paint (g, getScreenBounds().toFloat());
+    }
+
+private:
+    VisualhzrProcessor& proc;
+};
+
+void FloatingPanel::repaintRoam (juce::Rectangle<float> screenArea)
+{
+    if (roamLayer == nullptr || ! isShowing()) return;
+    const auto local = roamLayer->getLocalArea (nullptr, screenArea.getSmallestIntegerContainer())
+                           .getIntersection (roamLayer->getLocalBounds());
+    if (! local.isEmpty()) roamLayer->repaint (local);
+}
+
 FloatingPanel::FloatingPanel (VisualhzrProcessor& p, const PanelSpec& s, juce::Rectangle<int> screenBounds, bool onTop)
     : spec (s), proc (p)
 {
@@ -1117,7 +1144,9 @@ FloatingPanel::FloatingPanel (VisualhzrProcessor& p, const PanelSpec& s, juce::R
     setName ("Visualhzr  //  " + spec.name());
 
     chrome = std::make_unique<Chrome> (*this);
+    roamLayer = std::make_unique<RoamLayer> (proc);
     rebuildContent();
+    addAndMakeVisible (*roamLayer);
     if (spec.kind != PanelKind::block)
     {
         addAndMakeVisible (rec);
@@ -1151,6 +1180,7 @@ FloatingPanel::FloatingPanel (VisualhzrProcessor& p, const PanelSpec& s, juce::R
     }
    #endif
     setAlwaysOnTop (onTop);
+    ghost.apply();                       // see-through mode may already be on
     setVisible (true);
     vblank = std::make_unique<juce::VBlankAttachment> (this, [this] { onFrame(); });
 }
@@ -1240,8 +1270,27 @@ void FloatingPanel::updateHover()
     rec.trackMouse (h ? std::optional<juce::Point<int>> (getMouseXYRelative()) : std::nullopt);
 }
 
+void FloatingPanel::updateRecLeader()
+{
+    // a group of windows has one REC button: on its right-most (then top-most) monitor
+    if (spec.kind == PanelKind::block) return;
+    const auto group = WindowGroupDrag::groupOf (*this, proc.getFloatingWindows());
+    const FloatingPanel* leader = nullptr;
+    juce::Rectangle<int> lb;
+    for (auto* c : group)
+        if (auto* fp = dynamic_cast<FloatingPanel*> (c); fp != nullptr && fp->spec.kind != PanelKind::block)
+        {
+            const auto b = WindowGroupDrag::bodyOf (*fp);
+            if (leader == nullptr || b.getRight() > lb.getRight() || (b.getRight() == lb.getRight() && b.getY() < lb.getY()))
+            { leader = fp; lb = b; }
+        }
+    const bool show = leader == nullptr || leader == this || (proc.recorder.isRecording() && proc.recorder.lastClipOwner == &rec);
+    if (rec.isVisible() != show) rec.setVisible (show);
+}
+
 void FloatingPanel::onFrame()
 {
+    if ((++recCheck & 15) == 0) updateRecLeader();
     proc.liquid.update (proc.getLiquidWindows());
     const bool liquidMoving = proc.liquid.isAnimating (this);
     const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby() && ! liquidMoving;
@@ -1283,6 +1332,7 @@ void FloatingPanel::resized()
 {
     const auto b = body();
     if (content.component != nullptr) content.component->setBounds (b);
+    if (roamLayer) roamLayer->setBounds (b);
     const auto w = rec.getPreferredWidth();
     rec.setBounds (b.getRight() - w - 8, b.getY() + Chrome::headerH + 4, w, 24);
     if (chrome) chrome->setBounds (getLocalBounds());

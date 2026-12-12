@@ -144,6 +144,22 @@ void VisualAnalyzer::updateScene (float dt)
         follow (s.bands[(size_t) b], target);
     }
 
+    // stereo pairs for X-Y figures: 128 of the newest samples, auto-gained
+    {
+        const int span = juce::jmin (latestSize, (int) (sr * 0.03));
+        const int step = juce::jmax (1, span / 128);
+        const float* l = latestL.data() + latestSize - step * 128;
+        const float* rr = latestR.data() + latestSize - step * 128;
+        float peak = 1.0e-4f;
+        for (int i = 0; i < 128; ++i) peak = juce::jmax (peak, std::abs (l[i * step]), std::abs (rr[i * step]));
+        xyGain += (0.9f / juce::jmax (0.02f, peak) - xyGain) * juce::jlimit (0.0f, 1.0f, dt / 400.0f);
+        for (int i = 0; i < 128; ++i)
+        {
+            s.left[(size_t) i]  = s.silent ? 0.0f : juce::jlimit (-1.0f, 1.0f, l[i * step] * xyGain);
+            s.right[(size_t) i] = s.silent ? 0.0f : juce::jlimit (-1.0f, 1.0f, rr[i * step] * xyGain);
+        }
+    }
+
     // the waveform, 64 points of the newest ~40 ms, auto-gained
     {
         const int span = juce::jmin (latestSize, (int) (sr * 0.04));

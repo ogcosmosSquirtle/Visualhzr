@@ -2,6 +2,7 @@
 
 #include "../PluginProcessor.h"
 #include "RecordControl.h"
+#include "GhostMode.h"
 
 namespace visualhzr
 {
@@ -93,6 +94,32 @@ private:
     juce::Label version;
     juce::ToggleButton diag { "Performance overlay (D)" };
     juce::TextButton copyDiag { "COPY DIAGNOSTICS" };
+
+    /** Click, then press the new shortcut (Esc cancels, right-click restores the default). */
+    struct KeyCapture : public juce::TextButton
+    {
+        juce::SharedResourcePointer<GhostMode> ghost;
+        bool capturing = false;
+        KeyCapture()   { setWantsKeyboardFocus (true); refresh(); }
+        void refresh()   { setButtonText (capturing ? juce::String ("PRESS THE KEYS...") : ghost->getKey().getTextDescription().toUpperCase()); }
+        void clicked() override   { capturing = true; refresh(); grabKeyboardFocus(); }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu()) { ghost->setKey (GhostMode::defaultKey()); capturing = false; refresh(); return; }
+            juce::TextButton::mouseDown (e);
+        }
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (! capturing) return false;
+            if (k != juce::KeyPress (juce::KeyPress::escapeKey)) ghost->setKey (k);
+            capturing = false;
+            refresh();
+            return true;
+        }
+        void focusLost (FocusChangeType) override   { if (capturing) { capturing = false; refresh(); } }
+    };
+    KeyCapture ghostKey;
+    juce::ToggleButton ghostNow { "See-through now" };
 
     std::vector<Row> rows;
     juce::Viewport viewport;
