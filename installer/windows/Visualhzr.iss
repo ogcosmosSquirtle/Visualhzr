@@ -48,9 +48,13 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
-; the DAW may have the plugin open: ask to close it instead of failing on a locked file
-CloseApplications=yes
+; the DAW or the app may have the plugin open: find who uses the .exe / .vst3 and close it,
+; instead of leaving a mix of old and new files behind
+CloseApplications=force
+CloseApplicationsFilter=*.exe,*.dll,*.vst3
 RestartApplications=no
+; tell Windows to refresh icons (taskbar / Start menu keep showing the old or a blank icon otherwise)
+ChangesAssociations=yes
 UninstallDisplayName={#AppName} (VST3 + Standalone)
 UninstallDisplayIcon={app}\Visualhzr.exe
 SetupLogging=yes
@@ -85,6 +89,10 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Visualhzr.exe"; Components: s
 
 [Run]
 Filename: "{app}\Visualhzr.exe"; Description: "Open the Visualhzr Standalone app now"; Components: standalone; Flags: nowait postinstall skipifsilent unchecked
+
+[InstallDelete]
+; a clean VST3 bundle every time (no stale files from older versions)
+Type: filesandordirs; Name: "{commoncf64}\VST3\Visualhzr.vst3"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commoncf64}\VST3\Visualhzr.vst3"
@@ -158,6 +166,36 @@ begin
     AddDaw ('Cakewalk', 'Preferences > File > VST Settings > Scan.');
   if DawSummary = '' then
     DawSummary := '- No DAW found in the usual places. Any DAW that supports VST3 will find Visualhzr after a plugin rescan.' + #13#10;
+end;
+
+//------------------------------------------------------------------------------
+// Upgrading: remove the installed version first (exactly like uninstalling by hand),
+// then install the new one.  Themes and settings live in the user's AppData and stay.
+const
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1B7C2E-3D4A-4B8E-9A61-56C1D2E7A9F3}_is1';
+
+function PreviousUninstaller: String;
+begin
+  Result := '';
+  if IsWin64 and RegQueryStringValue (HKLM64, UninstallKey, 'UninstallString', Result) then Exit;
+  if RegQueryStringValue (HKLM, UninstallKey, 'UninstallString', Result) then Exit;
+  RegQueryStringValue (HKCU, UninstallKey, 'UninstallString', Result);
+end;
+
+function PrepareToInstall (var NeedsRestart: Boolean): String;
+var
+  Uninstaller: String;
+  ResultCode: Integer;
+begin
+  Result := '';
+  Uninstaller := RemoveQuotes (PreviousUninstaller);
+  if (Uninstaller <> '') and FileExists (Uninstaller) then
+  begin
+    WizardForm.PreparingLabel.Caption := 'Removing the previous version of Visualhzr...';
+    if not Exec (Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      Log ('Could not run the previous uninstaller: ' + SysErrorMessage (ResultCode));
+    Sleep (500);
+  end;
 end;
 
 procedure InitializeWizard;
