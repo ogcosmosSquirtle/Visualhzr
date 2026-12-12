@@ -81,6 +81,7 @@ public:
         std::atomic<float> momentaryMax { -120 }, shortTermMax { -120 };
         std::atomic<float> truePeakMax { 0 }, samplePeakMax { 0 }; // linear, since reset
         std::atomic<float> correlation { 1 }, width { 0 }, balance { 0 };
+        std::atomic<float> vuL { 0 }, vuR { 0 };                   // classic VU (300 ms ballistics), linear, sine-RMS calibrated
         std::atomic<uint32_t> clipCount { 0 };
         std::atomic<double> measuredSeconds { 0 };                 // time integrated so far
         std::atomic<bool> silent { true };
@@ -149,6 +150,9 @@ private:
 
     // smoothing (≈300 ms)
     double msCoeff = 0.0, msStateL = 0, msStateR = 0, lrState = 0;
+    // VU: full-wave rectifier into a critically damped 2nd-order integrator
+    // (two equal poles, tau 45 ms -> 99 % of the reading after 300 ms, IEC 60268-17)
+    double vuCoeff = 0.0, vu1L = 0, vu2L = 0, vu1R = 0, vu2R = 0;
     float corrHold = 1.0f;
 
     // waveform history chunks

@@ -78,8 +78,8 @@ namespace pages
                 break;
             case 2:
                 p.name = "Stereo";
-                p.panels = { disp (ViewType::xy, 0.0f, 0.0f, 0.42f, 0.78f), disp (ViewType::scope, 0.42f, 0.0f, 0.45f, 0.39f),
-                             disp (ViewType::spectrum, 0.42f, 0.39f, 0.45f, 0.39f), lev (0.87f, 0.0f, 0.13f, 0.78f) };
+                p.panels = { disp (ViewType::xy, 0.0f, 0.0f, 0.42f, 0.78f), disp (ViewType::stereometer, 0.42f, 0.0f, 0.45f, 0.45f),
+                             disp (ViewType::vu, 0.42f, 0.45f, 0.45f, 0.33f), lev (0.87f, 0.0f, 0.13f, 0.78f) };
                 blockRow (p, { 5, 1, 3 }, 0.78f, 0.22f);
                 break;
             case 3:
@@ -90,9 +90,10 @@ namespace pages
             case 4:
             {
                 p.name = "All";
-                const ViewType all[] = { ViewType::spectrum, ViewType::xy, ViewType::scope, ViewType::spectrogram, ViewType::loudness, ViewType::waveform };
-                for (int i = 0; i < 6; ++i)
-                    p.panels.push_back (disp (all[i], 0.88f / 3.0f * (float) (i % 3), 0.39f * (float) (i / 3), 0.88f / 3.0f, 0.39f));
+                const ViewType all[] = { ViewType::spectrum, ViewType::xy, ViewType::scope, ViewType::vu,
+                                         ViewType::spectrogram, ViewType::loudness, ViewType::waveform, ViewType::stereometer };
+                for (int i = 0; i < 8; ++i)
+                    p.panels.push_back (disp (all[i], 0.88f / 4.0f * (float) (i % 4), 0.39f * (float) (i / 4), 0.88f / 4.0f, 0.39f));
                 p.panels.push_back (lev (0.88f, 0.0f, 0.12f, 0.78f));
                 blockRow (p, { 0, 1, 2, 3, 4, 5 }, 0.78f, 0.22f);
                 break;

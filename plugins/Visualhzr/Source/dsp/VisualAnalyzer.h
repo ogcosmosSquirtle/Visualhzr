@@ -20,6 +20,7 @@ struct MeterSnapshot
     float truePeakMaxDb = -120, samplePeakMaxDb = -120;
     float plr = 0;                   // peak-to-loudness ratio (TP max - integrated)
     float correlation = 1, width = 0, balance = 0, balanceDb = 0;
+    std::array<float, 2> vuDbfs { -120, -120 };   // VU needle (sine-RMS calibrated), in dBFS
     double seconds = 0;
     uint32_t clipCount = 0;
 

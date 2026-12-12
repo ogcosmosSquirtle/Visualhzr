@@ -150,4 +150,43 @@ private:
     std::vector<WavePoint> points;
 };
 
+//==============================================================================
+/** Classic analog VU meter: two needles (or one for the sum), 300 ms ballistics. */
+class VUDisplay : public Display
+{
+public:
+    using Display::Display;
+    ViewType type() const override { return ViewType::vu; }
+protected:
+    void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
+    void fillMenu (juce::PopupMenu&) override;
+    void layoutChanged() override   { faces = {}; }
+private:
+    void paintMeter (juce::Graphics&, juce::Rectangle<float>, float vuDbfs, float& needle, bool peakLed, const juce::String& label);
+    juce::Image renderFace (juce::Rectangle<float> area, const juce::String& label);
+    std::array<juce::Image, 2> faces;     // static meter faces (scale, print), per meter
+    std::array<float, 2> needles { 0.0f, 0.0f };
+    std::array<float, 2> peakTimer { 0.0f, 0.0f };
+    double lastMs = 0.0;
+};
+
+/** Stereometer: polar level (where the sound sits, how wide), correlation, balance. */
+class StereometerDisplay : public Display
+{
+public:
+    using Display::Display;
+    ViewType type() const override { return ViewType::stereometer; }
+    void frame() override;
+protected:
+    void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
+    void fillMenu (juce::PopupMenu&) override;
+private:
+    static constexpr int bins = 90;               // 2 degrees each, -90..+90
+    std::array<float, bins> energy {};            // smoothed polar level per angle
+    std::array<float, bins> peak {};              // slower peak envelope
+    std::vector<juce::Point<float>> dots;         // recent samples (polar)
+    float corrShown = 1.0f, balShown = 0.0f, widthShown = 0.0f;
+    uint64_t lastFrame = 0;
+};
+
 } // namespace visualhzr

@@ -126,6 +126,16 @@ int main (int argc, char** argv)
             check ("997 Hz -6 dBFS: true peak", suite::gainToDb (e.out.truePeakMax.load()), -6.02, 0.2);
         }
 
+        // classic VU: reads the RMS of a sine; 99 % of the reading after 300 ms
+        {
+            auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
+            run (e, fs, 2.0, [&] (int64_t i, float& l, float& r) { l = r = 0.1f * (float) std::sin (twoPi * 1000.0 * (double) i / fs); });
+            check ("VU: 1k sine, peak -20 dBFS -> reads its RMS (-23.01 dBFS)", suite::gainToDb (e.out.vuL.load()), -23.01, 0.1);
+            auto e2p = std::make_unique<MeterEngine>(); auto& e2 = *e2p; e2.prepare (fs, 2);
+            run (e2, fs, 0.3, [&] (int64_t i, float& l, float& r) { l = r = 0.1f * (float) std::sin (twoPi * 1000.0 * (double) i / fs); });
+            check ("VU: after 300 ms the needle is at 99 % (-0.09 dB)", suite::gainToDb (e2.out.vuL.load()), -23.01 - 0.09, 0.12);
+        }
+
         // correlation / balance / width
         {
             auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);

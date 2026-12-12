@@ -78,6 +78,7 @@ void MeterEngine::prepare (double sampleRate, int numInputChannels)
     tpR.prepare (os, tpCoeffs, taps);
 
     msCoeff = 1.0 - std::exp (-1.0 / (0.3 * fs));
+    vuCoeff = 1.0 - std::exp (-1.0 / (0.0452 * fs));
 
     subEnergies.fill (0.0);
     subWrite = subCount = 0;
@@ -85,6 +86,7 @@ void MeterEngine::prepare (double sampleRate, int numInputChannels)
     subBlockPos = 0;
     doReset();
     msStateL = msStateR = lrState = 0;
+    vu1L = vu2L = vu1R = vu2R = 0;
     silentSamples = 0;
 }
 
@@ -166,6 +168,8 @@ void MeterEngine::process (const float* left, const float* right, int n) noexcep
 
     double msL = msStateL, msR = msStateR, lr = lrState;
     const double a = msCoeff;
+    double v1L = vu1L, v2L = vu2L, v1R = vu1R, v2R = vu2R;
+    const double vc = vuCoeff;
 
     for (int i = 0; i < n; ++i)
     {
@@ -185,6 +189,10 @@ void MeterEngine::process (const float* left, const float* right, int n) noexcep
         msL += a * ((double) xl * xl - msL);
         msR += a * ((double) xr * xr - msR);
         lr  += a * ((double) xl * xr - lr);
+
+        // VU needle
+        v1L += vc * ((double) al - v1L);  v2L += vc * (v1L - v2L);
+        v1R += vc * ((double) ar - v1R);  v2R += vc * (v1R - v2R);
 
         // K-weighted energy for loudness
         const double kl = kRlbL.process (kPreL.process (xl));
@@ -222,6 +230,13 @@ void MeterEngine::process (const float* left, const float* right, int n) noexcep
     if (msR < 1.0e-20) msR = 0;
     if (std::abs (lr) < 1.0e-20) lr = 0;
     msStateL = msL; msStateR = msR; lrState = lr;
+    if (v2L < 1.0e-12) v1L = v2L = 0;
+    if (v2R < 1.0e-12) v1R = v2R = 0;
+    vu1L = v1L; vu2L = v2L; vu1R = v1R; vu2R = v2R;
+    // rectified average of a sine = 0.6366 A; a VU reads its RMS (0.7071 A)
+    constexpr double vuCal = 1.1107207345;
+    out.vuL.store ((float) (v2L * vuCal), std::memory_order_relaxed);
+    out.vuR.store ((float) ((stereo ? v2R : v2L) * vuCal), std::memory_order_relaxed);
 
     samplesSinceReset += (uint64_t) n;
 

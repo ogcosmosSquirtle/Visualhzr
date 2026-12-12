@@ -860,6 +860,8 @@ std::unique_ptr<Display> createDisplay (ViewType v, VisualhzrProcessor& p)
         case ViewType::spectrogram: return std::make_unique<SpectrogramDisplay> (p);
         case ViewType::loudness:    return std::make_unique<LoudnessDisplay> (p);
         case ViewType::waveform:    return std::make_unique<WaveformDisplay> (p);
+        case ViewType::vu:          return std::make_unique<VUDisplay> (p);
+        case ViewType::stereometer: return std::make_unique<StereometerDisplay> (p);
         case ViewType::count:       break;
     }
     return std::make_unique<SpectrumDisplay> (p);

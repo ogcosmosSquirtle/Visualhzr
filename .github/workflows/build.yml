@@ -152,7 +152,8 @@ jobs:
           if [ ! -f "$ISCC" ]; then choco install innosetup -y --no-progress > /dev/null; fi
           VERSION=$(sed -n 's/^project(Visualhzr VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
           ART_WIN=$(cygpath -w "$PWD/${{ steps.out.outputs.art }}")
-          "$ISCC" /Q "/DAppVersion=$VERSION" "/DBuildId=${GITHUB_REF_NAME}-${GITHUB_SHA::7}" "/DArtDir=$ART_WIN" "/DOutDir=$(cygpath -w "$PWD/setup")" installer/windows/Visualhzr.iss
+          # MSYS would turn /Q and /D... into paths: switch the conversion off for this call
+          MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" "$ISCC" /Q "/DAppVersion=$VERSION" "/DBuildId=${GITHUB_REF_NAME}-${GITHUB_SHA::7}" "/DArtDir=$ART_WIN" "/DOutDir=$(cygpath -w "$PWD/setup")" installer/windows/Visualhzr.iss
           ls -la setup
           echo "file=setup/Visualhzr-Setup-$VERSION.exe" >> "$GITHUB_OUTPUT"
 

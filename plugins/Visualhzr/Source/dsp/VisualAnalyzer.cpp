@@ -95,6 +95,8 @@ void VisualAnalyzer::updateMeters (float dt)
     const float tpk[2] = { o.truePeakL.exchange (0.0f), o.truePeakR.exchange (0.0f) };
     const float ms[2]  = { idle ? 0.0f : o.msL.load(), idle ? 0.0f : o.msR.load() };
 
+    m.vuDbfs = { idle ? -120.0f : suite::gainToDb (o.vuL.load()), idle ? -120.0f : suite::gainToDb (o.vuR.load()) };
+
     const float fallDbPerMs = 0.024f;      // 24 dB/s, smooth but responsive
     for (int c = 0; c < 2; ++c)
     {

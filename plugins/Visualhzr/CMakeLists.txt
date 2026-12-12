@@ -39,6 +39,7 @@ target_sources(Visualhzr PRIVATE
     Source/dsp/VisualAnalyzer.cpp
     Source/ui/PluginEditor.cpp
     Source/ui/Views.cpp
+    Source/ui/ClassicViews.cpp
     Source/ui/MeterBlocks.cpp
     Source/ui/Panels.cpp
     Source/ui/MiniBar.cpp
