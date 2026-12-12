@@ -120,7 +120,9 @@ void VisualhzrEditor::showView (ViewType v)
 
 void VisualhzrEditor::valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier& prop)
 {
-    if (prop == id::pages || prop == id::page)
+    // pages changed by someone else (docking a floating panel, host state restore):
+    // rebuild.  Changes the workspace made itself are already on screen.
+    if ((prop == id::pages || prop == id::page) && ! workspace.isSaving())
     {
         pagesDirty = true;
         triggerAsyncUpdate();   // never rebuild panels from inside their own callbacks

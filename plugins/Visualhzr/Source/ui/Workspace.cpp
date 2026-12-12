@@ -468,7 +468,10 @@ void Workspace::setPage (int index)
     index = juce::jlimit (0, (int) pagesList.size() - 1, index);
     if (index == current && frames.size() > 0) return;
     current = index;
-    proc.settings.set (id::page, index);
+    {
+        const juce::ScopedValueSetter<bool> svs (saving, true);
+        proc.settings.set (id::page, index);
+    }
     rebuildFrames();
     if (onPagesChanged) onPagesChanged();
 }

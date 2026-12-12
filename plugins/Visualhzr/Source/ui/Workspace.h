@@ -116,6 +116,7 @@ public:
     int  findPageWith (ViewType) const;
 
     bool locked() const;
+    bool isSaving() const noexcept               { return saving; }   // our own settings writes
     juce::Rectangle<int> area() const            { return getLocalBounds().reduced (8); }
     const juce::Image& getBackdrop() const       { return backdrop; }
 
