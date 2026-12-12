@@ -22,7 +22,7 @@ identidade visual própria.
 | **Grupos magnéticos** | Ao aproximar janelas destacadas (e a mini bar) as **laterais incham como gotas** e tocam-se a meio; ao juntarem-se as caixas ficam **encostadas corpo a corpo** (sem ponte entre elas), com uma breve ondulação de fusão, num grupo que se move junto, alinhado pelo topo. As caixas e os grupos **nunca saem das bordas do ecrã**. **Redimensionar em grupo**: numa fila, a altura muda em todas; numa coluna, a largura; as vizinhas deslizam para continuarem encostadas. **Shift / Ctrl + redimensionar** muda só essa caixa. Ao fechar uma caixa destacada ela volta à **página e ao sítio de onde saiu**. Botão **descolar** (ao lado do x) separa a janela do grupo. **Shift + arrastar** move só uma janela, **Alt + arrastar** move sem íman |
 | **Gravar clips** | Botão **REC** discreto (cinzento claro, só aparece com o rato no canto do monitor) em cada monitor e na barra de topo: grava o que o Visualhzr está a ouvir (DAW, sons do sistema ou entrada) para WAV 24-bit em `Música/Visualhzr Recordings`. No fim aparece um **clip que se arrasta diretamente para uma pista do DAW**. Num grupo de janelas destacadas há **um só REC para o grupo** (na janela mais à direita) |
 | **Fonte de áudio** | DAW (a pista onde está), **Sons do sistema** (tudo o que o Windows reproduz, sem microfone) ou Entrada de áudio (Standalone). O Standalone **nunca** reproduz o som de entrada nas colunas |
-| **9 ecrãs** | Osciloscópio com trigger (a forma de onda fica parada) · X‑Y/goniómetro com rasto de fósforo · Espectro (hover mostra Hz + nota musical + dB) · Espectrograma · Histórico de loudness vs alvo · Histórico de waveform com zonas de clip · **VU clássico** (ponteiros analógicos, balística de 300 ms, 0 VU = referência escolhida; o mostrador segue o tema — madeira, papel de BD, metal… — ou marfim retroiluminado clássico) · **Stereometer** (nível polar: onde está a energia entre L, M, R e as zonas fora de fase; correlação, balanço, largura) · **Art** (a cena viva do tema) |
+| **9 ecrãs** | Osciloscópio com trigger (a forma de onda fica parada) · X‑Y/goniómetro com rasto de fósforo · Espectro (hover mostra o tom mais próximo na frequência e no nível reais — interpolado entre bins e corrigido para a janela, em dBFS sem a inclinação de visualização, que está indicada no canto) · Espectrograma · Histórico de loudness vs alvo · Histórico de waveform com zonas de clip · **VU clássico** (ponteiros analógicos, balística de 300 ms, calibração AES17: um seno de −18 dBFS lê 0 VU com a referência −18; o mostrador segue o tema — madeira, papel de BD, metal… — ou marfim retroiluminado clássico) · **Stereometer** (nível polar: onde está a energia entre L, M, R e as zonas fora de fase; correlação, balanço, largura) · **Art** (a cena viva do tema) |
 | **6 blocos de medição** | Momentary · Short‑term · Integrated (EBU R128 com gating) · True peak (oversampling 4×) · Dinâmica (PLR + LRA) · Correlação/largura |
 | **Níveis** | Barras L/R com peak + RMS + hold + LEDs de clip, e barra de loudness com o alvo marcado |
 | **Mini bar** | Faixa compacta, sempre por cima, que fica aberta mesmo com a janela do plugin fechada. Arrasta‑se e encaixa nos bordos do ecrã (estilo MiniMeters) |
@@ -172,6 +172,20 @@ São ficheiros pequenos e partilháveis entre utilizadores.
 | **Pro Tools (AAX)** | Conta de developer Avid + SDK AAX (`-DSUITE_AAX_SDK_PATH=...`) + assinatura PACE/iLok. |
 | **Licenciamento** | Ativação/serial (JUCE `juce_product_unlocking` ou serviço próprio) — idealmente partilhado pelo pack, em `suite_core`. |
 | **Identidade** | Nome final, códigos de fabricante/plugin únicos (registar em Steinberg/Apple não é obrigatório mas os códigos não podem colidir). |
+
+## Exatidão das medições
+| Medida | Como é calculada | Verificado por testes |
+|---|---|---|
+| Loudness M / S / I | ITU-R BS.1770-4 (ponderação K para qualquer sample rate), blocos de 400 ms / 3 s, gating −70 LUFS e −10 LU (EBU R128) | seno 1 kHz −23 dBFS = −23,0 LUFS (±0,1) a 44,1 / 48 / 96 kHz; gating absoluto e relativo |
+| LRA | EBU Tech 3342 (blocos de 3 s, gate −70 / −20 LU, percentis 10–95 %) | 20 s a −20 + 20 s a −30 = 10,0 LU |
+| True peak | sobre-amostragem 4× (polifase, 48 taps), BS.1770-4 anexo 2 | seno fs/4 a 45° (−3,01 dBFS em amostras) = 0 dBTP |
+| Sample peak / RMS | pico de amostra; RMS verdadeiro (300 ms) — um seno lê o pico −3,01 dB | — |
+| VU | retificação + integrador crítico (99 % em 300 ms, IEC 60268-17), calibração AES17 | seno −18 dBFS = 0,0 VU (ref. −18) |
+| PLR | true peak máximo − integrated (EBU R128 s1) | — |
+| Correlação / largura / balanço | correlação de Pearson L/R (300 ms); largura = energia S / (M + S); balanço = energia R/L em dB | mono = +1, fase invertida = −1, ruído não correlacionado ≈ 0, só L = −1 de balanço |
+| Espectro | FFT com janela Hann, um seno de 0 dBFS lê 0 dB; leitura do rato interpolada e corrigida (±0,1 dB, ±0,2 Hz); a curva tem uma inclinação de visualização (+4,5 dB/oit. em 1 kHz, regulável) | tons entre bins a 61 Hz, 1 kHz, 1002,9 Hz e 12,3 kHz |
+| Osciloscópio / X-Y | com ganho automático o ecrã indica o nível real do topo / do círculo em dBFS | — |
+| Waveform | o tracejado do ceiling (dBTP) é avaliado com true peaks | ponto da waveform guarda o true peak |
 
 ## Créditos
 * Fonte: JetBrains Mono — SIL Open Font License 1.1 (`resources/fonts/OFL.txt`).

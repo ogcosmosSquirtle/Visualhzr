@@ -1,4 +1,5 @@
 #include "Views.h"
+#include "../dsp/SpectrumMath.h"
 
 namespace visualhzr
 {
@@ -194,9 +195,13 @@ void ScopeDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     const int span = juce::jlimit (32, VisualAnalyzer::latestSize / 2, (int) (sr * ms / 1000.0f));
     const auto mode = settings.getInt (id::scopeMode);
 
-    // grid (a real 10 x 8 graticule on instrument-style themes)
+    // grid (a real 10 x 8 graticule on instrument-style themes: then the trace is drawn inside it,
+    // so the divisions really are ms/div)
     if (t.graticule)
-        suite::draw::graticule (g, r.reduced (14.0f, 22.0f), t, 10, 8);
+    {
+        r = r.reduced (14.0f, 22.0f);
+        suite::draw::graticule (g, r, t, 10, 8);
+    }
     else
     {
         g.setColour (t[Role::grid]);
@@ -227,10 +232,12 @@ void ScopeDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     for (int i = start; i < start + span; ++i) peak = juce::jmax (peak, std::abs (L[(size_t) i]), std::abs (R[(size_t) i]));
     const float targetGain = settings.getBool (id::xyAutoGain) ? juce::jlimit (1.0f, 60.0f, 0.85f / peak) : 1.0f;
     gain += (targetGain - gain) * (targetGain < gain ? 0.5f : 0.08f);
-    if (gain > 1.01f)
     {
+        // the amplitude scale: the top of the screen is this level (auto gain zooms in on quiet signals)
         g.setColour (t[Role::screenText].withAlpha (0.5f));
-        g.drawText ("x" + juce::String (gain, 1), r.reduced (10.0f, 6.0f), juce::Justification::bottomLeft);
+        g.drawText ((gain > 1.01f ? "x" + juce::String (gain, 1) + "  " : juce::String())
+                        + "top " + juce::String (juce::Decibels::gainToDecibels (1.0f / gain), 1) + " dBFS",
+                    r.reduced (10.0f, 6.0f), juce::Justification::bottomLeft);
     }
 
     auto buildPath = [&] (auto sampleAt)
@@ -338,7 +345,10 @@ void XYDisplay::frame()
 
     const auto cx = (float) lw * 0.5f, cy = (float) lh * 0.5f;
     const auto radius = juce::jmin ((float) lw, (float) lh) * 0.47f;
-    const auto k = gain * radius * 0.70710678f;
+    // M = (L + R) / 2 up, S = (R - L) / 2 across: a full-scale mono signal reaches the circle's top,
+    // full-scale anti-phase its sides, one channel alone 0.71 of the way out on the L / R diagonals (x gain)
+    const auto k = gain * radius * 0.5f;
+    const auto lim = radius * 1.12f;
 
     juce::Graphics pg (phosphor);
     pg.addTransform (juce::AffineTransform::scale (pixelScale));
@@ -347,8 +357,8 @@ void XYDisplay::frame()
     for (int i = start; i < VisualAnalyzer::latestSize; ++i)
     {
         const auto l = L[(size_t) i], r = R[(size_t) i];
-        const auto x = cx + juce::jlimit (-1.2f, 1.2f, (r - l)) * k;
-        const auto y = cy - juce::jlimit (-1.2f, 1.2f, (l + r)) * k;
+        const auto x = cx + juce::jlimit (-lim, lim, (r - l) * k);
+        const auto y = cy - juce::jlimit (-lim, lim, (l + r) * k);
         if (dots) p.addRectangle (x - 0.6f, y - 0.6f, 1.2f, 1.2f);
         else if (i == start) p.startNewSubPath (x, y);
         else p.lineTo (x, y);
@@ -421,11 +431,11 @@ void XYDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     g.drawText ("-1", bar.withTrimmedLeft (-12.0f).withWidth (12.0f).translated (-2.0f, 0), juce::Justification::centredRight);
     g.drawText ("+1", bar.withX (bar.getRight() + 3.0f).withWidth (14.0f), juce::Justification::centredLeft);
 
-    if (gain > 1.01f)
-    {
-        g.setColour (t[Role::screenText].withAlpha (0.5f));
-        g.drawText ("x" + juce::String (gain, 1), plot.reduced (10.0f, 6.0f), juce::Justification::bottomLeft);
-    }
+    // the amplitude scale: the circle is this level (auto gain zooms in on quiet signals)
+    g.setColour (t[Role::screenText].withAlpha (0.5f));
+    g.drawText ((gain > 1.01f ? "x" + juce::String (gain, 1) + "  " : juce::String())
+                    + "circle " + juce::String (juce::Decibels::gainToDecibels (1.0f / gain), 1) + " dBFS",
+                plot.reduced (10.0f, 6.0f), juce::Justification::bottomLeft);
     g.setColour (t[Role::screenText].withAlpha (0.6f));
     g.drawText ("width " + juce::String (juce::roundToInt (an.meters.width * 100.0f)) + "%", plot.reduced (10.0f, 6.0f), juce::Justification::bottomRight);
 }
@@ -586,25 +596,48 @@ void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         g.setColour (t[Role::beamAlt]); g.drawText (lr ? "R" : "SIDE", lg.removeFromLeft (40.0f), juce::Justification::centredLeft);
     }
 
-    // hover readout: frequency, musical note, level
-    if (mousePos && plot.contains (*mousePos))
+    // the display slope: the curve is tilted around 1 kHz (so music reads flat); the axis is tilted with it,
+    // the read-out below is not
+    const auto slope = settings.getFloat (id::slope);
+    if (std::abs (slope) > 0.01f)
     {
-        const auto f = freqForX (mousePos->x, plot);
-        const auto bin = juce::jlimit (0, (int) an.specA.size() - 1, (int) std::round (f / juce::jmax (1.0f, an.binHz)));
-        const auto db = an.specA.empty() ? -120.0f : an.specA[(size_t) bin];
+        g.setFont (suite::labelFont (8.5f));
+        g.setColour (t[Role::screenText].withAlpha (0.55f));
+        g.drawText ("SLOPE " + juce::String (slope > 0 ? "+" : "") + juce::String (slope, 1) + " dB/OCT @ 1K",
+                    plot.reduced (6.0f, 3.0f).removeFromTop (12.0f), juce::Justification::centredRight);
+    }
+
+    // hover read-out: the tone under the cursor at its true frequency and level (dBFS, no slope):
+    // the nearest peak, interpolated between the FFT bins and corrected for the window
+    if (mousePos && plot.contains (*mousePos) && ! an.specA.empty() && an.binHz > 0.0f)
+    {
+        const auto fCursor = freqForX (mousePos->x, plot);
+        const int numBins = (int) an.specA.size();
+        auto untilted = [&] (int k) { return (double) an.specA[(size_t) juce::jlimit (0, numBins - 1, k)]
+                                               - slope * std::log2 (juce::jmax (1.0, (double) k * an.binHz) / 1000.0); };
+        const auto k = juce::jlimit (1, numBins - 2, (int) std::round (fCursor / an.binHz));
+        // search a few pixels around the cursor (more bins where they are dense)
+        const int range = juce::jlimit (2, 40, (int) std::ceil ((freqForX (mousePos->x + 6.0f, plot) - fCursor) / an.binHz));
+        const auto pk = spectrum::refinePeak (untilted, k, range, numBins);
+        const bool onTone = pk.found && pk.prominence > 3.0;
+        const float f = onTone ? (float) (pk.bin * an.binHz) : fCursor;
+        const float db = onTone ? (float) pk.db : (float) untilted (k);
+        const float shownDb = db + slope * std::log2 (juce::jmax (1.0f, f) / 1000.0f);     // where it sits on the curve
 
         const auto midi = 69.0f + 12.0f * std::log2 (f / 440.0f);
         const auto note = juce::roundToInt (midi);
         const auto cents = juce::roundToInt ((midi - (float) note) * 100.0f);
         const auto noteName = juce::MidiMessage::getMidiNoteName (note, true, true, 4);
 
+        const auto x = xForFreq (f, plot);
         g.setColour (t[Role::accent].withAlpha (0.45f));
-        drawVLine (g, mousePos->x, plot);
+        drawVLine (g, x, plot);
         g.setColour (t[Role::accent]);
-        g.fillEllipse (juce::Rectangle<float> (6, 6).withCentre ({ mousePos->x, yForDb (db, plot) }));
+        g.fillEllipse (juce::Rectangle<float> (6, 6).withCentre ({ x, yForDb (shownDb, plot) }));
 
-        const auto ftxt = f >= 1000.0f ? juce::String (f / 1000.0f, 2) + " kHz" : juce::String (juce::roundToInt (f)) + " Hz";
-        drawHint (g, plot, ftxt + "  " + noteName + (cents >= 0 ? " +" : " ") + juce::String (cents) + "c  " + juce::String (db, 1) + " dB");
+        const auto ftxt = f >= 1000.0f ? juce::String (f / 1000.0f, 3) + " kHz" : juce::String (f, f < 100.0f ? 1 : 0) + " Hz";
+        drawHint (g, plot, (onTone ? "PEAK  " : "") + ftxt + "  " + noteName + (cents >= 0 ? " +" : " ") + juce::String (cents) + "c  "
+                           + juce::String (db, 1) + " dBFS");
     }
 }
 
@@ -848,10 +881,14 @@ void WaveformDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 
     g.setColour (t[Role::grid]);
     drawHLine (g, mid, plot);
+    g.setFont (suite::mono (8.5f));
     for (float lvl : { 0.5f, 1.0f })
     {
+        g.setColour (t[Role::grid]);
         drawHLine (g, mid - halfH * lvl, plot);
         drawHLine (g, mid + halfH * lvl, plot);
+        g.setColour (t[Role::screenText].withAlpha (0.4f));        // linear amplitude: 1.0 = 0 dBFS, 0.5 = -6 dBFS
+        g.drawText (lvl > 0.9f ? "0" : "-6", juce::Rectangle<float> (plot.getX() + 2.0f, mid - halfH * lvl, 22.0f, 11.0f), juce::Justification::centredLeft);
     }
 
     // ceiling lines
@@ -880,13 +917,14 @@ void WaveformDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         const auto i0 = (int) ((float) px * perPx) - (n - got);
         const auto i1 = juce::jmax (i0 + 1, (int) ((float) (px + 1) * perPx) - (n - got));
         if (i1 <= 0) continue;
-        float lo = 0, hi = 0, rm = 0;
+        float lo = 0, hi = 0, rm = 0, tp = 0;
         for (int i = juce::jmax (0, i0); i < i1 && i < got; ++i)
         {
             const auto& p = points[(size_t) i];
             lo = juce::jmin (lo, p.minL, p.minR);
             hi = juce::jmax (hi, p.maxL, p.maxR);
             rm = juce::jmax (rm, p.rms);
+            tp = juce::jmax (tp, p.truePeak);
         }
         const auto x = plot.getX() + (float) px;
         const auto yHi = mid - juce::jmin (1.05f, hi) * halfH;
@@ -894,7 +932,7 @@ void WaveformDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         if (lower.empty()) env.startNewSubPath (x, yHi); else env.lineTo (x, yHi);
         lower.push_back ({ x, yLo });
         rms.addRectangle (x, mid - rm * halfH, 1.0f, juce::jmax (1.0f, rm * 2.0f * halfH));
-        if (hi >= ceilLin || -lo >= ceilLin) clips.add (x, plot.getY(), 1.0f, plot.getHeight());
+        if (tp > ceilLin || hi >= ceilLin || -lo >= ceilLin) clips.add (x, plot.getY(), 1.0f, plot.getHeight());   // over the dBTP ceiling: true peaks
     }
     for (auto it = lower.rbegin(); it != lower.rend(); ++it) env.lineTo (*it);
     env.closeSubPath();

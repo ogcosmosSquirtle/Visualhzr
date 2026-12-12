@@ -182,8 +182,10 @@ void MeterEngine::process (const float* left, const float* right, int n) noexcep
         if (al >= 1.0f || ar >= 1.0f) ++clips;
         if (al > 1.0e-5f || ar > 1.0e-5f) anySignal = true;
 
-        tpkL = juce::jmax (tpkL, tpL.process (xl));
-        tpkR = stereo ? juce::jmax (tpkR, tpR.process (xr)) : tpkL;
+        const float tl = tpL.process (xl), tr = stereo ? tpR.process (xr) : tl;
+        tpkL = juce::jmax (tpkL, tl);
+        tpkR = juce::jmax (tpkR, tr);
+        waveTpAcc = juce::jmax (waveTpAcc, tl, tr);
 
         // ~300 ms mean square + cross term for correlation
         msL += a * ((double) xl * xl - msL);
@@ -219,9 +221,11 @@ void MeterEngine::process (const float* left, const float* right, int n) noexcep
         if (++waveChunkPos >= 256)
         {
             waveAcc.rms = (float) std::sqrt (waveRmsAcc / 256.0);
+            waveAcc.truePeak = waveTpAcc;          // so the dBTP ceiling is judged on true peaks, not samples
             waveHistory.push (waveAcc);
             waveChunkPos = 0;
             waveRmsAcc = 0.0;
+            waveTpAcc = 0.0f;
         }
     }
 
@@ -233,8 +237,10 @@ void MeterEngine::process (const float* left, const float* right, int n) noexcep
     if (v2L < 1.0e-12) v1L = v2L = 0;
     if (v2R < 1.0e-12) v1R = v2R = 0;
     vu1L = v1L; vu2L = v2L; vu1R = v1R; vu2R = v2R;
-    // rectified average of a sine = 0.6366 A; a VU reads its RMS (0.7071 A)
-    constexpr double vuCal = 1.1107207345;
+    // Calibration (AES17, the usual "0 VU = -18 dBFS" convention): a sine reads its peak level in dBFS,
+    // i.e. a -18 dBFS sine sits on 0 VU.  The needle integrates the rectified average (0.6366 A for a
+    // sine), hence pi / 2.
+    constexpr double vuCal = 1.5707963268;
     out.vuL.store ((float) (v2L * vuCal), std::memory_order_relaxed);
     out.vuR.store ((float) ((stereo ? v2R : v2L) * vuCal), std::memory_order_relaxed);
 

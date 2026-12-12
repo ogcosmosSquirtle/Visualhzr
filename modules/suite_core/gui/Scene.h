@@ -97,7 +97,7 @@ struct State
     double diveCx = -0.6, diveCy = 0.0, diveLog = 0.0, diveRot = 0.0, diveTx = -0.745, diveTy = 0.11;
     float diveInside = 0.0f;                 // share of the last picture inside the set (black)
     double diveNextPick = 0.0, diveFadeStart = -10.0;
-    float diveDiv = 3.0f;
+    float diveDiv = 2.0f;
     juce::Image diveFade;                    // the end of the last dive, fading out
     juce::Image fractal;
     std::array<juce::PixelARGB, 256> palette {};

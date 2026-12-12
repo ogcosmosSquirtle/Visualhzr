@@ -1,4 +1,5 @@
 #include <juce_audio_formats/juce_audio_formats.h>
+#include "../plugins/Visualhzr/Source/dsp/SpectrumMath.h"
 #include <dsp/MeterEngine.h>
 #include <cstdio>
 
@@ -126,14 +127,59 @@ int main (int argc, char** argv)
             check ("997 Hz -6 dBFS: true peak", suite::gainToDb (e.out.truePeakMax.load()), -6.02, 0.2);
         }
 
-        // classic VU: reads the RMS of a sine; 99 % of the reading after 300 ms
+        // classic VU (AES17): a sine reads its peak level, so a -18 dBFS sine sits on 0 VU (ref -18);
+        // 99 % of the reading after 300 ms
         {
             auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
             run (e, fs, 2.0, [&] (int64_t i, float& l, float& r) { l = r = 0.1f * (float) std::sin (twoPi * 1000.0 * (double) i / fs); });
-            check ("VU: 1k sine, peak -20 dBFS -> reads its RMS (-23.01 dBFS)", suite::gainToDb (e.out.vuL.load()), -23.01, 0.1);
+            check ("VU: 1k sine, peak -20 dBFS -> reads -20.0 dBFS (AES17)", suite::gainToDb (e.out.vuL.load()), -20.0, 0.1);
             auto e2p = std::make_unique<MeterEngine>(); auto& e2 = *e2p; e2.prepare (fs, 2);
             run (e2, fs, 0.3, [&] (int64_t i, float& l, float& r) { l = r = 0.1f * (float) std::sin (twoPi * 1000.0 * (double) i / fs); });
-            check ("VU: after 300 ms the needle is at 99 % (-0.09 dB)", suite::gainToDb (e2.out.vuL.load()), -23.01 - 0.09, 0.12);
+            check ("VU: after 300 ms the needle is at 99 % (-0.09 dB)", suite::gainToDb (e2.out.vuL.load()), -20.0 - 0.09, 0.12);
+            auto e3p = std::make_unique<MeterEngine>(); auto& e3 = *e3p; e3.prepare (fs, 2);
+            const float a18 = dbToGain (-18.0);
+            run (e3, fs, 2.0, [&] (int64_t i, float& l, float& r) { l = r = a18 * (float) std::sin (twoPi * 1000.0 * (double) i / fs); });
+            check ("VU: -18 dBFS sine with 0 VU = -18 dBFS -> 0.0 VU", suite::gainToDb (e3.out.vuL.load()) + 18.0, 0.0, 0.1);
+        }
+
+        // spectrum read-out: a tone between two bins is found at its true frequency and level
+        // (Hann window, 8192 points, like the Spectrum monitor); the raw nearest bin would be up to 1.42 dB low
+        for (double freq : { 1000.0, 1002.9, 61.0, 12345.0 })
+        {
+            const int N = 8192;
+            const double amp = 0.5;                                  // -6.02 dBFS
+            std::vector<double> x ((size_t) N);
+            double wsum = 0.0;
+            for (int i = 0; i < N; ++i)
+            {
+                const double w = 0.5 - 0.5 * std::cos (twoPi * i / (N - 1));
+                wsum += w;
+                x[(size_t) i] = amp * std::sin (twoPi * freq * i / fs + 0.3) * w;
+            }
+            auto dbAt = [&] (int k)
+            {
+                double re = 0, im = 0;
+                for (int i = 0; i < N; ++i) { re += x[(size_t) i] * std::cos (twoPi * k * i / N); im -= x[(size_t) i] * std::sin (twoPi * k * i / N); }
+                return 20.0 * std::log10 (std::sqrt (re * re + im * im) * 2.0 / wsum + 1.0e-15);
+            };
+            const auto k = (int) std::round (freq * N / fs);
+            const auto p = visualhzr::spectrum::refinePeak (dbAt, k, 3, N / 2);
+            const auto name1 = juce::String ("spectrum read-out ") + juce::String (freq, 1) + " Hz: frequency";
+            const auto name2 = juce::String ("spectrum read-out ") + juce::String (freq, 1) + " Hz: level (-6.02 dBFS)";
+            check (name1.toRawUTF8(), p.bin * fs / N, freq, fs / N * 0.08);
+            check (name2.toRawUTF8(), p.db, -6.02, 0.15);
+        }
+
+        // waveform history keeps the true peak of each point (the dBTP ceiling is judged on it)
+        {
+            auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
+            run (e, fs, 0.5, [&] (int64_t i, float& l, float& r) { l = r = (float) std::sin (twoPi * fs * 0.25 * (double) i / fs + 0.25 * twoPi * 0.5); });
+            std::array<visualhzr::WavePoint, 4> pts {};
+            const int got = e.waveHistory.copyLatest (pts.data(), 4);
+            float tp = 0, sp = 0;
+            for (int k = 0; k < got; ++k) { tp = juce::jmax (tp, pts[(size_t) k].truePeak); sp = juce::jmax (sp, pts[(size_t) k].maxL); }
+            check ("waveform point: sample peak of fs/4 @45deg (-3.01)", suite::gainToDb (sp), -3.01, 0.05);
+            check ("waveform point: its true peak (0 dBTP)", suite::gainToDb (tp), 0.0, 0.5);
         }
 
         // correlation / balance / width

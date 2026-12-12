@@ -29,13 +29,20 @@ struct FractalDive : private juce::Thread
         double renderMs = 0.0;
     };
 
-    FractalDive() : juce::Thread ("Visualhzr fractal")   { startThread (juce::Thread::Priority::low); }
+    FractalDive() : juce::Thread ("Visualhzr fractal"),
+                    pool (juce::ThreadPoolOptions().withThreadName ("Visualhzr fractal band")
+                                                   .withNumberOfThreads (juce::jlimit (1, 3, juce::SystemStats::getNumCpus() - 1))
+                                                   .withDesiredThreadPriority (juce::Thread::Priority::low))
+    {
+        startThread (juce::Thread::Priority::low);
+    }
 
     ~FractalDive() override
     {
         signalThreadShouldExit();
         wake.signal();
         stopThread (3000);
+        pool.removeAllJobs (true, 3000);
     }
 
     void request (const View& v, const std::array<juce::PixelARGB, 256>& pal, int hue, juce::PixelARGB insideCol, juce::PixelARGB glowCol)
@@ -76,7 +83,7 @@ private:
             }
             const auto t0 = juce::Time::getMillisecondCounterHiRes();
             Frame f;
-            render (v, pal, hue, in, gl, f);
+            renderParallel (v, pal, hue, in, gl, f);
             if (threadShouldExit()) break;
             f.renderMs = juce::Time::getMillisecondCounterHiRes() - t0;
             {
@@ -90,18 +97,63 @@ private:
         }
     }
 
-    static void render (const View& v, const std::array<juce::PixelARGB, 256>& pal, int hue,
-                        juce::PixelARGB in, juce::PixelARGB gl, Frame& f)
+    /** The picture in horizontal bands, one per core of the pool (+ this thread). */
+    void renderParallel (const View& v, const std::array<juce::PixelARGB, 256>& pal, int hue,
+                         juce::PixelARGB in, juce::PixelARGB gl, Frame& f)
     {
         const int w = juce::jmax (4, v.w), h = juce::jmax (4, v.h);
         f.view = v;
         f.image = juce::Image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
         f.iters.assign ((size_t) (w * h), -1.0f);
+        juce::Image::BitmapData bd (f.image, juce::Image::BitmapData::writeOnly);
+        const int bands = pool.getNumThreads() + 1;
+        std::atomic<int> left { bands - 1 };
+        juce::WaitableEvent done;
+        // interleaved rows: every band gets its share of the expensive parts of the picture
+        for (int b = 1; b < bands; ++b)
+            pool.addJob ([&, b]
+            {
+                renderRows (v, pal, hue, in, gl, f, bd, b, bands);
+                if (--left == 0) done.signal();
+            });
+        renderRows (v, pal, hue, in, gl, f, bd, 0, bands);
+        if (bands > 1) done.wait (-1);
+
+        // a light blur (centre x4 + the 4 neighbours): one sample per pixel of an endlessly detailed
+        // set aliases into speckle; this keeps the filaments crisp but calm
+        scratch.resize ((size_t) (w * h));
+        for (int y = 0; y < h; ++y)
+        {
+            const auto* line = bd.getLinePointer (y);
+            for (int x = 0; x < w; ++x)
+                scratch[(size_t) (y * w + x)] = reinterpret_cast<const juce::PixelRGB*> (line + x * bd.pixelStride)->getNativeARGB();
+        }
+        auto ch = [] (juce::uint32 c, int shift) { return (int) ((c >> shift) & 0xff); };
+        for (int y = 0; y < h; ++y)
+        {
+            auto* line = bd.getLinePointer (y);
+            const int yu = juce::jmax (0, y - 1) * w, yd = juce::jmin (h - 1, y + 1) * w, yc = y * w;
+            for (int x = 0; x < w; ++x)
+            {
+                const int xl = juce::jmax (0, x - 1), xr = juce::jmin (w - 1, x + 1);
+                const auto c = scratch[(size_t) (yc + x)], u = scratch[(size_t) (yu + x)], d = scratch[(size_t) (yd + x)];
+                const auto l = scratch[(size_t) (yc + xl)], r = scratch[(size_t) (yc + xr)];
+                auto mix = [&] (int shift) { return (juce::uint8) ((ch (c, shift) * 4 + ch (u, shift) + ch (d, shift) + ch (l, shift) + ch (r, shift)) >> 3); };
+                reinterpret_cast<juce::PixelRGB*> (line + x * bd.pixelStride)->setARGB (255, mix (16), mix (8), mix (0));
+            }
+        }
+    }
+
+    std::vector<juce::uint32> scratch;
+
+    static void renderRows (const View& v, const std::array<juce::PixelARGB, 256>& pal, int hue,
+                            juce::PixelARGB in, juce::PixelARGB gl, Frame& f, juce::Image::BitmapData& bd, int first, int stride)
+    {
+        const int w = juce::jmax (4, v.w), h = juce::jmax (4, v.h);
         const double px = 2.0 * v.halfH / (double) h;          // one pixel, in the plane
         const double ca = std::cos (v.rot), sa = std::sin (v.rot);
         const double eps2 = (px * 1.0e-3) * (px * 1.0e-3);
-        juce::Image::BitmapData bd (f.image, juce::Image::BitmapData::writeOnly);
-        for (int y = 0; y < h; ++y)
+        for (int y = first; y < h; y += stride)
         {
             auto* line = bd.getLinePointer (y);
             for (int x = 0; x < w; ++x)
@@ -118,6 +170,7 @@ private:
                     double zr = 0.0, zi = 0.0, dr = 0.0, di = 0.0, pr = 0.0, pi2 = 0.0, m = 0.0;
                     int it = 0, period = 8;
                     bool escaped = false;
+                    bool periodic = false;
                     for (; it < v.maxIter; ++it)
                     {
                         // derivative (for the distance estimate) and the orbit
@@ -130,7 +183,7 @@ private:
                         if (m > 1.0e6) { escaped = true; break; }
                         // periodic orbit = inside: stop early (Brent)
                         const double ddr = zr - pr, ddi = zi - pi2;
-                        if (ddr * ddr + ddi * ddi < eps2) break;
+                        if (ddr * ddr + ddi * ddi < eps2) { periodic = true; break; }
                         if (it == period) { pr = zr; pi2 = zi; period *= 2; }
                     }
                     if (escaped)
@@ -141,11 +194,19 @@ private:
                         const double dz = std::sqrt (dr * dr + di * di);
                         const double de = dz > 0.0 ? 0.5 * std::sqrt (m) * logm / dz : 1.0;
                         const double edge = juce::jlimit (0.0, 1.0, de / (px * 3.0));
-                        const auto pc = pal[(size_t) (((int) (mu * 3.0f) + hue) & 255)];
+                        const auto pc = pal[(size_t) (((int) (std::sqrt (mu) * 13.0f) + hue) & 255)];   // calm bands even when deep
                         const double lit = 0.3 + 0.7 * std::pow (1.0 - edge, 1.6);
                         const double gk = std::pow (1.0 - edge, 10.0) * 0.3;         // a hint of white right on the edge
                         auto mix = [&] (int a, int b) { return (juce::uint8) juce::jlimit (0, 255, (int) (a * lit * (1.0 - gk) + b * gk)); };
                         col.setARGB (255, mix (pc.getRed(), gl.getRed()), mix (pc.getGreen(), gl.getGreen()), mix (pc.getBlue(), gl.getBlue()));
+                    }
+                    else if (! periodic)
+                    {
+                        // undecided after maxIter: right on the edge of the set (not inside it) - edge-lit,
+                        // not black (deep down these used to speckle the filaments black)
+                        col.setARGB (255, (juce::uint8) ((gl.getRed() * 3 + in.getRed()) / 4), (juce::uint8) ((gl.getGreen() * 3 + in.getGreen()) / 4),
+                                     (juce::uint8) ((gl.getBlue() * 3 + in.getBlue()) / 4));
+                        mu = (float) v.maxIter;
                     }
                 }
                 f.iters[(size_t) (y * w + x)] = mu;
@@ -154,6 +215,7 @@ private:
         }
     }
 
+    juce::ThreadPool pool;
     juce::CriticalSection lock;
     juce::WaitableEvent wake;
     View pending;
@@ -3992,8 +4054,8 @@ namespace
         if (st.dive->fetch (frame) && ! bg)
         {
             // keep the renderer around 25 ms a picture: finer when it is quick, coarser when deep and slow
-            if (frame.renderMs > 32.0) st.diveDiv = juce::jmin (5.0f, st.diveDiv + 0.25f);
-            else if (frame.renderMs < 14.0) st.diveDiv = juce::jmax (2.0f, st.diveDiv - 0.25f);
+            if (frame.renderMs > 34.0) st.diveDiv = juce::jmin (4.0f, st.diveDiv + 0.25f);
+            else if (frame.renderMs < 20.0) st.diveDiv = juce::jmax (1.0f, st.diveDiv - 0.25f);
         }
 
         // where the detail is: every few tenths of a second

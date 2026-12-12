@@ -41,7 +41,7 @@ private:
 };
 
 struct LoudnessPoint { float momentary = -120.0f, shortTerm = -120.0f; };
-struct WavePoint     { float minL = 0, maxL = 0, minR = 0, maxR = 0, rms = 0; };
+struct WavePoint     { float minL = 0, maxL = 0, minR = 0, maxR = 0, rms = 0, truePeak = 0; };
 
 //==============================================================================
 /**
@@ -81,7 +81,7 @@ public:
         std::atomic<float> momentaryMax { -120 }, shortTermMax { -120 };
         std::atomic<float> truePeakMax { 0 }, samplePeakMax { 0 }; // linear, since reset
         std::atomic<float> correlation { 1 }, width { 0 }, balance { 0 };
-        std::atomic<float> vuL { 0 }, vuR { 0 };                   // classic VU (300 ms ballistics), linear, sine-RMS calibrated
+        std::atomic<float> vuL { 0 }, vuR { 0 };                   // classic VU (300 ms ballistics), linear, AES17: a sine reads its peak
         std::atomic<uint32_t> clipCount { 0 };
         std::atomic<double> measuredSeconds { 0 };                 // time integrated so far
         std::atomic<bool> silent { true };
@@ -159,6 +159,7 @@ private:
     int waveChunkPos = 0;
     WavePoint waveAcc;
     double waveRmsAcc = 0.0;
+    float waveTpAcc = 0.0f;
 
     // silence detection
     int silentSamples = 0;

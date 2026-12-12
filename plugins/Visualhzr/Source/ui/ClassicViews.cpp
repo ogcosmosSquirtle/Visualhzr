@@ -334,7 +334,7 @@ void StereometerDisplay::frame()
         acc[(size_t) b] += e;
         total += e;
         if (i % dotStep == 0)
-            dots.push_back ({ angle, 10.0f * std::log10 ((float) e + 1.0e-12f) });
+            dots.push_back ({ angle, 10.0f * std::log10 ((float) e * 0.5f + 1.0e-12f) });     // sample level, dBFS
     }
 
     const float dt = juce::jmax (1.0f, an.frameMs);
@@ -342,8 +342,8 @@ void StereometerDisplay::frame()
     const float fallPeak = 0.012f * dt;
     for (int b = 0; b < bins; ++b)
     {
-        // level of the energy arriving from this direction (relative to the whole block)
-        const float lvl = acc[(size_t) b] > 0.0 ? (float) (10.0 * std::log10 (acc[(size_t) b] / (double) n)) + 6.0f : -120.0f;
+        // level of the sound arriving from this direction, dBFS (AES17: a full-scale sine reads 0)
+        const float lvl = acc[(size_t) b] > 0.0 ? (float) (10.0 * std::log10 (acc[(size_t) b] / (double) n)) : -120.0f;
         energy[(size_t) b] = lvl >= energy[(size_t) b] ? lvl : juce::jmax (lvl, energy[(size_t) b] - fall);
         peak[(size_t) b]   = lvl >= peak[(size_t) b]   ? lvl : juce::jmax (lvl, peak[(size_t) b] - fallPeak);
     }
@@ -361,13 +361,13 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
 {
     const auto& t = theme();
     const int mode = settings.getInt (id::stMode);
-    auto area = r.reduced (12.0f).withTrimmedTop (14.0f);
-    auto bars = area.removeFromBottom (juce::jlimit (40.0f, 60.0f, area.getHeight() * 0.22f));
-    area.removeFromBottom (6.0f);
+    auto area = r.reduced (8.0f).withTrimmedTop (12.0f);
+    auto bars = area.removeFromBottom (juce::jlimit (34.0f, 48.0f, area.getHeight() * 0.17f));
+    area.removeFromBottom (2.0f);
 
-    // ---- polar half-disc ---------------------------------------------------
-    const float radius = juce::jmax (10.0f, juce::jmin (area.getWidth() * 0.5f, area.getHeight()) - 10.0f);
-    const juce::Point<float> c { area.getCentreX(), area.getY() + 6.0f + radius };
+    // ---- polar half-disc: as big as the area allows (the labels sit just outside it) -------------
+    const float radius = juce::jmax (10.0f, juce::jmin (area.getWidth() * 0.5f - 16.0f, area.getHeight() - 14.0f));
+    const juce::Point<float> c { area.getCentreX(), area.getBottom() };
     const float floorDb = -54.0f;
     auto radiusFor = [&] (float db) { return radius * juce::jlimit (0.0f, 1.0f, (db - floorDb) / -floorDb); };
     auto pointAt = [&] (float angle, float rr) { return juce::Point<float> (c.x - rr * std::sin (angle), c.y - rr * std::cos (angle)); };
@@ -386,13 +386,17 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
         g.fillPath (zone);
     }
     // grid: level arcs + direction rays
-    g.setColour (t[Role::grid]);
+    g.setFont (suite::mono (8.0f));
     for (float db : { -6.0f, -12.0f, -24.0f, -36.0f, -48.0f })
     {
         juce::Path arc;
         const auto rr = radiusFor (db);
         arc.addCentredArc (c.x, c.y, rr, rr, 0.0f, -hp, hp, true);
+        g.setColour (t[Role::grid]);
         g.strokePath (arc, juce::PathStrokeType (db > -7.0f ? 1.0f : 0.6f));
+        // its level, on the M axis (dBFS)
+        g.setColour (t[Role::screenText].withAlpha (0.4f));
+        g.drawText (juce::String ((int) db), juce::Rectangle<float> (26.0f, 10.0f).withCentre ({ c.x + 14.0f, c.y - rr + 6.0f }), juce::Justification::centredLeft, false);
     }
     {
         juce::Path outer;
