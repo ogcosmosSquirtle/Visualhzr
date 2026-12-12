@@ -2,7 +2,7 @@
 
 #include <suite_core/suite_core.h>
 
-namespace luma
+namespace visualhzr
 {
 
 //==============================================================================
@@ -162,4 +162,4 @@ private:
     std::atomic<bool> resetRequested { false }, tpResetRequested { false };
 };
 
-} // namespace luma
+} // namespace visualhzr

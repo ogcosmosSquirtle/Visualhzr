@@ -1,10 +1,10 @@
 #include "MiniBar.h"
 
-namespace luma
+namespace visualhzr
 {
 using suite::Role;
 
-MiniBar::MiniBar (LumaProcessor& p)
+MiniBar::MiniBar (VisualhzrProcessor& p)
     : proc (p), vblank (this, [this] { onFrame(); })
 {
     setLookAndFeel (&lnf);
@@ -206,7 +206,7 @@ void MiniBar::mouseUp (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu()) return;
     if (closeArea().contains (e.position) && e.mouseWasClicked())
     {
-        juce::MessageManager::callAsync ([wp = juce::WeakReference<LumaProcessor> (&proc)] { if (auto* p = wp.get()) p->setMiniBarVisible (false); });
+        juce::MessageManager::callAsync ([wp = juce::WeakReference<VisualhzrProcessor> (&proc)] { if (auto* p = wp.get()) p->setMiniBarVisible (false); });
         return;
     }
     snapToEdges();
@@ -234,7 +234,7 @@ void MiniBar::snapToEdges()
 void MiniBar::showMenu()
 {
     juce::PopupMenu m;
-    m.addSectionHeader ("Luma mini bar");
+    m.addSectionHeader ("Visualhzr mini bar");
 
     juce::PopupMenu size;
     for (int w : { 480, 620, 820, 1100 })
@@ -261,8 +261,8 @@ void MiniBar::showMenu()
     m.addItem ("Always on top", true, isAlwaysOnTop(), [this] { setAlwaysOnTop (! isAlwaysOnTop()); });
     m.addSeparator();
     m.addItem ("Reset loudness", [this] { proc.engine.requestReset(); });
-    m.addItem ("Close", [this] { juce::MessageManager::callAsync ([wp = juce::WeakReference<LumaProcessor> (&proc)] { if (auto* p = wp.get()) p->setMiniBarVisible (false); }); });
+    m.addItem ("Close", [this] { juce::MessageManager::callAsync ([wp = juce::WeakReference<VisualhzrProcessor> (&proc)] { if (auto* p = wp.get()) p->setMiniBarVisible (false); }); });
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
-} // namespace luma
+} // namespace visualhzr

@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef SUITE_DATA_FOLDER_NAME
- #define SUITE_DATA_FOLDER_NAME "LumaSuite"
+ #define SUITE_DATA_FOLDER_NAME "Visualhzr"
 #endif
 
 namespace suite
@@ -18,8 +18,8 @@ namespace suite
     is watched, so hosts that run plugins in separate processes stay in sync.
 
     Files live in the user's application-data folder:
-        <appdata>/LumaSuite/current-theme.json
-        <appdata>/LumaSuite/Themes/<name>.json     (user themes)
+        <appdata>/Visualhzr/current-theme.json
+        <appdata>/Visualhzr/Themes/<name>.json     (user themes)
 */
 class ThemeManager : public juce::ChangeBroadcaster,
                      private juce::Timer

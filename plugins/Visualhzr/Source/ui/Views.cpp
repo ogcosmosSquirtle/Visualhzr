@@ -1,11 +1,11 @@
 #include "Views.h"
 
-namespace luma
+namespace visualhzr
 {
 using suite::Role;
 
 //==============================================================================
-Display::Display (LumaProcessor& p)
+Display::Display (VisualhzrProcessor& p)
     : proc (p), an (p.analyzer), settings (p.settings)
 {
     setTooltip ("Right-click for options of this display");
@@ -34,7 +34,7 @@ void Display::paint (juce::Graphics& g)
         {
             g.setColour (t[Role::screen].withAlpha (0.35f));
             g.fillRect (inner);
-            suite::draw::label (g, an.meters.hostIdle ? "standby  ·  host idle" : "standby  ·  waiting for signal",
+            suite::draw::label (g, an.meters.hostIdle ? "standby // host idle" : "standby // waiting for signal",
                                 inner.withTrimmedBottom (8.0f).removeFromBottom (18.0f), t[Role::screenText].withAlpha (0.55f), 9.5f,
                                 juce::Justification::centred, false);
         }
@@ -822,7 +822,7 @@ void WaveformDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 }
 
 //==============================================================================
-std::unique_ptr<Display> createDisplay (ViewType v, LumaProcessor& p)
+std::unique_ptr<Display> createDisplay (ViewType v, VisualhzrProcessor& p)
 {
     switch (v)
     {
@@ -837,4 +837,4 @@ std::unique_ptr<Display> createDisplay (ViewType v, LumaProcessor& p)
     return std::make_unique<SpectrumDisplay> (p);
 }
 
-} // namespace luma
+} // namespace visualhzr

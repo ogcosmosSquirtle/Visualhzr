@@ -1,14 +1,14 @@
-# LUMA — visualizador de áudio e medidor de loudness em tempo real
+# VISUALHZR — visualizador de áudio e medidor de loudness em tempo real
 
 Plugin **VST3 / AU / LV2 / Standalone** (AAX preparado) para Windows, macOS e Linux.
 A ideia é ser uma alternativa ao MiniMeters, com uma interface de instrumento de laboratório
 (chassis + ecrã com feixe de fósforo), inspirada na praticidade do Re‑vision mas com
 identidade visual própria.
 
-> Nome provisório: **Luma**. O nome, o fabricante e os códigos do plugin estão num só sítio
+> Nome provisório: **Visualhzr**. O nome, o fabricante e os códigos do plugin estão num só sítio
 > (`CMakeLists.txt` → *Brand identity*), por isso mudar a marca demora um minuto.
 
-![Luma](docs/screenshots/main-cream.png)
+![Visualhzr](docs/screenshots/main-cream.png)
 
 ---
 
@@ -55,22 +55,22 @@ O VST3 passa o **pluginval no nível de rigor máximo (10)**, incluindo os teste
 ### Opção A — descarregar do GitHub Actions (recomendado)
 1. Põe este repositório no GitHub (privado serve). O workflow `.github/workflows/build.yml` compila
    automaticamente para **Windows, macOS (Apple Silicon + Intel) e Linux**, corre os testes e o pluginval.
-2. Em *Actions* → último run → *Artifacts*, descarrega `Luma-Windows`, `Luma-macOS` ou `Luma-Linux`.
+2. Em *Actions* → último run → *Artifacts*, descarrega `Visualhzr-Windows`, `Visualhzr-macOS` ou `Visualhzr-Linux`.
 3. Copia para a pasta de plugins:
 
 | Sistema | Formato | Pasta |
 |---|---|---|
-| Windows | `Luma.vst3` | `C:\Program Files\Common Files\VST3\` |
-| macOS | `Luma.component` (AU — Logic, GarageBand) | `~/Library/Audio/Plug-Ins/Components/` |
-| macOS | `Luma.vst3` | `~/Library/Audio/Plug-Ins/VST3/` |
-| Linux | `Luma.vst3` / `Luma.lv2` | `~/.vst3/` / `~/.lv2/` |
+| Windows | `Visualhzr.vst3` | `C:\Program Files\Common Files\VST3\` |
+| macOS | `Visualhzr.component` (AU — Logic, GarageBand) | `~/Library/Audio/Plug-Ins/Components/` |
+| macOS | `Visualhzr.vst3` | `~/Library/Audio/Plug-Ins/VST3/` |
+| Linux | `Visualhzr.vst3` / `Visualhzr.lv2` | `~/.vst3/` / `~/.lv2/` |
 
 No macOS, como os binários de teste não estão assinados, remove a quarentena uma vez:
 ```bash
-xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/Luma.component ~/Library/Audio/Plug-Ins/VST3/Luma.vst3
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/Visualhzr.component ~/Library/Audio/Plug-Ins/VST3/Visualhzr.vst3
 ```
 
-4. No DAW: re‑scan de plugins e insere o **Luma** no **master** (ou em qualquer pista/bus).
+4. No DAW: re‑scan de plugins e insere o **Visualhzr** no **master** (ou em qualquer pista/bus).
    Ableton, FL Studio, Cubase, Studio One, Reaper, Bitwig (VST3) · Logic/GarageBand (AU) · Ardour (LV2).
    Pro Tools precisa de AAX (ver abaixo).
 
@@ -83,17 +83,17 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 ```bash
 cmake --build build --config Release --parallel
 ```
-Os plugins ficam em `build/plugins/Luma/Luma_artefacts/Release/`. Com `-DSUITE_COPY_AFTER_BUILD=ON`
+Os plugins ficam em `build/plugins/Visualhzr/Visualhzr_artefacts/Release/`. Com `-DSUITE_COPY_AFTER_BUILD=ON`
 são copiados diretamente para as pastas do sistema.
 
 Ferramentas de desenvolvimento (`-DSUITE_BUILD_TOOLS=ON`):
-* `LumaTests` — testes de precisão + benchmark de CPU. `LumaTests ficheiro.wav ...` mede ficheiros.
-* `Luma Preview` — corre a interface com um sinal sintético (sem placa de som) e grava screenshots:
-  `"Luma Preview" --shot ecra.png --view 2 --theme Carbon --split --minibar`
+* `VisualhzrTests` — testes de precisão + benchmark de CPU. `VisualhzrTests ficheiro.wav ...` mede ficheiros.
+* `Visualhzr Preview` — corre a interface com um sinal sintético (sem placa de som) e grava screenshots:
+  `"Visualhzr Preview" --shot ecra.png --view 2 --theme Carbon --split --minibar`
 
 ### Testar em uso real
 * **[TESTING.md](TESTING.md)** — plano de testes passo a passo (smoke test, precisão, tempo real, situações reais, particularidades de cada DAW).
-* **Sinais de referência** — `tools/test-signals/make_test_signals.py` gera 8 WAV com valores esperados conhecidos ([EXPECTED.md](tools/test-signals/EXPECTED.md)); o CI publica-os prontos como artifact `Luma-test-signals`.
+* **Sinais de referência** — `tools/test-signals/make_test_signals.py` gera 8 WAV com valores esperados conhecidos ([EXPECTED.md](tools/test-signals/EXPECTED.md)); o CI publica-os prontos como artifact `Visualhzr-test-signals`.
 * **Diagnóstico no plugin** — tecla **D** mostra um overlay com DAW, formato, sample rate, buffer, fps, custo da UI e carga DSP; **Definições → About → COPY DIAGNOSTICS** copia um relatório para colar no bug report.
 * **Issues** — modelos prontos em português para *Bug* e *Ideia/melhoria*.
 * **Releases** — `git tag v0.1.1 && git push --tags` publica automaticamente uma Release com os zips de Windows, macOS e Linux.
@@ -109,7 +109,7 @@ modules/suite_core/         ← partilhado por TODOS os plugins do pack
   gui/                      LookAndFeel, fontes, widgets, desenho (feixe, ecrã CRT), editor de temas
   realtime/                 ring buffer lock-free, helpers atómicos, balística
 resources/fonts/            JetBrains Mono (SIL OFL 1.1)
-plugins/Luma/Source/
+plugins/Visualhzr/Source/
   PluginProcessor.*         transparente, mede sempre (também em bypass), mini bar
   dsp/MeterEngine.*         thread de áudio: BS.1770-4 / R128, true peak, correlação, históricos
   dsp/VisualAnalyzer.*      thread de UI: FFT, balística, motor de contexto (alertas)
@@ -122,8 +122,8 @@ Um novo plugin do pack = nova pasta em `plugins/` que liga `suite_core`; herda a
 temas, look & feel, fontes e o tema ativo do utilizador.
 
 ### Formato de tema (`.json`)
-Guardado em `~/Library/Application Support/LumaSuite/Themes` (macOS), `%APPDATA%\LumaSuite\Themes` (Windows),
-`~/.config/LumaSuite/Themes` (Linux). Cores por papel semântico (`chassis`, `screen`, `beam`, `accent`, `good`,
+Guardado em `~/Library/Application Support/Visualhzr/Themes` (macOS), `%APPDATA%\Visualhzr\Themes` (Windows),
+`~/.config/Visualhzr/Themes` (Linux). Cores por papel semântico (`chassis`, `screen`, `beam`, `accent`, `good`,
 `warn`, `bad`, `meterLow/Mid/High`, …) + `glow`, `beamWidth`, `persistence`, `cornerRadius`, `scanlines`.
 São ficheiros pequenos e partilháveis entre utilizadores.
 

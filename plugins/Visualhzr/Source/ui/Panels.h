@@ -2,7 +2,7 @@
 
 #include "../PluginProcessor.h"
 
-namespace luma
+namespace visualhzr
 {
 
 //==============================================================================
@@ -11,12 +11,13 @@ class TopBar : public juce::Component,
                private suite::ThemeListener
 {
 public:
-    explicit TopBar (LumaProcessor&);
+    explicit TopBar (VisualhzrProcessor&);
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
     suite::Segmented tabs { viewNames(), viewTooltips() };
+    suite::IconButton layoutButton { suite::Icon::layout,  "Layout: show/hide panels and meter blocks. Drag the dividers to resize (L)" };
     suite::IconButton splitButton  { suite::Icon::split,   "Split screen: two displays side by side (S)", true };
     suite::IconButton freezeButton { suite::Icon::freeze,  "Freeze the displays (F). Meters keep measuring.", true };
     suite::IconButton miniButton   { suite::Icon::popout,  "Mini bar: a compact always-on-top meter strip that stays open while you work (M)", true };
@@ -26,7 +27,7 @@ public:
 
 private:
     void themeChanged() override   { repaint(); }
-    LumaProcessor& proc;
+    VisualhzrProcessor& proc;
 };
 
 //==============================================================================
@@ -36,7 +37,7 @@ class StatusBar : public juce::Component,
                   private suite::ThemeListener
 {
 public:
-    explicit StatusBar (LumaProcessor&);
+    explicit StatusBar (VisualhzrProcessor&);
 
     void paint (juce::Graphics&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -44,14 +45,15 @@ public:
     void mouseExit (const juce::MouseEvent&) override  { hoverZone = 0; repaint(); }
 
     std::function<void (ViewType)> onInspect;
+    void showSourceMenu();
 
 private:
     void themeChanged() override   { repaint(); }
-    juce::Rectangle<float> targetChip() const;
-    juce::Rectangle<float> resetChip() const;
+    struct Chips { juce::Rectangle<float> target, source, reset; };
+    Chips chips() const;
 
-    LumaProcessor& proc;
-    int hoverZone = 0;   // 1 alert, 2 target, 3 auto-reset
+    VisualhzrProcessor& proc;
+    int hoverZone = 0;   // 1 alert, 2 target, 3 auto-reset, 4 source
 };
 
 //==============================================================================
@@ -60,7 +62,7 @@ class SettingsPanel : public juce::Component,
                       private suite::ThemeListener
 {
 public:
-    explicit SettingsPanel (LumaProcessor&);
+    explicit SettingsPanel (VisualhzrProcessor&);
 
     std::function<void()> onClose;
     void paint (juce::Graphics&) override;
@@ -74,7 +76,7 @@ private:
 
     struct Row { juce::String label; juce::Component* comp; int height; juce::String section; };
 
-    LumaProcessor& proc;
+    VisualhzrProcessor& proc;
     suite::IconButton closeButton { suite::Icon::close, "Close settings (G)" };
 
     juce::ComboBox target;
@@ -111,4 +113,4 @@ private:
     void themeChanged() override   { repaint(); }
 };
 
-} // namespace luma
+} // namespace visualhzr

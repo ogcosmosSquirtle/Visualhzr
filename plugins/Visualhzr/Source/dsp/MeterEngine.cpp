@@ -1,6 +1,6 @@
 #include "MeterEngine.h"
 
-namespace luma
+namespace visualhzr
 {
 
 MeterEngine::MeterEngine()
@@ -362,4 +362,4 @@ float MeterEngine::computeLRA() const noexcept
     return (float) (highBin - lowBin) / 10.0f;
 }
 
-} // namespace luma
+} // namespace visualhzr

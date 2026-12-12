@@ -2,7 +2,7 @@
 
 #include "../PluginProcessor.h"
 
-namespace luma
+namespace visualhzr
 {
 
 //==============================================================================
@@ -16,7 +16,7 @@ class Display : public juce::Component,
                 protected suite::ThemeListener
 {
 public:
-    explicit Display (LumaProcessor&);
+    explicit Display (VisualhzrProcessor&);
 
     /** Called once per frame after the analyser has been updated. */
     virtual void frame()                        { repaint(); }
@@ -43,7 +43,7 @@ protected:
     void addToggle (juce::PopupMenu&, const juce::String& name, const juce::Identifier& key);
     void addChoice (juce::PopupMenu&, const juce::String& name, const juce::Identifier& key, const juce::StringArray& labels, const juce::Array<juce::var>& values);
 
-    LumaProcessor& proc;
+    VisualhzrProcessor& proc;
     VisualAnalyzer& an;
     Settings& settings;
     juce::Rectangle<float> inner;
@@ -51,7 +51,7 @@ protected:
     bool hovering = false;
 };
 
-std::unique_ptr<Display> createDisplay (ViewType, LumaProcessor&);
+std::unique_ptr<Display> createDisplay (ViewType, VisualhzrProcessor&);
 
 //==============================================================================
 class ScopeDisplay : public Display
@@ -145,4 +145,4 @@ private:
     std::vector<WavePoint> points;
 };
 
-} // namespace luma
+} // namespace visualhzr

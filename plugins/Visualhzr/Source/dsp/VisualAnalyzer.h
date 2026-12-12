@@ -3,10 +3,10 @@
 #include <suite_core/suite_core.h>
 #include "../Settings.h"
 
-namespace luma
+namespace visualhzr
 {
 
-class LumaProcessor;
+class VisualhzrProcessor;
 
 //==============================================================================
 /** Display-ready meter values (with ballistics) for one UI frame. */
@@ -49,7 +49,7 @@ struct Alert
 class VisualAnalyzer
 {
 public:
-    explicit VisualAnalyzer (LumaProcessor&);
+    explicit VisualAnalyzer (VisualhzrProcessor&);
 
     /** Call once per display frame from every consumer; work happens once per frame. */
     void tick();
@@ -89,7 +89,7 @@ private:
     void updateAlerts (float dtMs);
     void ensureFft (int order);
 
-    LumaProcessor& proc;
+    VisualhzrProcessor& proc;
     double lastTickMs = 0;
     uint32_t lastBlockCounter = 0;
     double lastBlockSeenMs = 0;
@@ -107,4 +107,4 @@ private:
     float lastTpOverDb = -120;
 };
 
-} // namespace luma
+} // namespace visualhzr

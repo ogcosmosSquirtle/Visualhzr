@@ -1,27 +1,27 @@
 #include "Panels.h"
 
-namespace luma
+namespace visualhzr
 {
 using suite::Role;
 
 //==============================================================================
 //  TOP BAR
 //==============================================================================
-TopBar::TopBar (LumaProcessor& p) : proc (p)
+TopBar::TopBar (VisualhzrProcessor& p) : proc (p)
 {
     tabs.setShowShortcuts (false);
     tabs.setShortItems ({ "Scp", "X-Y", "Spec", "Sgram", "LUFS", "Wave" });
     addAndMakeVisible (tabs);
-    for (auto* b : { &splitButton, &freezeButton, &miniButton, &themeButton, &settingsButton, &helpButton })
+    for (auto* b : { &layoutButton, &splitButton, &freezeButton, &miniButton, &themeButton, &settingsButton, &helpButton })
         addAndMakeVisible (b);
 }
 
 void TopBar::resized()
 {
     auto r = getLocalBounds().reduced (8, 6);
-    r.removeFromLeft (122);                     // logo
+    r.removeFromLeft (166);                     // logo
     const int b = r.getHeight();
-    for (auto* btn : { &helpButton, &settingsButton, &themeButton, &miniButton, &freezeButton, &splitButton })
+    for (auto* btn : { &helpButton, &settingsButton, &themeButton, &miniButton, &freezeButton, &splitButton, &layoutButton })
     {
         btn->setBounds (r.removeFromRight (b));
         r.removeFromRight (2);
@@ -39,7 +39,7 @@ void TopBar::paint (juce::Graphics& g)
     g.fillRect (r.removeFromBottom (1.0f));
 
     // logo: a beam glyph + wordmark
-    auto logo = getLocalBounds().toFloat().reduced (12.0f, 8.0f).withWidth (110.0f);
+    auto logo = getLocalBounds().toFloat().reduced (12.0f, 8.0f).withWidth (154.0f);
     auto glyph = logo.removeFromLeft (logo.getHeight()).reduced (2.0f);
     g.setColour (t[Role::screen]);
     g.fillRoundedRectangle (glyph, 4.0f);
@@ -56,13 +56,13 @@ void TopBar::paint (juce::Graphics& g)
 
     logo.removeFromLeft (8.0f);
     g.setColour (t[Role::label]);
-    g.setFont (suite::labelFont (15.0f, true).withExtraKerningFactor (0.25f));
-    g.drawText ("LUMA", logo, juce::Justification::centredLeft);
+    g.setFont (suite::labelFont (14.0f, true).withExtraKerningFactor (0.16f));
+    g.drawText ("VISUALHZR", logo, juce::Justification::centredLeft);
 
     // signal LED
     const auto& a = proc.analyzer;
     auto led = getLocalBounds().toFloat().reduced (8.0f, 6.0f);
-    led.removeFromRight ((float) (6 * (led.getHeight() + 2.0f)));
+    led.removeFromRight ((float) (7 * (led.getHeight() + 2.0f)));
     led = led.removeFromRight (92.0f);
     const bool live = ! a.isStandby();
     const auto col = live ? t[Role::good] : t[Role::labelDim];
@@ -74,52 +74,76 @@ void TopBar::paint (juce::Graphics& g)
 //==============================================================================
 //  STATUS BAR
 //==============================================================================
-StatusBar::StatusBar (LumaProcessor& p) : proc (p) {}
+StatusBar::StatusBar (VisualhzrProcessor& p) : proc (p) {}
 
-juce::Rectangle<float> StatusBar::targetChip() const
+StatusBar::Chips StatusBar::chips() const
 {
+    Chips c;
     auto r = getLocalBounds().toFloat().reduced (6.0f, 4.0f);
-    return r.removeFromRight (juce::jmin (300.0f, r.getWidth() * 0.4f));
+    c.target = r.removeFromRight (juce::jmin (290.0f, r.getWidth() * 0.34f));
+    r.removeFromRight (6.0f);
+    c.source = r.removeFromRight (getWidth() > 640 ? 178.0f : 120.0f);
+    r.removeFromRight (6.0f);
+    const bool resetMakesSense = proc.getSource() == VisualhzrProcessor::Source::daw;
+    c.reset = r.removeFromRight (resetMakesSense && getWidth() > 860 ? 118.0f : 0.0f);
+    return c;
 }
 
-juce::Rectangle<float> StatusBar::resetChip() const
+static suite::Icon iconFor (VisualhzrProcessor::Source s)
 {
-    auto r = getLocalBounds().toFloat().reduced (6.0f, 4.0f);
-    r.removeFromRight (juce::jmin (300.0f, r.getWidth() * 0.4f) + 6.0f);
-    return r.removeFromRight (getWidth() > 760 ? 118.0f : 0.0f);
+    switch (s)
+    {
+        case VisualhzrProcessor::Source::daw:    return suite::Icon::daw;
+        case VisualhzrProcessor::Source::system: return suite::Icon::speaker;
+        case VisualhzrProcessor::Source::input:  return suite::Icon::mic;
+    }
+    return suite::Icon::speaker;
 }
 
 void StatusBar::paint (juce::Graphics& g)
 {
     const auto& t = theme();
     const auto& a = proc.analyzer;
+    const auto ch = chips();
+    const auto source = proc.getSource();
     auto r = getLocalBounds().toFloat();
 
     g.setColour (t[Role::chassisEdge].withAlpha (0.7f));
     g.fillRect (r.removeFromTop (1.0f));
 
-    auto left = r.reduced (10.0f, 4.0f);
-    left.removeFromRight (targetChip().getWidth() + resetChip().getWidth() + 18.0f);
+    auto left = r.reduced (10.0f, 4.0f).withRight (juce::jmin (ch.reset.getWidth() > 0 ? ch.reset.getX() : ch.source.getX(), r.getRight()) - 10.0f);
 
     juce::Colour dot;
     juce::String title, detail;
+    const auto sourceStatus = proc.getSourceStatus();
+    const bool captureProblem = source == VisualhzrProcessor::Source::system && ! sourceStatus.startsWith ("Listening");
+
     if (auto* al = a.topAlert())
     {
         dot = al->severity >= 2 ? t[Role::bad] : (al->severity == 1 ? t[Role::warn] : t[Role::accent]);
         title = al->title;
         detail = al->detail + (a.alerts.size() > 1 ? "  (+" + juce::String ((int) a.alerts.size() - 1) + ")" : juce::String());
     }
+    else if (captureProblem)
+    {
+        dot = t[Role::warn];
+        title = "System audio";
+        detail = sourceStatus;
+    }
     else if (a.meters.hostIdle)
     {
         dot = t[Role::labelDim];
         title = "Idle";
-        detail = "The host is not sending audio. Press play: Luma wakes up instantly.";
+        detail = source == VisualhzrProcessor::Source::daw ? "The DAW is not sending audio. Press play: Visualhzr wakes up instantly."
+                                                           : "No audio is arriving from the selected source.";
     }
     else if (a.meters.silent)
     {
         dot = t[Role::labelDim];
         title = "Standby";
-        detail = "Waiting for signal. Measurements continue in the background.";
+        detail = source == VisualhzrProcessor::Source::system ? "Nothing is playing on this computer right now."
+               : source == VisualhzrProcessor::Source::input  ? "No signal on the audio input."
+                                                              : "Waiting for signal. Measurements continue in the background.";
     }
     else
     {
@@ -144,8 +168,8 @@ void StatusBar::paint (juce::Graphics& g)
     g.setColour (t[Role::labelDim]);
     g.drawText (detail + (a.topAlert() != nullptr ? "  > inspect" : ""), left, juce::Justification::centredLeft, true);
 
-    // auto-reset chip
-    if (auto rc = resetChip(); rc.getWidth() > 0)
+    // auto-reset chip (only meaningful with a DAW transport)
+    if (auto rc = ch.reset; rc.getWidth() > 0)
     {
         const bool on = proc.settings.getBool (id::autoReset);
         g.setColour (hoverZone == 3 ? t[Role::label].withAlpha (0.08f) : juce::Colours::transparentBlack);
@@ -154,8 +178,19 @@ void StatusBar::paint (juce::Graphics& g)
         suite::draw::label (g, on ? "auto-reset" : "manual reset", rc, on ? t[Role::label] : t[Role::labelDim], 8.5f);
     }
 
+    // source chip: what Visualhzr is listening to
+    {
+        auto sc = ch.source;
+        g.setColour (hoverZone == 4 ? t[Role::accent].withAlpha (0.18f) : t[Role::chassisEdge].withAlpha (0.35f));
+        g.fillRoundedRectangle (sc, juce::jmin (t.cornerRadius, sc.getHeight() * 0.5f));
+        auto c = sc.reduced (8.0f, 0.0f);
+        suite::drawIcon (g, iconFor (source), c.removeFromLeft (c.getHeight()).reduced (1.0f), captureProblem ? t[Role::warn] : t[Role::accent], 1.3f);
+        c.removeFromLeft (5.0f);
+        suite::draw::label (g, VisualhzrProcessor::sourceName (source) + "  v", c, t[Role::label], 9.0f);
+    }
+
     // target chip
-    auto chip = targetChip();
+    auto chip = ch.target;
     g.setColour (hoverZone == 2 ? t[Role::accent].withAlpha (0.18f) : t[Role::chassisEdge].withAlpha (0.35f));
     g.fillRoundedRectangle (chip, juce::jmin (t.cornerRadius, chip.getHeight() * 0.5f));
     auto c = chip.reduced (8.0f, 0.0f);
@@ -170,21 +205,52 @@ void StatusBar::paint (juce::Graphics& g)
 
 void StatusBar::mouseMove (const juce::MouseEvent& e)
 {
+    const auto ch = chips();
     int z = 1;
-    if (targetChip().contains (e.position)) z = 2;
-    else if (resetChip().contains (e.position)) z = 3;
+    if (ch.target.contains (e.position)) z = 2;
+    else if (ch.reset.contains (e.position)) z = 3;
+    else if (ch.source.contains (e.position)) z = 4;
     setMouseCursor (z == 1 && proc.analyzer.topAlert() == nullptr ? juce::MouseCursor::NormalCursor : juce::MouseCursor::PointingHandCursor);
     setTooltip (z == 2 ? "Loudness target: one click to switch platform / standard"
               : z == 3 ? "Reset integrated loudness automatically every time playback starts"
-                       : "Context: Luma tells you what needs attention. Click to inspect it.");
+              : z == 4 ? "Source: what Visualhzr listens to. " + proc.getSourceStatus()
+                       : "Context: Visualhzr tells you what needs attention. Click to inspect it.");
     if (z != hoverZone) { hoverZone = z; repaint(); }
+}
+
+void StatusBar::showSourceMenu()
+{
+    using Source = VisualhzrProcessor::Source;
+    juce::PopupMenu m;
+    m.addSectionHeader ("What Visualhzr listens to");
+
+    const auto current = proc.getSource();
+    auto add = [&] (Source s, const juce::String& text)
+    {
+        if (! proc.canUseSource (s) && s != Source::system) return;
+        const bool possible = proc.canUseSource (s);
+        m.addItem (text + (possible ? juce::String() : juce::String ("   (Windows only for now)")), possible, current == s,
+                   [this, s] { proc.settings.set (id::source, (int) s); repaint(); });
+    };
+
+    add (Source::daw,    "DAW track  -  the track or bus Visualhzr is inserted on");
+    add (Source::system, "System audio  -  everything this computer plays (no microphone)");
+    add (Source::input,  "Audio input  -  microphone / interface, never played back");
+
+    m.addSeparator();
+    m.addItem (proc.getSourceStatus(), false, false, [] {});
+    if (proc.isStandalone())
+        m.addItem ("Audio device settings...", [this] { proc.showAudioDeviceSettings(); });
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (chips().source.toNearestInt())));
 }
 
 void StatusBar::mouseUp (const juce::MouseEvent& e)
 {
     if (! e.mouseWasClicked()) return;
+    const auto ch = chips();
 
-    if (targetChip().contains (e.position))
+    if (ch.target.contains (e.position))
     {
         juce::PopupMenu m;
         m.addSectionHeader ("Loudness target");
@@ -195,10 +261,11 @@ void StatusBar::mouseUp (const juce::MouseEvent& e)
             m.addItem (juce::String (tp.name) + "   " + juce::String (i == (int) targetPresets().size() - 1 ? proc.settings.getFloat (id::customLufs) : tp.lufs, 0) + " LUFS",
                        true, i == cur, [this, i] { proc.settings.set (id::target, i); repaint(); });
         }
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (targetChip().toNearestInt())));
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (ch.target.toNearestInt())));
         return;
     }
-    if (resetChip().contains (e.position))
+    if (ch.source.contains (e.position)) { showSourceMenu(); return; }
+    if (ch.reset.contains (e.position))
     {
         proc.settings.set (id::autoReset, ! proc.settings.getBool (id::autoReset));
         repaint();
@@ -211,7 +278,7 @@ void StatusBar::mouseUp (const juce::MouseEvent& e)
 //==============================================================================
 //  SETTINGS
 //==============================================================================
-SettingsPanel::SettingsPanel (LumaProcessor& p) : proc (p)
+SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
 {
     closeButton.onClick = [this] { if (onClose) onClose(); };
     addAndMakeVisible (closeButton);
@@ -234,7 +301,7 @@ SettingsPanel::SettingsPanel (LumaProcessor& p) : proc (p)
     customCeiling.onValueChange = [this] { proc.settings.set (id::customCeiling, (float) customCeiling.getValue()); };
 
     autoReset.setTooltip ("Every time you press play in the DAW, the integrated loudness starts fresh");
-    smart.setTooltip ("Luma watches peaks, phase, balance and loudness and tells you when something needs attention");
+    smart.setTooltip ("Visualhzr watches peaks, phase, balance and loudness and tells you when something needs attention");
     standby.setTooltip ("Displays sleep after a moment of silence (less CPU) and wake instantly on signal");
     autoReset.onClick = [this] { proc.settings.set (id::autoReset, autoReset.getToggleState()); };
     smart.onClick     = [this] { proc.settings.set (id::smart, smart.getToggleState()); };
@@ -264,7 +331,7 @@ SettingsPanel::SettingsPanel (LumaProcessor& p) : proc (p)
         syncFromSettings();
     };
 
-    version.setText ("Luma " + LumaProcessor::getVersionString(), juce::dontSendNotification);
+    version.setText ("Visualhzr " + VisualhzrProcessor::getVersionString(), juce::dontSendNotification);
     version.setFont (suite::mono (12.0f));
     version.setTooltip ("Include this when you report a bug");
     diag.setTooltip ("Shows frame rate, UI cost, DSP load, host, format and audio settings over the display");
@@ -401,11 +468,11 @@ void HelpOverlay::paint (juce::Graphics& g)
     suite::draw::card (g, r, t, true, t[Role::accent].withAlpha (0.6f));
     r = r.reduced (26.0f, 20.0f);
 
-    suite::draw::label (g, "Luma  -  quick guide", r.removeFromTop (22.0f), t[Role::label], 14.0f);
+    suite::draw::label (g, "Visualhzr  -  quick guide", r.removeFromTop (22.0f), t[Role::label], 14.0f);
     r.removeFromTop (8.0f);
 
     const std::pair<const char*, const char*> tips[] = {
-        { "Always on",      "Luma measures in the background, even when this window is closed or the plugin is bypassed." },
+        { "Always on",      "Visualhzr measures in the background, even when this window is closed or the plugin is bypassed." },
         { "Click a meter",  "Each meter block opens the display that explains it. Double-click resets it." },
         { "Right-click",    "Any display shows its options and lets you swap what is shown there." },
         { "Context line",   "The bottom line tells you what needs attention (peaks, phase, loudness...). Click it." },
@@ -432,4 +499,4 @@ void HelpOverlay::paint (juce::Graphics& g)
     suite::draw::label (g, "click anywhere to start", r.removeFromBottom (14.0f), t[Role::labelDim], 9.0f, juce::Justification::centredRight, false);
 }
 
-} // namespace luma
+} // namespace visualhzr

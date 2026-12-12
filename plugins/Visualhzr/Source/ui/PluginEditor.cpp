@@ -1,10 +1,10 @@
 #include "PluginEditor.h"
 
-namespace luma
+namespace visualhzr
 {
 using suite::Role;
 
-LumaEditor::LumaEditor (LumaProcessor& p)
+VisualhzrEditor::VisualhzrEditor (VisualhzrProcessor& p)
     : AudioProcessorEditor (p), proc (p), settings (p.settings),
       topBar (p), statusBar (p), levels (p),
       vblank (this, [this] { onFrame(); })
@@ -20,8 +20,42 @@ LumaEditor::LumaEditor (LumaProcessor& p)
     {
         auto* b = blocks.add (new MeterBlock (proc, (MeterBlock::Kind) i));
         b->onInspect = [this] (ViewType v) { showView (v); };
+        b->onContextMenu = [this, i] { showBlockMenu (i); };
         addAndMakeVisible (b);
     }
+    levels.onContextMenu = [this]
+    {
+        juce::PopupMenu m;
+        m.addItem ("Hide levels panel", [this] { auto l = getLayout(); l.showLevels = false; setLayout (l); });
+        m.addItem ("Layout options...", [this] { showLayoutMenu(); });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&levels).withMousePosition());
+    };
+
+    // draggable dividers: every panel can be resized, per tab
+    for (auto* d : { &dividerBlocks, &dividerLevels, &dividerSplit })
+        addChildComponent (d);
+
+    dividerBlocks.onMove = [this] (float y)
+    {
+        auto l = getLayout();
+        l.blocks = juce::jlimit (0.08f, 0.6f, ((float) contentArea.getBottom() - y - 4.0f) / (float) juce::jmax (1, contentArea.getHeight()));
+        setLayout (l);
+    };
+    dividerLevels.onMove = [this] (float x)
+    {
+        auto l = getLayout();
+        l.levels = juce::jlimit (0.05f, 0.45f, ((float) mainArea.getRight() - x - 4.0f) / (float) juce::jmax (1, mainArea.getWidth()));
+        setLayout (l);
+    };
+    dividerSplit.onMove = [this] (float x)
+    {
+        auto l = getLayout();
+        l.split = juce::jlimit (0.15f, 0.85f, (x - (float) displayArea.getX() - 4.0f) / (float) juce::jmax (1, displayArea.getWidth() - 8));
+        setLayout (l);
+    };
+    dividerBlocks.onReset = [this] { auto l = getLayout(); l.blocks = Layout().blocks; setLayout (l); };
+    dividerLevels.onReset = [this] { auto l = getLayout(); l.levels = Layout().levels; setLayout (l); };
+    dividerSplit.onReset  = [this] { auto l = getLayout(); l.split  = Layout().split;  setLayout (l); };
 
     statusBar.onInspect = [this] (ViewType v) { showView (v); };
 
@@ -36,6 +70,7 @@ LumaEditor::LumaEditor (LumaProcessor& p)
     topBar.themeButton.onClick    = [this] { setOverlay (overlay == Overlay::theme ? Overlay::none : Overlay::theme); };
     topBar.settingsButton.onClick = [this] { setOverlay (overlay == Overlay::settings ? Overlay::none : Overlay::settings); };
     topBar.helpButton.onClick     = [this] { setOverlay (overlay == Overlay::help ? Overlay::none : Overlay::help); };
+    topBar.layoutButton.onClick   = [this] { showLayoutMenu(); };
 
     const auto initialW = juce::jlimit (620, 3000, settings.getInt (id::width));
     const auto initialH = juce::jlimit (400, 2000, settings.getInt (id::height));
@@ -50,15 +85,15 @@ LumaEditor::LumaEditor (LumaProcessor& p)
 
     // first run ever (across the whole suite): show the quick guide once
     auto& suiteSettings = themeManager().getSuiteSettings();
-    if (! suiteSettings.getBoolValue ("lumaGuideSeen", false))
+    if (! suiteSettings.getBoolValue ("guideSeen", false))
     {
-        suiteSettings.setValue ("lumaGuideSeen", true);
+        suiteSettings.setValue ("guideSeen", true);
         suiteSettings.saveIfNeeded();
         setOverlay (Overlay::help);
     }
 }
 
-LumaEditor::~LumaEditor()
+VisualhzrEditor::~VisualhzrEditor()
 {
     settings.tree.removeListener (this);
     cancelPendingUpdate();
@@ -66,7 +101,7 @@ LumaEditor::~LumaEditor()
 }
 
 //==============================================================================
-void LumaEditor::onFrame()
+void VisualhzrEditor::onFrame()
 {
     auto& an = proc.analyzer;
 
@@ -106,7 +141,7 @@ void LumaEditor::onFrame()
 }
 
 //==============================================================================
-void LumaEditor::syncDisplays()
+void VisualhzrEditor::syncDisplays()
 {
     const bool split = settings.getBool (id::split);
     const ViewType wanted[2] = { (ViewType) juce::jlimit (0, (int) ViewType::count - 1, settings.getInt (id::viewA)),
@@ -141,19 +176,19 @@ void LumaEditor::syncDisplays()
     if (overlay != Overlay::none) layoutOverlay();
 }
 
-void LumaEditor::setFocusSlot (int slot)
+void VisualhzrEditor::setFocusSlot (int slot)
 {
     if (! settings.getBool (id::split)) slot = 0;
     if (settings.getInt (id::focus) != slot) settings.set (id::focus, slot);
 }
 
-void LumaEditor::showView (ViewType v)
+void VisualhzrEditor::showView (ViewType v)
 {
     const auto slot = settings.getBool (id::split) ? settings.getInt (id::focus) : 0;
     settings.set (slot == 0 ? id::viewA : id::viewB, (int) v);
 }
 
-void LumaEditor::valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier& prop)
+void VisualhzrEditor::valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier& prop)
 {
     if (prop == id::viewA || prop == id::viewB || prop == id::split || prop == id::focus)
         triggerAsyncUpdate();   // never destroy a display from inside its own callback
@@ -161,13 +196,13 @@ void LumaEditor::valueTreePropertyChanged (juce::ValueTree&, const juce::Identif
         settingsPanel->syncFromSettings();
 }
 
-void LumaEditor::handleAsyncUpdate()
+void VisualhzrEditor::handleAsyncUpdate()
 {
-    syncDisplays();
+    syncDisplays();   // also re-applies the layout of the newly selected tab
 }
 
 //==============================================================================
-void LumaEditor::setOverlay (Overlay o)
+void VisualhzrEditor::setOverlay (Overlay o)
 {
     overlay = o;
     themeEditor.reset();
@@ -178,17 +213,17 @@ void LumaEditor::setOverlay (Overlay o)
     {
         case Overlay::theme:
             themeEditor = std::make_unique<suite::ThemeEditor>();
-            themeEditor->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<LumaEditor> (this)] { if (sp) sp->setOverlay (Overlay::none); }); };
+            themeEditor->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<VisualhzrEditor> (this)] { if (sp) sp->setOverlay (Overlay::none); }); };
             addAndMakeVisible (*themeEditor);
             break;
         case Overlay::settings:
             settingsPanel = std::make_unique<SettingsPanel> (proc);
-            settingsPanel->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<LumaEditor> (this)] { if (sp) sp->setOverlay (Overlay::none); }); };
+            settingsPanel->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<VisualhzrEditor> (this)] { if (sp) sp->setOverlay (Overlay::none); }); };
             addAndMakeVisible (*settingsPanel);
             break;
         case Overlay::help:
             help = std::make_unique<HelpOverlay>();
-            help->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<LumaEditor> (this)] { if (sp) sp->setOverlay (Overlay::none); }); };
+            help->onClose = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<VisualhzrEditor> (this)] { if (sp) sp->setOverlay (Overlay::none); }); };
             addAndMakeVisible (*help);
             break;
         case Overlay::none:
@@ -202,7 +237,7 @@ void LumaEditor::setOverlay (Overlay o)
     if (help) help->grabKeyboardFocus();
 }
 
-void LumaEditor::layoutOverlay()
+void VisualhzrEditor::layoutOverlay()
 {
     auto r = getLocalBounds().withTrimmedTop (topBar.getHeight());
     if (themeEditor)   themeEditor->setBounds (r.removeFromRight (juce::jmin (suite::ThemeEditor::preferredWidth + 6, getWidth() / 2 + 60)));
@@ -211,18 +246,18 @@ void LumaEditor::layoutOverlay()
 }
 
 //==============================================================================
-void LumaEditor::paint (juce::Graphics& g)
+void VisualhzrEditor::paint (juce::Graphics& g)
 {
     suite::draw::chassis (g, getLocalBounds().toFloat(), theme());
 }
 
-juce::Rectangle<int> LumaEditor::diagBounds() const
+juce::Rectangle<int> VisualhzrEditor::diagBounds() const
 {
     const auto area = displays[0] != nullptr ? displays[0]->getBounds() : getLocalBounds();
     return { area.getX() + 10, area.getBottom() - 74, juce::jmin (430, area.getWidth() - 20), 64 };
 }
 
-void LumaEditor::paintOverChildren (juce::Graphics& g)
+void VisualhzrEditor::paintOverChildren (juce::Graphics& g)
 {
     if (! settings.getBool (id::diag) || overlay == Overlay::help) return;
 
@@ -235,7 +270,7 @@ void LumaEditor::paintOverChildren (juce::Graphics& g)
 
     const auto& m = proc.analyzer.meters;
     juce::String l1, l2, l3;
-    l1 << "Luma " << LumaProcessor::getVersionString() << "  |  " << juce::AudioProcessor::getWrapperTypeDescription (proc.wrapperType)
+    l1 << "Visualhzr " << VisualhzrProcessor::getVersionString() << "  |  " << juce::AudioProcessor::getWrapperTypeDescription (proc.wrapperType)
        << "  |  " << juce::PluginHostType().getHostDescription();
     l2 << juce::String (proc.getSampleRate() / 1000.0, 1) << " kHz  |  block " << proc.lastBlockSize.load() << " (max " << proc.maxBlockSize.load()
        << ")  |  " << proc.getTotalNumInputChannels() << " ch" << (proc.isNonRealtime() ? "  |  OFFLINE" : "")
@@ -250,7 +285,7 @@ void LumaEditor::paintOverChildren (juce::Graphics& g)
         g.drawText (*line, text.removeFromTop (17.0f), juce::Justification::centredLeft, true);
 }
 
-void LumaEditor::resized()
+void VisualhzrEditor::resized()
 {
     if (constructed)
     {
@@ -262,26 +297,58 @@ void LumaEditor::resized()
     topBar.setBounds (r.removeFromTop (44));
     statusBar.setBounds (r.removeFromBottom (32));
     r.reduce (10, 8);
+    contentArea = r;
 
-    const auto blockH = juce::jlimit (58, 96, (int) ((float) r.getHeight() * 0.2f));
-    auto blockRow = r.removeFromBottom (blockH);
-    r.removeFromBottom (8);
-
+    const auto L = getLayout();
     const int gap = 8;
-    const int bw = (blockRow.getWidth() - gap * 5) / 6;
-    for (int i = 0; i < blocks.size(); ++i)
+
+    // --- meter blocks row (only the blocks the user wants)
+    const auto mask = settings.getInt (id::blocksMask) & 63;
+    const bool blocksVisible = L.showBlocks && mask != 0;
+    for (auto* b : blocks) b->setVisible (false);
+    dividerBlocks.setVisible (blocksVisible);
+
+    if (blocksVisible)
     {
-        blocks[i]->setBounds (i == 5 ? blockRow : blockRow.removeFromLeft (bw));
-        blockRow.removeFromLeft (gap);
+        const int blockH = juce::jlimit (48, juce::jmax (48, r.getHeight() - 140), juce::roundToInt ((float) r.getHeight() * L.blocks));
+        auto blockRow = r.removeFromBottom (blockH);
+        dividerBlocks.setBounds (r.getX(), r.getBottom(), r.getWidth(), gap);
+        r.removeFromBottom (gap);
+
+        juce::Array<MeterBlock*> shown;
+        for (int i = 0; i < blocks.size(); ++i)
+            if ((mask >> i) & 1) shown.add (blocks[i]);
+
+        const int n = shown.size();
+        const int bw = (blockRow.getWidth() - gap * (n - 1)) / juce::jmax (1, n);
+        for (int i = 0; i < n; ++i)
+        {
+            shown[i]->setBounds (i == n - 1 ? blockRow : blockRow.removeFromLeft (bw));
+            shown[i]->setVisible (true);
+            blockRow.removeFromLeft (gap);
+        }
     }
+    mainArea = r;
 
-    const auto levelsW = juce::jlimit (96, 132, (int) ((float) getWidth() * 0.12f));
-    levels.setBounds (r.removeFromRight (levelsW));
-    r.removeFromRight (gap);
+    // --- levels panel
+    levels.setVisible (L.showLevels);
+    dividerLevels.setVisible (L.showLevels);
+    if (L.showLevels)
+    {
+        const int lw = juce::jlimit (72, juce::jmax (72, r.getWidth() - 220), juce::roundToInt ((float) r.getWidth() * L.levels));
+        levels.setBounds (r.removeFromRight (lw));
+        dividerLevels.setBounds (r.getRight() - gap, r.getY(), gap, r.getHeight());
+        r.removeFromRight (gap);
+    }
+    displayArea = r;
 
+    // --- one or two displays
+    dividerSplit.setVisible (displays[1] != nullptr);
     if (displays[1] != nullptr)
     {
-        auto left = r.removeFromLeft ((r.getWidth() - gap) / 2);
+        const int aw = juce::jlimit (120, juce::jmax (120, r.getWidth() - gap - 120), juce::roundToInt ((float) (r.getWidth() - gap) * L.split));
+        auto left = r.removeFromLeft (aw);
+        dividerSplit.setBounds (left.getRight(), r.getY(), gap, r.getHeight());
         r.removeFromLeft (gap);
         if (displays[0]) displays[0]->setBounds (left);
         displays[1]->setBounds (r);
@@ -289,11 +356,93 @@ void LumaEditor::resized()
     else if (displays[0])
         displays[0]->setBounds (r);
 
+    for (auto* d : { &dividerBlocks, &dividerLevels, &dividerSplit })
+        d->toFront (false);
+
     if (overlay != Overlay::none) layoutOverlay();
 }
 
 //==============================================================================
-bool LumaEditor::keyPressed (const juce::KeyPress& k)
+int VisualhzrEditor::layoutSlot() const
+{
+    return settings.getBool (id::sameLayout) ? (int) ViewType::count
+                                             : juce::jlimit (0, (int) ViewType::count - 1, settings.getInt (id::viewA));
+}
+
+VisualhzrEditor::Layout VisualhzrEditor::getLayout() const
+{
+    const auto entries = juce::StringArray::fromTokens (settings.get (id::layouts).toString(), ";", "");
+    const auto v = juce::StringArray::fromTokens (entries[layoutSlot()], ",", "");
+    Layout l;
+    if (v.size() == 5)
+    {
+        l.levels = juce::jlimit (0.05f, 0.45f, v[0].getFloatValue());
+        l.blocks = juce::jlimit (0.08f, 0.6f, v[1].getFloatValue());
+        l.split  = juce::jlimit (0.15f, 0.85f, v[2].getFloatValue());
+        l.showLevels = v[3].getIntValue() != 0;
+        l.showBlocks = v[4].getIntValue() != 0;
+    }
+    return l;
+}
+
+void VisualhzrEditor::setLayout (const Layout& l)
+{
+    auto entries = juce::StringArray::fromTokens (settings.get (id::layouts).toString(), ";", "");
+    while (entries.size() <= (int) ViewType::count) entries.add ({});
+    entries.set (layoutSlot(), juce::String (l.levels, 3) + "," + juce::String (l.blocks, 3) + "," + juce::String (l.split, 3)
+                                   + "," + juce::String (l.showLevels ? 1 : 0) + "," + juce::String (l.showBlocks ? 1 : 0));
+    settings.set (id::layouts, entries.joinIntoString (";"));
+    resized();
+}
+
+void VisualhzrEditor::showLayoutMenu()
+{
+    const auto L = getLayout();
+    const bool same = settings.getBool (id::sameLayout);
+    juce::PopupMenu m;
+    m.addSectionHeader (same ? juce::String ("Layout (all tabs)") : "Layout of the " + viewNames()[settings.getInt (id::viewA)] + " tab");
+    m.addItem ("Levels panel", true, L.showLevels, [this] { auto l = getLayout(); l.showLevels = ! l.showLevels; setLayout (l); });
+    m.addItem ("Meter blocks", true, L.showBlocks, [this] { auto l = getLayout(); l.showBlocks = ! l.showBlocks; setLayout (l); });
+
+    juce::PopupMenu which;
+    const auto mask = settings.getInt (id::blocksMask) & 63;
+    const char* names[] = { "Momentary", "Short-term", "Integrated", "True peak", "Dynamics", "Correlation" };
+    for (int i = 0; i < 6; ++i)
+        which.addItem (names[i], true, ((mask >> i) & 1) != 0, [this, i]
+        {
+            settings.set (id::blocksMask, (settings.getInt (id::blocksMask) & 63) ^ (1 << i));
+            resized();
+        });
+    which.addSeparator();
+    which.addItem ("Show all", [this] { settings.set (id::blocksMask, 63); resized(); });
+    m.addSubMenu ("Which meter blocks", which);
+
+    m.addSeparator();
+    m.addItem ("Same layout for every tab", true, same, [this] { settings.set (id::sameLayout, ! settings.getBool (id::sameLayout)); resized(); });
+    m.addItem ("Reset this layout", [this] { setLayout (Layout()); });
+    m.addSeparator();
+    m.addItem ("Tip: drag the dividers between panels to resize them; double-click a divider to reset it", false, false, [] {});
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&topBar.layoutButton));
+}
+
+void VisualhzrEditor::showBlockMenu (int kind)
+{
+    juce::PopupMenu m;
+    m.addItem ("Hide this block", [this, kind]
+    {
+        const auto mask = (settings.getInt (id::blocksMask) & 63) & ~(1 << kind);
+        settings.set (id::blocksMask, mask == 0 ? 63 : mask);
+        if (mask == 0) { auto l = getLayout(); l.showBlocks = false; setLayout (l); } else resized();
+    });
+    m.addItem ("Hide all meter blocks", [this] { auto l = getLayout(); l.showBlocks = false; setLayout (l); });
+    m.addItem ("Show all blocks", [this] { settings.set (id::blocksMask, 63); auto l = getLayout(); l.showBlocks = true; setLayout (l); });
+    m.addSeparator();
+    m.addItem ("Layout options...", [this] { showLayoutMenu(); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (blocks[kind]).withMousePosition());
+}
+
+//==============================================================================
+bool VisualhzrEditor::keyPressed (const juce::KeyPress& k)
 {
     const auto c = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
 
@@ -309,6 +458,7 @@ bool LumaEditor::keyPressed (const juce::KeyPress& k)
         case 't': setOverlay (overlay == Overlay::theme ? Overlay::none : Overlay::theme); return true;
         case 'g': setOverlay (overlay == Overlay::settings ? Overlay::none : Overlay::settings); return true;
         case 'd': settings.set (id::diag, ! settings.getBool (id::diag)); repaint(); return true;
+        case 'l': showLayoutMenu(); return true;
         case 'h':
         case '?': setOverlay (overlay == Overlay::help ? Overlay::none : Overlay::help); return true;
         default: break;
@@ -316,4 +466,4 @@ bool LumaEditor::keyPressed (const juce::KeyPress& k)
     return false;
 }
 
-} // namespace luma
+} // namespace visualhzr

@@ -85,7 +85,7 @@ jobs:
         id: out
         shell: bash
         run: |
-          ART=build/plugins/Luma/Luma_artefacts/Release
+          ART=build/plugins/Visualhzr/Visualhzr_artefacts/Release
           echo "art=$ART" >> "$GITHUB_OUTPUT"
           ls -la "$ART"
 
@@ -107,7 +107,7 @@ jobs:
         shell: bash
         run: |
           ART="${{ steps.out.outputs.art }}"
-          NAME="Luma-${GITHUB_REF_NAME//\//-}-${{ matrix.slug }}"
+          NAME="Visualhzr-${GITHUB_REF_NAME//\//-}-${{ matrix.slug }}"
           mkdir -p "pkg/$NAME"
           for d in VST3 AU LV2 Standalone; do
             if [ -d "$ART/$d" ]; then cp -R "$ART/$d" "pkg/$NAME/"; fi
@@ -135,16 +135,16 @@ jobs:
       - name: Measurement tests (EBU R128 / BS.1770)
         if: runner.os != 'Windows'
         shell: bash
-        run: build/tests/LumaTests_artefacts/Release/LumaTests
+        run: build/tests/VisualhzrTests_artefacts/Release/VisualhzrTests
 
       - name: Measurement tests (EBU R128 / BS.1770) - Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & "build\tests\LumaTests_artefacts\Release\LumaTests.exe"
+          & "build\tests\VisualhzrTests_artefacts\Release\VisualhzrTests.exe"
           if ($LASTEXITCODE -ne 0) {
             $code = "0x{0:X8}" -f $LASTEXITCODE
-            Write-Host "LumaTests exit code $code  (0xC0000135 = missing DLL, 0xC00000FD = stack overflow, 0xC0000005 = access violation)"
+            Write-Host "VisualhzrTests exit code $code  (0xC0000135 = missing DLL, 0xC00000FD = stack overflow, 0xC0000005 = access violation)"
             exit 1
           }
 
@@ -153,7 +153,7 @@ jobs:
         run: |
           curl -sSfL -o pv.zip "https://github.com/Tracktion/pluginval/releases/latest/download/${{ matrix.pluginval }}"
           if [ "$RUNNER_OS" == "Windows" ]; then 7z x -y pv.zip > /dev/null; else unzip -q pv.zip; fi   # no unzip on Windows runners
-          VST3="${{ steps.out.outputs.art }}/VST3/Luma.vst3"
+          VST3="${{ steps.out.outputs.art }}/VST3/Visualhzr.vst3"
           if [ "$RUNNER_OS" == "Linux" ]; then
             xvfb-run -a ./${{ matrix.pv_bin }} --strictness-level 10 --validate-in-process --output-dir pv-logs --validate "$VST3"
           else
@@ -161,10 +161,10 @@ jobs:
           fi
           if [ "$RUNNER_OS" == "macOS" ]; then
             mkdir -p ~/Library/Audio/Plug-Ins/Components
-            cp -R "${{ steps.out.outputs.art }}/AU/Luma.component" ~/Library/Audio/Plug-Ins/Components/
+            cp -R "${{ steps.out.outputs.art }}/AU/Visualhzr.component" ~/Library/Audio/Plug-Ins/Components/
             killall -9 AudioComponentRegistrar || true
-            auval -a | grep -i luma || true
-            ./${{ matrix.pv_bin }} --strictness-level 10 --skip-gui-tests --output-dir pv-logs --validate ~/Library/Audio/Plug-Ins/Components/Luma.component
+            auval -a | grep -i visualhzr || true
+            ./${{ matrix.pv_bin }} --strictness-level 10 --skip-gui-tests --output-dir pv-logs --validate ~/Library/Audio/Plug-Ins/Components/Visualhzr.component
           fi
 
       - name: Upload pluginval logs on failure
@@ -178,16 +178,16 @@ jobs:
       - name: Reference test signals (WAV + expected values)
         if: runner.os == 'Linux'
         run: |
-          python3 tools/test-signals/make_test_signals.py pkg/Luma-test-signals
-          cp tools/test-signals/EXPECTED.md pkg/Luma-test-signals/
-          build/tests/LumaTests_artefacts/Release/LumaTests pkg/Luma-test-signals/*.wav | tee pkg/Luma-test-signals/measured-by-ci.txt
-          cd pkg && zip -q -r Luma-test-signals.zip Luma-test-signals
+          python3 tools/test-signals/make_test_signals.py pkg/Visualhzr-test-signals
+          cp tools/test-signals/EXPECTED.md pkg/Visualhzr-test-signals/
+          build/tests/VisualhzrTests_artefacts/Release/VisualhzrTests pkg/Visualhzr-test-signals/*.wav | tee pkg/Visualhzr-test-signals/measured-by-ci.txt
+          cd pkg && zip -q -r Visualhzr-test-signals.zip Visualhzr-test-signals
 
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
-          name: Luma-test-signals
-          path: pkg/Luma-test-signals.zip
+          name: Visualhzr-test-signals
+          path: pkg/Visualhzr-test-signals.zip
           compression-level: 0
 
   release:
@@ -201,7 +201,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
-          pattern: Luma-*
+          pattern: Visualhzr-*
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:

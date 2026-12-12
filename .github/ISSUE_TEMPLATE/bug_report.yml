@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Obrigado! Quanto mais preciso, mais depressa se corrige.
-        Dica: no Luma carrega **G → About → COPY DIAGNOSTICS** e cola abaixo.
+        Dica: no Visualhzr carrega **G → About → COPY DIAGNOSTICS** e cola abaixo.
   - type: textarea
     id: what
     attributes:
@@ -19,7 +19,7 @@ body:
     attributes:
       label: Passos para repetir
       placeholder: |
-        1. Inserir o Luma no master
+        1. Inserir o Visualhzr no master
         2. Abrir o ecrã X-Y
         3. ...
     validations:

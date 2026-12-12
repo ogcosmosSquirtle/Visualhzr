@@ -2,7 +2,7 @@
 
 #include "../PluginProcessor.h"
 
-namespace luma
+namespace visualhzr
 {
 
 //==============================================================================
@@ -18,7 +18,7 @@ class MeterBlock : public juce::Component,
 public:
     enum class Kind { momentary = 0, shortTerm, integrated, truePeak, dynamics, correlation };
 
-    MeterBlock (LumaProcessor&, Kind);
+    MeterBlock (VisualhzrProcessor&, Kind);
 
     void paint (juce::Graphics&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -27,13 +27,14 @@ public:
     void mouseExit (const juce::MouseEvent&) override   { hover = false; repaint(); }
 
     std::function<void (ViewType)> onInspect;
+    std::function<void()> onContextMenu;     // right-click: hide / layout options
     float compactness = 0.0f;    // 0 normal, 1 very small
 
 private:
     void themeChanged() override   { repaint(); }
     juce::Colour statusColour (float& normForBar, juce::String& value, juce::String& unit, juce::String& foot) const;
 
-    LumaProcessor& proc;
+    VisualhzrProcessor& proc;
     Kind kind;
     bool hover = false;
     float pulse = 0.0f;
@@ -46,17 +47,18 @@ class LevelsPanel : public juce::Component,
                     private suite::ThemeListener
 {
 public:
-    explicit LevelsPanel (LumaProcessor&);
+    explicit LevelsPanel (VisualhzrProcessor&);
     void paint (juce::Graphics&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    std::function<void()> onContextMenu;
 
 private:
     void themeChanged() override   { repaint(); }
     float yFor (float db, juce::Rectangle<float> r) const;
     void drawBar (juce::Graphics&, juce::Rectangle<float> r, float peakDb, float rmsDb, float holdDb, bool clip);
 
-    LumaProcessor& proc;
+    VisualhzrProcessor& proc;
     static constexpr float minDb = -60.0f, maxDb = 3.0f;
 };
 
-} // namespace luma
+} // namespace visualhzr

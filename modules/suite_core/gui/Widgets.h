@@ -3,7 +3,8 @@
 namespace suite
 {
 
-enum class Icon { palette, gear, popout, freeze, reset, split, help, close, save, importFile, exportFile, trash, wand, pin, target };
+enum class Icon { palette, gear, popout, freeze, reset, split, help, close, save, importFile, exportFile, trash, wand, pin, target,
+                  speaker, mic, daw, layout };
 
 /** Draws one of the built-in vector icons, centred in r. */
 void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour c, float stroke = 1.5f);
@@ -58,6 +59,32 @@ private:
     juce::StringArray items, tips, shortItems;
     int selected = 0, hovered = -1;
     bool showShortcuts = false, tabStyle = true;
+};
+
+//==============================================================================
+/** Draggable divider between two panels (sits in the gap between them).
+    Double-click resets.  Position is reported in the parent's coordinates. */
+class Divider : public juce::Component,
+                public juce::SettableTooltipClient,
+                private ThemeListener
+{
+public:
+    explicit Divider (bool isVertical);
+
+    std::function<void (float positionInParent)> onMove;
+    std::function<void()> onReset;
+
+    void paint (juce::Graphics&) override;
+    void mouseEnter (const juce::MouseEvent&) override  { hover = true;  repaint(); }
+    void mouseExit (const juce::MouseEvent&) override   { hover = false; repaint(); }
+    void mouseDown (const juce::MouseEvent&) override   { dragging = true; repaint(); }
+    void mouseUp (const juce::MouseEvent&) override     { dragging = false; repaint(); }
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override  { if (onReset) onReset(); }
+
+private:
+    void themeChanged() override   { repaint(); }
+    bool vertical, hover = false, dragging = false;
 };
 
 } // namespace suite

@@ -1,4 +1,4 @@
-# Plano de testes — Luma
+# Plano de testes — Visualhzr
 
 Objetivo: encontrar falhas antes de distribuir. Faz por esta ordem; cada bloco leva 5–15 min.
 Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim deste ficheiro.
@@ -7,10 +7,10 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] Instala a build mais recente (GitHub → *Actions* → último run verde → *Artifacts*, ou *Releases*). Ver o README para as pastas.
 - [ ] No DAW faz *rescan* de plugins. Confirma em **Definições (G) → About** a versão/build (ex.: `0.1.0 (main-a1b2c3d)`).
 - [ ] Liga o **overlay de performance** com a tecla **D** (ou em Definições). Mostra DAW, formato, sample rate, buffer, fps, custo da UI e carga DSP.
-- [ ] Descarrega o artifact **Luma-test-signals** (ficheiros WAV de referência + `EXPECTED.md`).
+- [ ] Descarrega o artifact **Visualhzr-test-signals** (ficheiros WAV de referência + `EXPECTED.md`).
 
 ## 1. Smoke test (em cada DAW que uses)
-- [ ] Inserir o Luma no **master**, carregar play: medidores e ecrãs reagem.
+- [ ] Inserir o Visualhzr no **master**, carregar play: medidores e ecrãs reagem.
 - [ ] Abrir e fechar a janela **10×** seguidas, com o áudio a tocar.
 - [ ] Redimensionar a janela (canto inferior direito) para o mínimo e para ecrã inteiro.
 - [ ] Percorrer os 6 ecrãs (teclas 1–6), split (S), freeze (F), tema (T), definições (G), guia (H).
@@ -33,7 +33,7 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 
 ## 4. Situações de uso real (onde aparecem os bugs)
 - [ ] **Sessão pesada**: projeto com muitas pistas/plugins; ver a carga DSP no overlay (deve ficar ≈ 0,1–0,5 %) e que o DAW não dá cliques/xruns.
-- [ ] **Várias instâncias**: Luma em 10 pistas ao mesmo tempo, janelas abertas. Mudar o tema numa → todas mudam.
+- [ ] **Várias instâncias**: Visualhzr em 10 pistas ao mesmo tempo, janelas abertas. Mudar o tema numa → todas mudam.
 - [ ] **Buffer size**: 32, 64, 128 ... 2048 amostras (overlay mostra o valor). Sem cliques, medidores coerentes.
 - [ ] **Sample rate**: 44.1 / 48 / 88.2 / 96 / 192 kHz; o seno de 1 kHz continua a dar -23.0.
 - [ ] **Export/bounce offline** (mais rápido que tempo real): overlay mostra `OFFLINE`; o Integrated no fim = loudness do ficheiro exportado.
@@ -56,7 +56,7 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 | Pro Tools | Ainda não suportado (precisa de AAX). |
 
 ## 5. Como reportar um bug
-1. Abre o Luma → **G** (Definições) → **About → COPY DIAGNOSTICS** (copia versão, DAW, formato, sistema, sample rate, buffer, carga e definições).
+1. Abre o Visualhzr → **G** (Definições) → **About → COPY DIAGNOSTICS** (copia versão, DAW, formato, sistema, sample rate, buffer, carga e definições).
 2. GitHub → **Issues → New issue → Bug**. Cola o diagnóstico, descreve os passos para repetir, o que esperavas e o que aconteceu. Um screenshot ou vídeo curto ajuda muito.
 3. Se o DAW **crashou**: anexa o relatório de crash
    - macOS: `~/Library/Logs/DiagnosticReports/` (ficheiro com o nome do DAW, `.ips`)

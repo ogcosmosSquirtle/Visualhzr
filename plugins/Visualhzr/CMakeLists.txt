@@ -1,27 +1,27 @@
 # =============================================================================
-#  LUMA — real-time audio visualiser / meter
+#  VISUALHZR — real-time audio visualiser / meter
 # =============================================================================
-set(LUMA_FORMATS VST3 Standalone)
+set(VHZ_FORMATS VST3 Standalone)
 if(APPLE)
-    list(APPEND LUMA_FORMATS AU)
+    list(APPEND VHZ_FORMATS AU)
 endif()
 if(UNIX AND NOT APPLE)
-    list(APPEND LUMA_FORMATS LV2)          # Ardour, Mixbus, Carla, Qtractor ...
+    list(APPEND VHZ_FORMATS LV2)          # Ardour, Mixbus, Carla, Qtractor ...
 endif()
 if(SUITE_AAX_SDK_PATH)
-    list(APPEND LUMA_FORMATS AAX)          # Pro Tools (needs PACE signing to ship)
+    list(APPEND VHZ_FORMATS AAX)          # Pro Tools (needs PACE signing to ship)
 endif()
 
-juce_add_plugin(Luma
-    PRODUCT_NAME              "Luma"
+juce_add_plugin(Visualhzr
+    PRODUCT_NAME              "Visualhzr"
     VERSION                   ${PROJECT_VERSION}
     COMPANY_NAME              "${SUITE_COMPANY_NAME}"
     COMPANY_WEBSITE           "${SUITE_COMPANY_URL}"
-    BUNDLE_ID                 "${SUITE_BUNDLE_PREFIX}.luma"
+    BUNDLE_ID                 "${SUITE_BUNDLE_PREFIX}.visualhzr"
     PLUGIN_MANUFACTURER_CODE  ${SUITE_MANUFACTURER}
-    PLUGIN_CODE               Lum1
+    PLUGIN_CODE               Vhz1
     DESCRIPTION               "Real-time audio visualiser and loudness meter"
-    FORMATS                   ${LUMA_FORMATS}
+    FORMATS                   ${VHZ_FORMATS}
     IS_SYNTH                  FALSE
     NEEDS_MIDI_INPUT          FALSE
     NEEDS_MIDI_OUTPUT         FALSE
@@ -30,10 +30,10 @@ juce_add_plugin(Luma
     VST3_CATEGORIES           Fx Analyzer
     AU_MAIN_TYPE              kAudioUnitType_Effect
     AAX_CATEGORY              SoundField
-    LV2URI                    "urn:lumaaudio:luma"
+    LV2URI                    "urn:visualhzr:visualhzr"
     COPY_PLUGIN_AFTER_BUILD   ${SUITE_COPY_AFTER_BUILD})
 
-target_sources(Luma PRIVATE
+target_sources(Visualhzr PRIVATE
     Source/PluginProcessor.cpp
     Source/dsp/MeterEngine.cpp
     Source/dsp/VisualAnalyzer.cpp
@@ -43,19 +43,26 @@ target_sources(Luma PRIVATE
     Source/ui/Panels.cpp
     Source/ui/MiniBar.cpp)
 
-target_include_directories(Luma PRIVATE Source)
+# "what you hear" capture: WASAPI loopback on Windows, stub elsewhere (for now)
+if(WIN32)
+    target_sources(Visualhzr PRIVATE Source/audio/SystemAudioCapture_win.cpp)
+else()
+    target_sources(Visualhzr PRIVATE Source/audio/SystemAudioCapture_stub.cpp)
+endif()
 
-target_compile_definitions(Luma PUBLIC
+target_include_directories(Visualhzr PRIVATE Source)
+
+target_compile_definitions(Visualhzr PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_USE_XINPUT=0
     JUCE_MODAL_LOOPS_PERMITTED=0
-    LUMA_VERSION_STRING="${PROJECT_VERSION}"
-    LUMA_BUILD_ID="${SUITE_BUILD_ID}")
+    VHZ_VERSION_STRING="${PROJECT_VERSION}"
+    VHZ_BUILD_ID="${SUITE_BUILD_ID}")
 
-target_link_libraries(Luma
+target_link_libraries(Visualhzr
     PRIVATE
         suite_core
         suite_assets
@@ -66,5 +73,5 @@ target_link_libraries(Luma
         juce::juce_recommended_warning_flags)
 
 if(SUITE_LTO)
-    target_link_libraries(Luma PUBLIC juce::juce_recommended_lto_flags)
+    target_link_libraries(Visualhzr PUBLIC juce::juce_recommended_lto_flags)
 endif()

@@ -5,13 +5,13 @@
 #include "MeterBlocks.h"
 #include "Panels.h"
 
-namespace luma
+namespace visualhzr
 {
 
 /**
     Layout
     ┌──────────────────────────────────────────────────────────────┐
-    │ LUMA   Scope X-Y Spectrum Spectro Loudness Wave   ● signal ▣ │  top bar
+    │ VISUALHZR Scope X-Y Spectrum Spectro Loudness Wave   ● signal ▣ │  top bar
     ├───────────────────────────────────────────────────┬──────────┤
     │                                                   │  LEVELS  │
     │        display (or two, split)                    │  L R  M  │
@@ -21,14 +21,14 @@ namespace luma
     │ ● ALL GOOD  everything is within target...     ◎ STREAMING ▾ │  context line
     └──────────────────────────────────────────────────────────────┘
 */
-class LumaEditor : public juce::AudioProcessorEditor,
+class VisualhzrEditor : public juce::AudioProcessorEditor,
                    private suite::ThemeListener,
                    private juce::ValueTree::Listener,
                    private juce::AsyncUpdater
 {
 public:
-    explicit LumaEditor (LumaProcessor&);
-    ~LumaEditor() override;
+    explicit VisualhzrEditor (VisualhzrProcessor&);
+    ~VisualhzrEditor() override;
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
@@ -49,11 +49,26 @@ private:
     void setFocusSlot (int);
     juce::Rectangle<int> diagBounds() const;
 
+    //==========================================================================
+    // Adjustable layout: remembered per tab (or shared by all tabs)
+    struct Layout
+    {
+        float levels = 0.12f;   // width of the levels panel  (fraction of the content width)
+        float blocks = 0.19f;   // height of the meter blocks (fraction of the content height)
+        float split  = 0.50f;   // left display share in split screen
+        bool showLevels = true, showBlocks = true;
+    };
+    int layoutSlot() const;
+    Layout getLayout() const;
+    void setLayout (const Layout&);
+    void showLayoutMenu();
+    void showBlockMenu (int kind);
+
     void themeChanged() override   { repaint(); }
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
     void handleAsyncUpdate() override;
 
-    LumaProcessor& proc;
+    VisualhzrProcessor& proc;
     Settings& settings;
 
     suite::SuiteLookAndFeel lnf;
@@ -64,6 +79,8 @@ private:
     LevelsPanel levels;
     juce::OwnedArray<MeterBlock> blocks;
     std::array<std::unique_ptr<Display>, 2> displays;
+    suite::Divider dividerBlocks { false }, dividerLevels { true }, dividerSplit { true };
+    juce::Rectangle<int> contentArea, mainArea, displayArea;   // filled by resized(), used by the dividers
 
     Overlay overlay = Overlay::none;
     std::unique_ptr<suite::ThemeEditor> themeEditor;
@@ -79,7 +96,7 @@ private:
     int framesCounted = 0;
     double fpsWindowStart = 0.0;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LumaEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VisualhzrEditor)
 };
 
-} // namespace luma
+} // namespace visualhzr

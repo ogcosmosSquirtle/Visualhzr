@@ -1,5 +1,5 @@
 # =============================================================================
-#  LUMA SUITE  —  top-level build
+#  VISUALHZR SUITE  —  top-level build
 #
 #  This repository is organised as a *suite* from day one: every plugin of the
 #  future pack lives in plugins/<Name> and links the shared module
@@ -14,16 +14,16 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
 endif()
 
-project(LumaSuite VERSION 0.1.0 LANGUAGES C CXX)
+project(Visualhzr VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 # ---- Brand identity: change these in ONE place --------------------------------
-set(SUITE_COMPANY_NAME   "Luma Audio"          CACHE STRING "Vendor name shown in DAWs")
-set(SUITE_MANUFACTURER   "Lmau"                CACHE STRING "4-char manufacturer code (1 uppercase min.)")
-set(SUITE_BUNDLE_PREFIX  "com.lumaaudio"       CACHE STRING "Reverse-DNS bundle prefix")
+set(SUITE_COMPANY_NAME   "Visualhzr"          CACHE STRING "Vendor name shown in DAWs")
+set(SUITE_MANUFACTURER   "Vhzr"                CACHE STRING "4-char manufacturer code (1 uppercase min.)")
+set(SUITE_BUNDLE_PREFIX  "com.visualhzr"       CACHE STRING "Reverse-DNS bundle prefix")
 set(SUITE_COMPANY_URL    "https://example.com" CACHE STRING "Vendor website")
 set(SUITE_BUILD_ID       "local"               CACHE STRING "Build identifier shown in diagnostics (CI passes the git commit)")
 
@@ -63,7 +63,7 @@ juce_add_binary_data(suite_assets
 set_target_properties(suite_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # ---- Plugins -------------------------------------------------------------------
-add_subdirectory(plugins/Luma)
+add_subdirectory(plugins/Visualhzr)
 
 # ---- Dev tools -------------------------------------------------------------------
 option(SUITE_BUILD_TOOLS "Build the preview app (renders the UI with a synthetic signal) and the tests" OFF)

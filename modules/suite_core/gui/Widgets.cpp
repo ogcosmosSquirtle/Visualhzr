@@ -111,6 +111,32 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
             p.addEllipse (px (0.25f), y, w * 0.5f, h * 0.5f);
             p.startNewSubPath (r.getCentreX(), py (0.5f)); p.lineTo (r.getCentreX(), r.getBottom());
             break;
+        case Icon::speaker:
+            p.startNewSubPath (x, py (0.35f)); p.lineTo (px (0.25f), py (0.35f)); p.lineTo (px (0.5f), py (0.1f));
+            p.lineTo (px (0.5f), py (0.9f)); p.lineTo (px (0.25f), py (0.65f)); p.lineTo (x, py (0.65f)); p.closeSubPath();
+            p.addCentredArc (px (0.5f), py (0.5f), w * 0.25f, h * 0.25f, 0.0f, 0.6f, 2.55f, true);
+            p.addCentredArc (px (0.5f), py (0.5f), w * 0.45f, h * 0.45f, 0.0f, 0.6f, 2.55f, true);
+            break;
+        case Icon::mic:
+            p.addRoundedRectangle (px (0.33f), y, w * 0.34f, h * 0.58f, w * 0.17f);
+            p.addCentredArc (px (0.5f), py (0.42f), w * 0.3f, h * 0.3f, 0.0f, 1.57f, 4.71f, true);
+            p.startNewSubPath (px (0.5f), py (0.72f)); p.lineTo (px (0.5f), r.getBottom());
+            p.startNewSubPath (px (0.3f), r.getBottom()); p.lineTo (px (0.7f), r.getBottom());
+            break;
+        case Icon::daw:
+            for (int i = 0; i < 3; ++i)
+            {
+                const auto fx = px (0.18f + 0.32f * (float) i);
+                p.startNewSubPath (fx, y); p.lineTo (fx, r.getBottom());
+                const auto ky = py (i == 0 ? 0.3f : (i == 1 ? 0.65f : 0.45f));
+                p.addRectangle (fx - w * 0.09f, ky - h * 0.06f, w * 0.18f, h * 0.12f);
+            }
+            break;
+        case Icon::layout:
+            p.addRoundedRectangle (r, 2.0f);
+            p.startNewSubPath (px (0.68f), y); p.lineTo (px (0.68f), r.getBottom());
+            p.startNewSubPath (x, py (0.66f)); p.lineTo (px (0.68f), py (0.66f));
+            break;
         case Icon::target:
             p.addEllipse (r);
             p.addEllipse (r.reduced (w * 0.25f));
@@ -268,6 +294,45 @@ juce::String Segmented::getTooltip()
     const auto i = hovered >= 0 ? hovered : -1;
     if (i >= 0 && i < tips.size()) return tips[i];
     return SettableTooltipClient::getTooltip();
+}
+
+//==============================================================================
+Divider::Divider (bool isVertical) : vertical (isVertical)
+{
+    setMouseCursor (vertical ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::UpDownResizeCursor);
+    setTooltip ("Drag to resize. Double-click to reset.");
+    setRepaintsOnMouseActivity (false);
+}
+
+void Divider::paint (juce::Graphics& g)
+{
+    const auto& t = theme();
+    auto r = getLocalBounds().toFloat();
+    const auto c = r.getCentre();
+    const bool active = hover || dragging;
+
+    if (active)
+    {
+        g.setColour (t[Role::accent].withAlpha (dragging ? 0.9f : 0.6f));
+        if (vertical) g.fillRoundedRectangle (juce::Rectangle<float> (2.0f, r.getHeight() - 8.0f).withCentre (c), 1.0f);
+        else          g.fillRoundedRectangle (juce::Rectangle<float> (r.getWidth() - 8.0f, 2.0f).withCentre (c), 1.0f);
+    }
+
+    // grip: three dots in the middle, always faintly visible so it can be discovered
+    g.setColour (active ? t[Role::accent] : t[Role::labelDim].withAlpha (0.45f));
+    for (int i = -1; i <= 1; ++i)
+    {
+        const auto o = (float) i * 6.0f;
+        const auto p = vertical ? juce::Point<float> (c.x, c.y + o) : juce::Point<float> (c.x + o, c.y);
+        g.fillEllipse (juce::Rectangle<float> (3.0f, 3.0f).withCentre (p));
+    }
+}
+
+void Divider::mouseDrag (const juce::MouseEvent& e)
+{
+    if (onMove == nullptr || getParentComponent() == nullptr) return;
+    const auto p = getParentComponent()->getLocalPoint (this, e.position);
+    onMove (vertical ? p.x : p.y);
 }
 
 } // namespace suite

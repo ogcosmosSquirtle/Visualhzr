@@ -2,7 +2,7 @@
 #include <dsp/MeterEngine.h>
 #include <cstdio>
 
-using luma::MeterEngine;
+using visualhzr::MeterEngine;
 
 static int failures = 0;
 static void check (const char* name, double value, double expected, double tol)
@@ -28,7 +28,7 @@ static void run (MeterEngine& e, double fs, double seconds, Gen&& gen)
 
 static float dbToGain (double db) { return (float) std::pow (10.0, db / 20.0); }
 
-/** LumaTests file1.wav file2.wav ... : prints what the engine measures on each file. */
+/** VisualhzrTests file1.wav file2.wav ... : prints what the engine measures on each file. */
 static int analyseFiles (int argc, char** argv)
 {
     juce::AudioFormatManager fm;

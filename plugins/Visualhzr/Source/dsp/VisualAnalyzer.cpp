@@ -1,10 +1,10 @@
 #include "VisualAnalyzer.h"
 #include "../PluginProcessor.h"
 
-namespace luma
+namespace visualhzr
 {
 
-VisualAnalyzer::VisualAnalyzer (LumaProcessor& p) : proc (p)
+VisualAnalyzer::VisualAnalyzer (VisualhzrProcessor& p) : proc (p)
 {
     latestL.assign ((size_t) latestSize, 0.0f);
     latestR.assign ((size_t) latestSize, 0.0f);
@@ -281,4 +281,4 @@ void VisualAnalyzer::updateAlerts (float dt)
     std::stable_sort (alerts.begin(), alerts.end(), [] (const Alert& a, const Alert& b) { return a.severity > b.severity; });
 }
 
-} // namespace luma
+} // namespace visualhzr

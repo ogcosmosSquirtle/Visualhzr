@@ -2,7 +2,7 @@
 
 #include <suite_core/suite_core.h>
 
-namespace luma
+namespace visualhzr
 {
 
 /** The displays the user can put on screen. */
@@ -42,24 +42,25 @@ inline const std::array<TargetPreset, 8>& targetPresets()
 /** All per-instance preferences, stored with the DAW project. */
 namespace id
 {
-    #define LUMA_ID(n) inline const juce::Identifier n { #n };
-    LUMA_ID (LumaState)
-    LUMA_ID (viewA) LUMA_ID (viewB) LUMA_ID (split) LUMA_ID (focus)
-    LUMA_ID (target) LUMA_ID (customLufs) LUMA_ID (customCeiling)
-    LUMA_ID (slope) LUMA_ID (fftOrder) LUMA_ID (specSmoothing) LUMA_ID (specMode) LUMA_ID (peakHold) LUMA_ID (specFloor)
-    LUMA_ID (scopeMs) LUMA_ID (scopeMode)
-    LUMA_ID (xyAutoGain) LUMA_ID (xyDots)
-    LUMA_ID (waveSeconds) LUMA_ID (loudMinutes)
-    LUMA_ID (autoReset) LUMA_ID (standby) LUMA_ID (smart) LUMA_ID (fps) LUMA_ID (diag)
-    LUMA_ID (width) LUMA_ID (height)
-    LUMA_ID (miniOpen) LUMA_ID (miniX) LUMA_ID (miniY) LUMA_ID (miniW) LUMA_ID (miniDock)
-    #undef LUMA_ID
+    #define VHZ_ID(n) inline const juce::Identifier n { #n };
+    VHZ_ID (VisualhzrState)
+    VHZ_ID (viewA) VHZ_ID (viewB) VHZ_ID (split) VHZ_ID (focus)
+    VHZ_ID (target) VHZ_ID (customLufs) VHZ_ID (customCeiling)
+    VHZ_ID (slope) VHZ_ID (fftOrder) VHZ_ID (specSmoothing) VHZ_ID (specMode) VHZ_ID (peakHold) VHZ_ID (specFloor)
+    VHZ_ID (scopeMs) VHZ_ID (scopeMode)
+    VHZ_ID (xyAutoGain) VHZ_ID (xyDots)
+    VHZ_ID (waveSeconds) VHZ_ID (loudMinutes)
+    VHZ_ID (autoReset) VHZ_ID (standby) VHZ_ID (smart) VHZ_ID (fps) VHZ_ID (diag) VHZ_ID (source)
+    VHZ_ID (layouts) VHZ_ID (blocksMask) VHZ_ID (sameLayout)
+    VHZ_ID (width) VHZ_ID (height)
+    VHZ_ID (miniOpen) VHZ_ID (miniX) VHZ_ID (miniY) VHZ_ID (miniW) VHZ_ID (miniDock)
+    #undef VHZ_ID
 }
 
 class Settings
 {
 public:
-    Settings() : tree (id::LumaState)   { applyDefaults(); }
+    Settings() : tree (id::VisualhzrState)   { applyDefaults(); }
 
     void applyDefaults()
     {
@@ -88,6 +89,10 @@ public:
         def (id::smart, true);
         def (id::fps, 60);
         def (id::diag, false);
+        def (id::source, -1);           // -1 = default for the mode (DAW in a plugin, system audio standalone)
+        def (id::layouts, juce::String());
+        def (id::blocksMask, 63);
+        def (id::sameLayout, false);
         def (id::width, 980);
         def (id::height, 620);
         def (id::miniOpen, false);
@@ -121,7 +126,7 @@ public:
 
     void replaceState (const juce::ValueTree& t)
     {
-        if (! t.hasType (id::LumaState)) return;
+        if (! t.hasType (id::VisualhzrState)) return;
         tree.copyPropertiesFrom (t, nullptr);
         applyDefaults();
     }
@@ -129,4 +134,4 @@ public:
     juce::ValueTree tree;
 };
 
-} // namespace luma
+} // namespace visualhzr

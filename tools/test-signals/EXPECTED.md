@@ -1,9 +1,9 @@
 # Sinais de teste — valores esperados
 
 Gerados por `make_test_signals.py` (48 kHz, 16-bit, estéreo). Importa para uma pista do DAW,
-põe o Luma nessa pista (ou no master, com tudo o resto mudo) e compara.
+põe o Visualhzr nessa pista (ou no master, com tudo o resto mudo) e compara.
 Tolerâncias normais: **±0.2 LU** em loudness, **±0.3 dB** em true peak.
-Os valores abaixo foram medidos pelo próprio motor do Luma (`LumaTests <ficheiros>.wav`).
+Os valores abaixo foram medidos pelo próprio motor do Visualhzr (`VisualhzrTests <ficheiros>.wav`).
 
 > ⚠️ **Baixa o volume dos monitores** antes do ficheiro 02 (tom agudo de 12 kHz muito alto) e do 06 (ruído muito alto).
 

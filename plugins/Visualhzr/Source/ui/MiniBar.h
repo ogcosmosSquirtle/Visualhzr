@@ -2,7 +2,7 @@
 
 #include "../PluginProcessor.h"
 
-namespace luma
+namespace visualhzr
 {
 
 /**
@@ -15,7 +15,7 @@ class MiniBar : public juce::Component,
                 private suite::ThemeListener
 {
 public:
-    explicit MiniBar (LumaProcessor&);
+    explicit MiniBar (VisualhzrProcessor&);
     ~MiniBar() override;
 
     void paint (juce::Graphics&) override;
@@ -32,7 +32,7 @@ private:
     void showMenu();
     juce::Rectangle<float> closeArea() const;
 
-    LumaProcessor& proc;
+    VisualhzrProcessor& proc;
     suite::SuiteLookAndFeel lnf;
     juce::ComponentDragger dragger;
     juce::VBlankAttachment vblank;
@@ -42,4 +42,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MiniBar)
 };
 
-} // namespace luma
+} // namespace visualhzr

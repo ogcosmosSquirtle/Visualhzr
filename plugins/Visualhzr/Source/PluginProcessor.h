@@ -4,8 +4,9 @@
 #include "Settings.h"
 #include "dsp/MeterEngine.h"
 #include "dsp/VisualAnalyzer.h"
+#include "audio/SystemAudioCapture.h"
 
-namespace luma
+namespace visualhzr
 {
 
 /**
@@ -13,13 +14,20 @@ namespace luma
     It measures continuously in the background — also while bypassed and while
     no window is open — so every meter is already up to date the instant you
     look at it.
+
+    What it listens to (the "source") is selectable:
+      - DAW:    the track/bus it is inserted on (plugin formats)
+      - System: everything the computer plays (Windows loopback, no microphone)
+      - Input:  an audio input device (standalone only)
+    As a standalone app it NEVER plays anything back: it is a pure analyser, so a
+    microphone can never be heard (or feed back) through the speakers.
 */
-class LumaProcessor : public juce::AudioProcessor,
+class VisualhzrProcessor : public juce::AudioProcessor,
                       private juce::ValueTree::Listener
 {
 public:
-    LumaProcessor();
-    ~LumaProcessor() override;
+    VisualhzrProcessor();
+    ~VisualhzrProcessor() override;
 
     //==========================================================================
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
@@ -65,6 +73,19 @@ public:
     std::atomic<bool> hostIsPlaying { false };
 
     //==========================================================================
+    enum class Source { daw = 0, system = 1, input = 2 };
+
+    Source getSource() const noexcept          { return (Source) activeSource.load(); }
+    bool isStandalone() const noexcept         { return wrapperType == wrapperType_Standalone; }
+    bool canUseSource (Source) const;
+    static bool systemAudioSupported()         { return SystemAudioCapture::isSupported(); }
+    static juce::String sourceName (Source);
+    /** Device / capture status for the UI ("Listening to: Speakers (48 kHz)", errors...). */
+    juce::String getSourceStatus() const;
+    /** Opens the standalone audio device dialog (input device choice). */
+    void showAudioDeviceSettings();
+
+    //==========================================================================
     // Diagnostics (for testing in real sessions and for bug reports)
     juce::AudioProcessLoadMeasurer loadMeasurer;     // audio-thread cost vs. block budget
     std::atomic<int> lastBlockSize { 0 }, maxBlockSize { 0 };
@@ -78,6 +99,11 @@ public:
 private:
     template <typename Sample>
     void analyse (juce::AudioBuffer<Sample>&);
+    void feed (const float* l, const float* r, int n) noexcept;     // the only writer of engine + ring
+    void prepareEngine (double sampleRate, int channels);
+    void applySource (Source);
+    Source resolveSource (int stored) const;
+    void setDeviceInputEnabled (bool);
     void handleTransport();
 
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
@@ -89,8 +115,14 @@ private:
 
     std::unique_ptr<juce::Component> miniBar;
 
-    JUCE_DECLARE_WEAK_REFERENCEABLE (LumaProcessor)
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LumaProcessor)
+    std::atomic<int> activeSource { (int) Source::daw };
+    std::atomic_flag engineBusy = ATOMIC_FLAG_INIT;     // two producers (host / capture) never write at once
+    double hostSampleRate = 48000.0;
+    int hostChannels = 2;
+    std::unique_ptr<SystemAudioCapture> capture;
+
+    JUCE_DECLARE_WEAK_REFERENCEABLE (VisualhzrProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VisualhzrProcessor)
 };
 
-} // namespace luma
+} // namespace visualhzr

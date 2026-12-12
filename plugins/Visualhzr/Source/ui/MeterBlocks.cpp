@@ -1,6 +1,6 @@
 #include "MeterBlocks.h"
 
-namespace luma
+namespace visualhzr
 {
 using suite::Role;
 
@@ -22,7 +22,7 @@ static const char* blockHelp (MeterBlock::Kind k)
 {
     switch (k)
     {
-        case MeterBlock::Kind::momentary:   return "Loudness of the last 400 ms (LUFS). Reacts fast: good for single hits and phrases.\nClick: loudness history.";
+        case MeterBlock::Kind::momentary:   return "Loudness of the last 400 ms (LUFS). Reacts fast: good for single hits and phrases.\nClick: loudness history. Right-click: hide / layout.";
         case MeterBlock::Kind::shortTerm:   return "Loudness of the last 3 s (LUFS). The number to watch while mixing.\nClick: loudness history.";
         case MeterBlock::Kind::integrated:  return "Gated loudness of everything since the last reset (EBU R128). Resets automatically when you press play.\nClick: history. Double-click: reset.";
         case MeterBlock::Kind::truePeak:    return "Highest inter-sample peak since reset (dBTP), compared to your ceiling.\nClick: waveform. Double-click: reset.";
@@ -32,7 +32,7 @@ static const char* blockHelp (MeterBlock::Kind k)
     return "";
 }
 
-MeterBlock::MeterBlock (LumaProcessor& p, Kind k) : proc (p), kind (k)
+MeterBlock::MeterBlock (VisualhzrProcessor& p, Kind k) : proc (p), kind (k)
 {
     setTooltip (blockHelp (k));
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -210,6 +210,7 @@ void MeterBlock::paint (juce::Graphics& g)
 
 void MeterBlock::mouseUp (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu()) { if (onContextMenu) onContextMenu(); return; }
     if (! e.mouseWasClicked() || e.getNumberOfClicks() > 1 || onInspect == nullptr) return;
     switch (kind)
     {
@@ -236,7 +237,7 @@ void MeterBlock::mouseDoubleClick (const juce::MouseEvent&)
 }
 
 //==============================================================================
-LevelsPanel::LevelsPanel (LumaProcessor& p) : proc (p)
+LevelsPanel::LevelsPanel (VisualhzrProcessor& p) : proc (p)
 {
     setTooltip ("Peak (bright) and RMS (solid) levels in dBFS, with peak hold.\nThe third bar is momentary loudness with your target marked.\nClick to clear holds and clip lights.");
 }
@@ -357,9 +358,10 @@ void LevelsPanel::paint (juce::Graphics& g)
 
 void LevelsPanel::mouseUp (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu()) { if (onContextMenu) onContextMenu(); return; }
     if (! e.mouseWasClicked()) return;
     proc.analyzer.resetPeakHolds();
     proc.analyzer.clearClips();
 }
 
-} // namespace luma
+} // namespace visualhzr

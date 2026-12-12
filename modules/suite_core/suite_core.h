@@ -2,7 +2,7 @@
  BEGIN_JUCE_MODULE_DECLARATION
 
   ID:                 suite_core
-  vendor:             luma
+  vendor:             visualhzr
   version:            0.1.0
   name:               Suite Core
   description:        Shared foundation for every plugin of the suite: theme

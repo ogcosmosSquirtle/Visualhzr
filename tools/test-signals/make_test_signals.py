@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generates reference WAV files with known, expected meter readings.
 
-Import them into your DAW, put Luma on the track and compare with the values
+Import them into your DAW, put Visualhzr on the track and compare with the values
 in test-signals/EXPECTED.md.  Standard library only (no numpy needed).
 
     python3 make_test_signals.py [output_folder]

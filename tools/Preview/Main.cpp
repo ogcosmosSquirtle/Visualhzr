@@ -1,4 +1,4 @@
-// Luma Preview — runs the plugin with a synthetic programme signal (no audio
+// Visualhzr Preview — runs the plugin with a synthetic programme signal (no audio
 // device needed) and optionally saves screenshots.  Used for development,
 // visual regression checks and marketing images.
 
@@ -108,7 +108,7 @@ private:
 class AudioPump : private juce::HighResolutionTimer
 {
 public:
-    AudioPump (luma::LumaProcessor& p, ProgrammeSignal& s) : proc (p), sig (s)
+    AudioPump (visualhzr::VisualhzrProcessor& p, ProgrammeSignal& s) : proc (p), sig (s)
     {
         proc.setPlayConfigDetails (2, 2, sig.sr, block);
         proc.prepareToPlay (sig.sr, block);
@@ -133,7 +133,7 @@ private:
         }
     }
 
-    luma::LumaProcessor& proc;
+    visualhzr::VisualhzrProcessor& proc;
     ProgrammeSignal& sig;
     static constexpr int block = 512;
     juce::AudioBuffer<float> buffer;
@@ -146,7 +146,7 @@ private:
 class PreviewApp : public juce::JUCEApplication
 {
 public:
-    const juce::String getApplicationName() override    { return "Luma Preview"; }
+    const juce::String getApplicationName() override    { return "Visualhzr Preview"; }
     const juce::String getApplicationVersion() override { return "0.1"; }
     bool moreThanOneInstanceAllowed() override          { return true; }
 
@@ -160,22 +160,22 @@ public:
 
         juce::Desktop::setMousePosition ({ 4000, 4000 });   // no hover/tooltips in screenshots
         juce::SharedResourcePointer<suite::ThemeManager> tm;
-        tm->getSuiteSettings().setValue ("lumaGuideSeen", true);
+        tm->getSuiteSettings().setValue ("guideSeen", true);
         if (auto name = arg ("--theme"); name.isNotEmpty())
             for (auto& t : tm->getAllThemes())
                 if (t.name.equalsIgnoreCase (name)) tm->setCurrent (t);
 
-        proc = std::make_unique<luma::LumaProcessor>();
+        proc = std::make_unique<visualhzr::VisualhzrProcessor>();
         auto& s = proc->settings;
-        if (auto v = arg ("--view"); v.isNotEmpty())  s.set (luma::id::viewA, v.getIntValue());
-        if (auto v = arg ("--viewB"); v.isNotEmpty()) s.set (luma::id::viewB, v.getIntValue());
-        s.set (luma::id::split, args.contains ("--split"));
-        if (auto v = arg ("--target"); v.isNotEmpty()) s.set (luma::id::target, v.getIntValue());
-        if (auto v = arg ("--specMode"); v.isNotEmpty()) s.set (luma::id::specMode, v.getIntValue());
+        if (auto v = arg ("--view"); v.isNotEmpty())  s.set (visualhzr::id::viewA, v.getIntValue());
+        if (auto v = arg ("--viewB"); v.isNotEmpty()) s.set (visualhzr::id::viewB, v.getIntValue());
+        s.set (visualhzr::id::split, args.contains ("--split"));
+        if (auto v = arg ("--target"); v.isNotEmpty()) s.set (visualhzr::id::target, v.getIntValue());
+        if (auto v = arg ("--specMode"); v.isNotEmpty()) s.set (visualhzr::id::specMode, v.getIntValue());
         if (auto v = arg ("--size"); v.isNotEmpty())
         {
-            s.set (luma::id::width, v.upToFirstOccurrenceOf ("x", false, true).getIntValue());
-            s.set (luma::id::height, v.fromFirstOccurrenceOf ("x", false, true).getIntValue());
+            s.set (visualhzr::id::width, v.upToFirstOccurrenceOf ("x", false, true).getIntValue());
+            s.set (visualhzr::id::height, v.fromFirstOccurrenceOf ("x", false, true).getIntValue());
         }
 
         if (auto w = arg ("--wav"); w.isNotEmpty())
@@ -184,7 +184,7 @@ public:
         signal.phaseIssue = args.contains ("--phase");
         pump = std::make_unique<AudioPump> (*proc, signal);
 
-        window = std::make_unique<juce::DocumentWindow> ("Luma Preview", juce::Colours::black, juce::DocumentWindow::allButtons);
+        window = std::make_unique<juce::DocumentWindow> ("Visualhzr Preview", juce::Colours::black, juce::DocumentWindow::allButtons);
         window->setUsingNativeTitleBar (false);
         window->setTitleBarHeight (0);
         editor.reset (proc->createEditor());
@@ -231,7 +231,7 @@ private:
 
     juce::StringArray args;
     ProgrammeSignal signal;
-    std::unique_ptr<luma::LumaProcessor> proc;
+    std::unique_ptr<visualhzr::VisualhzrProcessor> proc;
     std::unique_ptr<AudioPump> pump;
     std::unique_ptr<juce::DocumentWindow> window;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
