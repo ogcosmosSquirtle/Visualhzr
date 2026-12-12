@@ -39,6 +39,7 @@ MiniBar::~MiniBar()
 
 void MiniBar::onFrame()
 {
+    if ((++topCheck & 127) == 64 && isAlwaysOnTop()) ghost::keepOnTop (*this);   // every ~2 s
     proc.liquid.update (proc.getLiquidWindows());
     const bool liquidMoving = proc.liquid.isAnimating (this);
     const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby() && ! liquidMoving;

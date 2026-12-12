@@ -31,4 +31,10 @@ void setClickThrough (juce::Component& window, bool on)
     if (want != ex) SetWindowLongPtrW (hwnd, GWL_EXSTYLE, want);
 }
 
+void keepOnTop (juce::Component& window)
+{
+    if (auto hwnd = (HWND) window.getWindowHandle())
+        SetWindowPos (hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
+}
+
 } // namespace visualhzr::ghost

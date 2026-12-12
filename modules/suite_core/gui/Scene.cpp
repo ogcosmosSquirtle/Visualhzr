@@ -546,14 +546,25 @@ namespace
 
             // night vision: dark valleys, the mountains' faces lighting up green with their height,
             // bright ridge lines - so the relief reads at a glance, even in a small window
+            // (behind the panels it stays the calmer, darker look: there the panels are what you read)
             TerrainLook L;
-            L.line = juce::Colours::white.interpolatedWith (hud, 0.45f);
-            L.hot = hud.interpolatedWith (amber, 0.15f);
-            L.pulse = juce::Colours::white.interpolatedWith (hud, 0.3f);
-            L.ground = scr.interpolatedWith (juce::Colours::black, 0.3f).interpolatedWith (hud, 0.05f);
+            if (bg)
+            {
+                L.line = hud; L.hot = amber; L.pulse = juce::Colours::white.interpolatedWith (hud, 0.3f);
+                L.ground = scr.interpolatedWith (hud, 0.06f);
+                L.heightScale = 1.6f;
+            }
+            else
+            {
+                L.line = juce::Colours::white.interpolatedWith (hud, 0.45f);
+                L.hot = hud.interpolatedWith (amber, 0.15f);
+                L.pulse = juce::Colours::white.interpolatedWith (hud, 0.3f);
+                L.ground = scr.interpolatedWith (juce::Colours::black, 0.3f).interpolatedWith (hud, 0.05f);
+                L.fillByHeight = 0.12f; L.fillMax = 0.62f;
+                L.heightScale = 2.1f;
+            }
             L.haze = hud.withMultipliedBrightness (0.5f);
-            L.fillByHeight = 0.12f; L.fillMax = 0.62f;
-            L.camH = 5.0f; L.horizon = horizon; L.halfWidth = 24.0f; L.heightScale = 2.1f; L.speed = 1.7f; L.valley = 0.16f;
+            L.camH = 5.0f; L.horizon = horizon; L.halfWidth = 24.0f; L.speed = 1.7f; L.valley = 0.16f;
             L.numRows = 30; L.glowRows = 4;
             L.extend = ext;
             drawTerrain (g, r, in, st, L, bg);
@@ -2132,7 +2143,8 @@ namespace
         // along the top of the screen): a long row of towers across the whole width - a 3D spectrum city.
         const float aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight());
         const bool strip = aspect > 2.2f;
-        const int nx = strip ? juce::jlimit (8, 36, (int) (aspect * 3.0f)) : 6, nz = strip ? 3 : 6;
+        const int nx = strip ? 8 : 6, nz = nx;
+        const float spacing = strip ? 2.9f : 2.2f;
         if ((int) st.towerH.size() != nx * nz) st.towerH.assign ((size_t) (nx * nz), 1.0f);
 
         r3d::Camera cam;
@@ -2148,13 +2160,13 @@ namespace
         }
         else
         {
-            const float halfW = (float) nx * 2.2f * 0.5f;
-            const float D = halfW * 1.05f + 3.0f;
-            const float sway = std::sin (st.spin * 0.8f) * 0.12f;
-            cam.eye = { D * std::sin (sway), 2.6f, -D * std::cos (sway) };
+            // a wide, low window: in among the towers, a narrow slice of a big field - they rise past the
+            // frame, close and dramatic; the slice is aimed at mid-height, so quiet (short) towers stay whole
+            const float R = 13.0f, a = st.spin;
+            cam.eye = { R * std::sin (a), 5.0f, -R * std::cos (a) };
             cam.yaw = std::atan2 (-cam.eye.x, -cam.eye.z);
-            cam.pitch = 0.08f;
-            cam.focal = 1.0f;
+            cam.pitch = std::atan ((5.0f - 2.2f) / (R - 4.0f));
+            cam.focal = 0.95f;
             cam.horizon = 0.5f;
         }
 
@@ -2164,22 +2176,11 @@ namespace
         for (int i = 0; i < nx; ++i)
             for (int j = 0; j < nz; ++j)
             {
-                const float cx = ((float) i - (float) (nx - 1) * 0.5f) * 2.2f, cz = ((float) j - (float) (nz - 1) * 0.5f) * 2.2f;
-                float dist, target;
-                if (! strip)
-                {
-                    // the middle ones follow the bass, the outer ones the highs
-                    dist = std::hypot (cx, cz) / 8.0f;
-                    const int b = juce::jlimit (0, 23, (int) (dist * 23.0f));
-                    target = 1.0f + 2.2f * hash (i * 7 + j) + 7.0f * in.bands[(size_t) b] * (1.0f - 0.3f * dist);
-                }
-                else
-                {
-                    // across the row: low -> high, like a spectrum; the back rows echo it lower
-                    dist = (float) i / (float) (nx - 1);
-                    const int b = juce::jlimit (0, 23, (int) std::round (dist * 23.0f));
-                    target = 0.7f + 0.9f * hash (i * 7 + j) + 4.2f * in.bands[(size_t) b] * (1.0f - 0.25f * (float) j);
-                }
+                const float cx = ((float) i - (float) (nx - 1) * 0.5f) * spacing, cz = ((float) j - (float) (nz - 1) * 0.5f) * spacing;
+                // the middle ones follow the bass, the outer ones the highs
+                const float dist = juce::jmin (1.0f, std::hypot (cx, cz) / ((float) nx * spacing * 0.61f));
+                const int b = juce::jlimit (0, 23, (int) (dist * 23.0f));
+                const float target = 1.0f + 2.2f * hash (i * 7 + j) + 7.0f * in.bands[(size_t) b] * (1.0f - 0.3f * dist);
                 auto& h = st.towerH[(size_t) (i * nz + j)];
                 h = smooth (h, target, st.dt, target > h ? 60.0f : 300.0f);
                 const float height = h;
@@ -3046,118 +3047,44 @@ namespace
     }
 
     //==========================================================================
-    //  11  TUNNEL (Dusk): a winding neon tube - walls of panels between glowing
-    //  rings, rails along it, the spectrum swelling the rings, light streaks
-    //  rushing past, a flash ring racing at you on every beat
+    //  11  TUNNEL (Dusk): neon rings rushing at you, swelling with the spectrum
     //==========================================================================
     void paintTunnel (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
-        g.setColour (t[Role::screen].darker (0.6f));
+        g.setColour (t[Role::screen].darker (0.5f));
         g.fillRect (r);
-        st.tunnelZ += st.dt * (0.7f + 3.0f * in.level + 2.5f * in.beat);
-        st.spin += st.dt * (0.12f + 0.45f * in.mid);
+        const auto c = r.getCentre().translated (std::sin ((float) in.seconds * 0.5f) * r.getWidth() * 0.05f, std::cos ((float) in.seconds * 0.4f) * r.getHeight() * 0.05f);
+        st.tunnelZ += st.dt * (0.6f + 2.5f * in.level + 2.0f * in.beat);
+        st.spin += st.dt * (0.15f + 0.5f * in.mid);
         const Colour cols[] = { t[Role::beam], t[Role::beamAlt], t[Role::accent] };
-        const auto c0 = r.getCentre();
-        const float R = std::hypot (r.getWidth(), r.getHeight()) * 0.55f;
-        constexpr int rings = 20, sides = 12;
-        // the tube bends: each ring's centre follows a slow curve travelling towards us
-        auto centreAt = [&] (float z)
+        const int rings = 22;
+        const float R = std::hypot (r.getWidth(), r.getHeight()) * 0.6f;
+        for (int k = rings - 1; k >= 0; --k)
         {
-            const float w = st.tunnelZ * 0.35f + z * 0.18f;
-            return c0 + Point<float> (std::sin (w) * r.getWidth() * 0.09f, std::cos (w * 0.8f) * r.getHeight() * 0.07f) * juce::jmin (1.0f, z * 0.1f);
-        };
-        const float frac = std::fmod (st.tunnelZ, 1.0f);
-        // ring 0 sits just behind the camera, so the walls always fill the frame: we are inside the tube
-        const float base = std::hypot (r.getWidth(), r.getHeight()) * 0.045f;
-        auto radiusAt = [&] (float z) { return base / (z * 0.28f + 0.06f); };
-        std::vector<std::array<Point<float>, sides>> pts ((size_t) rings);
-        std::vector<float> zs ((size_t) rings);
-        for (int k = 0; k < rings; ++k)
-        {
-            const float z = juce::jmax (0.04f, (float) k - frac);
-            zs[(size_t) k] = z;
-            const auto c = centreAt (z);
+            const float z = (float) k + 1.0f - std::fmod (st.tunnelZ, 1.0f);
+            const float scale = 1.0f / (z * 0.35f + 0.15f);
             const int idx = (int) std::floor (st.tunnelZ) + k;
-            for (int i = 0; i < sides; ++i)
-            {
-                const float a = (float) i / (float) sides * 2.0f * pi + st.spin + (float) idx * 0.06f;
-                const float bump = 1.0f + 0.3f * in.bands[(size_t) ((i * 2) % 24)];
-                pts[(size_t) k][(size_t) i] = { c.x + std::cos (a) * radiusAt (z) * bump, c.y + std::sin (a) * radiusAt (z) * bump };
-            }
-        }
-        juce::ignoreUnused (R);
-        // far -> near: wall panels between consecutive rings, then the ring itself
-        for (int k = rings - 1; k >= 1; --k)
-        {
-            const float z = zs[(size_t) k];
-            const float fade = juce::jlimit (0.0f, 1.0f, 1.15f - z / (float) rings);
-            const int idx = (int) std::floor (st.tunnelZ) + k;
-            for (int i = 0; i < sides; ++i)
-            {
-                const auto& a = pts[(size_t) k]; const auto& b = pts[(size_t) k - 1];
-                Path panel;
-                panel.addQuadrilateral (a[(size_t) i].x, a[(size_t) i].y, a[(size_t) ((i + 1) % sides)].x, a[(size_t) ((i + 1) % sides)].y,
-                                        b[(size_t) ((i + 1) % sides)].x, b[(size_t) ((i + 1) % sides)].y, b[(size_t) i].x, b[(size_t) i].y);
-                // checkered panels, lit by the band they carry
-                const float lit = 0.06f + 0.22f * in.bands[(size_t) ((i * 2) % 24)] + ((i + idx) % 2 == 0 ? 0.05f : 0.0f);
-                g.setColour (cols[(size_t) (((idx % 3) + 3) % 3)].interpolatedWith (juce::Colours::black, 0.5f).withAlpha (juce::jmin (1.0f, lit * 2.6f * fade + 0.08f)));
-                g.fillPath (panel);
-            }
-            // rails along the tube
-            Path rails;
-            for (int i = 0; i < sides; i += 3)
-            {
-                rails.startNewSubPath (pts[(size_t) k][(size_t) i]);
-                rails.lineTo (pts[(size_t) k - 1][(size_t) i]);
-            }
-            g.setColour (cols[1].withAlpha (0.35f * fade));
-            g.strokePath (rails, juce::PathStrokeType (1.0f + 1.5f * fade));
-            // the ring
             Path ring;
-            ring.startNewSubPath (pts[(size_t) k][0]);
-            for (int i = 1; i < sides; ++i) ring.lineTo (pts[(size_t) k][(size_t) i]);
-            ring.closeSubPath();
-            const auto col = cols[(size_t) (((idx % 3) + 3) % 3)];
-            g.setColour (col.withAlpha (0.14f * fade));
-            g.strokePath (ring, juce::PathStrokeType (7.0f * fade + 1.0f));
-            g.setColour (col.withAlpha (0.9f * fade));
-            g.strokePath (ring, juce::PathStrokeType (1.2f + 1.6f * fade));
-        }
-        // a light at the end of the tunnel
-        {
-            const auto end = centreAt ((float) rings);
-            const float er = radiusAt ((float) rings) * 0.6f * (1.0f + 0.8f * in.level);
-            g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.85f), end, cols[2].withAlpha (0.0f), end.translated (er * 3.0f, 0.0f), true));
-            g.fillEllipse (Rectangle<float> (er * 6.0f, er * 6.0f).withCentre (end));
-        }
-        // streaks of light rushing past along the walls
-        for (int i = 0; i < 26; ++i)
-        {
-            const float ph = std::fmod ((float) st.tunnelZ * (0.12f + 0.08f * hash (i)) + hash (i + 3), 1.0f);
-            const float z = (1.0f - ph) * (float) rings * 0.8f + 0.6f;
-            const float a = hash (i * 5) * 2.0f * pi + st.spin;
-            auto at = [&] (float zz)
+            constexpr int sides = 24;
+            for (int i = 0; i <= sides; ++i)
             {
-                const auto c = centreAt (zz);
-                return Point<float> (c.x + std::cos (a) * radiusAt (zz) * 0.88f, c.y + std::sin (a) * radiusAt (zz) * 0.88f);
-            };
-            const auto p0 = at (z), p1 = at (z + 0.9f + 1.5f * in.level);
-            g.setColour (juce::Colours::white.interpolatedWith (cols[(size_t) (i % 3)], 0.5f).withAlpha (0.6f * ph));
-            g.drawLine ({ p1, p0 }, 1.0f + 2.0f * ph);
+                const float a = (float) i / (float) sides * 2.0f * pi + st.spin + (float) idx * 0.12f;
+                const float bump = 1.0f + 0.35f * in.bands[(size_t) (i % 24)];
+                const auto p = Point<float> (c.x + std::cos (a) * R * 0.08f * scale * bump, c.y + std::sin (a) * R * 0.08f * scale * bump);
+                if (i == 0) ring.startNewSubPath (p); else ring.lineTo (p);
+            }
+            ring.closeSubPath();
+            const float fade = juce::jlimit (0.0f, 1.0f, 1.2f - z / (float) rings);
+            const auto col = cols[((idx % 3) + 3) % 3];
+            g.setColour (col.withAlpha (0.15f * fade));
+            g.strokePath (ring, juce::PathStrokeType (6.0f * fade + 1.0f));
+            g.setColour (col.withAlpha (0.85f * fade));
+            g.strokePath (ring, juce::PathStrokeType (1.2f + 1.5f * fade));
         }
-        // every beat sends a flash ring at you
-        if (in.beat > 0.95f && st.lastBeat <= 0.95f)
-            for (auto& p : st.pulses) if (p < 0.0f) { p = (float) rings; break; }
-        st.lastBeat = in.beat;
-        for (auto& p : st.pulses)
+        if (in.beat > 0.5f)
         {
-            if (p < 0.0f) continue;
-            p -= st.dt * (14.0f + 10.0f * in.level);
-            if (p < 0.5f) { p = -1.0f; continue; }
-            const auto c = centreAt (p);
-            const float rr = radiusAt (p);
-            g.setColour (juce::Colours::white.withAlpha (0.7f * juce::jlimit (0.0f, 1.0f, p / 4.0f)));
-            g.drawEllipse (Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (c), 2.5f);
+            g.setColour (juce::Colours::white.withAlpha (0.12f * in.beat));
+            g.fillEllipse (Rectangle<float> (R * 0.4f, R * 0.4f).withCentre (c));
         }
         juce::ignoreUnused (bg);
     }
@@ -3239,11 +3166,45 @@ namespace
         st.speed = smooth (st.speed, juce::jmax (6.0f, targetV), dt, targetV < st.speed ? 300.0f : 1500.0f);
         st.travelled += st.speed * dt;
 
+        // nobody drives through anybody: a car catching up with the one ahead in its lane slows to its
+        // pace and keeps a gap (a car is ~5 m long, a lorry ~12)
+        for (int lane = 0; lane < 4; ++lane)
+        {
+            std::vector<State::Car*> inLane;
+            for (auto& c : st.cars) if (c.lane == lane) inLane.push_back (&c);
+            std::sort (inLane.begin(), inLane.end(), [] (auto* a, auto* b) { return a->z < b->z; });
+            for (size_t i = 0; i + 1 < inLane.size(); ++i)
+            {
+                auto* nearCar = inLane[i];
+                auto* farCar = inLane[i + 1];
+                const float len = (farCar->seed % 5 == 2 ? 12.0f : 5.0f) + 4.0f;
+                if (farCar->z - nearCar->z < len + 10.0f && nearCar->v > farCar->v)
+                    nearCar->v = juce::jmax (farCar->v, nearCar->v - 6.0f * dt);
+            }
+        }
         for (auto& c : st.cars)
         {
             c.z -= (st.speed - c.v) * dt;
             // the ones we are closing in on light up their brakes
             c.brake = smooth (c.brake, (c.lane == st.myLane && c.z > 0.0f && c.z < 28.0f) ? 1.0f : 0.0f, dt, 150.0f);
+        }
+        // and never closer than bumper to bumper
+        for (int lane = 0; lane < 4; ++lane)
+        {
+            std::vector<State::Car*> inLane;
+            for (auto& c : st.cars) if (c.lane == lane) inLane.push_back (&c);
+            std::sort (inLane.begin(), inLane.end(), [] (auto* a, auto* b) { return a->z < b->z; });
+            for (size_t i = inLane.size(); i-- > 1;)
+            {
+                auto* farCar = inLane[i];
+                auto* nearCar = inLane[i - 1];
+                const float len = (farCar->seed % 5 == 2 ? 12.0f : 5.0f) + 3.0f;
+                if (farCar->z - nearCar->z < len)
+                {
+                    nearCar->z = farCar->z - len;
+                    nearCar->v = juce::jmin (nearCar->v, farCar->v);
+                }
+            }
         }
         st.cars.erase (std::remove_if (st.cars.begin(), st.cars.end(), [] (const State::Car& c) { return c.z < -8.0f; }), st.cars.end());
 

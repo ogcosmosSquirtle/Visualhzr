@@ -1291,6 +1291,8 @@ void FloatingPanel::updateRecLeader()
 void FloatingPanel::onFrame()
 {
     if ((++recCheck & 15) == 0) updateRecLeader();
+    if ((recCheck & 31) == 7) syncPinWithGroup();
+    if ((recCheck & 127) == 64 && isAlwaysOnTop()) ghost::keepOnTop (*this);     // every ~2 s
     proc.liquid.update (proc.getLiquidWindows());
     const bool liquidMoving = proc.liquid.isAnimating (this);
     const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby() && ! liquidMoving;
@@ -1321,9 +1323,28 @@ void FloatingPanel::unstick()
 
 void FloatingPanel::setPinned (bool onTop)
 {
-    setAlwaysOnTop (onTop);
+    // a group of windows is pinned (always on top) or not as a whole: no member left behind another app
+    for (auto* c : WindowGroupDrag::groupOf (*this, proc.getFloatingWindows()))
+        if (auto* fp = dynamic_cast<FloatingPanel*> (c))
+        {
+            fp->setAlwaysOnTop (onTop);
+            if (fp->chrome) fp->chrome->repaint();
+        }
     proc.saveFloating();
-    if (chrome) chrome->repaint();
+}
+
+void FloatingPanel::syncPinWithGroup()
+{
+    // a window joining a pinned group gets pinned too
+    if (isAlwaysOnTop()) return;
+    for (auto* c : WindowGroupDrag::groupOf (*this, proc.getFloatingWindows()))
+        if (c != this && c->isAlwaysOnTop() && dynamic_cast<FloatingPanel*> (c) != nullptr)
+        {
+            setAlwaysOnTop (true);
+            if (chrome) chrome->repaint();
+            proc.saveFloating();
+            return;
+        }
 }
 
 void FloatingPanel::moved()   { proc.saveFloating(); }

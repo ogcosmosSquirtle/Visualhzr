@@ -60,6 +60,9 @@ namespace ghost
     bool isComboDown (const juce::KeyPress&);
     /** Let mouse clicks pass through the window to whatever is behind it (platform code). */
     void setClickThrough (juce::Component& window, bool);
+    /** Puts an always-on-top window back at the top of the always-on-top windows, without taking the
+        focus (Windows can let another window cover it, e.g. one that turns itself topmost). */
+    void keepOnTop (juce::Component& window);
 }
 
 } // namespace visualhzr

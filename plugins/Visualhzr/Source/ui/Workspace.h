@@ -201,6 +201,7 @@ private:
     void rebuildContent();
 
     void updateRecLeader();
+    void syncPinWithGroup();
 
     VisualhzrProcessor& proc;
     GhostFollower ghost { *this };

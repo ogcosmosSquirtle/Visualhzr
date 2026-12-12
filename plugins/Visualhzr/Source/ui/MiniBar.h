@@ -40,6 +40,7 @@ private:
     suite::SuiteLookAndFeel lnf;
     WindowGroupDrag groupDrag;
     juce::VBlankAttachment vblank;
+    uint32_t topCheck = 0;
     uint32_t frameIndex = 0;
     bool overClose = false, wasStandby = false;
     double lastDrawnMs = 0.0;
