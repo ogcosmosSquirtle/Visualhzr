@@ -33,10 +33,11 @@ std::vector<juce::Component*> WindowGroupDrag::groupOf (juce::Component& w, cons
     return group;
 }
 
-void WindowGroupDrag::begin (juce::Component& dragged, const std::vector<juce::Component*>& all, juce::Point<int> mouse, bool solo)
+void WindowGroupDrag::begin (juce::Component& dragged, const std::vector<juce::Component*>& all, juce::Point<int> mouse, bool solo, bool noSnap)
 {
     primary = &dragged;
     startMouse = mouse;
+    snapping = ! noSnap;
     members.clear();
     targets.clear();
 
@@ -48,43 +49,47 @@ void WindowGroupDrag::begin (juce::Component& dragged, const std::vector<juce::C
             targets.push_back (c->getScreenBounds());
 }
 
+juce::Point<int> WindowGroupDrag::snapOffset (juce::Rectangle<int> r, const std::vector<juce::Rectangle<int>>& others)
+{
+    // Joining is decided by the TOP of the window:
+    //  - side by side: my left/right edge meets theirs, and my top aligns with their top
+    //  - stacked:      my top meets their bottom (or my bottom their top), left edges align
+    // Only windows that are actually next to me attract (no far-away alignments).
+    int bestX = snapDistance + 1, bestY = snapDistance + 1;
+    auto consider = [] (int& best, int d) { if (std::abs (d) < std::abs (best)) best = d; };
+
+    for (auto& o : others)
+    {
+        const bool nearVert  = r.getY() < o.getBottom() + snapDistance && o.getY() < r.getBottom() + snapDistance;
+        const bool nearHoriz = r.getX() < o.getRight() + snapDistance && o.getX() < r.getRight() + snapDistance;
+
+        if (nearVert)
+        {
+            consider (bestX, o.getRight() - r.getX());              // join on my left
+            consider (bestX, o.getX() - r.getRight());              // join on my right
+        }
+        if (nearHoriz)
+        {
+            consider (bestY, o.getBottom() - r.getY());             // sit below it
+            consider (bestY, o.getY() - r.getBottom());             // sit above it
+        }
+        const bool sideBySide = nearVert && (std::abs (o.getRight() - r.getX()) <= snapDistance || std::abs (o.getX() - r.getRight()) <= snapDistance);
+        const bool stacked    = nearHoriz && (std::abs (o.getBottom() - r.getY()) <= snapDistance || std::abs (o.getY() - r.getBottom()) <= snapDistance);
+        if (sideBySide) consider (bestY, o.getY() - r.getY());       // align tops
+        if (stacked)    consider (bestX, o.getX() - r.getX());       // align left edges
+    }
+
+    return { std::abs (bestX) <= snapDistance ? bestX : 0, std::abs (bestY) <= snapDistance ? bestY : 0 };
+}
+
 void WindowGroupDrag::drag (juce::Point<int> mouse)
 {
     if (primary == nullptr || members.empty()) return;
     const auto delta = mouse - startMouse;
-    auto moved = members.front().second + delta;    // the dragged window drives the snapping
-
-    // candidate edges: other windows (side by side / aligned) and the screen work area
-    std::vector<int> xs, ys;
-    for (auto& t : targets)
-    {
-        xs.insert (xs.end(), { t.getX(), t.getRight() });
-        ys.insert (ys.end(), { t.getY(), t.getBottom() });
-    }
-    if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (moved))
-    {
-        const auto ua = d->userBounds.toNearestInt();
-        xs.insert (xs.end(), { ua.getX(), ua.getRight() });
-        ys.insert (ys.end(), { ua.getY(), ua.getBottom() });
-    }
-
-    auto best = [] (int a, int b, const std::vector<int>& cands)
-    {
-        int d = snapDistance + 1;
-        for (auto c : cands)
-        {
-            if (std::abs (c - a) < std::abs (d)) d = c - a;
-            if (std::abs (c - b) < std::abs (d)) d = c - b;
-        }
-        return std::abs (d) <= snapDistance ? d : 0;
-    };
-
-    const auto sx = best (moved.getX(), moved.getRight(), xs);
-    const auto sy = best (moved.getY(), moved.getBottom(), ys);
-    const auto finalDelta = delta + juce::Point<int> (sx, sy);
-
+    const auto moved = members.front().second + delta;
+    const auto snap = snapping ? snapOffset (moved, targets) : juce::Point<int>();
     for (auto& [c, start] : members)
-        c->setBounds (start + finalDelta);
+        c->setBounds (start + delta + snap);
 }
 
 void WindowGroupDrag::end()
@@ -115,6 +120,57 @@ juce::Rectangle<int> WindowGroupDrag::snapResize (juce::Rectangle<int> r, int ed
     if (edges & 4) r.setTop (snap (r.getY(), ys));
     if (edges & 8) r.setBottom (snap (r.getBottom(), ys));
     return r;
+}
+
+juce::Rectangle<int> WindowGroupDrag::unstuckBounds (juce::Component& w, const std::vector<juce::Component*>& all)
+{
+    // the smallest hop that leaves the window clear of the windows it was glued to
+    const auto r = w.getScreenBounds();
+    const auto group = groupOf (w, all);
+    if (group.size() < 2) return r;
+
+    juce::Point<int> pref;
+    for (auto* o : group)
+    {
+        if (o == &w) continue;
+        const auto b = o->getScreenBounds();
+        if (std::abs (b.getRight() - r.getX()) <= 2)  pref.x += 1;
+        if (std::abs (r.getRight() - b.getX()) <= 2)  pref.x -= 1;
+        if (std::abs (b.getBottom() - r.getY()) <= 2) pref.y += 1;
+        if (std::abs (r.getBottom() - b.getY()) <= 2) pref.y -= 1;
+    }
+    pref = { juce::jlimit (-1, 1, pref.x), juce::jlimit (-1, 1, pref.y) };
+
+    std::vector<juce::Point<int>> dirs;
+    if (! pref.isOrigin()) dirs.push_back (pref);
+    for (auto d : { juce::Point<int> (0, 1), { 1, 0 }, { -1, 0 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } })
+        if (d != pref) dirs.push_back (d);
+
+    juce::Rectangle<int> area;
+    if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (r))
+        area = d->userBounds.toNearestInt();
+
+    auto clear = [&] (juce::Rectangle<int> m)
+    {
+        for (auto* o : all)
+        {
+            if (o == nullptr || o == &w) continue;
+            const auto b = o->getScreenBounds();
+            if (touching (m, b)) return false;
+            const bool wasGlued = std::find (group.begin(), group.end(), o) != group.end();
+            if (wasGlued && b.expanded (snapDistance + 4).intersects (m)) return false;
+        }
+        return true;
+    };
+
+    for (int dist = snapDistance + 26; dist < 2400; dist += 12)
+        for (auto d : dirs)
+        {
+            auto m = r.translated (d.x * dist, d.y * dist);
+            if (! area.isEmpty()) m = m.constrainedWithin (area);
+            if (clear (m)) return m;
+        }
+    return r.translated (snapDistance + 26, snapDistance + 26);
 }
 
 } // namespace visualhzr

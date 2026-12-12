@@ -14,6 +14,11 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
 endif()
 
+# Windows: link the C++ runtime statically, so the plugin is one self-contained
+# DLL.  Hosts ship their own (often older) MSVC runtime; a plugin that needs a
+# newer one can fail to load or crash while the DAW scans it.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 project(Visualhzr VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)

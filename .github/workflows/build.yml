@@ -131,6 +131,48 @@ jobs:
           path: ${{ steps.pkg.outputs.zip }}
           compression-level: 0
 
+      # ---- installers --------------------------------------------------------
+      - name: Check the VST3 has no runtime DLL dependency (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $dll = "${{ steps.out.outputs.art }}\VST3\Visualhzr.vst3\Contents\x86_64-win\Visualhzr.vst3"
+          $deps = & $dumpbin /dependents $dll
+          $deps | Write-Host
+          if ($deps -match "MSVCP140|VCRUNTIME140|api-ms-win-crt") { Write-Host "The VST3 depends on the Visual C++ runtime DLLs"; exit 1 }
+
+      - name: Installer (Windows, Inno Setup)
+        if: runner.os == 'Windows'
+        id: setup_win
+        shell: bash
+        run: |
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          if [ ! -f "$ISCC" ]; then choco install innosetup -y --no-progress > /dev/null; fi
+          VERSION=$(sed -n 's/^project(Visualhzr VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          ART_WIN=$(cygpath -w "$PWD/${{ steps.out.outputs.art }}")
+          "$ISCC" /Q "/DAppVersion=$VERSION" "/DBuildId=${GITHUB_REF_NAME}-${GITHUB_SHA::7}" "/DArtDir=$ART_WIN" "/DOutDir=$(cygpath -w "$PWD/setup")" installer/windows/Visualhzr.iss
+          ls -la setup
+          echo "file=setup/Visualhzr-Setup-$VERSION.exe" >> "$GITHUB_OUTPUT"
+
+      - name: Installer (macOS, .pkg)
+        if: runner.os == 'macOS'
+        id: setup_mac
+        shell: bash
+        run: |
+          VERSION=$(sed -n 's/^project(Visualhzr VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          mkdir -p setup
+          installer/macos/build_pkg.sh "${{ steps.out.outputs.art }}" "$VERSION" "setup/Visualhzr-Installer-$VERSION.pkg"
+          echo "file=setup/Visualhzr-Installer-$VERSION.pkg" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os != 'Linux'
+        with:
+          name: Visualhzr-Installer-${{ matrix.slug }}
+          path: setup/*
+          compression-level: 0
+
       # note: no `find` in these steps - on Windows runners it resolves to find.exe
       - name: Measurement tests (EBU R128 / BS.1770)
         if: runner.os != 'Windows'
@@ -205,6 +247,9 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.zip
+          files: |
+            dist/*.zip
+            dist/*.exe
+            dist/*.pkg
           prerelease: true
           generate_release_notes: true

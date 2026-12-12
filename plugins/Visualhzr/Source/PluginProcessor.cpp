@@ -2,6 +2,7 @@
 #include "ui/PluginEditor.h"
 #include <thread>
 #include "ui/MiniBar.h"
+#include "ui/Workspace.h"
 
 #if JucePlugin_Build_Standalone
  #include <juce_audio_devices/juce_audio_devices.h>
@@ -466,6 +467,14 @@ void VisualhzrProcessor::restoreFloating()
 juce::AudioProcessorEditor* VisualhzrProcessor::createEditor()
 {
     return new VisualhzrEditor (*this);
+}
+
+std::vector<LiquidField::Win> VisualhzrProcessor::getLiquidWindows() const
+{
+    std::vector<LiquidField::Win> v;
+    for (auto& f : floating) v.push_back ({ f.get(), FloatingPanel::margin });
+    if (miniBar != nullptr) v.push_back ({ miniBar.get(), 0 });
+    return v;
 }
 
 } // namespace visualhzr

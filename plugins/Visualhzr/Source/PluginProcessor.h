@@ -95,6 +95,8 @@ public:
         if (miniBar != nullptr) v.push_back (miniBar.get());
         return v;
     }
+    /** The same windows, with the transparent margin each one keeps for the liquid sides. */
+    std::vector<LiquidField::Win> getLiquidWindows() const;
 
     //==========================================================================
     enum class Source { daw = 0, system = 1, input = 2 };

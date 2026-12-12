@@ -4,6 +4,7 @@
 #include "MeterBlocks.h"
 #include "RecordControl.h"
 #include "WindowGroup.h"
+#include "Liquid.h"
 
 namespace visualhzr
 {
@@ -162,9 +163,9 @@ public:
     ~FloatingPanel() override;
 
     void paint (juce::Graphics&) override;
-    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void moved() override;
+    bool hitTest (int x, int y) override;
     void mouseEnter (const juce::MouseEvent&) override  { updateHover(); }
     void mouseExit (const juce::MouseEvent&) override   { updateHover(); }
     void mouseMove (const juce::MouseEvent&) override   { updateHover(); }
@@ -172,6 +173,10 @@ public:
     /** Close = the panel goes back into the plugin window (nothing is lost). */
     void dockBack();
     void setPinned (bool onTop);
+    void unstick();
+
+    static constexpr int margin = LiquidField::floatingMargin;   // transparent, for the liquid sides
+    juce::Rectangle<int> body() const   { return getLocalBounds().reduced (margin); }
 
     PanelSpec spec;
 
@@ -185,7 +190,7 @@ private:
     VisualhzrProcessor& proc;
     suite::SuiteLookAndFeel lnf;
     PanelContent content;
-    RecordControl rec { proc };             // always visible: record from a tiny corner window
+    RecordControl rec { proc };             // appears when the mouse is in its corner
     std::unique_ptr<Chrome> chrome;
     std::unique_ptr<juce::VBlankAttachment> vblank;
     uint32_t frameIndex = 0;

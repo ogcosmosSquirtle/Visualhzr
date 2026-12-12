@@ -137,6 +137,13 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
             p.startNewSubPath (px (0.68f), y); p.lineTo (px (0.68f), r.getBottom());
             p.startNewSubPath (x, py (0.66f)); p.lineTo (px (0.68f), py (0.66f));
             break;
+        case Icon::unlink:
+            // two chain links pulled apart
+            p.addRoundedRectangle (x, py (0.18f), w * 0.42f, h * 0.36f, h * 0.18f);
+            p.addRoundedRectangle (px (0.58f), py (0.46f), w * 0.42f, h * 0.36f, h * 0.18f);
+            p.startNewSubPath (px (0.48f), py (0.1f)); p.lineTo (px (0.52f), y - 1.0f);
+            p.startNewSubPath (px (0.5f), py (0.9f)); p.lineTo (px (0.46f), r.getBottom() + 1.0f);
+            break;
         case Icon::plus:
             p.startNewSubPath (r.getCentreX(), y); p.lineTo (r.getCentreX(), r.getBottom());
             p.startNewSubPath (x, r.getCentreY()); p.lineTo (r.getRight(), r.getCentreY());

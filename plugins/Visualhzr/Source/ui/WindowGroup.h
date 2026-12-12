@@ -14,13 +14,15 @@ namespace visualhzr
     - Windows whose edges touch form a group: dragging one moves the whole
       group, so a corner arrangement stays together.
     - Shift + drag moves only that window: take it out of the group or
-      re-arrange the group.
+      re-arrange the group.  Alt + drag moves without the magnet.
+    - Joining is aligned by the top of the windows.
 */
 class WindowGroupDrag
 {
 public:
     /** `all` = every floating window of this plugin instance (screen-space components). */
-    void begin (juce::Component& dragged, const std::vector<juce::Component*>& all, juce::Point<int> mouseOnScreen, bool soloMove);
+    void begin (juce::Component& dragged, const std::vector<juce::Component*>& all, juce::Point<int> mouseOnScreen,
+                bool soloMove, bool noSnap = false);
     void drag (juce::Point<int> mouseOnScreen);
     void end();
 
@@ -33,6 +35,12 @@ public:
     static juce::Rectangle<int> snapResize (juce::Rectangle<int> r, int edges, juce::Component& self,
                                             const std::vector<juce::Component*>& all);
 
+    /** Where a window goes when "unstuck" from its group (a short hop away from its neighbours). */
+    static juce::Rectangle<int> unstuckBounds (juce::Component& w, const std::vector<juce::Component*>& all);
+
+    /** Magnet: offset that makes r join a neighbour, aligned by the top (0,0 = nothing near). */
+    static juce::Point<int> snapOffset (juce::Rectangle<int> r, const std::vector<juce::Rectangle<int>>& others);
+
     static constexpr int snapDistance = 14;
 
 private:
@@ -40,6 +48,7 @@ private:
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> members;   // moved together (start bounds)
     std::vector<juce::Rectangle<int>> targets;                                // everything else
     juce::Point<int> startMouse;
+    bool snapping = true;
 };
 
 } // namespace visualhzr

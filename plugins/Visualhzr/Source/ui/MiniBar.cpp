@@ -37,7 +37,7 @@ MiniBar::~MiniBar()
 
 void MiniBar::onFrame()
 {
-    proc.liquid.update (proc.getFloatingWindows());
+    proc.liquid.update (proc.getLiquidWindows());
     const bool liquidMoving = proc.liquid.isAnimating (this);
     const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby() && ! liquidMoving;
     const auto now = juce::Time::getMillisecondCounterHiRes();
@@ -206,7 +206,7 @@ void MiniBar::mouseDown (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu()) { showMenu(); return; }
     if (! closeArea().contains (e.position))
-        groupDrag.begin (*this, proc.getFloatingWindows(), e.getScreenPosition(), e.mods.isShiftDown());
+        groupDrag.begin (*this, proc.getFloatingWindows(), e.getScreenPosition(), e.mods.isShiftDown(), e.mods.isAltDown());
 }
 
 void MiniBar::mouseDrag (const juce::MouseEvent& e)
@@ -280,6 +280,14 @@ void MiniBar::showMenu()
         snapToEdges();
     });
     m.addItem ("Always on top", true, isAlwaysOnTop(), [this] { setAlwaysOnTop (! isAlwaysOnTop()); });
+    m.addItem ("Unstick from the group", [this]
+    {
+        const auto target = WindowGroupDrag::unstuckBounds (*this, proc.getFloatingWindows());
+        if (target != getBounds())
+            juce::Desktop::getInstance().getAnimator().animateComponent (this, target, 1.0f, 260, false, 1.6, 0.2);
+        proc.settings.set (id::miniX, target.getX());
+        proc.settings.set (id::miniY, target.getY());
+    });
     m.addSeparator();
     m.addItem ("Reset loudness", [this] { proc.engine.requestReset(); });
     m.addItem ("Close", [this] { juce::MessageManager::callAsync ([wp = juce::WeakReference<VisualhzrProcessor> (&proc)] { if (auto* p = wp.get()) p->setMiniBarVisible (false); }); });

@@ -23,15 +23,40 @@ bool RecordControl::myClip() const
     return ! r.isRecording() && r.lastClipOwner == this && r.lastClip.existsAsFile();
 }
 
-bool RecordControl::isShowingSomething() const
+void RecordControl::setAutoHide (bool b)
 {
-    return showIdle || proc.recorder.isRecording() || myClip();
+    autoHide = b;
+    setRevealed (! b);
+    reveal = revealed ? 1.0f : 0.0f;
+    repaint();
 }
 
-void RecordControl::setShowIdle (bool b)
+void RecordControl::setRevealed (bool b)
 {
-    if (b == showIdle) return;
-    showIdle = b;
+    if (b == revealed) return;
+    revealed = b;
+    lastTick = juce::Time::getMillisecondCounterHiRes();
+    startTimerHz (60);                      // a short fade, then back to 5 Hz
+    if (! b) hoverZone = 0;
+}
+
+void RecordControl::trackMouse (std::optional<juce::Point<int>> mouseInParent)
+{
+    if (! autoHide) return;
+    bool r = false;
+    if (mouseInParent.has_value())
+    {
+        const auto local = *mouseInParent - getPosition();
+        const auto button = recArea().toNearestInt().expanded (16);
+        // appears in the button's corner; once open it stays while the mouse is on it (chip included)
+        r = button.contains (local) || (revealed && getLocalBounds().expanded (6).contains (local));
+    }
+    setRevealed (r);
+}
+
+void RecordControl::mouseExit (const juce::MouseEvent&)
+{
+    hoverZone = 0;
     repaint();
 }
 
@@ -60,7 +85,7 @@ int RecordControl::zoneAt (juce::Point<float> p) const
 
 bool RecordControl::hitTest (int x, int y)
 {
-    if (! isShowingSomething()) return false;
+    if (! revealed) return false;           // hidden: clicks go to the monitor underneath
     return zoneAt ({ (float) x, (float) y }) != 0;
 }
 
@@ -72,58 +97,124 @@ void RecordControl::timerCallback()
         lastWidth = w;
         if (onSizeChanged) onSizeChanged();
     }
+
+    const auto target = revealed ? 1.0f : 0.0f;
+    if (! juce::exactlyEqual (reveal, target))
+    {
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        const auto step = (float) ((now - lastTick) / 140.0);     // ~140 ms fade
+        lastTick = now;
+        reveal = revealed ? juce::jmin (1.0f, reveal + step) : juce::jmax (0.0f, reveal - step);
+        repaint();
+        if (juce::exactlyEqual (reveal, target)) startTimerHz (5);
+        return;
+    }
     if (proc.recorder.isRecording() || myClip()) repaint();
+}
+
+namespace recstyle
+{
+    // neutral off-white: reads on every theme and never fights the theme's colours
+    const juce::Colour face   (0xffd7d9d4);
+    const juce::Colour faceHi (0xffeef0eb);
+    const juce::Colour ink    (0xff1d1f21);
+    const juce::Colour inkDim (0xff5b5f62);
+    const juce::Colour shade  (0x55000000);
 }
 
 void RecordControl::paint (juce::Graphics& g)
 {
-    if (! isShowingSomething()) return;
+    if (reveal < 1.0f) paintHiddenMarker (g, 1.0f - reveal);
+    if (reveal <= 0.0f) return;
 
+    if (reveal < 1.0f)
+    {
+        g.beginTransparencyLayer (reveal);
+        paintControl (g);
+        g.endTransparencyLayer();
+    }
+    else
+    {
+        paintControl (g);
+    }
+}
+
+void RecordControl::paintHiddenMarker (juce::Graphics& g, float alpha)
+{
+    using namespace recstyle;
+    const auto c = recArea().getCentre();
+    if (proc.recorder.isRecording())
+    {
+        const auto pulse = 0.55f + 0.45f * std::sin ((float) juce::Time::getMillisecondCounter() * 0.006f);
+        auto dot = juce::Rectangle<float> (7.0f, 7.0f).withCentre (c);
+        g.setColour (shade.withMultipliedAlpha (alpha));
+        g.fillEllipse (dot.expanded (1.5f));
+        g.setColour (face.withAlpha (alpha * pulse));
+        g.fillEllipse (dot);
+    }
+    else if (myClip())
+    {
+        auto sq = juce::Rectangle<float> (7.0f, 7.0f).withCentre (c);
+        g.setColour (shade.withMultipliedAlpha (alpha));
+        g.fillRoundedRectangle (sq.expanded (1.5f), 2.0f);
+        g.setColour (face.withAlpha (alpha));
+        g.fillRoundedRectangle (sq, 1.5f);
+    }
+}
+
+void RecordControl::paintControl (juce::Graphics& g)
+{
+    using namespace recstyle;
     const auto& t = theme();
     const auto& rec = proc.recorder;
     const bool recording = rec.isRecording();
-    const auto red = juce::Colour (0xffff2a3a);
 
-    // REC / STOP button
+    // REC / STOP button: opaque off-white disc, dark symbol
     auto b = recArea();
-    g.setColour (t[Role::screen].withAlpha (0.85f));
+    g.setColour (shade);
+    g.fillEllipse (b.expanded (1.0f).translated (0.0f, 0.8f));
+    g.setColour (hoverZone == 1 ? faceHi : face);
     g.fillEllipse (b);
-    g.setColour (hoverZone == 1 ? red : red.withAlpha (0.7f));
-    g.drawEllipse (b.reduced (0.5f), 1.2f);
+    g.setColour (ink.withAlpha (0.55f));
+    g.drawEllipse (b.reduced (0.6f), 1.0f);
     if (recording)
     {
-        const auto pulse = 0.6f + 0.4f * std::sin ((float) juce::Time::getMillisecondCounter() * 0.008f);
-        g.setColour (red.withAlpha (pulse));
-        g.fillRoundedRectangle (b.reduced (b.getWidth() * 0.3f), 1.5f);   // stop square
+        g.setColour (ink);
+        g.fillRoundedRectangle (b.reduced (b.getWidth() * 0.31f), 1.2f);   // stop square
 
-        auto txt = getLocalBounds().toFloat().withTrimmedRight (28.0f);
-        g.setColour (t[Role::screen].withAlpha (0.85f));
-        g.fillRoundedRectangle (txt.reduced (0.0f, 3.0f), 3.0f);
-        g.setColour (red);
+        auto txt = getLocalBounds().toFloat().withTrimmedRight (28.0f).reduced (0.0f, 3.0f);
+        g.setColour (shade);
+        g.fillRoundedRectangle (txt.translated (0.0f, 0.8f), 3.0f);
+        g.setColour (face);
+        g.fillRoundedRectangle (txt, 3.0f);
+        const auto pulse = 0.45f + 0.55f * std::sin ((float) juce::Time::getMillisecondCounter() * 0.008f);
+        g.setColour (ink.withAlpha (pulse));
         g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ txt.getX() + 9.0f, txt.getCentreY() }));
         g.setFont (suite::mono (11.0f, true));
-        g.setColour (t[Role::screenText]);
+        g.setColour (ink);
         g.drawText ("REC " + clock (rec.getSeconds()), txt.withTrimmedLeft (16.0f), juce::Justification::centredLeft, false);
     }
     else
     {
-        g.setColour (red.withAlpha (hoverZone == 1 ? 1.0f : 0.85f));
-        g.fillEllipse (b.reduced (b.getWidth() * 0.28f));
+        g.setColour (hoverZone == 1 ? ink : ink.withAlpha (0.85f));
+        g.fillEllipse (b.reduced (b.getWidth() * 0.30f));                  // record dot
     }
 
     // the clip: draggable chip
     if (myClip())
     {
         auto chip = chipArea();
-        g.setColour (hoverZone == 2 ? t[Role::accent].withAlpha (0.35f) : t[Role::screen].withAlpha (0.9f));
+        g.setColour (shade);
+        g.fillRoundedRectangle (chip.translated (0.0f, 0.8f), 3.0f);
+        g.setColour (hoverZone == 2 ? faceHi : face);
         g.fillRoundedRectangle (chip, 3.0f);
         g.setColour (t[Role::accent]);
-        g.drawRoundedRectangle (chip.reduced (0.5f), 3.0f, 1.0f);
+        g.fillRect (chip.getX() + 1.0f, chip.getY() + 3.0f, 2.0f, chip.getHeight() - 6.0f);   // a hint of the theme
 
         // grip + mini waveform glyph
         auto c = chip.reduced (6.0f, 0.0f);
         auto glyph = c.removeFromLeft (16.0f).reduced (0.0f, 5.0f);
-        g.setColour (t[Role::beam]);
+        g.setColour (inkDim);
         for (int i = 0; i < 6; ++i)
         {
             const auto hh = glyph.getHeight() * (0.3f + 0.7f * std::abs (std::sin ((float) i * 1.7f)));
@@ -131,11 +222,15 @@ void RecordControl::paint (juce::Graphics& g)
         }
         c.removeFromLeft (6.0f);
         g.setFont (suite::mono (10.5f, true));
-        g.setColour (t[Role::screenText]);
+        g.setColour (ink);
         g.drawText ("CLIP " + clock (rec.lastClipSeconds) + "  drag to DAW", c, juce::Justification::centredLeft, true);
 
         auto x = closeArea();
-        suite::drawIcon (g, suite::Icon::close, x.reduced (4.0f), hoverZone == 3 ? t[Role::label] : t[Role::labelDim], 1.3f);
+        g.setColour (shade);
+        g.fillEllipse (x.reduced (1.0f).translated (0.0f, 0.8f));
+        g.setColour (hoverZone == 3 ? faceHi : face);
+        g.fillEllipse (x.reduced (1.0f));
+        suite::drawIcon (g, suite::Icon::close, x.reduced (5.0f), hoverZone == 3 ? ink : inkDim, 1.3f);
     }
 }
 
