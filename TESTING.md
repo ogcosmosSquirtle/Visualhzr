@@ -4,7 +4,8 @@ Objetivo: encontrar falhas antes de distribuir. Faz por esta ordem; cada bloco l
 Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim deste ficheiro.
 
 ## 0. Preparação
-- [ ] Instala a build mais recente (GitHub → *Actions* → último run verde → *Artifacts*, ou *Releases*). Ver o README para as pastas.
+- [ ] Instala a build mais recente com o **instalador** (GitHub → *Actions* → último run verde → *Artifacts* → `Visualhzr-Installer-Windows`/`-macOS`). Testa as opções: só VST3, só Standalone, ambos, pasta VST3 extra. Confirma a desinstalação (*Definições → Aplicações*) e a reinstalação por cima de uma versão aberta no DAW.
+- [ ] **FL Studio**: *Options → Manage plugins → Find installed plugins*; o Visualhzr aparece em *Installed → Effects → VST3*; **estrela** para favorito → aparece no menu do mixer.
 - [ ] No DAW faz *rescan* de plugins. Confirma em **Definições (G) → About** a versão/build (ex.: `0.1.0 (main-a1b2c3d)`).
 - [ ] Liga o **overlay de performance** com a tecla **D** (ou em Definições). Mostra DAW, formato, sample rate, buffer, fps, custo da UI e carga DSP.
 - [ ] Descarrega o artifact **Visualhzr-test-signals** (ficheiros WAV de referência + `EXPECTED.md`).
@@ -15,7 +16,11 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] Redimensionar a janela (canto inferior direito) para o mínimo e para ecrã inteiro.
 - [ ] Percorrer as 6 páginas (teclas 1–6), freeze (F), tema (T), definições (G), guia (H).
 - [ ] **Painéis**: arrastar pela borda de cima, redimensionar pelas bordas/canto, duplo clique para maximizar, **+** para adicionar, **x** para remover. Mudar de página e voltar: a disposição mantém-se. Fechar e reabrir o projeto: idem.
-- [ ] **Grupos**: aproximar duas janelas destacadas → gotas a atraírem-se, fusão ao tocar; arrastar uma move o grupo; Shift+arrastar move só uma. Fechar e reabrir o projeto: o grupo mantém-se.
+- [ ] **Grupos**: aproximar duas janelas destacadas → laterais deformam-se como líquido, fusão ao tocar (alinhadas pelo topo); arrastar uma move o grupo; **botão descolar** (ao lado do x) afasta-a do grupo; Shift+arrastar move só uma; Alt+arrastar move sem íman. Fechar e reabrir o projeto: o grupo mantém-se.
+- [ ] **REC**: o botão só aparece com o rato no canto superior direito do monitor; a gravar, fica só um ponto discreto.
+- [ ] **VU**: tocar um seno de 1 kHz a −18 dBFS RMS → ponteiro em 0 VU (referência −18). Mudar a referência no botão direito. Ponteiro sobe em ~0,3 s sem saltos.
+- [ ] **Stereometer**: ficheiro `04_left-only` → energia toda no raio **L**; `03_anti-phase` → nas zonas vermelhas (fora de fase); música normal → leque à volta de **M**.
+- [ ] **Temas com cena** (T → Hyperdrive, Comic Villain, Boi Burro): página Free (monitor Art) → a cena reage (batidas, agudos, clip); parar o play no Boi Burro → cai a noite e os animais adormecem. Ver a carga da UI no overlay (D) com e sem cena.
 - [ ] **Destacar**: botão com a seta num painel → abre janela própria (sem moldura). Movê-la para outro monitor, redimensionar, fechar (volta à página). Fechar a janela do plugin com janelas destacadas abertas: continuam a funcionar.
 - [ ] Clicar em cada bloco de medição (abre o ecrã certo) e duplo clique (reset).
 - [ ] Botão direito em cada ecrã: experimentar as opções.
