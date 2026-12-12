@@ -64,7 +64,8 @@ juce_add_binary_data(suite_assets
     NAMESPACE   SuiteAssets
     SOURCES
         resources/fonts/JetBrainsMono-Regular.ttf
-        resources/fonts/JetBrainsMono-Bold.ttf)
+        resources/fonts/JetBrainsMono-Bold.ttf
+        resources/icon/icon_256.png)
 set_target_properties(suite_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # ---- Plugins -------------------------------------------------------------------

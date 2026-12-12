@@ -33,6 +33,7 @@ juce::var PanelSpec::toVar() const
     o->setProperty ("y", rel.getY());
     o->setProperty ("w", rel.getWidth());
     o->setProperty ("h", rel.getHeight());
+    if (homePage >= 0) o->setProperty ("home", homePage);
     return juce::var (o);
 }
 
@@ -43,6 +44,7 @@ PanelSpec PanelSpec::fromVar (const juce::var& v)
     s.type = juce::jlimit (0, s.kind == PanelKind::display ? (int) ViewType::count - 1 : 5, (int) v.getProperty ("t", 0));
     s.rel = { juce::jlimit (0.0f, 0.95f, (float) v.getProperty ("x", 0.1)), juce::jlimit (0.0f, 0.95f, (float) v.getProperty ("y", 0.1)),
               juce::jlimit (0.03f, 1.0f, (float) v.getProperty ("w", 0.4)),  juce::jlimit (0.03f, 1.0f, (float) v.getProperty ("h", 0.4)) };
+    s.homePage = (int) v.getProperty ("home", -1);
     return s;
 }
 
@@ -818,7 +820,9 @@ void Workspace::detachPanel (PanelFrame& f)
     auto screen = f.getScreenBounds().expanded (FloatingPanel::margin).translated (40, 40);
     if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (screen))
         screen = screen.constrainedWithin (d->userBounds.toNearestInt());
-    proc.detachPanel (f.spec.toVar(), screen);
+    auto spec = f.spec;
+    spec.homePage = current;                 // closing the window puts it back here, in the same spot
+    proc.detachPanel (spec.toVar(), screen);
     removePanel (f);
 }
 
@@ -1126,6 +1130,17 @@ FloatingPanel::FloatingPanel (VisualhzrProcessor& p, const PanelSpec& s, juce::R
     styleFlags |= juce::ComponentPeer::windowIsTemporary;    // no taskbar button for every little monitor
    #endif
     addToDesktop (styleFlags);
+   #if JUCE_WINDOWS
+    // Windows: per-pixel transparent windows go through JUCE's long-standing software path.
+    // Its Direct2D path for such windows made near-black areas see-through (screens looked
+    // the colour of whatever was behind the window).
+    if (auto* peer = getPeer())
+    {
+        const auto sw = peer->getAvailableRenderingEngines().indexOf ("Software Renderer");
+        if (sw >= 0 && peer->getCurrentRenderingEngine() != sw)
+            peer->setCurrentRenderingEngine (sw);
+    }
+   #endif
     setAlwaysOnTop (onTop);
     setVisible (true);
     vblank = std::make_unique<juce::VBlankAttachment> (this, [this] { onFrame(); });

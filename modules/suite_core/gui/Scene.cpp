@@ -1002,7 +1002,9 @@ namespace
         // explosions on the big hits, away from the villain
         const bool hit = in.beat > 0.95f && st.comicBeat <= 0.95f;
         st.comicBeat = in.beat;
-        if (hit && ! in.silent && in.level > 0.3f && in.seconds - st.lastBoom > 0.45 && st.booms.size() < 3)
+        // on the big hits, and at least every couple of seconds while there is music
+        const bool due = ! in.silent && in.level > 0.12f && in.seconds - st.lastBoom > 2.2;
+        if (((hit && ! in.silent && in.level > 0.25f && in.seconds - st.lastBoom > 0.45) || due) && st.booms.size() < 3)
         {
             State::Boom b;
             const bool leftSide = bg ? true : st.rng.nextBool();
@@ -1040,9 +1042,9 @@ namespace
         // music notes rising from the mic while he raps
         if (characters)
         {
-            if (! in.silent && st.jaw > 0.3f)
+            if (! in.silent)
             {
-                st.noteAcc += st.dt * (2.0f + 6.0f * in.mid);
+                st.noteAcc += st.dt * (1.5f + 6.0f * in.mid);
                 while (st.noteAcc >= 1.0f && st.notes.size() < 14)
                 {
                     st.noteAcc -= 1.0f;
@@ -1071,6 +1073,56 @@ namespace
             const auto box = Rectangle<float> (r.getWidth() * 0.24f, r.getHeight() * 0.3f)
                                  .withPosition (r.getX() + 12.0f, r.getBottom() - r.getHeight() * 0.3f - 14.0f);
             speakerInset (g, box, in, t, juce::jlimit (0.0f, 1.0f, in.low * 0.7f + in.beat * 0.6f));
+        }
+
+        // the music comes back: POW!
+        if (st.comicWasSilent && ! in.silent)
+        {
+            st.word = 2; st.wordStart = in.seconds; st.lastWord = in.seconds;
+            st.wordPos = { r.getX() + r.getWidth() * (bg ? 0.3f : 0.25f), r.getY() + r.getHeight() * 0.3f };
+            st.wordAngle = -0.12f;
+        }
+        st.comicWasSilent = in.silent;
+
+        // silence: he waits, thinking, and dozes off
+        if (characters && in.silent)
+        {
+            const auto head = Point<float> (focus.x + H * 0.17f, r.getBottom() - H * 0.74f);
+            const float bob = std::sin ((float) in.seconds * 1.5f) * 3.0f;
+            for (int i = 0; i < 3; ++i)            // the little thought circles
+            {
+                const float k = (float) (i + 1);
+                const auto c = head.translated (H * 0.06f * k, -H * 0.04f * k + bob * 0.3f);
+                const float rr = H * 0.012f * k;
+                g.setColour (paper.brighter (0.05f)); g.fillEllipse (Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (c));
+                g.setColour (ink); g.drawEllipse (Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (c), 2.0f);
+            }
+            auto cloudC = head.translated (H * 0.38f, -H * 0.16f + bob);
+            cloudC.x = juce::jmin (cloudC.x, r.getRight() - H * 0.24f);
+            cloudC.y = juce::jmax (cloudC.y, r.getY() + H * 0.2f);
+            Path cloud;
+            for (int i = 0; i < 8; ++i)
+            {
+                const float a = (float) i / 8.0f * 2.0f * pi;
+                const float pr = H * (0.07f + 0.015f * hash (i + 3));
+                cloud.addEllipse (Rectangle<float> (pr * 2.0f, pr * 1.6f).withCentre (cloudC.translated (std::cos (a) * H * 0.12f, std::sin (a) * H * 0.07f)));
+            }
+            cloud.addEllipse (Rectangle<float> (H * 0.26f, H * 0.16f).withCentre (cloudC));
+            g.setColour (ink);
+            g.strokePath (cloud, juce::PathStrokeType (4.0f));
+            g.setColour (paper.brighter (0.05f));
+            g.fillPath (cloud);
+            g.setFont (sans (H * 0.08f));
+            g.setColour (ink);
+            g.drawText ("...", Rectangle<float> (H * 0.3f, H * 0.12f).withCentre (cloudC.translated (0.0f, -H * 0.02f)), juce::Justification::centred, false);
+            for (int i = 0; i < 3; ++i)            // Z z z drifting up
+            {
+                const float ph = std::fmod ((float) in.seconds * 0.35f + (float) i / 3.0f, 1.0f);
+                g.setColour (ink.withAlpha (1.0f - ph));
+                g.setFont (sans (H * (0.05f + 0.05f * ph)));
+                g.drawText ("Z", Rectangle<float> (H * 0.15f, H * 0.12f).withCentre (cloudC.translated (H * (0.2f + 0.12f * ph), -H * (0.08f + 0.25f * ph))),
+                            juce::Justification::centred, false);
+            }
         }
 
         // onomatopoeia bursts on the hits; KRAK on clipping

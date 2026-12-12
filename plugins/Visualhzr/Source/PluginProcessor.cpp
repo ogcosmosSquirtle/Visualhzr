@@ -416,10 +416,13 @@ void VisualhzrProcessor::dockPanel (juce::Component* window)
         auto spec = static_cast<FloatingPanel*> (window)->spec;
         floating.erase (it);   // closes the window
 
-        // put it back where it was (relative position kept from when it was detached)
+        // put it back where it was: the page it came from, same relative position
         auto list = pages::load (settings);
-        const auto page = juce::jlimit (0, (int) list.size() - 1, settings.getInt (id::page));
+        const auto page = juce::isPositiveAndBelow (spec.homePage, (int) list.size())
+                              ? spec.homePage
+                              : juce::jlimit (0, (int) list.size() - 1, settings.getInt (id::page));
         if (spec.rel.isEmpty()) spec.rel = { 0.25f, 0.2f, 0.5f, 0.5f };
+        spec.homePage = -1;
         list[(size_t) page].panels.push_back (spec);
         settings.set (id::pages, pages::serialise (list));
         saveFloating();

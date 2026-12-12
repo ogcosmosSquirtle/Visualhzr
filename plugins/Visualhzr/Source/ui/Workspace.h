@@ -18,6 +18,7 @@ struct PanelSpec
     PanelKind kind = PanelKind::display;
     int type = 0;                        // ViewType for displays, MeterBlock::Kind for blocks
     juce::Rectangle<float> rel;          // x, y, w, h relative to the workspace
+    int homePage = -1;                   // detached panels: the page they came from (they go back there)
 
     juce::String name() const;
     juce::var toVar() const;

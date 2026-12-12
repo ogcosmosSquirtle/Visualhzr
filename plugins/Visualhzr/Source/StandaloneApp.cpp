@@ -11,9 +11,18 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #include <suite_core/suite_core.h>
+#include <SuiteAssets.h>
 
 namespace visualhzr
 {
+
+/** The HZR icon, set on the windows themselves: the taskbar shows it even when Windows
+    does not pick it up from the .exe (icon cache, reinstall over an older version...). */
+static juce::Image appIcon()
+{
+    static const auto img = juce::ImageCache::getFromMemory (SuiteAssets::icon_256_png, SuiteAssets::icon_256_pngSize);
+    return img;
+}
 
 /** A small borderless window in the middle of the screen with the logo. */
 class SplashWindow : public juce::Component,
@@ -28,6 +37,7 @@ public:
         if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
             setCentrePosition (d->userBounds.getCentre().toInt());
         addToDesktop (juce::ComponentPeer::windowHasDropShadow);
+        if (auto* peer = getPeer()) peer->setIcon (appIcon());
         setVisible (true);
         toFront (false);
         shownAt = juce::Time::getMillisecondCounterHiRes();
@@ -142,6 +152,7 @@ private:
                                                                          juce::LookAndFeel::getDefaultLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId),
                                                                          createPluginHolder());
             mainWindow->setVisible (true);
+            if (auto* peer = mainWindow->getPeer()) peer->setIcon (appIcon());     // taskbar / alt-tab icon
             mainWindow->toFront (true);
         }
         else
