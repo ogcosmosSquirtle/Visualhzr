@@ -26,6 +26,9 @@ inline juce::StringArray names()   { return { "None", "Hyperdrive (3D terrain)",
                                               "Aurora", "Lissajous (CRT)", "Machine room", "Skyline", "Tunnel",
                                               "Highway (night drive)", "Fractals" }; }
 
+/** Fast motion: this scene should be painted at the full frame rate (60 fps), not 30. */
+inline bool wantsFullRate (int kind)   { return kind == highway; }
+
 /** True if this scene uses the spectrum bands (the host then keeps the FFT running). */
 inline bool needsSpectrum (int kind)
 {
@@ -47,6 +50,7 @@ struct Input
     std::array<float, 24> bands {};   // spectrum, low -> high (log spaced), 0..1
     std::array<float, 64> wave {};    // the latest waveform, -1..1 (auto-gained)
     std::array<float, 128> left {}, right {};   // the latest stereo samples (auto-gained), for X-Y figures
+    float vuL = -40.0f, vuR = -40.0f; // VU meter levels (0 VU = the user's reference), for VU needles in scenes
     bool wantsSpectrum = false;       // set by scenes that use `bands`
 };
 
@@ -79,7 +83,7 @@ struct State
     struct Car { float x = 0, z = 0, v = 0, brake = 0; int lane = 0, seed = 0; };
     std::vector<Car> cars;
     float travelled = 0.0f, speed = 20.0f, camX = 1.8f, steer = 0.0f, lean = 0.0f, rpm = 1.0f, spawnAcc = 0.0f;
-    float dice = 0.0f, diceV = 0.0f, lastCamX = 1.8f, hwBeat = 0.0f;
+    float dice = 0.0f, diceV = 0.0f, lastCamX = 1.8f, hwBeat = 0.0f, needleL = 0.0f, needleR = 0.0f;
     int myLane = 2, carGear = 3, carSeed = 0;
     double lastLane = -10.0, shiftAt = -10.0;
     juce::Image skyline;
@@ -90,6 +94,7 @@ struct State
     std::vector<juce::PixelARGB> fracBuf;     // the set before the soft blur
     juce::uint32 paletteKey = 0;
     float fracT = 0.0f, fracHue = 0.0f, fracZoom = 1.0f;
+    double fracU = 0.0, kalU = 0.0;           // infinite zoom phases (0..1, wrap seamlessly)
 
     // dolphin sea
     std::array<float, 16> lcdPeaks {};

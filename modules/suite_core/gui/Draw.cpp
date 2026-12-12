@@ -897,7 +897,7 @@ void dolphinDissolve (juce::Graphics& g, juce::Rectangle<float> area, const juce
 }
 
 void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, double seconds,
-             const juce::String& name1, const juce::String& name2, const juce::String& byline)
+             const juce::String& name1, const juce::String& name2, const juce::String& byline, const juce::String& footnote)
 {
     // background: the theme's body, darkened towards the edges
     const auto base = t[Role::chassis];
@@ -943,6 +943,13 @@ void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, dou
     {
         auto th = t; th.beamWidth = 1.4f;
         beam (g, wave, t[Role::beam], th);
+    }
+
+    if (footnote.isNotEmpty())
+    {
+        g.setFont (mono (juce::jmax (9.0f, area.getHeight() * 0.035f)));
+        g.setColour (t[Role::labelDim].withAlpha (0.7f));
+        g.drawText (footnote, area.reduced (10.0f, 6.0f).removeFromBottom (area.getHeight() * 0.06f), juce::Justification::centredRight, false);
     }
 }
 

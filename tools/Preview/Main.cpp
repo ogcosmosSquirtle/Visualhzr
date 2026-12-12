@@ -196,13 +196,17 @@ public:
                 in.clip = (i % 240) == 200;
                 for (size_t b = 0; b < in.bands.size(); ++b) in.bands[b] = song * (0.8f - 0.5f * (float) b / 24.0f + 0.2f * std::sin ((float) b + (float) i * 0.1f));
                 for (size_t k = 0; k < in.wave.size(); ++k) in.wave[k] = song * std::sin ((float) k * 0.4f + (float) i * 0.3f);
+                in.vuL = song > 0.0f ? -14.0f + 16.0f * song * (0.7f + 0.3f * std::sin ((float) i * 0.13f)) : -40.0f;
+                in.vuR = song > 0.0f ? -14.0f + 16.0f * song * (0.7f + 0.3f * std::cos ((float) i * 0.11f)) : -40.0f;
                 juce::Graphics g (img);
                 const auto t0 = juce::Time::getMillisecondCounterHiRes();
                 suite::scene::paint (g, img.getBounds().toFloat(), t, in, st, t.artKind(), false);
                 ms += juce::Time::getMillisecondCounterHiRes() - t0; ++n;
-                if (i % 60 == 59 && dir.isDirectory())
+                const int every = juce::jmax (1, arg ("--every", "60").getIntValue());
+                const int from = arg ("--from", "0").getIntValue(), to = arg ("--to", "100000").getIntValue();
+                if (i % every == every - 1 && i >= from && i <= to && dir.isDirectory())
                 {
-                    juce::FileOutputStream os (dir.getChildFile ("anim_" + juce::String (i / 60).paddedLeft ('0', 2) + ".png"));
+                    juce::FileOutputStream os (dir.getChildFile ("anim_" + juce::String (i).paddedLeft ('0', 4) + ".png"));
                     os.setPosition (0); os.truncate();
                     juce::PNGImageFormat().writeImageToStream (img, os);
                 }
@@ -420,10 +424,10 @@ public:
                 ps.rel = { 0.0f, 0.0f, 0.5f, 0.5f };
                 return ps.toVar();
             };
-            const int x0 = 120, y0 = 420, h = 300;
+            const int x0 = 120, y0 = 420, h = args.contains ("--small") ? 140 : 300;
             proc->detachPanel (spec (visualhzr::ViewType::spectrum), { x0 - m, y0 - m, 300 + 2 * m, h + 2 * m });
             proc->detachPanel (spec (visualhzr::ViewType::art),      { x0 + 300 - m, y0 - m, 440 + 2 * m, h + 2 * m });
-            proc->detachPanel (spec (visualhzr::ViewType::vu),       { x0 + 740 - m, y0 - m, 320 + 2 * m, 220 + 2 * m });
+            proc->detachPanel (spec (visualhzr::ViewType::vu),       { x0 + 740 - m, y0 - m, 320 + 2 * m, juce::jmin (h, 220) + 2 * m });
         }
 
         if (auto secs = arg ("--record"); secs.isNotEmpty())

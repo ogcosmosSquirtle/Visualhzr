@@ -152,7 +152,8 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        suite::draw::splash (g, getLocalBounds().toFloat(), theme(), (juce::Time::getMillisecondCounterHiRes() - shownAt) / 1000.0);
+        suite::draw::splash (g, getLocalBounds().toFloat(), theme(), (juce::Time::getMillisecondCounterHiRes() - shownAt) / 1000.0,
+                             "VISUAL", "HZR", "by hyzer", "v" VHZ_VERSION_STRING);
         painted = true;
     }
 

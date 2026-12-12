@@ -19,7 +19,10 @@ endif()
 # newer one can fail to load or crash while the DAW scans it.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(Visualhzr VERSION 0.1.0 LANGUAGES C CXX)
+# Patch version = CI build number (0 for local builds): every build that reaches a user
+# carries a distinct, increasing version (splash screen, window title, installer name)
+set(SUITE_BUILD_NUMBER "0" CACHE STRING "Build number (CI run number) = patch version")
+project(Visualhzr VERSION 0.1.${SUITE_BUILD_NUMBER} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

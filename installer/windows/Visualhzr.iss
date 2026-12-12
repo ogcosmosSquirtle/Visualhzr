@@ -182,6 +182,44 @@ begin
   RegQueryStringValue (HKCU, UninstallKey, 'UninstallString', Result);
 end;
 
+// "0.1.23" -> 23 (the build number); -1 if unknown
+function BuildOf (const V: String): Integer;
+var
+  P: Integer;
+  Rest: String;
+begin
+  Result := -1;
+  Rest := V;
+  P := Pos ('.', Rest);
+  if P = 0 then Exit;
+  Rest := Copy (Rest, P + 1, Length (Rest));
+  P := Pos ('.', Rest);
+  if P = 0 then Exit;
+  Result := StrToIntDef (Copy (Rest, P + 1, Length (Rest)), -1);
+end;
+
+function InstalledVersion: String;
+begin
+  Result := '';
+  if IsWin64 and RegQueryStringValue (HKLM64, UninstallKey, 'DisplayVersion', Result) then Exit;
+  if RegQueryStringValue (HKLM, UninstallKey, 'DisplayVersion', Result) then Exit;
+  RegQueryStringValue (HKCU, UninstallKey, 'DisplayVersion', Result);
+end;
+
+// running an old installer by mistake (they all used to have the same name) would put an
+// older build over a newer one: say so and let the user stop
+function InitializeSetup: Boolean;
+var
+  Installed: String;
+begin
+  Result := True;
+  Installed := InstalledVersion;
+  if (Installed <> '') and (BuildOf (Installed) > BuildOf ('{#AppVersion}')) and (BuildOf ('{#AppVersion}') >= 0) then
+    Result := MsgBox ('A newer Visualhzr is installed (' + Installed + ').' + #13#10 +
+                      'This installer has an older one ({#AppVersion}).' + #13#10#13#10 +
+                      'Install the older version anyway?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+end;
+
 function PrepareToInstall (var NeedsRestart: Boolean): String;
 var
   Uninstaller: String;

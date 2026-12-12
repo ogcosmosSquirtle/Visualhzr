@@ -125,6 +125,11 @@ void VisualAnalyzer::updateScene (float dt)
 
     s.clip = juce::jmax (meters.peakDb[0], meters.peakDb[1]) >= -0.05f;
     s.balance += (juce::jlimit (-1.0f, 1.0f, s.silent ? 0.0f : meters.balance) - s.balance) * juce::jlimit (0.0f, 1.0f, dt / 300.0f);
+    {
+        const float ref = proc.settings.getFloat (id::vuRef);      // the same 0 VU as the VU monitor
+        s.vuL = s.silent ? -40.0f : meters.vuDbfs[0] - ref;
+        s.vuR = s.silent ? -40.0f : meters.vuDbfs[1] - ref;
+    }
 
     // 24 log-spaced bands (40 Hz .. 16 kHz) from the FFT, when a scene asked for it
     const bool haveSpectrum = nowMs < spectrumWantedUntil && fftSize > 0 && (int) specRaw.size() >= fftSize / 2 + 1 && binHz > 0.0f;

@@ -46,7 +46,8 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        suite::draw::splash (g, getLocalBounds().toFloat(), theme(), (juce::Time::getMillisecondCounterHiRes() - shownAt) / 1000.0);
+        suite::draw::splash (g, getLocalBounds().toFloat(), theme(), (juce::Time::getMillisecondCounterHiRes() - shownAt) / 1000.0,
+                             "VISUAL", "HZR", "by hyzer", "v" VHZ_VERSION_STRING);
         g.setColour (theme()[suite::Role::chassisEdge]);
         g.drawRect (getLocalBounds(), 1);
     }
@@ -148,7 +149,7 @@ private:
     {
         if (! juce::Desktop::getInstance().getDisplays().displays.isEmpty())
         {
-            mainWindow = std::make_unique<juce::StandaloneFilterWindow> (getApplicationName(),
+            mainWindow = std::make_unique<juce::StandaloneFilterWindow> (getApplicationName() + "  " VHZ_VERSION_STRING,
                                                                          juce::LookAndFeel::getDefaultLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId),
                                                                          createPluginHolder());
             mainWindow->setVisible (true);

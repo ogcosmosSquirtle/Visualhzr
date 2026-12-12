@@ -110,7 +110,8 @@ void dolphinDissolve (juce::Graphics& g, juce::Rectangle<float> area, const juce
 /** Waiting screen while a plugin of the suite opens: the wordmark (second part in the accent
     colour), the maker's line centred underneath, and a beam that draws itself (seconds since shown). */
 void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, double seconds,
-             const juce::String& name1 = "VISUAL", const juce::String& name2 = "HZR", const juce::String& byline = "by hyzer");
+             const juce::String& name1 = "VISUAL", const juce::String& name2 = "HZR", const juce::String& byline = "by hyzer",
+             const juce::String& footnote = {});      // e.g. the version, tiny, at the bottom
 
 /** Formats a dB / LUFS value, "-inf" when below floor. */
 juce::String db (float v, int decimals = 1, float floor = -99.0f);

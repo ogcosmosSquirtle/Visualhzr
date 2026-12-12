@@ -501,7 +501,10 @@ void ArtDisplay::frame()
     if (suite::scene::needsSpectrum (kind)) an.requestSpectrum();
     // 30 fps is plenty for the artwork (10 in standby): half the CPU of the meters' 60 fps
     const auto now = juce::Time::getMillisecondCounterHiRes();
-    if (now - lastPaintMs < (an.isStandby() ? 100.0 : 32.0)) return;
+    // paced on the screen's frames: every frame for fast scenes, every 2nd (~30 fps) otherwise, ~10 fps in standby
+    // (thresholds between frame lengths, so the rhythm stays even: no 33/50 ms judder)
+    const double minGap = an.isStandby() ? 90.0 : (suite::scene::wantsFullRate (kind) ? 8.0 : 25.0);
+    if (now - lastPaintMs < minGap) return;
     lastPaintMs = now;
     updateRoam();
     repaint();

@@ -75,8 +75,8 @@ jobs:
           # link-time optimisation only for releases (tags): everyday test builds are much faster
           LTO=OFF
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then LTO=ON; fi
-          BUILD_ID="${GITHUB_REF_NAME}-${GITHUB_SHA::7}"
-          cmake -S . -B build $EXTRA -DCMAKE_BUILD_TYPE=Release -DSUITE_BUILD_TESTS=ON -DSUITE_LTO=$LTO -DSUITE_BUILD_ID="$BUILD_ID"
+          BUILD_ID="b${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}"
+          cmake -S . -B build $EXTRA -DCMAKE_BUILD_TYPE=Release -DSUITE_BUILD_TESTS=ON -DSUITE_LTO=$LTO -DSUITE_BUILD_ID="$BUILD_ID" -DSUITE_BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
 
       - name: Build
         run: cmake --build build --config Release --parallel 4
@@ -107,7 +107,7 @@ jobs:
         shell: bash
         run: |
           ART="${{ steps.out.outputs.art }}"
-          NAME="Visualhzr-${GITHUB_REF_NAME//\//-}-${{ matrix.slug }}"
+          NAME="Visualhzr-${GITHUB_REF_NAME//\//-}-${{ matrix.slug }}-b${GITHUB_RUN_NUMBER}"
           mkdir -p "pkg/$NAME"
           for d in VST3 AU LV2 Standalone; do
             if [ -d "$ART/$d" ]; then cp -R "$ART/$d" "pkg/$NAME/"; fi
@@ -150,10 +150,10 @@ jobs:
         run: |
           ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
           if [ ! -f "$ISCC" ]; then choco install innosetup -y --no-progress > /dev/null; fi
-          VERSION=$(sed -n 's/^project(Visualhzr VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          VERSION="0.1.${GITHUB_RUN_NUMBER}"
           ART_WIN=$(cygpath -w "$PWD/${{ steps.out.outputs.art }}")
           # MSYS would turn /Q and /D... into paths: switch the conversion off for this call
-          MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" "$ISCC" /Q "/DAppVersion=$VERSION" "/DBuildId=${GITHUB_REF_NAME}-${GITHUB_SHA::7}" "/DArtDir=$ART_WIN" "/DOutDir=$(cygpath -w "$PWD/setup")" installer/windows/Visualhzr.iss
+          MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" "$ISCC" /Q "/DAppVersion=$VERSION" "/DBuildId=b${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}" "/DArtDir=$ART_WIN" "/DOutDir=$(cygpath -w "$PWD/setup")" installer/windows/Visualhzr.iss
           ls -la setup
           echo "file=setup/Visualhzr-Setup-$VERSION.exe" >> "$GITHUB_OUTPUT"
 
@@ -162,7 +162,7 @@ jobs:
         id: setup_mac
         shell: bash
         run: |
-          VERSION=$(sed -n 's/^project(Visualhzr VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          VERSION="0.1.${GITHUB_RUN_NUMBER}"
           mkdir -p setup
           installer/macos/build_pkg.sh "${{ steps.out.outputs.art }}" "$VERSION" "setup/Visualhzr-Installer-$VERSION.pkg"
           echo "file=setup/Visualhzr-Installer-$VERSION.pkg" >> "$GITHUB_OUTPUT"
@@ -170,7 +170,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: runner.os != 'Linux'
         with:
-          name: Visualhzr-Installer-${{ matrix.slug }}
+          name: Visualhzr-Installer-${{ matrix.slug }}-b${{ github.run_number }}
           path: setup/*
           compression-level: 0
 

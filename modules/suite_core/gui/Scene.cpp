@@ -1,3 +1,4 @@
+#include <complex>
 #include "Render3D.h"
 
 namespace suite::scene
@@ -1927,16 +1928,18 @@ namespace
                 if (line.ox ? ! oxHere : ! donkeyHere) continue;        // out visiting: Roam draws it
                 const float age = (float) (in.seconds - line.start);
                 const float a = juce::jlimit (0.0f, 1.0f, juce::jmin (age / 0.12f, ((float) line.length - age) / 0.3f));
-                auto f = comicFont (30.0f * s * 0.62f);
-                float w = suite::textWidth (f, line.text) + 22.0f * s;
+                // never smaller than readable, even in a small Art window; long lines shrink to fit the width
+                const float pad = juce::jmax (10.0f, 22.0f * s);
+                auto f = comicFont (juce::jmax (13.0f, 30.0f * s * 0.62f));
+                float w = suite::textWidth (f, line.text) + pad;
                 if (w > r.getWidth() - 8.0f)
                 {
-                    f = f.withHeight (f.getHeight() * (r.getWidth() - 8.0f) / w);
-                    w = suite::textWidth (f, line.text) + 22.0f * s * (r.getWidth() - 8.0f) / w;
+                    f = f.withHeight (juce::jmax (10.0f, f.getHeight() * (r.getWidth() - 8.0f - pad) / (w - pad)));
+                    w = juce::jmin (r.getWidth() - 8.0f, suite::textWidth (f, line.text) + pad);
                 }
                 const auto anchor = line.ox ? oxAt.translated (-90.0f * s, -205.0f * s) : donkeyAt.translated (30.0f * s, -175.0f * s);
                 const auto mouth  = line.ox ? oxAt.translated (-100.0f * s, -100.0f * s) : donkeyAt.translated (64.0f * s, -112.0f * s);
-                auto box = Rectangle<float> (w, juce::jmax (f.getHeight() + 8.0f * s, 22.0f * s)).withCentre (anchor);
+                auto box = Rectangle<float> (w, juce::jmax (f.getHeight() + 8.0f, 22.0f * s)).withCentre (anchor);
                 box = box.withX (juce::jlimit (r.getX() + 4.0f, juce::jmax (r.getX() + 4.0f, r.getRight() - w - 4.0f), box.getX()))
                          .withY (juce::jmax (r.getY() + 4.0f, box.getY()));
                 speechBubble (g, box, mouth, line.text, paper, ink, a);
@@ -2376,6 +2379,7 @@ namespace
             c.z = 150.0f + 40.0f * st.rng.nextFloat();
             c.v = 13.0f + 10.0f * st.rng.nextFloat();
             c.seed = st.carSeed++;
+            if (c.seed % 5 == 2) c.v -= 4.0f;          // trucks are slower
             bool free = true;
             for (auto& o : st.cars)
                 if (o.lane == c.lane && std::abs (o.z - c.z) < 30.0f) free = false;
@@ -2539,26 +2543,40 @@ namespace
             g.setGradientFill (juce::ColourGradient (Colour (0x30fff3d6), 0.0f, P (0, 0, 2.0f).y, Colour (0x00fff3d6), 0.0f, P (0, 0, 42.0f).y, false));
             g.fillPath (beam);
         }
-        // lane markings (dashes scroll by) and the edge lines
+        // lane markings: dashes scroll by (stretched a little with the speed, as motion blur) and fade in
+        // and out at both ends, so nothing pops under the camera; cat's eyes glint in our headlights
         {
-            Path dashes, edges;
-            const float period = 12.0f, len = 3.0f;
+            const float period = 12.0f, len = 3.0f + juce::jmin (3.0f, st.speed * 0.035f);
             const float offset = period - std::fmod (st.travelled, period);
+            const auto paint = Colour (0xffd8d8cc);
             for (float lx : { -1.0f * laneW, 0.0f, laneW })
-                for (float z0 = offset - period; z0 < 160.0f; z0 += period)
+                for (float z0 = offset - period; z0 < 170.0f; z0 += period)
                 {
                     const float a = juce::jmax (nearZ, z0), b = z0 + len;
-                    if (b <= nearZ) continue;
-                    dashes.startNewSubPath (P (lx - 0.08f, 0, a)); dashes.lineTo (P (lx + 0.08f, 0, a));
-                    dashes.lineTo (P (lx + 0.08f, 0, b)); dashes.lineTo (P (lx - 0.08f, 0, b)); dashes.closeSubPath();
+                    if (b <= nearZ + 0.2f) continue;
+                    const float alpha = juce::jlimit (0.0f, 1.0f, (b - nearZ) / 6.0f) * juce::jlimit (0.0f, 1.0f, (170.0f - z0) / 60.0f);
+                    Path d;
+                    d.startNewSubPath (P (lx - 0.08f, 0, a)); d.lineTo (P (lx + 0.08f, 0, a));
+                    d.lineTo (P (lx + 0.08f, 0, b)); d.lineTo (P (lx - 0.08f, 0, b)); d.closeSubPath();
+                    g.setColour (paint.withAlpha (0.9f * alpha));
+                    g.fillPath (d);
+                    // a stud in the gap: lit by the headlights when close and in front of us
+                    const float zs = z0 + len + (period - len) * 0.5f;
+                    if (zs > 4.0f && zs < 60.0f && std::abs (lx - st.camX) < 6.0f)
+                    {
+                        const float lit = juce::jlimit (0.0f, 1.0f, (60.0f - zs) / 40.0f) * juce::jlimit (0.0f, 1.0f, (zs - 4.0f) / 4.0f);
+                        const float sz = juce::jmax (1.0f, 0.05f * f / zs);
+                        g.setColour (Colour (0xfffff6dc).withAlpha (0.6f * lit));
+                        g.fillEllipse (Rectangle<float> (sz * 1.6f, sz).withCentre (P (lx, 0.02f, zs)));
+                    }
                 }
+            Path edges;
             for (float ex : { -7.2f, 7.4f })
             {
                 edges.startNewSubPath (P (ex - 0.1f, 0, nearZ)); edges.lineTo (P (ex + 0.1f, 0, nearZ));
                 edges.lineTo (P (ex + 0.1f, 0, farZ)); edges.lineTo (P (ex - 0.1f, 0, farZ)); edges.closeSubPath();
             }
-            g.setGradientFill (juce::ColourGradient (Colour (0xffd8d8cc), 0.0f, P (0, 0, nearZ).y, Colour (0x30d8d8cc), 0.0f, horizon, false));
-            g.fillPath (dashes);
+            g.setGradientFill (juce::ColourGradient (paint, 0.0f, P (0, 0, nearZ).y, paint.withAlpha (0.2f), 0.0f, horizon, false));
             g.fillPath (edges);
         }
         // the median barrier (left) and the guard rail (right), reflectors flicking by
@@ -2603,16 +2621,53 @@ namespace
                 const float glowR = juce::jmax (2.0f, 1.6f * f / z);
                 g.setGradientFill (juce::ColourGradient (Colour (0xffffb35a).withAlpha (0.55f * k), head, Colour (0x00ffb35a), head.translated (glowR, 0.0f), true));
                 g.fillEllipse (Rectangle<float> (glowR * 2.0f, glowR * 2.0f).withCentre (head));
-                // the pool of light on the road (between the near and far edges of the pool)
-                if (z > 9.0f)
+                // the pool of light on the road (between its near and far edges), fading as it reaches us
+                if (z > 8.0f)
                 {
                     const auto n = P (-5.0f, 0.0f, z - 5.0f), fa = P (-5.0f, 0.0f, z + 5.0f);
                     const float pw = 4.5f * f / z;
-                    g.setColour (Colour (0xffffa040).withAlpha (0.07f * k));
+                    const float near = juce::jlimit (0.0f, 1.0f, (z - 8.0f) / 14.0f);
+                    g.setColour (Colour (0xffffa040).withAlpha (0.07f * k * near));
                     g.fillEllipse (Rectangle<float> (pw * 2.0f, juce::jmax (1.5f, n.y - fa.y)).withCentre ({ n.x, (n.y + fa.y) * 0.5f }));
                 }
             }
         }
+        // overhead gantries with motorway signs now and then
+        {
+            const float period = 520.0f;
+            const float z = period - std::fmod (st.travelled + 380.0f, period);
+            if (z > nearZ + 1.0f && z < 280.0f)
+            {
+                const float k = juce::jlimit (0.0f, 1.0f, (280.0f - z) / 60.0f);
+                juce::Graphics::ScopedSaveState s (g);
+                g.setOpacity (k);
+                const auto steel = fogged (Colour (0xff4a4d55), z);
+                g.setColour (steel);
+                for (float px : { -8.6f, 8.8f })
+                    g.fillRect (Rectangle<float> (P (px - 0.2f, 6.6f, z), P (px + 0.2f, 0.0f, z)));
+                g.fillRect (Rectangle<float> (P (-8.6f, 6.6f, z), P (8.8f, 6.2f, z)));
+                const auto green = fogged (Colour (0xff0e6a3c), z), white = fogged (Colour (0xffeef2ee), z);
+                const std::pair<float, const char*> signs[] = { { -3.6f, "A1  NORTE" }, { 3.8f, "SAIDA 12" } };
+                for (auto& [sx, text] : signs)
+                {
+                    const auto panel = Rectangle<float> (P (sx - 2.9f, 6.15f, z), P (sx + 2.9f, 4.3f, z));
+                    g.setColour (green);
+                    g.fillRect (panel);
+                    g.setColour (white);
+                    g.drawRect (panel.reduced (panel.getHeight() * 0.06f), juce::jmax (0.6f, panel.getHeight() * 0.04f));
+                    if (panel.getWidth() > 34.0f)
+                    {
+                        g.setFont (sans (panel.getHeight() * 0.36f));
+                        g.drawText (juce::String (text), panel.reduced (panel.getHeight() * 0.15f), juce::Justification::centred, false);
+                        // little arrow under the text
+                        const auto ar = panel.withTrimmedTop (panel.getHeight() * 0.72f).withSizeKeepingCentre (panel.getHeight() * 0.3f, panel.getHeight() * 0.2f);
+                        Path arrow; arrow.addTriangle (ar.getX(), ar.getBottom(), ar.getRight(), ar.getBottom(), ar.getCentreX(), ar.getY());
+                        g.fillPath (arrow);
+                    }
+                }
+            }
+        }
+
         // traffic: far to near
         {
             std::vector<const State::Car*> order;
@@ -2621,20 +2676,76 @@ namespace
             for (auto* c : order)
             {
                 if (c->z < nearZ + 0.2f) continue;
-                const float z = c->z, k = juce::jlimit (0.0f, 1.0f, (170.0f - z) / 30.0f);   // fades in out of the haze
+                const float z = c->z;
+                // fades in out of the haze, and out as it passes right next to us
+                const float k = juce::jlimit (0.0f, 1.0f, (170.0f - z) / 30.0f) * juce::jlimit (0.0f, 1.0f, (z - nearZ) / 2.5f);
+                const bool truck = c->seed % 5 == 2;
+                const float sc = f / z;
+                const float lit = 0.6f + 0.4f * c->brake;
+                juce::Graphics::ScopedSaveState s (g);
+                g.setOpacity (k);
+
+                auto tailLight = [&] (Rectangle<float> lamp)
+                {
+                    g.setColour (Colour (0xffff2a1a).withAlpha (lit));
+                    g.fillRect (lamp);
+                    const float bloom = juce::jmax (2.0f, lamp.getHeight() * (2.5f + 3.0f * c->brake));
+                    g.setGradientFill (juce::ColourGradient (Colour (0xffff2a1a).withAlpha (0.35f * lit), lamp.getCentre(),
+                                                             Colour (0x00ff2a1a), lamp.getCentre().translated (bloom, 0.0f), true));
+                    g.fillEllipse (Rectangle<float> (bloom * 2.0f, bloom * 2.0f).withCentre (lamp.getCentre()));
+                    // its reflection on the wet road, straight down
+                    const auto ground = P (c->x, 0.0f, z);
+                    const auto refl = Rectangle<float> (lamp.getX(), ground.y, lamp.getWidth(), (ground.y - lamp.getBottom()) * 0.9f + 2.0f);
+                    g.setGradientFill (juce::ColourGradient (Colour (0xffff2a1a).withAlpha (0.28f * lit), 0.0f, refl.getY(),
+                                                             Colour (0x00ff2a1a), 0.0f, refl.getBottom(), false));
+                    g.fillRect (refl);
+                };
+
+                g.setColour (Colour (0x90000000));
+                g.fillEllipse (Rectangle<float> (P (c->x - (truck ? 1.4f : 1.1f), 0.0f, z), P (c->x + (truck ? 1.4f : 1.1f), 0.0f, z))
+                                   .expanded (0.0f, juce::jmax (1.0f, 0.12f * sc)));
+                if (truck)
+                {
+                    // a lorry from behind: tall box, doors, reflective tape, small lights
+                    const auto bodyC = fogged (Colour (0xffb9bcc0).darker (0.25f * hash (c->seed)), z);
+                    g.setColour (Colour (0xff0d0d0f));
+                    for (float wx : { -0.95f, -0.62f, 0.62f, 0.95f })
+                        g.fillRect (Rectangle<float> (P (c->x + wx - 0.15f, 0.55f, z), P (c->x + wx + 0.15f, 0.0f, z)));
+                    const auto box = Rectangle<float> (P (c->x - 1.25f, 3.7f, z), P (c->x + 1.25f, 0.55f, z));
+                    g.setColour (bodyC);
+                    g.fillRect (box);
+                    g.setColour (bodyC.darker (0.35f));
+                    g.drawLine (box.getCentreX(), box.getY(), box.getCentreX(), box.getBottom(), juce::jmax (0.6f, 0.03f * sc));
+                    for (float hy : { 1.6f, 2.6f })
+                        for (float hx : { -0.18f, 0.18f })
+                            g.fillRect (Rectangle<float> (P (c->x + hx - 0.03f, hy + 0.25f, z), P (c->x + hx + 0.03f, hy - 0.25f, z)));
+                    // red / white reflective tape
+                    for (int i = 0; i < 8; ++i)
+                    {
+                        const float x0 = -1.2f + 0.3f * (float) i;
+                        g.setColour (fogged (i % 2 == 0 ? Colour (0xffd02a20) : Colour (0xffe8e8e0), z));
+                        g.fillRect (Rectangle<float> (P (c->x + x0, 0.72f, z), P (c->x + x0 + 0.3f, 0.62f, z)));
+                    }
+                    for (float side : { -1.0f, 1.0f })
+                        tailLight (Rectangle<float> (P (c->x + side * 1.18f, 0.95f, z), P (c->x + side * 0.9f, 0.8f, z)));
+                    g.setColour (fogged (Colour (0xffd8c84a), z));
+                    g.fillRect (Rectangle<float> (P (c->x - 0.26f, 0.5f, z), P (c->x + 0.26f, 0.38f, z)));
+                    continue;
+                }
+
                 const auto body = fogged (carColour (c->seed), z);
                 const float hw = 0.92f;
                 const auto bl = P (c->x - hw, 0.25f, z), tr = P (c->x + hw, 0.95f, z);
-                const float sc = f / z;
-                juce::Graphics::ScopedSaveState s (g);
-                g.setOpacity (k);
-                g.setColour (Colour (0x90000000));
-                g.fillEllipse (Rectangle<float> (P (c->x - 1.1f, 0.0f, z), P (c->x + 1.1f, 0.0f, z)).expanded (0.0f, juce::jmax (1.0f, 0.12f * sc)));
                 g.setColour (Colour (0xff0d0d0f));
                 for (float wx : { -0.72f, 0.72f })
                     g.fillRect (Rectangle<float> (P (c->x + wx - 0.17f, 0.32f, z), P (c->x + wx + 0.17f, 0.0f, z)));
+                // side mirrors
+                for (float side : { -1.0f, 1.0f })
+                    g.fillRect (Rectangle<float> (P (c->x + side * 0.88f, 1.05f, z), P (c->x + side * 1.04f, 0.92f, z)));
                 g.setColour (body);
                 g.fillRoundedRectangle (Rectangle<float> (bl, tr), 0.12f * sc);
+                g.setColour (body.brighter (0.25f));            // shoulder line catching the light
+                g.fillRect (Rectangle<float> (P (c->x - hw + 0.05f, 0.95f, z), P (c->x + hw - 0.05f, 0.9f, z)));
                 Path cabin;
                 cabin.startNewSubPath (P (c->x - 0.86f, 0.95f, z)); cabin.lineTo (P (c->x + 0.86f, 0.95f, z));
                 cabin.lineTo (P (c->x + 0.66f, 1.42f, z)); cabin.lineTo (P (c->x - 0.66f, 1.42f, z)); cabin.closeSubPath();
@@ -2645,20 +2756,23 @@ namespace
                 glass.lineTo (P (c->x + 0.6f, 1.36f, z)); glass.lineTo (P (c->x - 0.6f, 1.36f, z)); glass.closeSubPath();
                 g.setColour (fogged (Colour (0xff10131a), z));
                 g.fillPath (glass);
+                // a streak of the street lights on the rear window
+                Path shine;
+                shine.startNewSubPath (P (c->x - 0.5f, 1.02f, z)); shine.lineTo (P (c->x - 0.3f, 1.02f, z));
+                shine.lineTo (P (c->x + 0.05f, 1.34f, z)); shine.lineTo (P (c->x - 0.12f, 1.34f, z)); shine.closeSubPath();
+                g.setColour (Colour (0x22ffe0c0));
+                g.fillPath (shine);
                 g.setColour (fogged (Colour (0xffc8c4b0), z));
                 g.fillRect (Rectangle<float> (P (c->x - 0.22f, 0.58f, z), P (c->x + 0.22f, 0.46f, z)));      // plate
-                // tail lights (+ bloom); brighter when braking
-                const float lit = 0.6f + 0.4f * c->brake;
+                g.setColour (Colour (0xff15151a));
+                g.fillEllipse (Rectangle<float> (P (c->x + 0.5f, 0.33f, z), P (c->x + 0.66f, 0.25f, z)));   // exhaust
                 for (float side : { -1.0f, 1.0f })
+                    tailLight (Rectangle<float> (P (c->x + side * 0.88f, 0.86f, z), P (c->x + side * 0.52f, 0.74f, z)));
+                // third brake light
+                if (c->brake > 0.05f)
                 {
-                    const auto a = P (c->x + side * 0.88f, 0.86f, z), b = P (c->x + side * 0.52f, 0.74f, z);
-                    const auto lamp = Rectangle<float> (a, b);
-                    g.setColour (Colour (0xffff2a1a).withAlpha (lit));
-                    g.fillRect (lamp);
-                    const float bloom = lamp.getHeight() * (2.5f + 3.0f * c->brake);
-                    g.setGradientFill (juce::ColourGradient (Colour (0xffff2a1a).withAlpha (0.35f * lit), lamp.getCentre(),
-                                                             Colour (0x00ff2a1a), lamp.getCentre().translated (bloom, 0.0f), true));
-                    g.fillEllipse (Rectangle<float> (bloom * 2.0f, bloom * 2.0f).withCentre (lamp.getCentre()));
+                    g.setColour (Colour (0xffff2a1a).withAlpha (c->brake));
+                    g.fillRect (Rectangle<float> (P (c->x - 0.2f, 1.4f, z), P (c->x + 0.2f, 1.37f, z)));
                 }
             }
         }
@@ -2760,45 +2874,120 @@ namespace
         g.fillPath (dash);
         g.setColour (Colour (0xff34363d));
         g.strokePath (dash, juce::PathStrokeType (1.3f));
+        {
+            // stitched leather along the top of the dash
+            Path stitch;
+            juce::PathStrokeType (1.0f).createDashedStroke (stitch, dash, std::array<float, 2> { 4.0f, 3.0f }.data(), 2,
+                                                            juce::AffineTransform::translation (0.0f, H * 0.012f));
+            g.setColour (Colour (0x55c8a070));
+            g.fillPath (stitch);
+        }
+        // centre console: two air vents and the hazard button above the radio, climate knobs below
+        {
+            const float cx2 = X + W * 0.72f;
+            for (float side : { -1.0f, 1.0f })
+            {
+                const auto vent = Rectangle<float> (W * 0.075f, H * 0.045f).withCentre ({ cx2 + side * W * 0.055f, Y + H * 0.745f });
+                g.setColour (Colour (0xff08090b));
+                g.fillRoundedRectangle (vent, 3.0f);
+                g.setColour (Colour (0xff2c2e35));
+                g.drawRoundedRectangle (vent, 3.0f, 1.0f);
+                for (int i = 1; i < 4; ++i)
+                {
+                    const float y = vent.getY() + vent.getHeight() * (float) i / 4.0f;
+                    g.drawLine (vent.getX() + 2.0f, y + st.steer * 1.5f, vent.getRight() - 2.0f, y - st.steer * 1.5f, 1.0f);
+                }
+            }
+            const auto hz = Rectangle<float> (H * 0.04f, H * 0.04f).withCentre ({ cx2, Y + H * 0.745f });
+            g.setColour (Colour (0xff15161a));
+            g.fillRoundedRectangle (hz, 2.0f);
+            Path tri;
+            tri.addTriangle (hz.getCentreX(), hz.getY() + hz.getHeight() * 0.2f, hz.getX() + hz.getWidth() * 0.2f, hz.getBottom() - hz.getHeight() * 0.22f,
+                             hz.getRight() - hz.getWidth() * 0.2f, hz.getBottom() - hz.getHeight() * 0.22f);
+            g.setColour (in.clip ? Colour (0xffff3a2a) : Colour (0xffb02a20));
+            g.strokePath (tri, juce::PathStrokeType (1.2f));
+            for (float side : { -1.0f, 1.0f })
+            {
+                const auto knob = Point<float> (cx2 + side * W * 0.065f, Y + H * 0.95f);
+                const float kr = H * 0.03f;
+                g.setColour (Colour (0xff17181c));
+                g.fillEllipse (Rectangle<float> (kr * 2.0f, kr * 2.0f).withCentre (knob));
+                g.setColour (Colour (0xff34363d));
+                g.drawEllipse (Rectangle<float> (kr * 2.0f, kr * 2.0f).withCentre (knob), 1.0f);
+                const float ka = -2.2f + 1.6f * (side < 0 ? in.low : in.high) + 0.8f;
+                g.setColour (side < 0 ? Colour (0xff4fa8ff) : Colour (0xffff6a3a));
+                g.drawLine ({ knob, knob + Point<float> (std::sin (ka), -std::cos (ka)) * kr * 0.8f }, 1.5f);
+            }
+        }
+        // the windscreen catches a faint reflection of the dash
+        {
+            Path refl;
+            refl.startNewSubPath (X + W * 0.15f, Y + H * 0.62f); refl.lineTo (X + W * 0.42f, Y + H * 0.62f);
+            refl.lineTo (X + W * 0.36f, Y + H * 0.5f); refl.lineTo (X + W * 0.19f, Y + H * 0.5f); refl.closeSubPath();
+            g.setColour (Colour (0x0affffff));
+            g.fillPath (refl);
+        }
 
-        // instrument cluster: speedometer + rev counter, seen through the wheel
+        // instrument cluster, seen through the wheel: its two needles are a stereo VU meter
+        // (VU ballistics, 0 VU = the reference of the VU monitor); speed and gear stay digital
         const auto glowC = t[Role::beam], needleC = t[Role::accent], tickC = t[Role::screenText];
         const float gr = H * 0.095f;
-        auto gauge = [&] (Point<float> c, float value01, int majorTicks, float redFrom, const juce::String& label, const juce::String& readout)
+        st.needleL = smooth (st.needleL, juce::jlimit (-22.0f, 4.0f, in.vuL), st.dt, 300.0f);
+        st.needleR = smooth (st.needleR, juce::jlimit (-22.0f, 4.0f, in.vuR), st.dt, 300.0f);
+        auto vuPos = [] (float vu)        // a real VU scale is linear in voltage
+        {
+            const float g0 = std::pow (10.0f, -20.0f / 20.0f), g1 = std::pow (10.0f, 3.0f / 20.0f);
+            return juce::jlimit (-0.03f, 1.03f, (std::pow (10.0f, vu / 20.0f) - g0) / (g1 - g0));
+        };
+        auto gauge = [&] (Point<float> c, float vu, const juce::String& label, const juce::String& readout)
         {
             g.setColour (Colour (0xff050507));
             g.fillEllipse (Rectangle<float> (gr * 2.2f, gr * 2.2f).withCentre (c));
             g.setColour (glowC.withAlpha (0.55f));
             g.drawEllipse (Rectangle<float> (gr * 2.1f, gr * 2.1f).withCentre (c), 1.2f);
-            const float a0 = pi * 0.75f, a1 = pi * 2.25f;
-            for (int i = 0; i <= majorTicks * 2; ++i)
+            const float a0 = pi * 0.8f, a1 = pi * 2.2f;
+            auto angleOf = [&] (float v) { return a0 + (a1 - a0) * vuPos (v); };
+            // red arc over 0 .. +3
+            Path red;
+            red.addCentredArc (c.x, c.y, gr * 0.9f, gr * 0.9f, 0.0f, angleOf (0.0f) + pi * 0.5f, angleOf (3.0f) + pi * 0.5f, true);
+            g.setColour (Colour (0xffff3030).withAlpha (0.85f));
+            g.strokePath (red, juce::PathStrokeType (gr * 0.07f));
+            const int marks[] = { -20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3 };
+            g.setFont (sans (juce::jmax (6.5f, gr * 0.15f), false));
+            for (int m : marks)
             {
-                const float k = (float) i / (float) (majorTicks * 2);
-                const float a = a0 + (a1 - a0) * k;
-                const bool major = i % 2 == 0;
+                const float a = angleOf ((float) m);
                 const auto dir = Point<float> (std::cos (a), std::sin (a));
-                g.setColour ((k >= redFrom ? Colour (0xffff3030) : tickC).withAlpha (major ? 0.95f : 0.5f));
-                g.drawLine ({ c + dir * (gr * (major ? 0.78f : 0.86f)), c + dir * (gr * 0.95f) }, major ? 1.6f : 1.0f);
+                const bool major = m == -20 || m == -10 || m == -5 || m == 0 || m == 3;
+                g.setColour ((m > 0 ? Colour (0xffff3030) : tickC).withAlpha (major ? 0.95f : 0.6f));
+                g.drawLine ({ c + dir * (gr * (major ? 0.74f : 0.82f)), c + dir * (gr * 0.95f) }, major ? 1.5f : 1.0f);
+                if (major && gr > 22.0f)
+                    g.drawText (m > 0 ? "+" + juce::String (m) : juce::String (m),
+                                Rectangle<float> (gr * 0.4f, gr * 0.2f).withCentre (c + dir * (gr * 0.58f)), juce::Justification::centred, false);
             }
-            const float a = a0 + (a1 - a0) * juce::jlimit (0.0f, 1.0f, value01);
-            const auto tip = c + Point<float> (std::cos (a), std::sin (a)) * (gr * 0.9f);
+            const float vuNow = label == "VU L" ? st.needleL : st.needleR;
+            const float a = angleOf (vuNow);
+            const auto tip = c + Point<float> (std::cos (a), std::sin (a)) * (gr * 0.92f);
             g.setColour (needleC.withAlpha (0.35f));
             g.drawLine ({ c, tip }, 4.0f);
             g.setColour (needleC);
             g.drawLine ({ c, tip }, 1.8f);
             g.setColour (Colour (0xff202228));
             g.fillEllipse (Rectangle<float> (gr * 0.22f, gr * 0.22f).withCentre (c));
+            // peak lamp
+            g.setColour (vu > 2.0f ? Colour (0xffff3030) : Colour (0xff3a1010));
+            g.fillEllipse (Rectangle<float> (gr * 0.12f, gr * 0.12f).withCentre (c.translated (gr * 0.45f, -gr * 0.45f)));
             g.setColour (tickC.withAlpha (0.8f));
-            g.setFont (sans (juce::jmax (7.0f, gr * 0.2f), false));
-            g.drawText (label, Rectangle<float> (gr * 1.4f, gr * 0.3f).withCentre (c.translated (0.0f, -gr * 0.38f)), juce::Justification::centred, false);
+            g.setFont (sans (juce::jmax (7.0f, gr * 0.18f), false));
+            g.drawText (label, Rectangle<float> (gr * 1.4f, gr * 0.3f).withCentre (c.translated (0.0f, gr * 0.3f)), juce::Justification::centred, false);
             g.setColour (glowC);
-            g.setFont (sans (juce::jmax (8.0f, gr * 0.3f)));
-            g.drawText (readout, Rectangle<float> (gr * 1.4f, gr * 0.4f).withCentre (c.translated (0.0f, gr * 0.5f)), juce::Justification::centred, false);
+            g.setFont (sans (juce::jmax (8.0f, gr * 0.26f)));
+            g.drawText (readout, Rectangle<float> (gr * 1.5f, gr * 0.36f).withCentre (c.translated (0.0f, gr * 0.62f)), juce::Justification::centred, false);
         };
         const float kmh = st.speed * 3.6f;
         const auto cA = Point<float> (X + W * 0.24f, Y + H * 0.85f), cB = Point<float> (X + W * 0.44f, Y + H * 0.85f);
-        gauge (cA, kmh / 280.0f, 7, 2.0f, "km/h", juce::String (juce::roundToInt (kmh)));
-        gauge (cB, st.rpm / 8.0f, 8, 0.8f, "x1000 rpm", juce::String (st.carGear));
+        gauge (cA, in.vuL, "VU L", juce::String (juce::roundToInt (kmh)) + " km/h");
+        gauge (cB, in.vuR, "VU R", "D" + juce::String (st.carGear));
         // shift lights over the cluster: they fill with the revs and flash at the limit
         {
             const int n = 7;
@@ -2895,62 +3084,96 @@ namespace
         kaleidoBranch (p, b, angle + spread, len * shrink, depth - 1, spread * 1.04f, in);
     }
 
+    /** Renders the Julia set for c into st.fracBuf: a view centred on `centre`, `halfH` high, turned by `rot`.
+        `shift` is subtracted from the smooth escape count (keeps the colours continuous across the zoom loop). */
+    void renderJulia (State& st, int w, int h, std::complex<double> c, std::complex<double> centre, double halfH, double rot,
+                      double shift, int maxIter, int hueOff, juce::PixelARGB inside, std::vector<juce::PixelARGB>& out)
+    {
+        out.resize ((size_t) (w * h));
+        const double scale = 2.0 * halfH / (double) h;
+        const double ca = std::cos (rot), sa = std::sin (rot);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const double px = (x - w * 0.5) * scale, py = (y - h * 0.5) * scale;
+                double zx = centre.real() + px * ca - py * sa, zy = centre.imag() + px * sa + py * ca;
+                int it = 0;
+                double m = 0.0;
+                for (; it < maxIter; ++it)
+                {
+                    const double xx = zx * zx, yy = zy * zy;
+                    m = xx + yy;
+                    if (m > 32.0) break;
+                    zy = 2.0 * zx * zy + c.imag();
+                    zx = xx - yy + c.real();
+                }
+                juce::PixelARGB col = inside;
+                if (it < maxIter)
+                {
+                    // dark far from the set, glowing filaments close to it
+                    const double smoothIt = (double) it + 1.0 - std::log2 (std::log2 (juce::jmax (1.0001, m)) * 0.5) - shift;
+                    const double k = juce::jlimit (0.0, 1.0, smoothIt / 28.0);
+                    const auto pc = st.palette[(size_t) (((int) (smoothIt * 10.0) + hueOff) & 255)];
+                    const int v = (int) (256.0 * std::pow (k, 0.6));
+                    col.setARGB (255, (juce::uint8) juce::jmax ((int) inside.getRed(),   (pc.getRed()   * v) >> 8),
+                                      (juce::uint8) juce::jmax ((int) inside.getGreen(), (pc.getGreen() * v) >> 8),
+                                      (juce::uint8) juce::jmax ((int) inside.getBlue(),  (pc.getBlue()  * v) >> 8));
+                }
+                out[(size_t) (y * w + x)] = col;
+            }
+    }
+
     void paintFractal (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         buildPalette (t, st);
         const float dt = st.dt;
-        // the shape wanders along the most beautiful family of Julia sets (|c| ~ 0.7885)
-        st.fracT += dt * (0.04f + 0.22f * in.level + 0.15f * in.mid);
-        st.fracHue += dt * (in.silent ? 6.0f : 18.0f + 90.0f * in.level);
-        st.fracZoom = smooth (st.fracZoom, 1.0f + 0.35f * in.beat + 0.15f * in.low, dt, in.beat > 0.5f ? 40.0f : 260.0f);
+        // the shape wanders along the most beautiful family of Julia sets (|c| ~ 0.7885), moved by the music
+        st.fracT += dt * (0.03f + 0.12f * in.level + 0.08f * in.mid);
+        st.fracHue += dt * (in.silent ? 6.0f : 14.0f + 60.0f * in.level);
         st.spin += dt * (0.06f + 0.5f * in.level);
+        const double rad = 0.7885 + 0.010 * (in.low - 0.5f) + 0.005 * std::sin (in.seconds * 0.7);
+        const std::complex<double> c = std::polar (rad, (double) st.fracT);
 
-        const float rad = 0.7885f + 0.012f * (in.low - 0.5f) + 0.006f * std::sin ((float) in.seconds * 0.7f);
-        const double cr = rad * std::cos (st.fracT), ci = rad * std::sin (st.fracT);
-
+        // Infinite zoom.  Near its fixed point b = (1 - sqrt(1 - 4c)) / 2 (repelling for every c on this
+        // circle: it is outside the main cardioid) the arms of the Julia set meet and wind around b, and the
+        // set is self-similar: z -> z^2 + c maps it onto itself, scaled by |l| and turned by arg(l), l = 2b.
+        // So zooming in by |l| (and turning back by arg l) shows the same picture again: the zoom loops
+        // forever without ever getting deeper (or slower).  Speed: faster with the music, a kick on the beats.
+        const auto b = (1.0 - std::sqrt (1.0 - 4.0 * c)) * 0.5;
+        const auto lam = 2.0 * b;
+        const double L = juce::jmax (1.2, std::abs (lam)), theta = std::arg (lam);
+        st.fracU += (double) dt * (0.10 + 0.35 * in.level + 0.6 * in.beat);
+        st.fracU -= std::floor (st.fracU);
+        const double u = st.fracU;
+        const double halfH0 = 0.9;
         const int div = bg ? 6 : 3;
         const int w = juce::jmax (8, (int) std::ceil (r.getWidth() / (float) div)), h = juce::jmax (8, (int) std::ceil (r.getHeight() / (float) div));
         if (! st.fractal.isValid() || st.fractal.getWidth() != w || st.fractal.getHeight() != h)
             st.fractal = juce::Image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
+        const int maxIter = bg ? 32 : 48;
+        const int hueOff = (int) st.fracHue;
+        const auto inside = t[Role::screen].darker (0.3f).getPixelARGB();
+        const double rot0 = st.spin * 0.15;
+        renderJulia (st, w, h, c, b, halfH0 * std::pow (L, -u), rot0 - theta * u, u, maxIter, hueOff, inside, st.fracBuf);
+        // the end of the loop is not a perfect copy of its start far from b: cross-fade the last stretch
+        // with the picture one step further out, so the wrap never shows
+        const double fadeFrom = 0.84;
+        if (u > fadeFrom)
         {
-            st.fracBuf.resize ((size_t) (w * h));
-            const int maxIter = bg ? 26 : 38;
-            const double scale = 2.8 / ((double) st.fracZoom * (double) juce::jmin (w, h));
-            const double ca = std::cos (st.spin * 0.3f), sa = std::sin (st.spin * 0.3f);
-            const int hueOff = (int) st.fracHue;
-            const auto inside = t[Role::screen].darker (0.3f).getPixelARGB();
-            for (int y = 0; y < h; ++y)
+            static thread_local std::vector<juce::PixelARGB> outer;
+            renderJulia (st, w, h, c, b, halfH0 * std::pow (L, 1.0 - u), rot0 - theta * (u - 1.0), u - 1.0, maxIter, hueOff, inside, outer);
+            const int a = (int) (256.0 * (u - fadeFrom) / (1.0 - fadeFrom));
+            for (size_t i = 0; i < st.fracBuf.size(); ++i)
             {
-                for (int x = 0; x < w; ++x)
-                {
-                    const double px = (x - w * 0.5) * scale, py = (y - h * 0.5) * scale;
-                    double zx = px * ca - py * sa, zy = px * sa + py * ca;
-                    int it = 0;
-                    double m = 0.0;
-                    for (; it < maxIter; ++it)
-                    {
-                        const double xx = zx * zx, yy = zy * zy;
-                        m = xx + yy;
-                        if (m > 16.0) break;
-                        zy = 2.0 * zx * zy + ci;
-                        zx = xx - yy + cr;
-                    }
-                    juce::PixelARGB c = inside;
-                    if (it < maxIter)
-                    {
-                        // dark far away, glowing filaments close to the set
-                        const double smoothIt = (double) it + 1.0 - std::log2 (std::log2 (juce::jmax (1.0001, m)) * 0.5);
-                        const double k = juce::jlimit (0.0, 1.0, smoothIt / (double) maxIter);
-                        const auto pc = st.palette[(size_t) (((int) (k * 300.0) + hueOff) & 255)];
-                        const int v = (int) (256.0 * std::pow (k, 0.75));
-                        c.setARGB (255, (juce::uint8) juce::jmax ((int) inside.getRed(),   (pc.getRed()   * v) >> 8),
-                                        (juce::uint8) juce::jmax ((int) inside.getGreen(), (pc.getGreen() * v) >> 8),
-                                        (juce::uint8) juce::jmax ((int) inside.getBlue(),  (pc.getBlue()  * v) >> 8));
-                    }
-                    st.fracBuf[(size_t) (y * w + x)] = c;
-                }
+                auto& p = st.fracBuf[i];
+                const auto& q = outer[i];
+                p.setARGB (255, (juce::uint8) ((p.getRed()   * (256 - a) + q.getRed()   * a) >> 8),
+                                (juce::uint8) ((p.getGreen() * (256 - a) + q.getGreen() * a) >> 8),
+                                (juce::uint8) ((p.getBlue()  * (256 - a) + q.getBlue()  * a) >> 8));
             }
-                    // a soft blur (centre x4 + the 4 neighbours) takes the speckle off the boundary
+        }
+        {
+            // a soft blur (centre x4 + the 4 neighbours) takes the speckle off the boundary
             juce::Image::BitmapData bd (st.fractal, juce::Image::BitmapData::writeOnly);
             const auto& B = st.fracBuf;
             for (int y = 0; y < h; ++y)
@@ -2960,49 +3183,60 @@ namespace
                 for (int x = 0; x < w; ++x)
                 {
                     const int xl = juce::jmax (0, x - 1), xr = juce::jmin (w - 1, x + 1);
-                    const auto& c = B[(size_t) (yc + x)];
-                    const auto& u = B[(size_t) (yu + x)]; const auto& d = B[(size_t) (yd + x)];
-                    const auto& l = B[(size_t) (yc + xl)]; const auto& rr = B[(size_t) (yc + xr)];
+                    const auto& p0 = B[(size_t) (yc + x)];
+                    const auto& up = B[(size_t) (yu + x)]; const auto& dn = B[(size_t) (yd + x)];
+                    const auto& lf = B[(size_t) (yc + xl)]; const auto& rt = B[(size_t) (yc + xr)];
                     auto* px = reinterpret_cast<juce::PixelRGB*> (line + x * bd.pixelStride);
                     px->setARGB (255,
-                                 (juce::uint8) ((c.getRed()   * 4 + u.getRed()   + d.getRed()   + l.getRed()   + rr.getRed())   >> 3),
-                                 (juce::uint8) ((c.getGreen() * 4 + u.getGreen() + d.getGreen() + l.getGreen() + rr.getGreen()) >> 3),
-                                 (juce::uint8) ((c.getBlue()  * 4 + u.getBlue()  + d.getBlue()  + l.getBlue()  + rr.getBlue())  >> 3));
+                                 (juce::uint8) ((p0.getRed()   * 4 + up.getRed()   + dn.getRed()   + lf.getRed()   + rt.getRed())   >> 3),
+                                 (juce::uint8) ((p0.getGreen() * 4 + up.getGreen() + dn.getGreen() + lf.getGreen() + rt.getGreen()) >> 3),
+                                 (juce::uint8) ((p0.getBlue()  * 4 + up.getBlue()  + dn.getBlue()  + lf.getBlue()  + rt.getBlue())  >> 3));
                 }
             }
-}
+        }
         {
             juce::Graphics::ScopedSaveState s (g);
             g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
             g.drawImage (st.fractal, r, juce::RectanglePlacement::stretchToFit);
         }
 
-        // the kaleidoscope: 6 mirrored trees grown from the spectrum, turning slowly
+        // nested kaleidoscopes grown from the spectrum, endlessly growing out of the centre
+        // (each ring becomes the next one: the same infinite fall as the set behind)
         if (! bg || in.level > 0.05f)
         {
-            const auto c = r.getCentre();
-            const float base = juce::jmin (r.getWidth(), r.getHeight()) * (0.11f + 0.05f * in.low + 0.05f * in.beat);
+            const double K = 2.4;
+            st.kalU += (double) dt * (0.08 + 0.3 * in.level + 0.4 * in.beat);
+            st.kalU -= std::floor (st.kalU);
+            const auto centre = r.getCentre();
+            const float unit = juce::jmin (r.getWidth(), r.getHeight());
             const float spread = 0.32f + 0.55f * in.mid + 0.2f * in.high;
-            Path p;
-            const int arms = 6;
-            for (int k = 0; k < arms; ++k)
+            const float alpha = in.silent ? 0.2f : 0.35f + 0.45f * in.level;
+            for (int level = 0; level < 4; ++level)
             {
-                const float a = st.spin + (float) k * 2.0f * pi / (float) arms;
-                kaleidoBranch (p, c, a, base, bg ? 4 : 5, spread, in);
+                const float scale = (float) std::pow (K, (double) level + st.kalU - 2.0);   // smallest -> biggest
+                const float base = unit * 0.09f * scale;
+                if (base < 2.0f) continue;
+                // fade in from the centre, fade out as it grows past the frame
+                const float fade = juce::jlimit (0.0f, 1.0f, (float) (level + st.kalU) / 1.2f) * juce::jlimit (0.0f, 1.0f, (3.6f - (float) (level + st.kalU)) / 1.2f);
+                Path p;
+                for (int k = 0; k < 6; ++k)
+                {
+                    const float a = st.spin * (level % 2 == 0 ? 1.0f : -1.0f) + (float) k * pi / 3.0f;
+                    kaleidoBranch (p, centre, a, base, bg ? 3 : 4, spread, in);
+                }
+                g.setColour (t[Role::beam].withAlpha (0.2f * alpha * fade));
+                g.strokePath (p, juce::PathStrokeType (bg ? 3.5f : 4.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.setColour (juce::Colours::white.interpolatedWith (level % 2 == 0 ? t[Role::beam] : t[Role::beamAlt], 0.4f).withAlpha (0.8f * alpha * fade));
+                g.strokePath (p, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             }
-            const float alpha = in.silent ? 0.25f : 0.45f + 0.5f * in.level;
-            g.setColour (t[Role::beam].withAlpha (0.22f * alpha));
-            g.strokePath (p, juce::PathStrokeType (bg ? 4.0f : 5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            g.setColour (juce::Colours::white.interpolatedWith (t[Role::beam], 0.4f).withAlpha (0.85f * alpha));
-            g.strokePath (p, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
         // a flash in the middle on the hits
         if (in.beat > 0.05f && ! in.silent)
         {
-            const auto c = r.getCentre();
+            const auto centre = r.getCentre();
             const float R = juce::jmin (r.getWidth(), r.getHeight()) * (0.2f + 0.25f * in.beat);
-            g.setGradientFill (juce::ColourGradient (t[Role::accent].withAlpha (0.25f * in.beat), c, t[Role::accent].withAlpha (0.0f), c.translated (R, 0.0f), true));
-            g.fillEllipse (Rectangle<float> (R * 2.0f, R * 2.0f).withCentre (c));
+            g.setGradientFill (juce::ColourGradient (t[Role::accent].withAlpha (0.2f * in.beat), centre, t[Role::accent].withAlpha (0.0f), centre.translated (R, 0.0f), true));
+            g.fillEllipse (Rectangle<float> (R * 2.0f, R * 2.0f).withCentre (centre));
         }
     }
 
@@ -3309,11 +3543,11 @@ void Roam::paint (juce::Graphics& g, Rectangle<float> body) const
         const float age = (float) (seconds - start);
         if (age < 0.0f || age > (float) length) return;
         const float a = juce::jlimit (0.0f, 1.0f, juce::jmin (age / 0.12f, ((float) length - age) / 0.3f));
-        float k = juce::jmax (0.55f, sc);
+        float k = juce::jmax (0.72f, sc);       // never smaller than readable (13 px lettering)
         const auto mouth = feet.translated (dir * 70.0f * sc, -110.0f * sc);
         const auto area = windowAt (feet.translated (0.0f, -4.0f)).reduced (3.0f);
         // long lines shrink to fit the window they are said in
-        k = juce::jmin (k, (area.getWidth() - 4.0f) / juce::jmax (1.0f, suite::textWidth (comicFont (18.6f), text) + 22.0f));
+        k = juce::jmax (0.55f, juce::jmin (k, (area.getWidth() - 4.0f) / juce::jmax (1.0f, suite::textWidth (comicFont (18.6f), text) + 22.0f)));
         const auto f = comicFont (18.6f * k);
         const float w = suite::textWidth (f, text) + 22.0f * k;
         auto box = Rectangle<float> (w, 30.0f * k).withCentre (mouth.translated (-dir * 20.0f * sc, -62.0f * sc));

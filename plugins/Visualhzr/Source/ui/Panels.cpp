@@ -44,7 +44,7 @@ void TopBar::paint (juce::Graphics& g)
     g.fillRect (r.removeFromBottom (1.0f));
 
     // logo: a beam glyph + wordmark, on a subtle plate so busy theme backgrounds never get in the way
-    const auto logoFontForPlate = suite::titleFont (19.0f);
+    const auto logoFontForPlate = suite::titleFont (15.5f);
     {
         const auto h = r.getHeight() - 16.0f;
         auto plate = juce::Rectangle<float> (h + 8.0f + suite::textWidth (logoFontForPlate, "VISUALHZR") + 14.0f, h + 6.0f)
@@ -71,9 +71,11 @@ void TopBar::paint (juce::Graphics& g)
 
     logo.removeFromLeft (8.0f);
     // "VISUAL" in the text colour, "HZR" in the accent: the name reads as two parts
-    const auto logoFont = suite::titleFont (19.0f);
-    suite::draw::glitchText (g, "VISUAL", logo, t[Role::label], logoFont, juce::Justification::centredLeft, t.grit);
-    suite::draw::glitchText (g, "HZR", logo.withTrimmedLeft (suite::textWidth (logoFont, "VISUAL")), t[Role::accent], logoFont,
+    // The Silent Rider sits high in its box: nudge it down a little to centre it on the plate
+    const auto logoFont = suite::titleFont (15.5f);
+    const auto word = logo.translated (0.0f, 2.0f);
+    suite::draw::glitchText (g, "VISUAL", word, t[Role::label], logoFont, juce::Justification::centredLeft, t.grit);
+    suite::draw::glitchText (g, "HZR", word.withTrimmedLeft (suite::textWidth (logoFont, "VISUAL")), t[Role::accent], logoFont,
                              juce::Justification::centredLeft, t.grit);
 
     // signal LED
