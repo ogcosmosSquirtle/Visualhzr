@@ -30,6 +30,7 @@ set(SUITE_BUILD_ID       "local"               CACHE STRING "Build identifier sh
 # ---- Optional formats ---------------------------------------------------------
 set(SUITE_AAX_SDK_PATH "" CACHE PATH "Path to the Avid AAX SDK (enables the AAX/Pro Tools build)")
 option(SUITE_COPY_AFTER_BUILD "Copy plugins to the system plugin folders after building" OFF)
+option(SUITE_LTO "Link-time optimisation (slower builds, slightly faster plugin; used for releases)" ON)
 
 # ---- JUCE ---------------------------------------------------------------------
 #  -DJUCE_SOURCE_DIR=/path/to/JUCE  uses a local checkout (offline builds),
@@ -65,8 +66,11 @@ set_target_properties(suite_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_subdirectory(plugins/Luma)
 
 # ---- Dev tools -------------------------------------------------------------------
-option(SUITE_BUILD_TOOLS "Build the preview app (renders the UI with a synthetic signal)" OFF)
+option(SUITE_BUILD_TOOLS "Build the preview app (renders the UI with a synthetic signal) and the tests" OFF)
+option(SUITE_BUILD_TESTS "Build only the measurement tests (used by CI)" OFF)
 if(SUITE_BUILD_TOOLS)
     add_subdirectory(tools/Preview)
+endif()
+if(SUITE_BUILD_TOOLS OR SUITE_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
