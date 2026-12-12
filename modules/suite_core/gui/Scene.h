@@ -23,7 +23,7 @@ enum Kind { none = 0, hyperdrive, comic, farm, fighter, dolphin, towers, aurora,
 
 inline juce::StringArray names()   { return { "None", "Hyperdrive (3D terrain)", "Comic villain", "Boi Burro (ox + donkey)",
                                               "Fighter jet (cockpit flight)", "Dolphin (car-stereo sea)", "Light towers (3D)",
-                                              "Aurora", "Lissajous (CRT)", "Machine room", "Skyline", "Tunnel",
+                                              "Aurora (frozen lake)", "Vector scope (CRT + knobs)", "Reactor core", "Isometric spectrum", "Neon tunnel",
                                               "Highway (night drive)", "Fractals" }; }
 
 /** Fast motion: this scene should be painted at the full frame rate (60 fps), not 30. */
@@ -54,6 +54,8 @@ struct Input
     bool wantsSpectrum = false;       // set by scenes that use `bands`
 };
 
+struct FractalDive;     // the Mandelbrot dive's background renderer (Scene.cpp)
+
 /** Animation memory of one view of a scene (each view keeps its own). */
 struct State
 {
@@ -73,11 +75,13 @@ struct State
     double lastClip = -10.0;
 
     // new scenes
-    std::vector<juce::Path> trails;                 // lissajous afterglow
+    std::vector<juce::Path> trails;                 // vector scope afterglow
+    float morph = 0.0f;                             // vector scope: shape morph
+    std::array<float, 6> knobs {};                  // vector scope: the front panel knobs
     float spin = 0.0f, tunnelZ = 0.0f, gear = 0.0f, piston = 0.0f, gauge = 0.0f;
     struct Spark { float x = 0, y = 0, vx = 0, vy = 0; double start = 0; };
     std::vector<Spark> sparks;
-    std::array<float, 24> towerH {};
+    std::vector<float> towerH;               // light towers: current heights
 
     // highway
     struct Car { float x = 0, z = 0, v = 0, brake = 0; int lane = 0, seed = 0; };
@@ -88,7 +92,13 @@ struct State
     double lastLane = -10.0, shiftAt = -10.0;
     juce::Image skyline;
 
-    // fractals
+    // fractals: a Mandelbrot dive rendered on a background thread
+    std::shared_ptr<FractalDive> dive;
+    double diveCx = -0.6, diveCy = 0.0, diveLog = 0.0, diveRot = 0.0, diveTx = -0.745, diveTy = 0.11;
+    float diveInside = 0.0f;                 // share of the last picture inside the set (black)
+    double diveNextPick = 0.0, diveFadeStart = -10.0;
+    float diveDiv = 3.0f;
+    juce::Image diveFade;                    // the end of the last dive, fading out
     juce::Image fractal;
     std::array<juce::PixelARGB, 256> palette {};
     std::vector<juce::PixelARGB> fracBuf;     // the set before the soft blur

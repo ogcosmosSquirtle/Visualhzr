@@ -181,7 +181,9 @@ public:
             auto themes = tm->getAllThemes();
             auto t = themes[0];
             for (auto& th : themes) if (th.name == name) t = th;
-            juce::Image img (juce::Image::RGB, 620, 420, true, juce::SoftwareImageType());
+            const auto sz = arg ("--anim-size", "620x420");
+            juce::Image img (juce::Image::RGB, sz.upToFirstOccurrenceOf ("x", false, true).getIntValue(),
+                             sz.fromFirstOccurrenceOf ("x", false, true).getIntValue(), true, juce::SoftwareImageType());
             suite::scene::State st;
             suite::scene::Input in;
             const auto dir = juce::File (arg ("--bench-out"));
@@ -202,6 +204,7 @@ public:
                 const auto t0 = juce::Time::getMillisecondCounterHiRes();
                 suite::scene::paint (g, img.getBounds().toFloat(), t, in, st, t.artKind(), false);
                 ms += juce::Time::getMillisecondCounterHiRes() - t0; ++n;
+                if (args.contains ("--realtime")) juce::Thread::sleep (juce::jmax (0, 33 - (int) (juce::Time::getMillisecondCounterHiRes() - t0)));
                 const int every = juce::jmax (1, arg ("--every", "60").getIntValue());
                 const int from = arg ("--from", "0").getIntValue(), to = arg ("--to", "100000").getIntValue();
                 if (i % every == every - 1 && i >= from && i <= to && dir.isDirectory())

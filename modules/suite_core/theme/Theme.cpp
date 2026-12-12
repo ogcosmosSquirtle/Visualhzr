@@ -184,7 +184,7 @@ const std::vector<Theme>& Theme::factoryPresets()
         withStyle (make ("Dolphin",      { 0x0A0B0E, 0x25272E, 0x03141A, 0x0A2C33, 0xD8E8FF, 0x6D7787, 0x58E8FF, 0x39E6FF, 0xFF4FD8, 0xFF2A2A, 0x39FFB0, 0xFFCF3A, 0xFF2A4A, 0x1FD1FF, 0x7CFF6A, 0xFF2A4A }, 0.85f, 1.6f, 0.60f, 10.0f, false, 0.04f, 0.0f, false),
                    Theme::glossyFace, true, false, 2, 1, 5),
         withStyle (make ("Tower Boot",   { 0x05070F, 0x1A2140, 0x02040C, 0x0F1838, 0xDFE8FF, 0x6A7499, 0x9FB8FF, 0x8FB7FF, 0xC9A7FF, 0x3D7BFF, 0x6FE0FF, 0xFFD36A, 0xFF4F6D, 0x2B5CFF, 0x8FB7FF, 0xFF4F6D }, 0.95f, 1.5f, 0.70f, 4.0f, false, 0.10f, 0.0f, false),
-                   Theme::frostedFace, false, false, 1, 0),
+                   Theme::frostedFace, false, false, 1, 0, scene::towers),      // the light towers live behind the panels too
         // themes with a living scene (scene::Kind) behind the panels and in the Art monitor
         withStyle (make ("Hyperdrive",    { 0x120A1F, 0x3A2458, 0x07040F, 0x2A1848, 0xF2E6FF, 0x8C79A8, 0xC9B6FF, 0x29F0FF, 0xFF3FD2, 0xFF2E88, 0x3CFFB0, 0xFFD23F, 0xFF3355, 0x29F0FF, 0xC86BFF, 0xFF2E88 }, 0.95f, 1.6f, 0.70f, 2.0f, false, 0.15f, 10.0f, true),
                    Theme::glossyFace, false, false, 2, 0, 1),
