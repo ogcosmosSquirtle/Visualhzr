@@ -131,6 +131,59 @@ namespace pages
         return result.empty() ? defaults() : result;
     }
 
+    // Built-in pages changed (new monitors): layouts saved by an older version get the new ones
+    constexpr int layoutVersion = 2;
+    constexpr int builtInPages = 5;      // Overview .. All (the Free page and the user's own pages are never replaced)
+
+    static bool overlapsBadly (const Page& p)
+    {
+        for (size_t i = 0; i < p.panels.size(); ++i)
+            for (size_t j = i + 1; j < p.panels.size(); ++j)
+            {
+                const auto a = p.panels[i].rel, b = p.panels[j].rel;
+                const auto in = a.getIntersection (b);
+                const auto smaller = juce::jmin (a.getWidth() * a.getHeight(), b.getWidth() * b.getHeight());
+                if (smaller > 0.0f && in.getWidth() * in.getHeight() > 0.3f * smaller) return true;
+            }
+        return false;
+    }
+
+    /** Brings saved pages up to date and repairs broken ones.  Returns true if something changed. */
+    bool upgrade (std::vector<Page>& list, Settings& s)
+    {
+        bool changed = false;
+        const bool stored = s.get (id::pages).toString().isNotEmpty();
+        if (stored && s.getInt (id::pagesVersion) < layoutVersion)
+            for (int i = 0; i < juce::jmin (builtInPages, (int) list.size()); ++i)
+            {
+                const auto name = list[(size_t) i].name;
+                list[(size_t) i] = defaultPage (i);
+                changed = true;
+                juce::ignoreUnused (name);
+            }
+        for (size_t i = 0; i < list.size(); ++i)
+        {
+            for (auto& panel : list[i].panels)
+            {
+                // never outside the workspace, never vanishingly small
+                auto r = panel.rel;
+                r.setWidth (juce::jlimit (0.05f, 1.0f, r.getWidth()));
+                r.setHeight (juce::jlimit (0.05f, 1.0f, r.getHeight()));
+                r.setX (juce::jlimit (0.0f, 1.0f - r.getWidth(), r.getX()));
+                r.setY (juce::jlimit (0.0f, 1.0f - r.getHeight(), r.getY()));
+                if (r != panel.rel) { panel.rel = r; changed = true; }
+            }
+            if ((int) i < builtInPages && overlapsBadly (list[i]))
+            {
+                list[i] = defaultPage ((int) i);       // a shuffled preset page comes back in order
+                changed = true;
+            }
+        }
+        if (s.getInt (id::pagesVersion) != layoutVersion)
+            s.set (id::pagesVersion, layoutVersion);
+        return changed;
+    }
+
     juce::String serialise (const std::vector<Page>& list)
     {
         juce::Array<juce::var> arr;
@@ -470,6 +523,11 @@ Workspace::Workspace (VisualhzrProcessor& p) : proc (p)
 {
     setOpaque (true);
     pagesList = pages::load (proc.settings);
+    if (pages::upgrade (pagesList, proc.settings))
+    {
+        const juce::ScopedValueSetter<bool> svs (saving, true);
+        proc.settings.set (id::pages, pages::serialise (pagesList));
+    }
     current = juce::jlimit (0, (int) pagesList.size() - 1, proc.settings.getInt (id::page));
     // the panels are built by build(), right after the window shows its waiting screen
 }
@@ -507,6 +565,11 @@ void Workspace::reloadFromSettings()
 {
     if (saving) return;
     pagesList = pages::load (proc.settings);
+    if (pages::upgrade (pagesList, proc.settings))
+    {
+        const juce::ScopedValueSetter<bool> svs (saving, true);
+        proc.settings.set (id::pages, pages::serialise (pagesList));
+    }
     current = juce::jlimit (0, (int) pagesList.size() - 1, proc.settings.getInt (id::page));
     rebuildFrames();
     if (onPagesChanged) onPagesChanged();
@@ -1052,7 +1115,10 @@ FloatingPanel::FloatingPanel (VisualhzrProcessor& p, const PanelSpec& s, juce::R
     addMouseListener (this, true);
 
     const auto minSize = minSizeFor (spec.kind) + juce::Point<int> (2 * margin, 2 * margin);
-    setBounds (screenBounds.withSize (juce::jmax (minSize.x, screenBounds.getWidth()), juce::jmax (minSize.y, screenBounds.getHeight())));
+    WindowGroupDrag::setMargin (*this, margin);
+    // never (re)open outside the screen, e.g. saved on a monitor that is not connected any more
+    setBounds (WindowGroupDrag::keepOnScreen (screenBounds.withSize (juce::jmax (minSize.x, screenBounds.getWidth()),
+                                                                      juce::jmax (minSize.y, screenBounds.getHeight())), margin));
 
     // borderless + per-pixel transparency: only the display (and its liquid sides) is visible
     int styleFlags = juce::ComponentPeer::windowIsSemiTransparent;

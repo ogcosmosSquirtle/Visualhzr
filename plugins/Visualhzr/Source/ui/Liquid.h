@@ -9,15 +9,13 @@ namespace visualhzr
 /**
     "Two drops of water" between floating windows.
 
-    Detached monitors have a thin transparent margin around their body.  In
-    that margin the side of the window deforms like liquid:
-      - approaching: the facing sides swell towards each other (surface
-        tension reaching across the gap), more the closer they get;
-      - touching: the two swellings meet and fuse into a liquid bridge that
-        wobbles and settles;
-      - grouped: the bridge stays, the windows look fused together.
-    Each window draws its own half of the bridge; both halves are computed
-    from the same shared geometry, so they meet exactly at the boundary.
+    Detached monitors have a thin transparent margin around their body.  In it,
+    the sides behave like liquid:
+      - approaching: the facing sides swell towards each other, and when close
+        the two swellings meet halfway - like drops pulling together;
+      - joining: the windows snap body to body and the liquid surges out at both
+        ends of the seam and rings down (coalescence), with a flash on the seam;
+      - joined: nothing in between, the group reads as one block.
     Windows without a margin (the mini bar) show the effect as a glow inside.
 */
 class LiquidField
@@ -33,7 +31,7 @@ public:
 
     static constexpr int floatingMargin = 12;   // transparent margin of detached monitors
     static constexpr int reach = 64;            // px: where the attraction starts
-    static constexpr double mergeMs = 950.0;    // length of the merge animation
+    static constexpr double mergeMs = 650.0;    // length of the merge animation
 
 private:
     struct Link

@@ -41,6 +41,14 @@ public:
     /** Magnet: offset that makes r join a neighbour, aligned by the top (0,0 = nothing near). */
     static juce::Point<int> snapOffset (juce::Rectangle<int> r, const std::vector<juce::Rectangle<int>>& others);
 
+    /** The visible body of a floating window (its bounds minus the transparent liquid margin,
+        stored by the window in the "vhzLiquidMargin" property).  Windows touch body to body. */
+    static juce::Rectangle<int> bodyOf (const juce::Component& c);
+    static void setMargin (juce::Component& c, int margin)   { c.getProperties().set ("vhzLiquidMargin", margin); }
+
+    /** Window bounds moved (not resized) so that the body stays inside the screen it is on. */
+    static juce::Rectangle<int> keepOnScreen (juce::Rectangle<int> windowBounds, int margin);
+
     static constexpr int snapDistance = 14;
 
 private:

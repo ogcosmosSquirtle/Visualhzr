@@ -3,6 +3,40 @@
 namespace visualhzr
 {
 
+static int marginOf (const juce::Component& c)   { return (int) c.getProperties().getWithDefault ("vhzLiquidMargin", 0); }
+
+juce::Rectangle<int> WindowGroupDrag::bodyOf (const juce::Component& c)
+{
+    return c.getScreenBounds().reduced (marginOf (c));
+}
+
+static juce::Rectangle<int> screenAreaFor (juce::Rectangle<int> r)
+{
+    if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (r))
+        return d->userBounds.toNearestInt();
+    if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        return d->userBounds.toNearestInt();
+    return {};
+}
+
+/** Offset that brings `body` inside `area` (zero if it already is). */
+static juce::Point<int> insideOffset (juce::Rectangle<int> body, juce::Rectangle<int> area)
+{
+    if (area.isEmpty()) return {};
+    juce::Point<int> d;
+    if (body.getRight() > area.getRight())   d.x = area.getRight() - body.getRight();
+    if (body.getX() + d.x < area.getX())     d.x = area.getX() - body.getX();
+    if (body.getBottom() > area.getBottom()) d.y = area.getBottom() - body.getBottom();
+    if (body.getY() + d.y < area.getY())     d.y = area.getY() - body.getY();
+    return d;
+}
+
+juce::Rectangle<int> WindowGroupDrag::keepOnScreen (juce::Rectangle<int> windowBounds, int margin)
+{
+    const auto body = windowBounds.reduced (margin);
+    return windowBounds + insideOffset (body, screenAreaFor (body));
+}
+
 static bool touching (juce::Rectangle<int> a, juce::Rectangle<int> b)
 {
     const int tol = 2;
@@ -23,7 +57,7 @@ std::vector<juce::Component*> WindowGroupDrag::groupOf (juce::Component& w, cons
         for (auto* o : all)
         {
             if (o == nullptr || std::find (group.begin(), group.end(), o) != group.end()) continue;
-            if (touching (c->getScreenBounds(), o->getScreenBounds()))
+            if (touching (bodyOf (*c), bodyOf (*o)))
             {
                 group.push_back (o);
                 queue.push_back (o);
@@ -46,7 +80,7 @@ void WindowGroupDrag::begin (juce::Component& dragged, const std::vector<juce::C
         members.push_back ({ c, c->getScreenBounds() });
     for (auto* c : all)
         if (c != nullptr && std::find (group.begin(), group.end(), c) == group.end())
-            targets.push_back (c->getScreenBounds());
+            targets.push_back (bodyOf (*c));
 }
 
 juce::Point<int> WindowGroupDrag::snapOffset (juce::Rectangle<int> r, const std::vector<juce::Rectangle<int>>& others)
@@ -86,10 +120,22 @@ void WindowGroupDrag::drag (juce::Point<int> mouse)
 {
     if (primary == nullptr || members.empty()) return;
     const auto delta = mouse - startMouse;
-    const auto moved = members.front().second + delta;
-    const auto snap = snapping ? snapOffset (moved, targets) : juce::Point<int>();
+    const auto primaryBody = members.front().second.reduced (marginOf (*members.front().first)) + delta;
+    auto move = delta + (snapping ? snapOffset (primaryBody, targets) : juce::Point<int>());
+
+    // the whole group stays on the screen the dragged window is on
+    juce::Rectangle<int> groupBody;
     for (auto& [c, start] : members)
-        c->setBounds (start + delta + snap);
+    {
+        const auto b = start.reduced (marginOf (*c)) + move;
+        groupBody = groupBody.isEmpty() ? b : groupBody.getUnion (b);
+    }
+    const auto area = screenAreaFor (primaryBody + (move - delta));
+    if (! area.isEmpty() && groupBody.getWidth() <= area.getWidth() && groupBody.getHeight() <= area.getHeight())
+        move += insideOffset (groupBody, area);
+
+    for (auto& [c, start] : members)
+        c->setBounds (start + move);
 }
 
 void WindowGroupDrag::end()
@@ -102,11 +148,14 @@ void WindowGroupDrag::end()
 juce::Rectangle<int> WindowGroupDrag::snapResize (juce::Rectangle<int> r, int edges, juce::Component& self,
                                                   const std::vector<juce::Component*>& all)
 {
+    // r is the window being resized; edges snap body to body, and the body stays on screen
+    const int m = marginOf (self);
+    auto body = r.reduced (m);
     std::vector<int> xs, ys;
     for (auto* c : all)
     {
         if (c == nullptr || c == &self) continue;
-        const auto b = c->getScreenBounds();
+        const auto b = bodyOf (*c);
         xs.insert (xs.end(), { b.getX(), b.getRight() });
         ys.insert (ys.end(), { b.getY(), b.getBottom() });
     }
@@ -115,25 +164,35 @@ juce::Rectangle<int> WindowGroupDrag::snapResize (juce::Rectangle<int> r, int ed
         for (auto c : cands) if (std::abs (c - v) <= snapDistance) return c;
         return v;
     };
-    if (edges & 1) r.setLeft (snap (r.getX(), xs));
-    if (edges & 2) r.setRight (snap (r.getRight(), xs));
-    if (edges & 4) r.setTop (snap (r.getY(), ys));
-    if (edges & 8) r.setBottom (snap (r.getBottom(), ys));
-    return r;
+    if (edges & 1) body.setLeft (snap (body.getX(), xs));
+    if (edges & 2) body.setRight (snap (body.getRight(), xs));
+    if (edges & 4) body.setTop (snap (body.getY(), ys));
+    if (edges & 8) body.setBottom (snap (body.getBottom(), ys));
+
+    const auto area = screenAreaFor (body);
+    if (! area.isEmpty())
+    {
+        if (edges & 1) body.setLeft (juce::jmax (body.getX(), area.getX()));
+        if (edges & 2) body.setRight (juce::jmin (body.getRight(), area.getRight()));
+        if (edges & 4) body.setTop (juce::jmax (body.getY(), area.getY()));
+        if (edges & 8) body.setBottom (juce::jmin (body.getBottom(), area.getBottom()));
+    }
+    return body.expanded (m);
 }
 
 juce::Rectangle<int> WindowGroupDrag::unstuckBounds (juce::Component& w, const std::vector<juce::Component*>& all)
 {
     // the smallest hop that leaves the window clear of the windows it was glued to
-    const auto r = w.getScreenBounds();
+    const int m = marginOf (w);
+    const auto r = bodyOf (w);
     const auto group = groupOf (w, all);
-    if (group.size() < 2) return r;
+    if (group.size() < 2) return w.getScreenBounds();
 
     juce::Point<int> pref;
     for (auto* o : group)
     {
         if (o == &w) continue;
-        const auto b = o->getScreenBounds();
+        const auto b = bodyOf (*o);
         if (std::abs (b.getRight() - r.getX()) <= 2)  pref.x += 1;
         if (std::abs (r.getRight() - b.getX()) <= 2)  pref.x -= 1;
         if (std::abs (b.getBottom() - r.getY()) <= 2) pref.y += 1;
@@ -146,19 +205,16 @@ juce::Rectangle<int> WindowGroupDrag::unstuckBounds (juce::Component& w, const s
     for (auto d : { juce::Point<int> (0, 1), { 1, 0 }, { -1, 0 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } })
         if (d != pref) dirs.push_back (d);
 
-    juce::Rectangle<int> area;
-    if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (r))
-        area = d->userBounds.toNearestInt();
-
-    auto clear = [&] (juce::Rectangle<int> m)
+    const auto area = screenAreaFor (r);
+    auto clear = [&] (juce::Rectangle<int> mb)
     {
         for (auto* o : all)
         {
             if (o == nullptr || o == &w) continue;
-            const auto b = o->getScreenBounds();
-            if (touching (m, b)) return false;
+            const auto b = bodyOf (*o);
+            if (touching (mb, b)) return false;
             const bool wasGlued = std::find (group.begin(), group.end(), o) != group.end();
-            if (wasGlued && b.expanded (snapDistance + 4).intersects (m)) return false;
+            if (wasGlued && b.expanded (snapDistance + 4).intersects (mb)) return false;
         }
         return true;
     };
@@ -166,11 +222,11 @@ juce::Rectangle<int> WindowGroupDrag::unstuckBounds (juce::Component& w, const s
     for (int dist = snapDistance + 26; dist < 2400; dist += 12)
         for (auto d : dirs)
         {
-            auto m = r.translated (d.x * dist, d.y * dist);
-            if (! area.isEmpty()) m = m.constrainedWithin (area);
-            if (clear (m)) return m;
+            auto mb = r.translated (d.x * dist, d.y * dist);
+            if (! area.isEmpty()) mb = mb.constrainedWithin (area);
+            if (clear (mb)) return mb.expanded (m);
         }
-    return r.translated (snapDistance + 26, snapDistance + 26);
+    return r.translated (snapDistance + 26, snapDistance + 26).expanded (m);
 }
 
 } // namespace visualhzr
