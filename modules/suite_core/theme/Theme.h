@@ -61,8 +61,9 @@ struct Theme
     bool  graticule    = false;  //        oscilloscope graticule (divisions + minor ticks) on scopes
     int   backdrop     = 0;      //        workspace background: 0 HUD grid, 1 light towers, 2 clean, 3 cockpit HUD
     int   mascot       = 0;      //        standby animation: 0 none, 1 dolphin
+    int   scene        = 0;      //        animated art behind the panels and in the Art monitor (scene::Kind)
 
-    enum Face { plainFace = 0, brushedFace, glossyFace, frostedFace };
+    enum Face { plainFace = 0, brushedFace, glossyFace, frostedFace, comicFace, woodFace, numFaces };
 
     juce::Colour  operator[] (Role r) const noexcept  { return colours[(size_t) r]; }
     juce::Colour& operator[] (Role r) noexcept        { return colours[(size_t) r]; }

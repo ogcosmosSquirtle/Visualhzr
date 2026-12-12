@@ -75,7 +75,55 @@ void VisualAnalyzer::tick()
     proc.ring.copyLatest (latestL.data(), latestR.data(), latestSize);
     if (now < spectrumWantedUntil)
         updateSpectrum (frameMs);
+    updateScene (frameMs);
     ++frameCounter;
+}
+
+void VisualAnalyzer::updateScene (float dt)
+{
+    auto& s = scene;
+    const auto nowMs = juce::Time::getMillisecondCounterHiRes();
+    s.seconds = nowMs / 1000.0;
+    s.silent = isStandby();
+
+    // the samples of this frame: low band (< 150 Hz), high band (> 3 kHz), the rest is "mid"
+    const auto sr = getSampleRate();
+    const int n = juce::jlimit (64, latestSize, (int) (sr * (double) dt / 1000.0));
+    const float* L = latestL.data() + latestSize - n;
+    const float* R = latestR.data() + latestSize - n;
+    const auto aLow  = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 150.0 / sr));
+    const auto aHigh = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 3000.0 / sr));
+    double eLow = 0, eHigh = 0, eAll = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        const float m = 0.5f * (L[i] + R[i]);
+        sceneLow += aLow * (m - sceneLow);
+        sceneHp  += aHigh * (m - sceneHp);
+        const float hi = m - sceneHp;
+        eLow += (double) sceneLow * sceneLow;
+        eHigh += (double) hi * hi;
+        eAll += (double) m * m;
+    }
+    auto toDb = [n] (double e) { return (float) (10.0 * std::log10 (e / (double) n + 1.0e-12)); };
+    auto norm = [] (float db, float floor, float top) { return juce::jlimit (0.0f, 1.0f, (db - floor) / (top - floor)); };
+    const float lowDb = toDb (eLow), highDb = toDb (eHigh), midDb = toDb (juce::jmax (0.0, eAll - eLow - eHigh));
+    auto follow = [dt] (float& v, float target) { v += (target - v) * juce::jlimit (0.0f, 1.0f, dt / (target > v ? 30.0f : 160.0f)); };
+    follow (s.low,  s.silent ? 0.0f : norm (lowDb,  -50.0f, -8.0f));
+    follow (s.mid,  s.silent ? 0.0f : norm (midDb,  -54.0f, -10.0f));
+    follow (s.high, s.silent ? 0.0f : norm (highDb, -60.0f, -16.0f));
+    follow (s.level, s.silent ? 0.0f : norm (juce::jmax (meters.rmsDb[0], meters.rmsDb[1]), -48.0f, -6.0f));
+
+    // beat: the low band jumps above its recent average
+    lowAvgDb += (lowDb - lowAvgDb) * juce::jlimit (0.0f, 1.0f, dt / 400.0f);
+    if (! s.silent && lowDb > -42.0f && lowDb - lowAvgDb > 3.0f && nowMs - lastBeatMs > 180.0)
+    {
+        s.beat = 1.0f;
+        lastBeatMs = nowMs;
+    }
+    else
+        s.beat *= std::exp (-dt / 180.0f);
+
+    s.clip = juce::jmax (meters.peakDb[0], meters.peakDb[1]) >= -0.05f;
 }
 
 void VisualAnalyzer::resetPeakHolds()

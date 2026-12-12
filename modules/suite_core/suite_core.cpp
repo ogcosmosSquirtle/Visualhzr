@@ -4,6 +4,7 @@
 #include "theme/ThemeManager.cpp"
 #include "gui/Fonts.cpp"
 #include "gui/Draw.cpp"
+#include "gui/Scene.cpp"
 #include "gui/SuiteLookAndFeel.cpp"
 #include "gui/Widgets.cpp"
 #include "gui/ThemeEditor.cpp"

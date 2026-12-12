@@ -6,9 +6,9 @@ namespace visualhzr
 {
 
 /** The displays the user can put on screen. */
-enum class ViewType { scope = 0, xy, spectrum, spectrogram, loudness, waveform, vu, stereometer, count };
+enum class ViewType { scope = 0, xy, spectrum, spectrogram, loudness, waveform, vu, stereometer, art, count };
 
-inline juce::StringArray viewNames()      { return { "Scope", "X-Y", "Spectrum", "Spectrogram", "Loudness", "Waveform", "VU", "Stereometer" }; }
+inline juce::StringArray viewNames()      { return { "Scope", "X-Y", "Spectrum", "Spectrogram", "Loudness", "Waveform", "VU", "Stereometer", "Art" }; }
 inline juce::StringArray viewTooltips()
 {
     return { "Oscilloscope: the waveform in real time, triggered so it stands still (1)",
@@ -18,7 +18,8 @@ inline juce::StringArray viewTooltips()
              "Loudness history: momentary + short-term vs your target (5)",
              "Waveform history: the last seconds of audio (6)",
              "Classic VU meter: analog needles with 300 ms ballistics, 0 VU = your reference level (7)",
-             "Stereometer: where the sound sits left/right, how wide it is, phase and balance (8)" };
+             "Stereometer: where the sound sits left/right, how wide it is, phase and balance (8)",
+             "Art: the theme's living scene, reacting to the music (choose a scene in the theme editor)" };
 }
 
 //==============================================================================
@@ -51,7 +52,7 @@ namespace id
     VHZ_ID (slope) VHZ_ID (fftOrder) VHZ_ID (specSmoothing) VHZ_ID (specMode) VHZ_ID (peakHold) VHZ_ID (specFloor)
     VHZ_ID (scopeMs) VHZ_ID (scopeMode)
     VHZ_ID (xyAutoGain) VHZ_ID (xyDots)
-    VHZ_ID (vuRef) VHZ_ID (vuFace) VHZ_ID (vuMono) VHZ_ID (stMode)
+    VHZ_ID (vuRef) VHZ_ID (vuFace) VHZ_ID (vuMono) VHZ_ID (stMode) VHZ_ID (sceneAnim)
     VHZ_ID (waveSeconds) VHZ_ID (loudMinutes)
     VHZ_ID (autoReset) VHZ_ID (standby) VHZ_ID (smart) VHZ_ID (fps) VHZ_ID (diag) VHZ_ID (source)
     VHZ_ID (layouts) VHZ_ID (blocksMask) VHZ_ID (sameLayout)
@@ -90,6 +91,7 @@ public:
         def (id::vuFace, 0);            // 0 classic ivory, 1 theme
         def (id::vuMono, false);
         def (id::stMode, 0);            // 0 polar level, 1 polar dots
+        def (id::sceneAnim, true);      // the theme's scene also moves behind the panels
         def (id::waveSeconds, 8.0f);
         def (id::loudMinutes, 1.0f);
         def (id::autoReset, true);

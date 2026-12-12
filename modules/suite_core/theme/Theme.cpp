@@ -47,7 +47,8 @@ bool Theme::operator== (const Theme& o) const noexcept
     return name == o.name && colours == o.colours && juce::exactlyEqual (glow, o.glow) && juce::exactlyEqual (beamWidth, o.beamWidth)
         && juce::exactlyEqual (persistence, o.persistence) && juce::exactlyEqual (cornerRadius, o.cornerRadius) && scanlines == o.scanlines
         && juce::exactlyEqual (grit, o.grit) && juce::exactlyEqual (chamfer, o.chamfer) && hud == o.hud
-        && face == o.face && segment == o.segment && graticule == o.graticule && backdrop == o.backdrop && mascot == o.mascot;
+        && face == o.face && segment == o.segment && graticule == o.graticule && backdrop == o.backdrop && mascot == o.mascot
+        && scene == o.scene;
 }
 
 //==============================================================================
@@ -76,6 +77,7 @@ juce::var Theme::toVar() const
     root->setProperty ("graticule", graticule);
     root->setProperty ("backdrop", backdrop);
     root->setProperty ("mascot", mascot);
+    root->setProperty ("scene", scene);
     return juce::var (root);
 }
 
@@ -111,11 +113,12 @@ Theme Theme::fromVar (const juce::var& v, const Theme& fallback)
     t.grit         = juce::jlimit (0.0f, 1.0f,  (float) v.getProperty ("grit", fallback.grit));
     t.chamfer      = juce::jlimit (0.0f, 20.0f, (float) v.getProperty ("chamfer", fallback.chamfer));
     t.hud          = (bool) v.getProperty ("hud", fallback.hud);
-    t.face         = juce::jlimit (0, 3, (int) v.getProperty ("face", fallback.face));
+    t.face         = juce::jlimit (0, (int) numFaces - 1, (int) v.getProperty ("face", fallback.face));
     t.segment      = (bool) v.getProperty ("segment", fallback.segment);
     t.graticule    = (bool) v.getProperty ("graticule", fallback.graticule);
     t.backdrop     = juce::jlimit (0, 3, (int) v.getProperty ("backdrop", fallback.backdrop));
     t.mascot       = juce::jlimit (0, 1, (int) v.getProperty ("mascot", fallback.mascot));
+    t.scene        = juce::jlimit (0, 3, (int) v.getProperty ("scene", fallback.scene));
     return t;
 }
 
@@ -149,9 +152,9 @@ namespace
 
 namespace
 {
-    Theme withStyle (Theme t, int face, bool segment, bool graticule, int backdrop, int mascot)
+    Theme withStyle (Theme t, int face, bool segment, bool graticule, int backdrop, int mascot, int scene = 0)
     {
-        t.face = face; t.segment = segment; t.graticule = graticule; t.backdrop = backdrop; t.mascot = mascot;
+        t.face = face; t.segment = segment; t.graticule = graticule; t.backdrop = backdrop; t.mascot = mascot; t.scene = scene;
         return t;
     }
 }
@@ -178,6 +181,13 @@ const std::vector<Theme>& Theme::factoryPresets()
                    Theme::glossyFace, true, false, 2, 1),
         withStyle (make ("Tower Boot",   { 0x05070F, 0x1A2140, 0x02040C, 0x0F1838, 0xDFE8FF, 0x6A7499, 0x9FB8FF, 0x8FB7FF, 0xC9A7FF, 0x3D7BFF, 0x6FE0FF, 0xFFD36A, 0xFF4F6D, 0x2B5CFF, 0x8FB7FF, 0xFF4F6D }, 0.95f, 1.5f, 0.70f, 4.0f, false, 0.10f, 0.0f, false),
                    Theme::frostedFace, false, false, 1, 0),
+        // themes with a living scene (scene::Kind) behind the panels and in the Art monitor
+        withStyle (make ("Hyperdrive",    { 0x120A1F, 0x3A2458, 0x07040F, 0x2A1848, 0xF2E6FF, 0x8C79A8, 0xC9B6FF, 0x29F0FF, 0xFF3FD2, 0xFF2E88, 0x3CFFB0, 0xFFD23F, 0xFF3355, 0x29F0FF, 0xC86BFF, 0xFF2E88 }, 0.95f, 1.6f, 0.70f, 2.0f, false, 0.15f, 10.0f, true),
+                   Theme::glossyFace, false, false, 2, 0, 1),
+        withStyle (make ("Comic Villain", { 0xF1E6C8, 0x111111, 0x111111, 0x3A3A3A, 0x111111, 0x5A4E3C, 0xF1E6C8, 0xFFD23F, 0x2BB3C0, 0xE23A2E, 0x3FA34D, 0xFFC21A, 0xE23A2E, 0x2BB3C0, 0xFFD23F, 0xE23A2E }, 0.25f, 2.2f, 0.50f, 0.0f, false, 0.10f, 0.0f, false),
+                   Theme::comicFace, false, false, 2, 0, 2),
+        withStyle (make ("Boi Burro",     { 0x6B4A2E, 0x3B2615, 0x1E2416, 0x34402A, 0xF6EAD2, 0xC9AE86, 0xE9DDB8, 0xF2C14E, 0x4E8FD6, 0xD9622B, 0x8DBF4A, 0xF2A93B, 0xD9452B, 0x8DBF4A, 0xF2C14E, 0xD9452B }, 0.45f, 1.7f, 0.60f, 5.0f, false, 0.35f, 0.0f, false),
+                   Theme::woodFace, false, false, 2, 0, 3),
         make ("Signal",     { 0x000000, 0xFFFFFF, 0x000000, 0x3A3A3A, 0xFFFFFF, 0xC4C4C4, 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0xFFFF00, 0x00FF66, 0xFFAA00, 0xFF3355, 0x00FF66, 0xFFFF00, 0xFF3355 }, 0.0f,  2.0f, 0.30f, 2.0f, false, 0.0f,  0.0f, false),
     };
     return presets;

@@ -17,17 +17,18 @@ identidade visual própria.
 | | |
 |---|---|
 | **Espaço de trabalho livre** | Cada ecrã, o painel de níveis e cada bloco de medição é um painel: arrasta-o (borda de cima, aparece ao passar o rato) para qualquer sítio, redimensiona por qualquer borda/canto, com encaixe magnético. Duplo clique na borda de cima maximiza. **+** adiciona quantos ecrãs quiseres (até repetidos) |
-| **Páginas** | As abas do topo são páginas com disposições prontas: Overview, Master, Stereo, Spectral, **All (os 6 ecrãs ao mesmo tempo)** e Free. Cada página guarda a tua disposição |
+| **Páginas** | As abas do topo são páginas com disposições prontas: Overview, Master, Stereo (X‑Y + stereometer + VU), Spectral, **All (8 ecrãs ao mesmo tempo)** e Free (com o monitor Art). Cada página guarda a tua disposição |
 | **Janelas flutuantes** | Qualquer painel pode ser destacado para uma janela **sem moldura**, em qualquer sítio do ecrã (até noutro monitor), sempre por cima (alfinete). Move-se pela barra que aparece ao passar o rato; redimensiona pelas bordas. Fecha (x) e o painel volta à página |
-| **Grupos magnéticos** | Ao aproximar janelas destacadas (e a mini bar) as bordas atraem-se como **duas gotas de água**; ao tocarem fundem-se num grupo que se move junto. **Shift + arrastar** move só uma janela (para a tirar do grupo ou mudar a disposição) |
-| **Gravar clips** | Botão **REC** em cada monitor (sempre visível nas janelas destacadas) e na barra de topo: grava o que o Visualhzr está a ouvir (DAW, sons do sistema ou entrada) para WAV 24-bit em `Música/Visualhzr Recordings`. No fim aparece um **clip que se arrasta diretamente para uma pista do DAW** |
+| **Grupos magnéticos** | Ao aproximar janelas destacadas (e a mini bar) as **laterais deformam-se como líquido** (duas gotas a juntarem-se); ao tocarem fundem-se num grupo que se move junto, alinhado pelo topo. Botão **descolar** (ao lado do x) separa a janela do grupo. **Shift + arrastar** move só uma janela, **Alt + arrastar** move sem íman |
+| **Gravar clips** | Botão **REC** discreto (cinzento claro, só aparece com o rato no canto do monitor) em cada monitor e na barra de topo: grava o que o Visualhzr está a ouvir (DAW, sons do sistema ou entrada) para WAV 24-bit em `Música/Visualhzr Recordings`. No fim aparece um **clip que se arrasta diretamente para uma pista do DAW** |
 | **Fonte de áudio** | DAW (a pista onde está), **Sons do sistema** (tudo o que o Windows reproduz, sem microfone) ou Entrada de áudio (Standalone). O Standalone **nunca** reproduz o som de entrada nas colunas |
-| **6 ecrãs** | Osciloscópio com trigger (a forma de onda fica parada) · X‑Y/goniómetro com rasto de fósforo · Espectro (hover mostra Hz + nota musical + dB) · Espectrograma · Histórico de loudness vs alvo · Histórico de waveform com zonas de clip |
+| **9 ecrãs** | Osciloscópio com trigger (a forma de onda fica parada) · X‑Y/goniómetro com rasto de fósforo · Espectro (hover mostra Hz + nota musical + dB) · Espectrograma · Histórico de loudness vs alvo · Histórico de waveform com zonas de clip · **VU clássico** (ponteiros analógicos, balística de 300 ms, 0 VU = referência escolhida, mostrador de marfim retroiluminado ou nas cores do tema) · **Stereometer** (nível polar: onde está a energia entre L, M, R e as zonas fora de fase; correlação, balanço, largura) · **Art** (a cena viva do tema) |
 | **6 blocos de medição** | Momentary · Short‑term · Integrated (EBU R128 com gating) · True peak (oversampling 4×) · Dinâmica (PLR + LRA) · Correlação/largura |
 | **Níveis** | Barras L/R com peak + RMS + hold + LEDs de clip, e barra de loudness com o alvo marcado |
 | **Mini bar** | Faixa compacta, sempre por cima, que fica aberta mesmo com a janela do plugin fechada. Arrasta‑se e encaixa nos bordos do ecrã (estilo MiniMeters) |
 | **Estética** | Estilo "sujo futurista": grão, riscos, cantos cortados, molduras HUD, riscas de perigo nos alertas — tudo regulável no editor de temas (Grit, Cut corners, HUD marks) |
-| **Temas** | 13 presets: Grime (defeito), Rust, Lab Cream, Carbon, Phosphor, Amber, Arctic, Dusk, **Oscilloscope** (inspirado no Tektronix 453: alumínio escovado, azul Tek, CRT verde com grelha), **Fighter Jet** (cockpit: HUD verde, âmbar/vermelho de alerta, escada de inclinação no fundo), **Dolphin** (auto-rádio dos anos 90: plástico preto brilhante, números LCD de 7 segmentos, golfinho animado em standby), **Tower Boot** (arranque de consola Y2K: vidro fosco azul e torres de luz), Signal. Superfícies (metal escovado / plástico brilhante / vidro fosco), números LCD, grelha de osciloscópio, fundo e mascote reguláveis, editor de todas as cores, “**uma cor → tema completo**”, brilho, espessura do feixe, rasto de fósforo, arredondamento, scanlines CRT. Guardar / importar / exportar `.json`. O tema é **partilhado por todas as instâncias e por todos os plugins do futuro pack**, ao vivo |
+| **Cenas vivas** | Temas com uma cena animada que reage à música, atrás dos painéis e no monitor **Art**: **Hyperdrive** (terreno 3D feito do espectro a voar na tua direção), **Comic Villain** (BD: vilão mascarado ao microfone, pontos de impressão, linhas de velocidade, onomatopeias nas batidas e "KRAK!" no clip), **Boi Burro** (paisagem 3D low‑poly com sobreiro: o boi acena com os graves, o burro mexe as orelhas com os agudos e zurra "I‑Ó!" quando há clip; em silêncio cai a noite e adormecem). Motor 3D por software em `suite_core` (serve todo o pack) |
+| **Temas** | 16 presets: Grime (defeito), Rust, Lab Cream, Carbon, Phosphor, Amber, Arctic, Dusk, **Oscilloscope** (inspirado no Tektronix 453: alumínio escovado, azul Tek, CRT verde com grelha), **Fighter Jet** (cockpit: HUD verde, âmbar/vermelho de alerta, escada de inclinação no fundo), **Dolphin** (auto-rádio dos anos 90: plástico preto brilhante, números LCD de 7 segmentos, golfinho animado em standby), **Tower Boot** (arranque de consola Y2K: vidro fosco azul e torres de luz), Hyperdrive, Comic Villain, Boi Burro, Signal. Superfícies (metal escovado / plástico brilhante / vidro fosco / **tinta de BD** / **madeira**), cena viva, números LCD, grelha de osciloscópio, fundo e mascote reguláveis, editor de todas as cores, “**uma cor → tema completo**”, brilho, espessura do feixe, rasto de fósforo, arredondamento, scanlines CRT. Guardar / importar / exportar `.json`. O tema é **partilhado por todas as instâncias e por todos os plugins do futuro pack**, ao vivo |
 | **Alvos de loudness** | Streaming −14 · Apple −16 · Loud master −9 · Club −7 · EBU R128 −23 · ATSC −24 · Mixing −18 · Custom. Todas as cores (verde/âmbar/vermelho) adaptam‑se ao alvo |
 
 ### Sempre ligado, sempre pronto
@@ -60,15 +61,31 @@ O VST3 passa o **pluginval no nível de rigor máximo (10)**, incluindo os teste
 
 ## Instalar (uso pessoal / teste)
 
-### Opção A — descarregar do GitHub Actions (recomendado)
-1. Põe este repositório no GitHub (privado serve). O workflow `.github/workflows/build.yml` compila
-   automaticamente para **Windows, macOS (Apple Silicon + Intel) e Linux**, corre os testes e o pluginval.
-2. Em *Actions* → último run → *Artifacts*, descarrega `Visualhzr-Windows`, `Visualhzr-macOS` ou `Visualhzr-Linux`.
-3. Copia para a pasta de plugins:
+### Opção A — instalador (recomendado)
+Em *Actions* → último run → *Artifacts*:
+
+| Sistema | Artifact | O que faz |
+|---|---|---|
+| **Windows** | `Visualhzr-Installer-Windows` → `Visualhzr-Setup-x.y.z.exe` | Escolhes **VST3** (vai para `C:\Program Files\Common Files\VST3`, a pasta que todos os DAWs leem) e/ou **Standalone** (menu Iniciar + atalho). Opção de copiar o VST3 para mais uma pasta. No fim mostra, para cada DAW encontrado no PC, onde fazer o *rescan*. Desinstala-se em *Definições → Aplicações* |
+| **macOS** | `Visualhzr-Installer-macOS` → `.pkg` | Escolhes VST3, AU (Logic/GarageBand) e/ou Standalone |
+| **Linux** | `Visualhzr-main-Linux` (zip) | copia `Visualhzr.vst3` para `~/.vst3/`, `Visualhzr.lv2` para `~/.lv2/` |
+
+Os instaladores de teste não estão assinados: no Windows o SmartScreen avisa (*Mais informações → Executar mesmo assim*);
+no macOS abre o `.pkg` com clique direito → *Abrir*.
+
+**FL Studio não mostra o plugin?**
+1. *Options → Manage plugins* → confirma que `C:\Program Files\Common Files\VST3` está nas pastas → **Find installed plugins** (com *Verify plugins* ligado).
+2. O Visualhzr aparece na lista em *Installed → Effects → VST3*. **Clica na estrela ao lado** para o tornar favorito:
+   só os favoritos aparecem no menu de efeitos do mixer (ou usa *More plugins...* no slot do mixer).
+3. Um `.vst3` no Windows já **é** a DLL (dentro de `Visualhzr.vst3\Contents\x86_64-win\`): não falta nenhum `.dll`.
+   Desde esta versão o runtime de C++ vai dentro do plugin (sem depender do Visual C++ Redistributable do PC).
+
+### Opção A2 — zips sem instalador
+Também em *Artifacts* (`Visualhzr-main-Windows/macOS/Linux`). Copia para a pasta de plugins:
 
 | Sistema | Formato | Pasta |
 |---|---|---|
-| Windows | `Visualhzr.vst3` | `C:\Program Files\Common Files\VST3\` |
+| Windows | `Visualhzr.vst3` (a pasta inteira) | `C:\Program Files\Common Files\VST3\` |
 | macOS | `Visualhzr.component` (AU — Logic, GarageBand) | `~/Library/Audio/Plug-Ins/Components/` |
 | macOS | `Visualhzr.vst3` | `~/Library/Audio/Plug-Ins/VST3/` |
 | Linux | `Visualhzr.vst3` / `Visualhzr.lv2` | `~/.vst3/` / `~/.lv2/` |
@@ -78,9 +95,9 @@ No macOS, como os binários de teste não estão assinados, remove a quarentena 
 xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/Visualhzr.component ~/Library/Audio/Plug-Ins/VST3/Visualhzr.vst3
 ```
 
-4. No DAW: re‑scan de plugins e insere o **Visualhzr** no **master** (ou em qualquer pista/bus).
-   Ableton, FL Studio, Cubase, Studio One, Reaper, Bitwig (VST3) · Logic/GarageBand (AU) · Ardour (LV2).
-   Pro Tools precisa de AAX (ver abaixo).
+No DAW: re‑scan de plugins e insere o **Visualhzr** no **master** (ou em qualquer pista/bus).
+Ableton, FL Studio, Cubase, Studio One, Reaper, Bitwig (VST3) · Logic/GarageBand (AU) · Ardour (LV2).
+Pro Tools precisa de AAX (ver abaixo).
 
 ### Opção B — compilar localmente
 Requisitos: CMake ≥ 3.22 e um compilador C++20 (Xcode no macOS, Visual Studio 2022 no Windows, GCC/Clang no Linux).

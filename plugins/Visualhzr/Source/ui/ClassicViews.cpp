@@ -445,4 +445,29 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
                         area.removeFromTop (14.0f), t[Role::screenText].withAlpha (0.8f), 9.5f, juce::Justification::centredRight);
 }
 
+//==============================================================================
+//  ART: the theme's scene
+//==============================================================================
+void ArtDisplay::fillMenu (juce::PopupMenu& m)
+{
+    addToggle (m, "Animate the background behind the panels too", id::sceneAnim);
+    if (theme().scene == 0)
+        m.addItem ("This theme has no scene: showing Hyperdrive (pick one in the theme editor, T)", false, false, [] {});
+}
+
+void ArtDisplay::frame()
+{
+    // 30 fps is plenty for the artwork (10 in standby): half the CPU of the meters' 60 fps
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (now - lastPaintMs < (an.isStandby() ? 100.0 : 32.0)) return;
+    lastPaintMs = now;
+    repaint();
+}
+
+void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
+{
+    const auto& t = theme();
+    suite::scene::paint (g, r, t, an.scene, state, t.scene != 0 ? t.scene : (int) suite::scene::hyperdrive, false);
+}
+
 } // namespace visualhzr

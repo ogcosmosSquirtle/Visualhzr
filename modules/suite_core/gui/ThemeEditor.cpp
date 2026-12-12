@@ -176,7 +176,7 @@ public:
         setupSlider (grit,        0.0, 1.0,  0.01, "Grain, scratches and dust: from clean to well-worn");
         setupSlider (chamfer,     0.0, 16.0, 0.5,  "Cut corners (futuristic). 0 = rounded corners");
 
-        surface.addItemList ({ "Plain", "Brushed metal", "Glossy plastic", "Frosted glass" }, 1);
+        surface.addItemList ({ "Plain", "Brushed metal", "Glossy plastic", "Frosted glass", "Comic ink (paper)", "Wood planks" }, 1);
         surface.setTooltip ("Material of the body and panels");
         surface.onChange = [this] { pushStyle(); };
         addAndMakeVisible (surface);
@@ -184,6 +184,10 @@ public:
         background.setTooltip ("What is drawn behind the panels");
         background.onChange = [this] { pushStyle(); };
         addAndMakeVisible (background);
+        sceneBox.addItemList (scene::names(), 1);
+        sceneBox.setTooltip ("Living artwork that reacts to the music: behind the panels and in the Art monitor (+ > Art)");
+        sceneBox.onChange = [this] { pushStyle(); };
+        addAndMakeVisible (sceneBox);
         for (auto* b : { &lcd, &grat, &mascot })
         {
             b->onClick = [this] { pushStyle(); };
@@ -221,6 +225,7 @@ public:
                 t.grit = manager->current().grit; t.chamfer = manager->current().chamfer; t.hud = manager->current().hud;
                 t.face = manager->current().face; t.segment = manager->current().segment; t.graticule = manager->current().graticule;
                 t.backdrop = manager->current().backdrop; t.mascot = manager->current().mascot;
+                t.scene = manager->current().scene;
                 manager->setCurrent (t);
             });
         };
@@ -283,6 +288,7 @@ public:
         hud.setToggleState (t.hud, juce::dontSendNotification);
         surface.setSelectedItemIndex (t.face, juce::dontSendNotification);
         background.setSelectedItemIndex (t.backdrop, juce::dontSendNotification);
+        sceneBox.setSelectedItemIndex (t.scene, juce::dontSendNotification);
         lcd.setToggleState (t.segment, juce::dontSendNotification);
         grat.setToggleState (t.graticule, juce::dontSendNotification);
         mascot.setToggleState (t.mascot == 1, juce::dontSendNotification);
@@ -371,6 +377,7 @@ public:
         styleRow (chamfer, "Cut corners");
         styleRow (surface, "Surface");
         styleRow (background, "Background");
+        styleRow (sceneBox, "Scene");
         scan.setBounds (r.getX(), y, r.getWidth() / 2, 26);
         hud.setBounds (r.getX() + r.getWidth() / 2, y, r.getWidth() / 2, 26);
         y += 30;
@@ -418,6 +425,7 @@ private:
         t.hud = hud.getToggleState();
         t.face = juce::jmax (0, surface.getSelectedItemIndex());
         t.backdrop = juce::jmax (0, background.getSelectedItemIndex());
+        t.scene = juce::jmax (0, sceneBox.getSelectedItemIndex());
         t.segment = lcd.getToggleState();
         t.graticule = grat.getToggleState();
         t.mascot = mascot.getToggleState() ? 1 : 0;
@@ -432,7 +440,7 @@ private:
     juce::OwnedArray<ColourRow> rows;
     juce::Slider glow, width, persistence, corner, grit, chamfer;
     juce::ToggleButton scan, lightBody, hud, lcd, grat, mascot;
-    juce::ComboBox surface, background;
+    juce::ComboBox surface, background, sceneBox;
     juce::TextButton oneColour { "ONE COLOUR" };
     std::vector<Section> sections;
     juce::HashMap<juce::String, int> groupLabels, styleLabels;

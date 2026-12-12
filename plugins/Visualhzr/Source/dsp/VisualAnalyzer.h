@@ -84,6 +84,9 @@ public:
 
     float frameMs = 16.7f;
 
+    /** What the music is doing, for the theme scenes (bands, beat, clip, silence). */
+    suite::scene::Input scene;
+
     void resetPeakHolds();
     void clearClips()   { meters.clip = { false, false }; }
 
@@ -91,7 +94,11 @@ private:
     void updateMeters (float dtMs);
     void updateSpectrum (float dtMs);
     void updateAlerts (float dtMs);
+    void updateScene (float dtMs);
     void ensureFft (int order);
+
+    float sceneLow = 0, sceneHp = 0, lowAvgDb = -60.0f;
+    double lastBeatMs = 0;
 
     VisualhzrProcessor& proc;
     double lastTickMs = 0;

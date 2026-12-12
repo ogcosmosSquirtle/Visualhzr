@@ -30,6 +30,8 @@ public:
     void mouseMove (const juce::MouseEvent& e) override  { mousePos = e.position; }
 
     std::function<void (ViewType)> onSwitch;               // "show another display here"
+    /** Darken + "standby" text when there is no audio (the Art scene has its own night mode). */
+    virtual bool dimsInStandby() const   { return true; }
     std::function<void (juce::PopupMenu&)> extendMenu;     // owner adds detach / remove ...
 
 protected:
@@ -187,6 +189,23 @@ private:
     std::vector<juce::Point<float>> dots;         // recent samples (polar)
     float corrShown = 1.0f, balShown = 0.0f, widthShown = 0.0f;
     uint64_t lastFrame = 0;
+};
+
+/** The theme's living scene (3D terrain, comic villain, ox and donkey...), reacting to the music. */
+class ArtDisplay : public Display
+{
+public:
+    using Display::Display;
+    ViewType type() const override { return ViewType::art; }
+    bool dimsInStandby() const override   { return false; }
+    void frame() override;
+protected:
+    void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
+    void fillMenu (juce::PopupMenu&) override;
+    void layoutChanged() override   { state = {}; }
+private:
+    suite::scene::State state;
+    double lastPaintMs = 0.0;
 };
 
 } // namespace visualhzr

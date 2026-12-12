@@ -6,7 +6,7 @@ namespace suite
 struct Textures
 {
     Textures();
-    juce::Image grain, scratches, brushed;
+    juce::Image grain, scratches, brushed, halftone, wood;
 };
 }
 

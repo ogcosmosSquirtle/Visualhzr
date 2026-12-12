@@ -54,7 +54,7 @@ void Display::paint (juce::Graphics& g)
 
         paintScreen (g, inner);
 
-        if (an.isStandby())
+        if (an.isStandby() && dimsInStandby())
         {
             g.setColour (t[Role::screen].withAlpha (0.35f));
             g.fillRect (inner);
@@ -862,6 +862,7 @@ std::unique_ptr<Display> createDisplay (ViewType v, VisualhzrProcessor& p)
         case ViewType::waveform:    return std::make_unique<WaveformDisplay> (p);
         case ViewType::vu:          return std::make_unique<VUDisplay> (p);
         case ViewType::stereometer: return std::make_unique<StereometerDisplay> (p);
+        case ViewType::art:         return std::make_unique<ArtDisplay> (p);
         case ViewType::count:       break;
     }
     return std::make_unique<SpectrumDisplay> (p);

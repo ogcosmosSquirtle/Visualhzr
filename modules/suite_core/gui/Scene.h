@@ -1,0 +1,72 @@
+#pragma once
+
+/*
+    Theme scenes: animated, audio-reactive artwork that belongs to a theme.
+
+    A scene is painted behind the panels (the workspace background) and in the
+    "Art" monitor, which the user can place, resize and detach like any other
+    display.  Scenes are procedural (paths + a tiny software 3D renderer), so
+    they scale to any size, follow the theme colours and cost no assets.
+
+      1  Hyperdrive  - a 3D terrain made of the spectrum flies towards you
+      2  Comic       - a masked villain on a mic, halftone page, speed lines,
+                       onomatopoeia bursts on the beats
+      3  Boi Burro   - an ox and a donkey in a low-poly 3D landscape: the ox
+                       nods to the bass, the donkey twitches its ears to the
+                       highs and brays when it clips; both sleep in silence
+*/
+namespace suite::scene
+{
+
+enum Kind { none = 0, hyperdrive, comic, farm, numKinds };
+
+inline juce::StringArray names()   { return { "None", "Hyperdrive (3D terrain)", "Comic villain", "Boi Burro (ox + donkey)" }; }
+
+/** What the music is doing right now (all 0..1). */
+struct Input
+{
+    double seconds = 0.0;          // animation clock
+    float level = 0.0f;            // overall loudness
+    float low = 0.0f, mid = 0.0f, high = 0.0f;
+    float beat = 0.0f;             // transient pulse, decays after each hit
+    bool clip = false;             // something just clipped
+    bool silent = true;            // no audio (standby)
+};
+
+/** Animation memory of one view of a scene (each view keeps its own). */
+struct State
+{
+    double lastSeconds = 0.0;
+    float dt = 0.016f;
+    juce::Random rng { 1234 };
+
+    // hyperdrive
+    std::vector<std::array<float, 33>> rows;
+    float scroll = 0.0f;
+
+    // comic
+    juce::Image halftone;
+    int word = -1;
+    double wordStart = -10.0;
+    juce::Point<float> wordPos;
+    float wordAngle = 0.0f, jaw = 0.0f;
+    double lastWord = -10.0;
+
+    // farm
+    juce::Image hills;
+    float night = 0.0f, silentFor = 0.0f, nod = 0.0f, ear = 0.0f, donkeyJaw = 0.0f, tail = 0.0f;
+    double brayStart = -10.0, mooStart = -10.0, lastMoo = -10.0;
+
+    juce::Rectangle<int> cachedFor;
+
+    // pre-rendered skies (big gradients are expensive to fill every frame)
+    juce::Image sky, skyNight;
+    juce::Rectangle<int> skyFor;
+};
+
+/** Paints scene `kind` into `area`.  `asBackground`: behind the panels (calmer, no frame).
+    `characters`: false = only the landscape (when an Art monitor already shows the characters). */
+void paint (juce::Graphics&, juce::Rectangle<float> area, const Theme&, const Input&, State&, int kind, bool asBackground,
+            bool characters = true);
+
+} // namespace suite::scene

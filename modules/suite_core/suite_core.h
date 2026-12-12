@@ -29,6 +29,7 @@
 #include "theme/ThemeManager.h"
 #include "gui/Fonts.h"
 #include "gui/Draw.h"
+#include "gui/Scene.h"
 #include "gui/SuiteLookAndFeel.h"
 #include "gui/Widgets.h"
 #include "gui/ThemeEditor.h"

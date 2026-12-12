@@ -100,7 +100,8 @@ namespace pages
             }
             default:
                 p.name = "Free";
-                p.panels = { disp (ViewType::spectrum, 0.05f, 0.06f, 0.6f, 0.55f), lev (0.7f, 0.06f, 0.12f, 0.55f) };
+                p.panels = { disp (ViewType::art, 0.03f, 0.05f, 0.5f, 0.62f), disp (ViewType::spectrum, 0.56f, 0.05f, 0.3f, 0.36f),
+                             lev (0.88f, 0.05f, 0.1f, 0.62f) };
                 break;
         }
         return p;
@@ -575,6 +576,19 @@ void Workspace::paint (juce::Graphics& g)
     }
     g.drawImageAt (backdrop, 0, 0);
 
+    if (sceneActive())
+    {
+        // the theme's scene, only where it shows (JUCE clips away the opaque panels)
+        const auto& t = theme();
+        // the characters live in the Art monitor when the page has one; otherwise they are here
+        bool pageHasArt = false;
+        for (auto* f : frames)
+            if (f->spec.kind == PanelKind::display && f->spec.type == (int) ViewType::art) pageHasArt = true;
+        suite::scene::paint (g, getLocalBounds().toFloat(), t, proc.analyzer.scene, sceneState, t.scene, true, ! pageHasArt);
+        g.setColour (t[Role::chassis].withAlpha (0.18f));     // a veil: the panels stay in front
+        g.fillRect (getLocalBounds());
+    }
+
     if (frames.isEmpty())
         suite::draw::label (g, "Empty page  //  click + (or right-click here) to add displays, levels and meters",
                             getLocalBounds().toFloat(), theme()[Role::labelDim], 10.0f, juce::Justification::centred, false);
@@ -593,10 +607,29 @@ void Workspace::mouseUp (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu()) showAddMenu (nullptr);
 }
 
+bool Workspace::sceneActive() const
+{
+    return theme().scene != 0 && proc.settings.getBool (id::sceneAnim);
+}
+
 void Workspace::frame (bool fullRate)
 {
     for (auto* f : frames)
         if (f->isVisible()) f->frame (fullRate);
+
+    if (! sceneActive()) return;
+    // animate the background at ~24 fps (10 fps in standby), repainting only the gaps between panels;
+    // a page packed with panels (little background showing) keeps a still picture: no CPU for nothing
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (now - lastSceneMs < (proc.analyzer.isStandby() ? 100.0 : 41.0)) return;
+    lastSceneMs = now;
+    juce::RectangleList<int> gaps (getLocalBounds());
+    for (auto* f : frames)
+        if (f->isVisible() && f->isOpaque()) gaps.subtract (f->getBounds());
+    int64_t visible = 0;
+    for (auto& r : gaps) visible += (int64_t) r.getWidth() * r.getHeight();
+    if ((double) visible < 0.1 * (double) getWidth() * (double) getHeight()) return;
+    for (auto& r : gaps) repaint (r);
 }
 
 //==============================================================================

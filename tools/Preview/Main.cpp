@@ -165,6 +165,52 @@ public:
             for (auto& t : tm->getAllThemes())
                 if (t.name.equalsIgnoreCase (name)) tm->setCurrent (t);
 
+        if (args.contains ("--bench-scenes"))
+        {
+            // CPU cost of one frame of every theme scene (full window, panel-sized and background)
+            for (const auto& t : tm->getAllThemes())
+            {
+                if (t.scene == 0) continue;
+                for (auto size : { juce::Rectangle<int> (0, 0, 620, 420), juce::Rectangle<int> (0, 0, 1280, 720) })
+                {
+                    juce::Image img (juce::Image::RGB, size.getWidth(), size.getHeight(), true, juce::SoftwareImageType());
+                    juce::Graphics g (img);
+                    suite::scene::State st;
+                    suite::scene::Input in;
+                    in.silent = false; in.level = 0.6f; in.low = 0.7f; in.mid = 0.5f; in.high = 0.4f;
+                    const int frames = 60;
+                    double total = 0.0;
+                    for (int i = 0; i < frames + 5; ++i)
+                    {
+                        in.seconds = 10.0 + i / 60.0;
+                        in.beat = (i % 20 == 0) ? 1.0f : in.beat * 0.8f;
+                        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                        suite::scene::paint (g, size.toFloat(), t, in, st, t.scene, size.getWidth() > 1000);
+                        if (i >= 5) total += juce::Time::getMillisecondCounterHiRes() - t0;
+                    }
+                    std::printf ("%-14s %4dx%-4d  %.2f ms/frame\n", t.name.toRawUTF8(), size.getWidth(), size.getHeight(), total / frames);
+                }
+            }
+            {
+                juce::Image img (juce::Image::RGB, 1280, 720, true, juce::SoftwareImageType());
+                juce::Image src (juce::Image::RGB, 1280, 720, true, juce::SoftwareImageType());
+                juce::Graphics g (img);
+                auto bench = [&] (const char* name, std::function<void()> fn)
+                {
+                    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                    for (int i = 0; i < 30; ++i) fn();
+                    std::printf ("  %-34s %.2f ms\n", name, (juce::Time::getMillisecondCounterHiRes() - t0) / 30.0);
+                };
+                bench ("linear gradient 1280x720", [&] { g.setGradientFill (juce::ColourGradient (juce::Colours::red, 0, 0, juce::Colours::blue, 0, 720, false)); g.fillRect (0, 0, 1280, 720); });
+                bench ("image blit 1280x720", [&] { g.drawImageAt (src, 0, 0); });
+                juce::Path p; p.startNewSubPath (0, 300); for (int i = 0; i < 1700; ++i) p.lineTo ((float) (i % 1280), 300.0f + (float) ((i * 37) % 200));
+                bench ("stroke 1700 segs w=3.5", [&] { g.setColour (juce::Colours::cyan.withAlpha (0.2f)); g.strokePath (p, juce::PathStrokeType (3.5f)); });
+                bench ("stroke 1700 segs w=1.2", [&] { g.setColour (juce::Colours::cyan); g.strokePath (p, juce::PathStrokeType (1.2f)); });
+            }
+            quit();
+            return;
+        }
+
         proc = std::make_unique<visualhzr::VisualhzrProcessor>();
         auto& s = proc->settings;
         if (auto v = arg ("--page"); v.isNotEmpty())  s.set (visualhzr::id::page, v.getIntValue());

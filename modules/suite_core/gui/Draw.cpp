@@ -53,6 +53,53 @@ Textures::Textures()
             if (x + len > 512.0f) g.fillRect (x - 512.0f, y, len, 0.8f);   // seamless tile
         }
     }
+
+    // printed comic paper: a fine regular dot screen (tiles seamlessly)
+    halftone = juce::Image (juce::Image::ARGB, 24, 24, true, juce::SoftwareImageType());
+    {
+        juce::Graphics g (halftone);
+        g.setColour (juce::Colours::black.withAlpha (0.10f));
+        for (auto c : { juce::Point<float> (6.0f, 6.0f), juce::Point<float> (18.0f, 18.0f) })
+            g.fillEllipse (c.x - 1.6f, c.y - 1.6f, 3.2f, 3.2f);
+    }
+
+    // wooden planks: grain lines, a few knots, dark joints between boards (tiles vertically)
+    wood = juce::Image (juce::Image::ARGB, 512, 192, true, juce::SoftwareImageType());
+    {
+        juce::Graphics g (wood);
+        const float plankH = 48.0f;
+        for (int p = 0; p < 4; ++p)
+        {
+            const float y0 = (float) p * plankH;
+            for (int i = 0; i < 26; ++i)
+            {
+                const float y = y0 + 3.0f + rnd.nextFloat() * (plankH - 6.0f);
+                juce::Path grainLine;
+                grainLine.startNewSubPath (0.0f, y);
+                for (float x = 0.0f; x <= 512.0f; x += 32.0f)
+                    grainLine.lineTo (x, y + std::sin (x * 0.012f + (float) i) * 2.2f * rnd.nextFloat());
+                g.setColour ((rnd.nextBool() ? juce::Colours::black : juce::Colours::white).withAlpha (0.04f + rnd.nextFloat() * 0.06f));
+                g.strokePath (grainLine, juce::PathStrokeType (0.6f + rnd.nextFloat() * 0.9f));
+            }
+            for (int k = 0; k < 2; ++k)
+            {
+                const float kx = rnd.nextFloat() * 480.0f + 16.0f, ky = y0 + 10.0f + rnd.nextFloat() * (plankH - 20.0f);
+                for (int ring = 0; ring < 4; ++ring)
+                {
+                    g.setColour (juce::Colours::black.withAlpha (0.10f - (float) ring * 0.02f));
+                    g.drawEllipse (kx - 4.0f - (float) ring * 3.0f, ky - 2.0f - (float) ring * 1.6f, 8.0f + (float) ring * 6.0f, 4.0f + (float) ring * 3.2f, 0.8f);
+                }
+            }
+            g.setColour (juce::Colours::black.withAlpha (0.45f));
+            g.fillRect (0.0f, y0 + plankH - 1.5f, 512.0f, 1.5f);
+            g.setColour (juce::Colours::white.withAlpha (0.06f));
+            g.fillRect (0.0f, y0, 512.0f, 1.0f);
+            // board ends
+            const float cut = 60.0f + rnd.nextFloat() * 380.0f;
+            g.setColour (juce::Colours::black.withAlpha (0.4f));
+            g.fillRect (cut, y0, 1.5f, plankH);
+        }
+    }
 }
 
 namespace draw
@@ -130,6 +177,20 @@ void surface (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool 
             g.fillRect (r);
             break;
         }
+        case Theme::comicFace:
+        {
+            juce::SharedResourcePointer<Textures> tex;
+            g.setTiledImageFill (tex->halftone, 0, 0, isCard ? 0.9f : 1.0f);
+            g.fillRect (r);
+            break;
+        }
+        case Theme::woodFace:
+        {
+            juce::SharedResourcePointer<Textures> tex;
+            g.setTiledImageFill (tex->wood, 0, 0, 1.0f);
+            g.fillRect (r);
+            break;
+        }
         default: break;
     }
 }
@@ -172,6 +233,12 @@ juce::Rectangle<float> screen (juce::Graphics& g, juce::Rectangle<float> r, cons
         g.setGradientFill (vignette);
         g.fillRect (inner);
         grime (g, inner, t, t.grit * 0.55f);
+    }
+
+    if (t.face == Theme::comicFace)
+    {
+        g.setColour (juce::Colour (0xff111111));
+        g.strokePath (shape (r.reduced (0.5f), t), juce::PathStrokeType (3.0f));
     }
 
     if (t.hud)
@@ -274,6 +341,26 @@ void card (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool hig
 {
     const bool light = t.isLightChassis();
     const auto base  = t[Role::chassis];
+
+    if (t.face == Theme::comicFace)
+    {
+        // comic panel: paper, heavy ink border and a hard offset shadow
+        const auto ink = juce::Colour (0xff111111);
+        const auto inner = r.withTrimmedRight (3.0f).withTrimmedBottom (3.0f);
+        g.setColour (ink);
+        g.fillRect (inner.translated (3.0f, 3.0f));
+        g.setColour (base.brighter (0.04f));
+        g.fillRect (inner);
+        {
+            juce::Graphics::ScopedSaveState s (g);
+            g.reduceClipRegion (inner.toNearestInt());
+            surface (g, inner, t, true);
+        }
+        g.setColour (highlighted ? highlight : ink);
+        g.drawRect (inner, highlighted ? 3.0f : 2.2f);
+        return;
+    }
+
     const auto body  = shape (r, t);
 
     g.setColour (light ? base.brighter (0.06f) : base.brighter (0.07f));
@@ -290,6 +377,17 @@ void card (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool hig
 
     if (t.hud)
         brackets (g, r.reduced (3.0f), (highlighted ? highlight : t[Role::labelDim]).withMultipliedAlpha (0.55f), 5.0f, 1.0f);
+
+    if (t.face == Theme::woodFace && r.getWidth() > 40.0f && r.getHeight() > 30.0f)
+        for (auto c : { r.getTopLeft().translated (6.0f, 6.0f), r.getTopRight().translated (-6.0f, 6.0f),
+                        r.getBottomLeft().translated (6.0f, -6.0f), r.getBottomRight().translated (-6.0f, -6.0f) })
+        {
+            // nail heads
+            g.setColour (juce::Colour (0xff2a241e));
+            g.fillEllipse (c.x - 2.4f, c.y - 2.4f, 4.8f, 4.8f);
+            g.setColour (juce::Colours::white.withAlpha (0.35f));
+            g.fillEllipse (c.x - 1.4f, c.y - 1.6f, 1.6f, 1.4f);
+        }
 }
 
 void CardCache::draw (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, const juce::Component& owner)

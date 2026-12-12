@@ -147,6 +147,9 @@ private:
     int current = 0;
     juce::OwnedArray<PanelFrame> frames;
     juce::Image backdrop;
+    suite::scene::State sceneState;          // the theme's living scene behind the panels
+    double lastSceneMs = 0.0;
+    bool sceneActive() const;
     std::vector<juce::Line<float>> guides;      // snapping guides while dragging
     bool saving = false;
 };
