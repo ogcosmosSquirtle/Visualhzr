@@ -5,8 +5,14 @@ namespace suite
 /** Procedural textures for the "used future" look (grain, scratches, dust), generated once. */
 struct Textures
 {
-    Textures();
-    juce::Image grain, scratches, brushed, halftone, wood;
+    const juce::Image& grain();
+    const juce::Image& scratches();
+    const juce::Image& brushed();
+    const juce::Image& halftone();
+    const juce::Image& wood();
+
+private:
+    juce::Image grainImg, scratchesImg, brushedImg, halftoneImg, woodImg;
 };
 }
 
@@ -89,6 +95,11 @@ juce::AffineTransform dolphin (juce::Graphics& g, juce::Rectangle<float> area, d
     progress 0..1; wave = newest samples (any length), drawn across `area`. */
 void dolphinDissolve (juce::Graphics& g, juce::Rectangle<float> area, const juce::AffineTransform& pose, float progress,
                       const float* wave, int waveSize, juce::Colour c, const Theme& t);
+
+/** Waiting screen while a plugin of the suite opens: the wordmark (second part in the accent
+    colour), the maker's line centred underneath, and a beam that draws itself (seconds since shown). */
+void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, double seconds,
+             const juce::String& name1 = "VISUAL", const juce::String& name2 = "HZR", const juce::String& byline = "by hyzer");
 
 /** Formats a dB / LUFS value, "-inf" when below floor. */
 juce::String db (float v, int decimals = 1, float floor = -99.0f);

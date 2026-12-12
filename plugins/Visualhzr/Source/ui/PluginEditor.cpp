@@ -47,6 +47,11 @@ VisualhzrEditor::VisualhzrEditor (VisualhzrProcessor& p)
         suiteSettings.saveIfNeeded();
         setOverlay (Overlay::help);
     }
+
+    // waiting screen on top of everything; the panels are built once it is on screen (see updateSplash)
+    splash = std::make_unique<SplashOverlay>();
+    addAndMakeVisible (*splash);
+    splash->setBounds (getLocalBounds());
 }
 
 VisualhzrEditor::~VisualhzrEditor()
@@ -66,9 +71,42 @@ void VisualhzrEditor::syncTabs()
 }
 
 //==============================================================================
+namespace { bool splashSeenThisSession = false; }
+
+bool VisualhzrEditor::updateSplash (double now)
+{
+    if (splash == nullptr) return false;
+    splash->repaint();
+
+    if (! workspace.isBuilt())
+    {
+        if (! splash->hasPainted()) return true;          // let the waiting screen reach the screen first
+        workspace.build();
+        // draw every panel once off-screen: bezels, cards and backgrounds are cached before the reveal
+        juce::ignoreUnused (workspace.createComponentSnapshot (workspace.getLocalBounds(), true, 1.0f));
+        return true;
+    }
+
+    // first window of the session: keep the logo readable for a moment; afterwards no extra wait
+    const double minShow = splashSeenThisSession ? 0.0 : 350.0;
+    if (now - splash->shownAt < minShow) return false;
+    if (splash->fadeFrom < 0.0) splash->fadeFrom = now;
+    const auto a = 1.0f - (float) ((now - splash->fadeFrom) / 220.0);
+    if (a <= 0.0f)
+    {
+        removeChildComponent (splash.get());
+        splash.reset();
+        splashSeenThisSession = true;
+        return false;
+    }
+    splash->setAlpha (a);
+    return false;
+}
+
 void VisualhzrEditor::onFrame()
 {
     auto& an = proc.analyzer;
+    if (updateSplash (juce::Time::getMillisecondCounterHiRes())) return;
 
     // cheap check every vblank (two atomics) so we wake up instantly on signal;
     // the real work only happens on frames that are drawn
@@ -250,6 +288,7 @@ void VisualhzrEditor::resized()
     workspace.setBounds (r);
 
     if (overlay != Overlay::none) layoutOverlay();
+    if (splash != nullptr) splash->setBounds (getLocalBounds());
 }
 
 //==============================================================================

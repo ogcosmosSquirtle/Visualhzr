@@ -108,6 +108,9 @@ public:
     int  getPage() const noexcept                { return current; }
     juce::StringArray getPageNames() const;
     void setPage (int);
+    /** Creates the panels of the current page (deferred so the window can appear at once). */
+    void build();
+    bool isBuilt() const noexcept   { return built; }
     void reloadFromSettings();
 
     void frame (bool fullRate);
@@ -147,6 +150,7 @@ private:
     int current = 0;
     juce::OwnedArray<PanelFrame> frames;
     juce::Image backdrop;
+    bool built = false;
     suite::scene::State sceneState;          // the theme's living scene behind the panels
     double lastSceneMs = 0.0;
     bool sceneActive() const;

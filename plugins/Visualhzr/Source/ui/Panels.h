@@ -115,4 +115,26 @@ private:
     void themeChanged() override   { repaint(); }
 };
 
+//==============================================================================
+/** Waiting screen shown while the window gets ready: the logo and "by hyzer". */
+class SplashOverlay : public juce::Component,
+                      private suite::ThemeListener
+{
+public:
+    SplashOverlay()   { setOpaque (true); shownAt = juce::Time::getMillisecondCounterHiRes(); }
+
+    void paint (juce::Graphics& g) override
+    {
+        suite::draw::splash (g, getLocalBounds().toFloat(), theme(), (juce::Time::getMillisecondCounterHiRes() - shownAt) / 1000.0);
+        painted = true;
+    }
+
+    bool hasPainted() const noexcept   { return painted; }
+    double shownAt = 0.0, fadeFrom = -1.0;
+
+private:
+    void themeChanged() override   { repaint(); }
+    bool painted = false;
+};
+
 } // namespace visualhzr

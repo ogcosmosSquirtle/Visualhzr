@@ -471,6 +471,13 @@ Workspace::Workspace (VisualhzrProcessor& p) : proc (p)
     setOpaque (true);
     pagesList = pages::load (proc.settings);
     current = juce::jlimit (0, (int) pagesList.size() - 1, proc.settings.getInt (id::page));
+    // the panels are built by build(), right after the window shows its waiting screen
+}
+
+void Workspace::build()
+{
+    if (built) return;
+    built = true;
     rebuildFrames();
 }
 

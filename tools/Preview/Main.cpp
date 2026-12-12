@@ -227,6 +227,46 @@ public:
             return;
         }
 
+        if (args.contains ("--bench-startup"))
+        {
+            // how long until the plugin window is on screen with real content (one theme per run)
+            auto ms = [] { return juce::Time::getMillisecondCounterHiRes(); };
+            if (args.contains ("--parts"))
+            {
+                const auto a = ms();
+                juce::SharedResourcePointer<suite::Textures> tex;
+                const auto b = ms();
+                juce::ignoreUnused (suite::mono (12.0f), suite::labelFont (12.0f, true));
+                const auto c = ms();
+                std::printf ("textures %.1f ms, fonts %.1f ms\n", b - a, c - b);
+            }
+            const auto t0 = ms();
+            auto p = std::make_unique<visualhzr::VisualhzrProcessor>();
+            p->prepareToPlay (48000.0, 512);
+            const auto t1 = ms();
+            std::unique_ptr<juce::AudioProcessorEditor> e (p->createEditor());
+            const auto t2 = ms();
+            auto img1 = e->createComponentSnapshot (e->getLocalBounds(), true, 1.0f);     // the waiting screen
+            const auto t3 = ms();
+            if (auto f = arg ("--shot"); f.isNotEmpty())
+            {
+                auto big = e->createComponentSnapshot (e->getLocalBounds(), true, 2.0f);
+                juce::File (f).deleteFile();
+                juce::FileOutputStream os { juce::File (f) };
+                juce::PNGImageFormat().writeImageToStream (big, os);
+            }
+            auto* ed = dynamic_cast<visualhzr::VisualhzrEditor*> (e.get());
+            ed->driveFrame();                                                            // builds the panels
+            auto img2 = e->createComponentSnapshot (e->getLocalBounds(), true, 1.0f);
+            const auto t4 = ms();
+            std::printf ("%-14s processor %.1f ms | editor %.1f ms | splash on screen after %.1f ms | content ready after %.1f ms\n",
+                         tm->current().name.toRawUTF8(), t1 - t0, t2 - t1, t3 - t0, t4 - t0);
+            e.reset();
+            p.reset();
+            quit();
+            return;
+        }
+
         proc = std::make_unique<visualhzr::VisualhzrProcessor>();
         auto& s = proc->settings;
         if (auto v = arg ("--page"); v.isNotEmpty())  s.set (visualhzr::id::page, v.getIntValue());

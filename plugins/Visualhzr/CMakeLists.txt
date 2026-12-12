@@ -37,6 +37,7 @@ juce_add_plugin(Visualhzr
 
 target_sources(Visualhzr PRIVATE
     Source/PluginProcessor.cpp
+    Source/StandaloneApp.cpp
     Source/dsp/MeterEngine.cpp
     Source/dsp/VisualAnalyzer.cpp
     Source/ui/PluginEditor.cpp
@@ -67,6 +68,8 @@ target_compile_definitions(Visualhzr PUBLIC
     JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_USE_XINPUT=0
     JUCE_MODAL_LOOPS_PERMITTED=0
+    JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1   # Source/StandaloneApp.cpp: logo first, audio device afterwards
+    JUCE_DIRECTSOUND=0                        # Windows: WASAPI only (scanning DirectSound too slowed the start)
     VHZ_VERSION_STRING="${PROJECT_VERSION}"
     VHZ_BUILD_ID="${SUITE_BUILD_ID}")
 

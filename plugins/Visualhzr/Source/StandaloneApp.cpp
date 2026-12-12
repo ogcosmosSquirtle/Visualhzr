@@ -1,0 +1,178 @@
+/*
+    The Standalone app.  Same as JUCE's default one, except that a waiting screen (the logo
+    and "by hyzer") appears the instant the app is launched: opening the audio device and
+    building the window happen afterwards, behind it, instead of in front of an empty screen.
+*/
+#include <juce_core/system/juce_TargetPlatform.h>
+
+#if JucePlugin_Build_Standalone && JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP
+
+#include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#include <suite_core/suite_core.h>
+
+namespace visualhzr
+{
+
+/** A small borderless window in the middle of the screen with the logo. */
+class SplashWindow : public juce::Component,
+                     private juce::Timer,
+                     private suite::ThemeListener
+{
+public:
+    SplashWindow()
+    {
+        setOpaque (true);
+        setSize (560, 300);
+        if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            setCentrePosition (d->userBounds.getCentre().toInt());
+        addToDesktop (juce::ComponentPeer::windowHasDropShadow);
+        setVisible (true);
+        toFront (false);
+        shownAt = juce::Time::getMillisecondCounterHiRes();
+        startTimerHz (60);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        suite::draw::splash (g, getLocalBounds().toFloat(), theme(), (juce::Time::getMillisecondCounterHiRes() - shownAt) / 1000.0);
+        g.setColour (theme()[suite::Role::chassisEdge]);
+        g.drawRect (getLocalBounds(), 1);
+    }
+
+    /** Make sure the logo is really on screen before the app gets busy. */
+    void paintNow()
+    {
+        if (auto* peer = getPeer()) peer->performAnyPendingRepaintsNow();
+    }
+
+    void fadeOutAndClose (std::function<void()> done)
+    {
+        onClosed = std::move (done);
+        fadeFrom = juce::Time::getMillisecondCounterHiRes();
+    }
+
+private:
+    void timerCallback() override
+    {
+        repaint();
+        if (fadeFrom < 0.0) return;
+        const auto a = 1.0f - (float) ((juce::Time::getMillisecondCounterHiRes() - fadeFrom) / 180.0);
+        if (a > 0.0f) { setAlpha (a); return; }
+        stopTimer();
+        setVisible (false);
+        if (onClosed) { auto f = std::move (onClosed); f(); }   // may delete this
+    }
+    void themeChanged() override   { repaint(); }
+
+    double shownAt = 0.0, fadeFrom = -1.0;
+    std::function<void()> onClosed;
+};
+
+//==============================================================================
+class StandaloneApp final : public juce::JUCEApplication
+{
+public:
+    StandaloneApp()
+    {
+        juce::PropertiesFile::Options options;
+        options.applicationName     = juce::CharPointer_UTF8 (JucePlugin_Name);
+        options.filenameSuffix      = ".settings";
+        options.osxLibrarySubFolder = "Application Support";
+       #if JUCE_LINUX || JUCE_BSD
+        options.folderName          = "~/.config";
+       #else
+        options.folderName          = "";
+       #endif
+        appProperties.setStorageParameters (options);
+    }
+
+    const juce::String getApplicationName() override              { return juce::CharPointer_UTF8 (JucePlugin_Name); }
+    const juce::String getApplicationVersion() override           { return JucePlugin_VersionString; }
+    bool moreThanOneInstanceAllowed() override                    { return true; }
+    void anotherInstanceStarted (const juce::String&) override    {}
+
+    void initialise (const juce::String&) override
+    {
+        if (! juce::Desktop::getInstance().getDisplays().displays.isEmpty())
+        {
+            splash = std::make_unique<SplashWindow>();
+            splash->paintNow();
+        }
+        // the heavy part (audio device, plugin window) runs once the logo is visible
+        juce::Timer::callAfterDelay (splash != nullptr ? 30 : 0, [this] { openMainWindow(); });
+    }
+
+    void shutdown() override
+    {
+        splash = nullptr;
+        pluginHolder = nullptr;
+        mainWindow = nullptr;
+        appProperties.saveIfNeeded();
+    }
+
+    void systemRequestedQuit() override
+    {
+        if (pluginHolder != nullptr)
+            pluginHolder->savePluginState();
+        if (mainWindow != nullptr)
+            mainWindow->pluginHolder->savePluginState();
+
+        if (juce::ModalComponentManager::getInstance()->cancelAllModalComponents())
+        {
+            juce::Timer::callAfterDelay (100, []
+            {
+                if (auto app = juce::JUCEApplicationBase::getInstance())
+                    app->systemRequestedQuit();
+            });
+        }
+        else
+        {
+            quit();
+        }
+    }
+
+private:
+    void openMainWindow()
+    {
+        if (! juce::Desktop::getInstance().getDisplays().displays.isEmpty())
+        {
+            mainWindow = std::make_unique<juce::StandaloneFilterWindow> (getApplicationName(),
+                                                                         juce::LookAndFeel::getDefaultLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId),
+                                                                         createPluginHolder());
+            mainWindow->setVisible (true);
+            mainWindow->toFront (true);
+        }
+        else
+        {
+            pluginHolder = createPluginHolder();
+        }
+
+        if (splash != nullptr)
+            splash->fadeOutAndClose ([this] { juce::MessageManager::callAsync ([this] { splash = nullptr; }); });
+    }
+
+    std::unique_ptr<juce::StandalonePluginHolder> createPluginHolder()
+    {
+       #ifdef JucePlugin_PreferredChannelConfigurations
+        constexpr juce::StandalonePluginHolder::PluginInOuts channels[] { JucePlugin_PreferredChannelConfigurations };
+        const juce::Array<juce::StandalonePluginHolder::PluginInOuts> channelConfig (channels, juce::numElementsInArray (channels));
+       #else
+        const juce::Array<juce::StandalonePluginHolder::PluginInOuts> channelConfig;
+       #endif
+        return std::make_unique<juce::StandalonePluginHolder> (appProperties.getUserSettings(), false, juce::String{}, nullptr, channelConfig, false);
+    }
+
+    juce::ApplicationProperties appProperties;
+    std::unique_ptr<SplashWindow> splash;
+    std::unique_ptr<juce::StandaloneFilterWindow> mainWindow;
+    std::unique_ptr<juce::StandalonePluginHolder> pluginHolder;
+};
+
+} // namespace visualhzr
+
+juce::JUCEApplicationBase* juce_CreateApplication();
+juce::JUCEApplicationBase* juce_CreateApplication()   { return new visualhzr::StandaloneApp(); }
+
+#endif

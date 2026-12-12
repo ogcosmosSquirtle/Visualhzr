@@ -31,6 +31,13 @@ identidade visual própria.
 | **Temas** | 16 presets: Grime (defeito), Rust, Lab Cream, Carbon, Phosphor, Amber, Arctic, Dusk, **Oscilloscope** (inspirado no Tektronix 453: alumínio escovado, azul Tek, CRT verde com grelha), **Fighter Jet** (cockpit: HUD verde, âmbar/vermelho de alerta, escada de inclinação no fundo), **Dolphin** (auto-rádio dos anos 90: plástico preto brilhante, números LCD de 7 segmentos; em standby um golfinho feito de pontos salta da linha de água e, quando o som volta, desfaz-se e os pontos formam a onda sonora), **Tower Boot** (arranque de consola Y2K: vidro fosco azul e torres de luz), Hyperdrive, Comic Villain, Boi Burro, Signal. Superfícies (metal escovado / plástico brilhante / vidro fosco / **tinta de BD** / **madeira**), cena viva, números LCD, grelha de osciloscópio, fundo e mascote reguláveis, editor de todas as cores, “**uma cor → tema completo**”, brilho, espessura do feixe, rasto de fósforo, arredondamento, scanlines CRT. Guardar / importar / exportar `.json`. O tema é **partilhado por todas as instâncias e por todos os plugins do futuro pack**, ao vivo |
 | **Alvos de loudness** | Streaming −14 · Apple −16 · Loud master −9 · Club −7 · EBU R128 −23 · ATSC −24 · Mixing −18 · Custom. Todas as cores (verde/âmbar/vermelho) adaptam‑se ao alvo |
 
+### Abre depressa
+- O ecrã de espera (logo **VISUALHZR** e *by hyzer*) aparece de imediato: na app Standalone ainda antes de abrir o dispositivo de áudio, e dentro do plugin enquanto os painéis se preparam.
+- Os painéis são preparados por trás do logo e só aparecem prontos, sem engasgos.
+- As texturas (madeira, metal, pontos de BD…) só são geradas quando o tema as usa.
+- No Windows, o Standalone procura apenas dispositivos **WASAPI**. Saltar o DirectSound encurta a procura de dispositivos.
+- Medir: `Visualhzr Preview --bench-startup --theme "<tema>"` (tempo até ao logo e até ao conteúdo).
+
 ### Sempre ligado, sempre pronto
 * O motor de medição corre **no thread de áudio, o tempo todo** — também com a janela fechada e com o plugin em *bypass*. Quando abres a janela, os valores já estão atualizados.
 * Custo: **≈0,23 % de um core** (medido: 60 s de áudio estéreo 48 kHz em 135 ms).

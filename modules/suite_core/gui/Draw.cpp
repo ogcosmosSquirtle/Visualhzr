@@ -1,13 +1,14 @@
 namespace suite
 {
 
-Textures::Textures()
+// Generated on first use only (a theme that never shows wood never pays for it), on the message thread.
+const juce::Image& Textures::grain()
 {
+    if (grainImg.isValid()) return grainImg;
     juce::Random rnd (0x5eed);
-
-    grain = juce::Image (juce::Image::ARGB, 128, 128, true, juce::SoftwareImageType());
+    grainImg = juce::Image (juce::Image::ARGB, 128, 128, true, juce::SoftwareImageType());
     {
-        juce::Image::BitmapData bd (grain, juce::Image::BitmapData::writeOnly);
+        juce::Image::BitmapData bd (grainImg, juce::Image::BitmapData::writeOnly);
         for (int y = 0; y < 128; ++y)
             for (int x = 0; x < 128; ++x)
             {
@@ -16,10 +17,16 @@ Textures::Textures()
                 bd.setPixelColour (x, y, (v > 0 ? juce::Colours::white : juce::Colours::black).withAlpha (a));
             }
     }
+    return grainImg;
+}
 
-    scratches = juce::Image (juce::Image::ARGB, 512, 512, true, juce::SoftwareImageType());
+const juce::Image& Textures::scratches()
+{
+    if (scratchesImg.isValid()) return scratchesImg;
+    juce::Random rnd (0x5eed1);
+    scratchesImg = juce::Image (juce::Image::ARGB, 512, 512, true, juce::SoftwareImageType());
     {
-        juce::Graphics g (scratches);
+        juce::Graphics g (scratchesImg);
         for (int i = 0; i < 70; ++i)
         {
             const auto x = rnd.nextFloat() * 512.0f, y = rnd.nextFloat() * 512.0f;
@@ -41,10 +48,16 @@ Textures::Textures()
             g.fillEllipse (x - s * 0.5f, y - s * 0.5f, s, s);
         }
     }
+    return scratchesImg;
+}
 
-    brushed = juce::Image (juce::Image::ARGB, 512, 96, true, juce::SoftwareImageType());
+const juce::Image& Textures::brushed()
+{
+    if (brushedImg.isValid()) return brushedImg;
+    juce::Random rnd (0x5eed2);
+    brushedImg = juce::Image (juce::Image::ARGB, 512, 96, true, juce::SoftwareImageType());
     {
-        juce::Graphics g (brushed);
+        juce::Graphics g (brushedImg);
         for (int i = 0; i < 900; ++i)
         {
             const auto y = rnd.nextFloat() * 96.0f, x = rnd.nextFloat() * 512.0f, len = 30.0f + rnd.nextFloat() * 260.0f;
@@ -55,18 +68,32 @@ Textures::Textures()
     }
 
     // printed comic paper: a fine regular dot screen (tiles seamlessly)
-    halftone = juce::Image (juce::Image::ARGB, 24, 24, true, juce::SoftwareImageType());
+    return brushedImg;
+}
+
+const juce::Image& Textures::halftone()
+{
+    if (halftoneImg.isValid()) return halftoneImg;
+    juce::Random rnd (0x5eed3);
+    halftoneImg = juce::Image (juce::Image::ARGB, 24, 24, true, juce::SoftwareImageType());
     {
-        juce::Graphics g (halftone);
+        juce::Graphics g (halftoneImg);
         g.setColour (juce::Colours::black.withAlpha (0.10f));
         for (auto c : { juce::Point<float> (6.0f, 6.0f), juce::Point<float> (18.0f, 18.0f) })
             g.fillEllipse (c.x - 1.6f, c.y - 1.6f, 3.2f, 3.2f);
     }
 
     // wooden planks: grain lines, a few knots, dark joints between boards (tiles vertically)
-    wood = juce::Image (juce::Image::ARGB, 512, 192, true, juce::SoftwareImageType());
+    return halftoneImg;
+}
+
+const juce::Image& Textures::wood()
+{
+    if (woodImg.isValid()) return woodImg;
+    juce::Random rnd (0x5eed4);
+    woodImg = juce::Image (juce::Image::ARGB, 512, 192, true, juce::SoftwareImageType());
     {
-        juce::Graphics g (wood);
+        juce::Graphics g (woodImg);
         const float plankH = 48.0f;
         for (int p = 0; p < 4; ++p)
         {
@@ -100,6 +127,7 @@ Textures::Textures()
             g.fillRect (cut, y0, 1.5f, plankH);
         }
     }
+    return woodImg;
 }
 
 namespace draw
@@ -132,9 +160,9 @@ void grime (juce::Graphics& g, juce::Rectangle<float> r, const Theme&, float amo
 {
     if (amount < 0.01f) return;
     juce::SharedResourcePointer<Textures> tex;
-    g.setTiledImageFill (tex->grain, 0, 0, juce::jlimit (0.0f, 1.0f, amount * 0.9f));
+    g.setTiledImageFill (tex->grain(), 0, 0, juce::jlimit (0.0f, 1.0f, amount * 0.9f));
     g.fillRect (r);
-    g.setTiledImageFill (tex->scratches, 0, 0, juce::jlimit (0.0f, 1.0f, amount));
+    g.setTiledImageFill (tex->scratches(), 0, 0, juce::jlimit (0.0f, 1.0f, amount));
     g.fillRect (r);
 }
 
@@ -145,7 +173,7 @@ void surface (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool 
         case Theme::brushedFace:
         {
             juce::SharedResourcePointer<Textures> tex;
-            g.setTiledImageFill (tex->brushed, 0, 0, isCard ? 0.8f : 1.0f);
+            g.setTiledImageFill (tex->brushed(), 0, 0, isCard ? 0.8f : 1.0f);
             g.fillRect (r);
             // machined edge highlight
             g.setColour (juce::Colours::white.withAlpha (0.06f));
@@ -180,14 +208,14 @@ void surface (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool 
         case Theme::comicFace:
         {
             juce::SharedResourcePointer<Textures> tex;
-            g.setTiledImageFill (tex->halftone, 0, 0, isCard ? 0.9f : 1.0f);
+            g.setTiledImageFill (tex->halftone(), 0, 0, isCard ? 0.9f : 1.0f);
             g.fillRect (r);
             break;
         }
         case Theme::woodFace:
         {
             juce::SharedResourcePointer<Textures> tex;
-            g.setTiledImageFill (tex->wood, 0, 0, 1.0f);
+            g.setTiledImageFill (tex->wood(), 0, 0, 1.0f);
             g.fillRect (r);
             break;
         }
@@ -841,6 +869,56 @@ void dolphinDissolve (juce::Graphics& g, juce::Rectangle<float> area, const juce
         }
         g.setColour (c.withAlpha (0.9f * alpha));
         g.fillRect (p.x - dot * 0.5f, p.y - dot * 0.5f, dot, dot);
+    }
+}
+
+void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, double seconds,
+             const juce::String& name1, const juce::String& name2, const juce::String& byline)
+{
+    // background: the theme's body, darkened towards the edges
+    const auto base = t[Role::chassis];
+    g.setColour (base);
+    g.fillRect (area);
+    juce::ColourGradient vignette (base.brighter (t.isLightChassis() ? 0.05f : 0.12f), area.getCentreX(), area.getCentreY(),
+                                   base.darker (0.35f), area.getX(), area.getY(), true);
+    g.setGradientFill (vignette);
+    g.fillRect (area);
+
+    // wordmark
+    const float size = juce::jlimit (20.0f, 64.0f, juce::jmin (area.getWidth() * 0.075f, area.getHeight() * 0.16f));
+    const auto font = labelFont (size, true).withExtraKerningFactor (0.18f);
+    const float w1 = textWidth (font, name1), w2 = textWidth (font, name2);
+    const float total = w1 + w2;
+    const auto c = area.getCentre();
+    const auto line = juce::Rectangle<float> (total + 4.0f, size * 1.3f).withCentre (c.translated (0.0f, -size * 0.25f));
+    glitchText (g, name1, line, t[Role::label], font, juce::Justification::centredLeft, t.grit * 0.6f);
+    glitchText (g, name2, line.withTrimmedLeft (w1), t[Role::accent], font, juce::Justification::centredLeft, t.grit * 0.6f);
+
+    // "by hyzer", smaller, centred under the name
+    const auto small = labelFont (juce::jmax (9.0f, size * 0.3f), false).withExtraKerningFactor (0.35f);
+    g.setFont (small);
+    g.setColour (t[Role::labelDim]);
+    g.drawText (byline, juce::Rectangle<float> (area.getWidth(), small.getHeight() * 1.6f).withCentre ({ c.x, line.getBottom() + small.getHeight() * 1.1f }),
+                juce::Justification::centred, false);
+
+    // a beam drawing itself under it: "getting ready"
+    const auto beamArea = juce::Rectangle<float> (total, size * 0.5f).withCentre ({ c.x, line.getBottom() + small.getHeight() * 3.2f });
+    const float progress = (float) std::fmod (seconds * 0.9, 1.0);
+    juce::Path wave;
+    const int steps = 64;
+    for (int i = 0; i <= steps; ++i)
+    {
+        const float u = (float) i / (float) steps;
+        if (u > progress) break;
+        const float env = std::sin (u * juce::MathConstants<float>::pi);
+        const float y = beamArea.getCentreY() - std::sin (u * 22.0f - (float) seconds * 6.0f) * beamArea.getHeight() * 0.45f * env;
+        const float x = beamArea.getX() + u * beamArea.getWidth();
+        if (i == 0) wave.startNewSubPath (x, y); else wave.lineTo (x, y);
+    }
+    if (! wave.isEmpty())
+    {
+        auto th = t; th.beamWidth = 1.4f;
+        beam (g, wave, t[Role::beam], th);
     }
 }
 
