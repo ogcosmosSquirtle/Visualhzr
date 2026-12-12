@@ -629,6 +629,7 @@ void Workspace::frame (bool fullRate)
     int64_t visible = 0;
     for (auto& r : gaps) visible += (int64_t) r.getWidth() * r.getHeight();
     if ((double) visible < 0.1 * (double) getWidth() * (double) getHeight()) return;
+    if (suite::scene::needsSpectrum (theme().scene)) proc.analyzer.requestSpectrum();
     for (auto& r : gaps) repaint (r);
 }
 

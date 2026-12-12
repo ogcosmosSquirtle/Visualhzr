@@ -43,7 +43,17 @@ void TopBar::paint (juce::Graphics& g)
     g.setColour (t[Role::chassisEdge].withAlpha (0.7f));
     g.fillRect (r.removeFromBottom (1.0f));
 
-    // logo: a beam glyph + wordmark
+    // logo: a beam glyph + wordmark, on a subtle plate so busy theme backgrounds never get in the way
+    const auto logoFontForPlate = suite::labelFont (14.0f, true).withExtraKerningFactor (0.16f);
+    {
+        const auto h = r.getHeight() - 16.0f;
+        auto plate = juce::Rectangle<float> (h + 8.0f + suite::textWidth (logoFontForPlate, "VISUALHZR") + 14.0f, h + 6.0f)
+                         .withPosition (7.0f, r.getCentreY() - (h + 6.0f) * 0.5f);
+        g.setColour (t[Role::screen].withAlpha (t.isLightChassis() ? 0.10f : 0.55f));
+        g.fillRoundedRectangle (plate, 6.0f);
+        g.setColour ((t.isLightChassis() ? t[Role::label] : t[Role::chassisEdge].brighter (0.3f)).withAlpha (0.25f));
+        g.drawRoundedRectangle (plate.reduced (0.5f), 6.0f, 1.0f);
+    }
     auto logo = getLocalBounds().toFloat().reduced (12.0f, 8.0f).withWidth (154.0f);
     auto glyph = logo.removeFromLeft (logo.getHeight()).reduced (2.0f);
     g.setColour (t[Role::screen]);

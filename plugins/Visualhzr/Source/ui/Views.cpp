@@ -54,15 +54,37 @@ void Display::paint (juce::Graphics& g)
 
         paintScreen (g, inner);
 
-        if (an.isStandby() && dimsInStandby())
+        const bool standby = an.isStandby() && dimsInStandby();
+        const auto nowMs = juce::Time::getMillisecondCounterHiRes();
+        const auto mascotArea = inner.reduced (8.0f, 18.0f).withTrimmedBottom (14.0f);    // water line just above the label
+        if (standby)
         {
             g.setColour (t[Role::screen].withAlpha (0.35f));
             g.fillRect (inner);
             if (t.mascot == 1)
-                suite::draw::dolphin (g, inner.reduced (10.0f, 24.0f), juce::Time::getMillisecondCounterHiRes() / 1000.0, t[Role::beam], t);
+                mascotPose = suite::draw::dolphin (g, mascotArea, nowMs / 1000.0, t[Role::beam], t);
             suite::draw::label (g, an.meters.hostIdle ? "standby // no audio" : "standby // waiting for signal",
-                                inner.withTrimmedBottom (10.0f).removeFromBottom (18.0f), t[Role::screenText].withAlpha (0.55f), 9.5f,
+                                inner.withTrimmedBottom (8.0f).removeFromBottom (16.0f), t[Role::screenText].withAlpha (0.55f), 9.5f,
                                 juce::Justification::centred, false);
+        }
+        if (standby != wasStandby)
+        {
+            // sound is back: the dolphin's dots fly into the waveform instead of vanishing
+            if (! standby && hadMascot) dissolveStartMs = nowMs;
+            wasStandby = standby;
+        }
+        hadMascot = standby && t.mascot == 1;
+        if (! standby && dissolveStartMs > 0.0)
+        {
+            const auto k = (float) ((nowMs - dissolveStartMs) / 1100.0);
+            if (k >= 1.0f) dissolveStartMs = -1.0;
+            else
+            {
+                g.setColour (t[Role::screen].withAlpha (0.35f * (1.0f - k)));
+                g.fillRect (inner);
+                const int n = juce::jmin (VisualAnalyzer::latestSize, (int) (an.getSampleRate() * 0.025));
+                suite::draw::dolphinDissolve (g, mascotArea, mascotPose, k, an.latestL.data() + VisualAnalyzer::latestSize - n, n, t[Role::beam], t);
+            }
         }
     }
     g.drawImage (overlay, bounds);    // glass + scanlines

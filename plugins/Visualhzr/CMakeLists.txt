@@ -21,6 +21,8 @@ juce_add_plugin(Visualhzr
     PLUGIN_MANUFACTURER_CODE  ${SUITE_MANUFACTURER}
     PLUGIN_CODE               Vhz1
     DESCRIPTION               "Real-time audio visualiser and loudness meter"
+    ICON_BIG                  "${CMAKE_SOURCE_DIR}/resources/icon/icon_1024.png"
+    ICON_SMALL                "${CMAKE_SOURCE_DIR}/resources/icon/icon_256.png"
     FORMATS                   ${VHZ_FORMATS}
     IS_SYNTH                  FALSE
     NEEDS_MIDI_INPUT          FALSE

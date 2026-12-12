@@ -97,7 +97,7 @@ private:
     void updateScene (float dtMs);
     void ensureFft (int order);
 
-    float sceneLow = 0, sceneHp = 0, lowAvgDb = -60.0f;
+    float sceneLow = 0, sceneHp = 0, lowAvgDb = -60.0f, waveGain = 1.0f;
     double lastBeatMs = 0;
 
     VisualhzrProcessor& proc;

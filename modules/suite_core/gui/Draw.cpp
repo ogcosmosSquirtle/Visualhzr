@@ -209,6 +209,22 @@ void chassis (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t)
 
 juce::Rectangle<float> screen (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t)
 {
+    if (t.face == Theme::comicFace)
+    {
+        // comic: the display is a black panel with a heavy ink frame and a hard print shadow
+        const auto ink = juce::Colour (0xff0b0b0b);
+        r = r.withTrimmedRight (5.0f).withTrimmedBottom (5.0f);
+        g.setColour (ink);
+        g.fillRect (r.translated (5.0f, 5.0f));
+        g.fillRect (r);
+        auto inner = r.reduced (3.0f);
+        g.setColour (t[Role::screen]);
+        g.fillRect (inner);
+        g.setColour (t[Role::chassis]);
+        g.drawRect (inner.expanded (1.0f), 1.0f);       // thin paper gap inside the ink frame
+        return inner.reduced (1.0f);
+    }
+
     const auto edge  = t[Role::chassisEdge];
     const bool light = t.isLightChassis();
 
@@ -233,12 +249,6 @@ juce::Rectangle<float> screen (juce::Graphics& g, juce::Rectangle<float> r, cons
         g.setGradientFill (vignette);
         g.fillRect (inner);
         grime (g, inner, t, t.grit * 0.55f);
-    }
-
-    if (t.face == Theme::comicFace)
-    {
-        g.setColour (juce::Colour (0xff111111));
-        g.strokePath (shape (r.reduced (0.5f), t), juce::PathStrokeType (3.0f));
     }
 
     if (t.hud)
@@ -346,9 +356,9 @@ void card (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool hig
     {
         // comic panel: paper, heavy ink border and a hard offset shadow
         const auto ink = juce::Colour (0xff111111);
-        const auto inner = r.withTrimmedRight (3.0f).withTrimmedBottom (3.0f);
+        const auto inner = r.withTrimmedRight (5.0f).withTrimmedBottom (5.0f);
         g.setColour (ink);
-        g.fillRect (inner.translated (3.0f, 3.0f));
+        g.fillRect (inner.translated (5.0f, 5.0f));
         g.setColour (base.brighter (0.04f));
         g.fillRect (inner);
         {
@@ -357,7 +367,7 @@ void card (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool hig
             surface (g, inner, t, true);
         }
         g.setColour (highlighted ? highlight : ink);
-        g.drawRect (inner, highlighted ? 3.0f : 2.2f);
+        g.drawRect (inner, highlighted ? 3.0f : 2.5f);
         return;
     }
 
@@ -674,46 +684,164 @@ void cockpit (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t)
     hazard (g, r.withTop (r.getBottom() - 6.0f).reduced (30.0f, 0.0f), t[Role::accent].withAlpha (0.22f), 8.0f);
 }
 
-void dolphin (juce::Graphics& g, juce::Rectangle<float> area, double seconds, juce::Colour c, const Theme& t)
+namespace
 {
-    // one leap every 5 s from left to right, arcing out of a "water line"
-    const auto period = 5.0;
+    /** Bottlenose dolphin, facing right, about 2 units long (x -1..1), y down. */
+    const juce::Path& dolphinOutline()
+    {
+        static const juce::Path p = []
+        {
+            juce::Path d;
+            d.startNewSubPath (1.00f, 0.03f);                                       // beak tip
+            d.cubicTo (0.90f, -0.01f, 0.80f, -0.03f, 0.74f, -0.08f);               // upper beak
+            d.cubicTo (0.70f, -0.17f, 0.62f, -0.22f, 0.50f, -0.24f);               // melon / forehead
+            d.cubicTo (0.36f, -0.27f, 0.22f, -0.27f, 0.12f, -0.26f);               // back
+            d.cubicTo (0.06f, -0.38f, -0.02f, -0.50f, -0.10f, -0.54f);             // dorsal fin, leading edge
+            d.cubicTo (-0.10f, -0.42f, -0.12f, -0.30f, -0.20f, -0.23f);            // dorsal fin, trailing edge
+            d.cubicTo (-0.40f, -0.18f, -0.62f, -0.10f, -0.80f, -0.04f);            // tail stock
+            d.cubicTo (-0.88f, -0.10f, -0.96f, -0.20f, -1.06f, -0.22f);            // upper fluke
+            d.cubicTo (-1.02f, -0.12f, -0.98f, -0.04f, -0.95f, 0.00f);             // notch
+            d.cubicTo (-0.98f, 0.06f, -1.02f, 0.14f, -1.06f, 0.24f);               // lower fluke
+            d.cubicTo (-0.96f, 0.20f, -0.88f, 0.12f, -0.80f, 0.06f);
+            d.cubicTo (-0.60f, 0.12f, -0.36f, 0.20f, -0.10f, 0.21f);               // belly
+            d.cubicTo (0.04f, 0.21f, 0.14f, 0.20f, 0.22f, 0.18f);
+            d.cubicTo (0.18f, 0.26f, 0.10f, 0.34f, 0.04f, 0.40f);                  // pectoral fin
+            d.cubicTo (0.16f, 0.36f, 0.28f, 0.26f, 0.36f, 0.17f);
+            d.cubicTo (0.50f, 0.15f, 0.62f, 0.12f, 0.72f, 0.08f);                  // throat / chin
+            d.cubicTo (0.84f, 0.06f, 0.94f, 0.05f, 1.00f, 0.03f);                  // lower jaw
+            d.closeSubPath();
+            return d;
+        }();
+        return p;
+    }
+
+    /** The dots that make the dolphin: its outline plus a sparser fill, like an LCD matrix. */
+    const std::vector<juce::Point<float>>& dolphinDots()
+    {
+        static const std::vector<juce::Point<float>> dots = []
+        {
+            std::vector<juce::Point<float>> v;
+            const auto& p = dolphinOutline();
+            const auto len = p.getLength();
+            for (float d = 0.0f; d < len; d += 0.028f)
+                v.push_back (p.getPointAlongPath (d));
+            const auto b = p.getBounds();
+            for (float y = b.getY() + 0.04f; y < b.getBottom(); y += 0.07f)
+                for (float x = b.getX() + 0.04f; x < b.getRight(); x += 0.07f)
+                {
+                    const juce::Point<float> q { x + (std::fmod (y * 100.0f, 2.0f) < 1.0f ? 0.0f : 0.035f), y };
+                    juce::Point<float> onPath;
+                    if (p.contains (q) && p.getNearestPoint (q, onPath, {}, 0.005f) > 0.03f) v.push_back (q);
+                }
+            return v;
+        }();
+        return dots;
+    }
+
+    float waterLineFor (juce::Rectangle<float> area)   { return area.getBottom() - juce::jlimit (16.0f, 34.0f, area.getHeight() * 0.12f); }
+}
+
+juce::AffineTransform dolphin (juce::Graphics& g, juce::Rectangle<float> area, double seconds, juce::Colour c, const Theme& t)
+{
+    // one crossing every 6 s: swims in under the water, leaps in the middle, dives back in
+    const auto period = 6.0;
     const auto ph = (float) std::fmod (seconds, period) / (float) period;
-    const auto size = juce::jlimit (18.0f, 70.0f, area.getHeight() * 0.22f);
-    const auto water = area.getY() + area.getHeight() * 0.72f;
-    const auto x = area.getX() - size + (area.getWidth() + size * 2.0f) * ph;
-    const auto arc = std::sin (ph * juce::MathConstants<float>::pi * 3.0f);
-    const auto y = water - std::abs (arc) * area.getHeight() * 0.4f;
-    const auto angle = std::cos (ph * juce::MathConstants<float>::pi * 3.0f) * (arc >= 0 ? -0.6f : 0.6f);
+    const auto size = juce::jlimit (16.0f, 64.0f, juce::jmin (area.getHeight() * 0.2f, area.getWidth() * 0.12f));
+    const auto water = waterLineFor (area);
+    const auto x = area.getX() - size * 1.2f + (area.getWidth() + size * 2.4f) * ph;
+    const auto leap = juce::jlimit (0.0f, 1.0f, (ph - 0.2f) / 0.6f);                 // 0..1 while in the air
+    const auto height = juce::jmin (area.getHeight() * 0.55f, water - area.getY() - size * 0.8f);
+    const auto y = water + size * 0.25f - std::sin (leap * juce::MathConstants<float>::pi) * (height + size * 0.25f);
+    const auto slope = -std::cos (leap * juce::MathConstants<float>::pi) * (height + size * 0.25f) * juce::MathConstants<float>::pi
+                       / (area.getWidth() * 0.6f + size * 1.44f);
+    const auto angle = (leap > 0.0f && leap < 1.0f) ? std::atan (slope) : 0.0f;
+    const auto pose = juce::AffineTransform::scale (size, size).rotated (angle).translated (x, y);
 
-    // silhouette in unit space (facing right), then scaled
-    juce::Path d;
-    d.startNewSubPath (1.0f, 0.0f);                                   // snout
-    d.cubicTo (0.8f, -0.12f, 0.55f, -0.28f, 0.2f, -0.25f);          // head / back
-    d.lineTo (0.05f, -0.5f); d.lineTo (-0.05f, -0.22f);              // dorsal fin
-    d.cubicTo (-0.4f, -0.18f, -0.7f, -0.08f, -0.85f, 0.0f);          // back to tail
-    d.lineTo (-1.05f, -0.22f); d.lineTo (-0.95f, 0.05f); d.lineTo (-1.08f, 0.26f);  // fluke
-    d.lineTo (-0.82f, 0.08f);
-    d.cubicTo (-0.5f, 0.2f, 0.0f, 0.22f, 0.3f, 0.12f);               // belly
-    d.lineTo (0.2f, 0.32f); d.lineTo (0.42f, 0.1f);                   // flipper
-    d.cubicTo (0.7f, 0.08f, 0.9f, 0.06f, 1.0f, 0.0f);
-    d.closeSubPath();
-    d.applyTransform (juce::AffineTransform::scale (size, size).rotated (angle).translated (x, y));
+    const float dot = juce::jlimit (1.4f, 3.0f, size * 0.055f);
+    // the water: a dotted line with ripples where the dolphin breaks the surface
+    const auto ripple = [&] (float wx) { return std::exp (-std::pow ((wx - x) / (size * 0.9f), 2.0f)) * (leap > 0.02f && leap < 0.98f ? 0.0f : 3.0f); };
+    for (float wx = area.getX() + 4.0f; wx < area.getRight() - 4.0f; wx += dot * 2.6f)
+    {
+        const float wy = water + std::sin (wx * 0.05f + (float) seconds * 2.0f) * 1.2f - ripple (wx);
+        g.setColour (c.withAlpha (0.35f));
+        g.fillRect (wx, wy, dot, dot);
+    }
+    // splashes when it leaves / re-enters the water
+    for (float edge : { 0.0f, 1.0f })
+    {
+        const float sp = 1.0f - std::abs (leap - edge) / 0.12f;
+        if (sp <= 0.0f || leap <= 0.0f || leap >= 1.0f) continue;
+        const float sx = area.getX() - size * 1.2f + (area.getWidth() + size * 2.4f) * (0.2f + edge * 0.6f);
+        for (int i = 0; i < 7; ++i)
+        {
+            const float a = juce::MathConstants<float>::pi * (0.15f + 0.7f * (float) i / 6.0f);
+            const float rr = size * 0.6f * (1.0f - sp * 0.5f);
+            g.setColour (c.withAlpha (0.6f * sp));
+            g.fillRect (sx - std::cos (a) * rr, water - std::sin (a) * rr * sp, dot, dot);
+        }
+    }
 
-    // water line ripples
-    g.setColour (c.withAlpha (0.25f));
-    for (int i = 0; i < 6; ++i)
+    // the dolphin: dots above the water, faint below it
+    for (const auto& p0 : dolphinDots())
     {
-        const auto wx = area.getX() + area.getWidth() * (float) std::fmod (ph * 0.3 + i / 6.0, 1.0);
-        g.fillRect (wx, water + 6.0f, size * 0.6f, 1.5f);
+        const auto p = p0.transformedBy (pose);
+        if (p.x < area.getX() || p.x > area.getRight()) continue;
+        const bool under = p.y > water;
+        if (t.glow > 0.01f && ! under)
+        {
+            g.setColour (c.withAlpha (0.16f * t.glow));
+            g.fillRect (p.x - dot, p.y - dot, dot * 2.0f, dot * 2.0f);
+        }
+        g.setColour (c.withAlpha (under ? 0.12f : 0.9f));
+        g.fillRect (p.x - dot * 0.5f, p.y - dot * 0.5f, dot, dot);
     }
-    if (t.glow > 0.01f)
+    // the eye
+    const auto eye = juce::Point<float> (0.6f, -0.07f).transformedBy (pose);
+    if (eye.y < water)
     {
-        g.setColour (c.withAlpha (0.18f * t.glow));
-        g.strokePath (d, juce::PathStrokeType (4.0f));
+        g.setColour (t[Role::screen]);
+        g.fillRect (eye.x - dot * 0.6f, eye.y - dot * 0.6f, dot * 1.2f, dot * 1.2f);
     }
-    g.setColour (c.withAlpha (0.85f));
-    g.fillPath (d);
+    return pose;
+}
+
+void dolphinDissolve (juce::Graphics& g, juce::Rectangle<float> area, const juce::AffineTransform& pose, float progress,
+                      const float* wave, int waveSize, juce::Colour c, const Theme& t)
+{
+    const auto& dots = dolphinDots();
+    if (dots.empty() || progress >= 1.0f) return;
+    struct D { juce::Point<float> from; int index; };
+    std::vector<D> list;
+    list.reserve (dots.size());
+    for (size_t i = 0; i < dots.size(); ++i) list.push_back ({ dots[i].transformedBy (pose), (int) i });
+    std::sort (list.begin(), list.end(), [] (const D& a, const D& b) { return a.from.x < b.from.x; });
+
+    float peak = 1.0e-3f;
+    for (int i = 0; i < waveSize; ++i) peak = juce::jmax (peak, std::abs (wave[i]));
+    const auto n = (int) list.size();
+    const float dot = juce::jlimit (1.4f, 3.0f, area.getHeight() * 0.012f);
+    const auto mid = area.getCentreY();
+    const auto amp = area.getHeight() * 0.32f;
+
+    for (int i = 0; i < n; ++i)
+    {
+        const float u = (float) i / (float) juce::jmax (1, n - 1);
+        const int wi = juce::jlimit (0, juce::jmax (0, waveSize - 1), (int) (u * (float) (waveSize - 1)));
+        const juce::Point<float> to { area.getX() + 6.0f + u * (area.getWidth() - 12.0f), mid - (waveSize > 0 ? wave[wi] / peak : 0.0f) * amp };
+        // a wave of release from the tail to the beak, each dot easing into the waveform
+        const float k = juce::jlimit (0.0f, 1.0f, (progress - 0.25f * u) / 0.6f);
+        const float e = k < 0.5f ? 4.0f * k * k * k : 1.0f - std::pow (-2.0f * k + 2.0f, 3.0f) * 0.5f;
+        const float swirl = std::sin ((float) list[(size_t) i].index * 1.7f) * 24.0f * std::sin (e * juce::MathConstants<float>::pi);
+        const auto p = list[(size_t) i].from + (to - list[(size_t) i].from) * e + juce::Point<float> (0.0f, swirl);
+        const float alpha = progress < 0.7f ? 1.0f : juce::jlimit (0.0f, 1.0f, 1.0f - (progress - 0.7f) / 0.3f);
+        if (t.glow > 0.01f)
+        {
+            g.setColour (c.withAlpha (0.18f * t.glow * alpha));
+            g.fillRect (p.x - dot, p.y - dot, dot * 2.0f, dot * 2.0f);
+        }
+        g.setColour (c.withAlpha (0.9f * alpha));
+        g.fillRect (p.x - dot * 0.5f, p.y - dot * 0.5f, dot, dot);
+    }
 }
 
 juce::String db (float v, int decimals, float floor)

@@ -80,8 +80,15 @@ void towers (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t);
 /** Fighter-cockpit head-up display behind the panels: pitch ladder, heading tape, flight path marker. */
 void cockpit (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t);
 
-/** A leaping dolphin silhouette (car-stereo display style); t in seconds. */
-void dolphin (juce::Graphics& g, juce::Rectangle<float> area, double seconds, juce::Colour c, const Theme& t);
+/** A leaping dolphin made of display dots (car-stereo style), jumping out of a water line at the
+    bottom of `area`; t in seconds.  Returns where the dolphin is (unit space -> screen) so a
+    caller can make it dissolve later. */
+juce::AffineTransform dolphin (juce::Graphics& g, juce::Rectangle<float> area, double seconds, juce::Colour c, const Theme& t);
+
+/** The dolphin's dots flying from `pose` into the waveform when sound arrives.
+    progress 0..1; wave = newest samples (any length), drawn across `area`. */
+void dolphinDissolve (juce::Graphics& g, juce::Rectangle<float> area, const juce::AffineTransform& pose, float progress,
+                      const float* wave, int waveSize, juce::Colour c, const Theme& t);
 
 /** Formats a dB / LUFS value, "-inf" when below floor. */
 juce::String db (float v, int decimals = 1, float floor = -99.0f);

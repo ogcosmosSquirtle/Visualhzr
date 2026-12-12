@@ -22,6 +22,9 @@ enum Kind { none = 0, hyperdrive, comic, farm, numKinds };
 
 inline juce::StringArray names()   { return { "None", "Hyperdrive (3D terrain)", "Comic villain", "Boi Burro (ox + donkey)" }; }
 
+/** True if this scene uses the spectrum bands (the host then keeps the FFT running). */
+inline bool needsSpectrum (int kind)   { return kind == hyperdrive; }
+
 /** What the music is doing right now (all 0..1). */
 struct Input
 {
@@ -31,6 +34,10 @@ struct Input
     float beat = 0.0f;             // transient pulse, decays after each hit
     bool clip = false;             // something just clipped
     bool silent = true;            // no audio (standby)
+
+    std::array<float, 24> bands {};   // spectrum, low -> high (log spaced), 0..1
+    std::array<float, 64> wave {};    // the latest waveform, -1..1 (auto-gained)
+    bool wantsSpectrum = false;       // set by scenes that use `bands`
 };
 
 /** Animation memory of one view of a scene (each view keeps its own). */
@@ -43,6 +50,8 @@ struct State
     // hyperdrive
     std::vector<std::array<float, 33>> rows;
     float scroll = 0.0f;
+    std::array<float, 4> pulses { -1.0f, -1.0f, -1.0f, -1.0f };   // beat waves rushing towards the viewer (z)
+    float lastBeat = 0.0f;
 
     // comic
     juce::Image halftone;
@@ -56,6 +65,12 @@ struct State
     juce::Image hills;
     float night = 0.0f, silentFor = 0.0f, nod = 0.0f, ear = 0.0f, donkeyJaw = 0.0f, tail = 0.0f;
     double brayStart = -10.0, mooStart = -10.0, lastMoo = -10.0;
+    struct Bird { float x = 0, y = 0, vx = 0, vy = 0, phase = 0, homeX = 0, homeY = 0; int mode = 0; double since = 0; };
+    struct Acorn { float x = 0, y = 0, vy = 0; int bounces = 0; double landed = -1.0; };
+    std::vector<Bird> birds;          // perched in the cork oak, they take off on the big hits
+    std::vector<Acorn> acorns;        // fall from the tree on the bass
+    float millAngle = 0.0f, farmBeat = 0.0f;
+    double lastFlight = -10.0;
 
     juce::Rectangle<int> cachedFor;
 

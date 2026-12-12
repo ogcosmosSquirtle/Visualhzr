@@ -124,6 +124,46 @@ void VisualAnalyzer::updateScene (float dt)
         s.beat *= std::exp (-dt / 180.0f);
 
     s.clip = juce::jmax (meters.peakDb[0], meters.peakDb[1]) >= -0.05f;
+
+    // 24 log-spaced bands (40 Hz .. 16 kHz) from the FFT, when a scene asked for it
+    const bool haveSpectrum = nowMs < spectrumWantedUntil && fftSize > 0 && (int) specRaw.size() >= fftSize / 2 + 1 && binHz > 0.0f;
+    for (int b = 0; b < (int) s.bands.size(); ++b)
+    {
+        float target = 0.0f;
+        if (haveSpectrum && ! s.silent)
+        {
+            const float f0 = 40.0f * std::pow (400.0f, (float) b / 24.0f);
+            const float f1 = 40.0f * std::pow (400.0f, (float) (b + 1) / 24.0f);
+            const int k0 = juce::jlimit (1, fftSize / 2, (int) (f0 / binHz));
+            const int k1 = juce::jlimit (k0, fftSize / 2, (int) (f1 / binHz));
+            float mx = -150.0f;
+            for (int k = k0; k <= k1; ++k) mx = juce::jmax (mx, specRaw[(size_t) k]);
+            target = norm (mx, -78.0f, -18.0f);
+        }
+        follow (s.bands[(size_t) b], target);
+    }
+
+    // the waveform, 64 points of the newest ~40 ms, auto-gained
+    {
+        const int span = juce::jmin (latestSize, (int) (sr * 0.04));
+        const int seg = juce::jmax (1, span / 64);
+        const float* l = latestL.data() + latestSize - seg * 64;
+        const float* rr = latestR.data() + latestSize - seg * 64;
+        float peak = 1.0e-4f;
+        for (int i = 0; i < 64; ++i)
+        {
+            float best = 0.0f;
+            for (int j = 0; j < seg; ++j)
+            {
+                const float v = 0.5f * (l[i * seg + j] + rr[i * seg + j]);
+                if (std::abs (v) > std::abs (best)) best = v;
+            }
+            s.wave[(size_t) i] = best;
+            peak = juce::jmax (peak, std::abs (best));
+        }
+        waveGain += (1.0f / juce::jmax (0.02f, peak) - waveGain) * juce::jlimit (0.0f, 1.0f, dt / 300.0f);
+        for (auto& v : s.wave) v = juce::jlimit (-1.0f, 1.0f, v * waveGain * (s.silent ? 0.0f : 1.0f));
+    }
 }
 
 void VisualAnalyzer::resetPeakHolds()

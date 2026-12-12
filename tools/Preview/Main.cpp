@@ -143,6 +143,14 @@ private:
 };
 
 //==============================================================================
+struct FrameDriver : private juce::Timer
+{
+    explicit FrameDriver (std::function<void()> f) : fn (std::move (f))   { startTimerHz (60); }
+    ~FrameDriver() override   { stopTimer(); }
+    void timerCallback() override   { fn(); }
+    std::function<void()> fn;
+};
+
 class PreviewApp : public juce::JUCEApplication
 {
 public:
@@ -178,6 +186,8 @@ public:
                     suite::scene::State st;
                     suite::scene::Input in;
                     in.silent = false; in.level = 0.6f; in.low = 0.7f; in.mid = 0.5f; in.high = 0.4f;
+                    for (size_t b = 0; b < in.bands.size(); ++b) in.bands[b] = 0.75f - 0.5f * (float) b / 24.0f + 0.2f * std::sin ((float) b);
+                    for (size_t k = 0; k < in.wave.size(); ++k) in.wave[k] = std::sin ((float) k * 0.4f);
                     const int frames = 60;
                     double total = 0.0;
                     for (int i = 0; i < frames + 5; ++i)
@@ -189,6 +199,12 @@ public:
                         if (i >= 5) total += juce::Time::getMillisecondCounterHiRes() - t0;
                     }
                     std::printf ("%-14s %4dx%-4d  %.2f ms/frame\n", t.name.toRawUTF8(), size.getWidth(), size.getHeight(), total / frames);
+                    if (auto dir = arg ("--bench-out"); dir.isNotEmpty())
+                    {
+                        juce::FileOutputStream os (juce::File (dir).getChildFile (t.name.replaceCharacter (' ', '_') + "_" + juce::String (size.getWidth()) + ".png"));
+                        os.setPosition (0); os.truncate();
+                        juce::PNGImageFormat().writeImageToStream (img, os);
+                    }
                 }
             }
             {
@@ -238,6 +254,16 @@ public:
         window->setContentNonOwned (editor.get(), true);
         window->setTopLeftPosition (0, 0);
         window->setVisible (true);
+        // a virtual X server may never send a refresh signal: drive the frames ourselves
+        // ...and paint offscreen (a headless X server may not flush repaints), so animations advance like on screen
+        frameDriver = std::make_unique<FrameDriver> ([this]
+        {
+            if (auto* e = dynamic_cast<visualhzr::VisualhzrEditor*> (editor.get()))
+            {
+                e->driveFrame();
+                if ((++drivenFrames & 1) == 0) juce::ignoreUnused (e->createComponentSnapshot (e->getLocalBounds(), true, 1.0f));
+            }
+        });
 
         if (args.contains ("--minibar")) proc->setMiniBarVisible (true);
 
@@ -273,6 +299,7 @@ public:
     {
         pump.reset();
         if (window) window->clearContentComponent();
+        frameDriver.reset();
         editor.reset();
         window.reset();
         proc.reset();
@@ -293,6 +320,8 @@ private:
     std::unique_ptr<AudioPump> pump;
     std::unique_ptr<juce::DocumentWindow> window;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
+    std::unique_ptr<FrameDriver> frameDriver;
+    uint32_t drivenFrames = 0;
 };
 } // namespace
 

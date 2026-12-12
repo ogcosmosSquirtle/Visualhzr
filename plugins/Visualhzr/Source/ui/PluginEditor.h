@@ -37,6 +37,9 @@ public:
     /** Brings a display into view (highlights it, or switches to a page that has it). */
     void showView (ViewType);
 
+    /** Tools without a display refresh signal (headless previews) drive the animation with this. */
+    void driveFrame()   { onFrame(); }
+
 private:
     enum class Overlay { none, theme, settings, help };
 

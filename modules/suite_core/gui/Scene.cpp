@@ -103,42 +103,69 @@ namespace
         {
             const float R = juce::jmin (r.getWidth(), r.getHeight()) * 0.2f * (1.0f + 0.06f * in.beat);
             const Point<float> c { r.getCentreX(), horizonY - R * 0.35f };
-            juce::ColourGradient sun (beam, c.x, c.y - R, accent, c.x, c.y + R, false);
+            juce::ColourGradient sun (beam.interpolatedWith (juce::Colours::white, 0.3f * in.beat), c.x, c.y - R, accent, c.x, c.y + R, false);
             g.setGradientFill (sun);
             g.fillEllipse (Rectangle<float> (R * 2.0f, R * 2.0f).withCentre (c));
             g.setColour (accent.withMultipliedBrightness (0.45f));
+            const float drift = std::fmod ((float) in.seconds * 0.12f, 0.14f);
             for (int i = 0; i < 7; ++i)
             {
-                const float y = c.y + R * (0.05f + 0.14f * (float) i);
-                g.fillRect (c.x - R, y, R * 2.0f, 1.5f + (float) i * 0.9f);
+                const float y = c.y + R * (0.05f + drift + 0.14f * (float) i);
+                if (y < c.y + R) g.fillRect (c.x - R, y, R * 2.0f, 1.5f + (float) i * 0.9f);
             }
             g.setColour (beam.withAlpha (0.12f + 0.15f * in.level));
             g.fillEllipse (Rectangle<float> (R * 2.8f, R * 2.8f).withCentre (c));
         }
 
-        // terrain rows: each new row is the music right now; the rows travel towards you
+        // terrain rows: each new row is the spectrum right now; the rows travel towards you.
+        // Low frequencies rise next to the road, highs on the far sides; the road itself trembles with the waveform.
         if (st.rows.size() != (size_t) numRows)
         {
             st.rows.assign ((size_t) numRows, {});
             for (auto& row : st.rows) row.fill (0.0f);
         }
-        const float speed = (bg ? 3.5f : 5.0f) + 14.0f * in.level + 6.0f * in.beat;
+        const float speed = (bg ? 3.5f : 5.0f) + 12.0f * in.level + 8.0f * in.beat;
         st.scroll += st.dt * speed;
+        const bool haveBands = std::any_of (in.bands.begin(), in.bands.end(), [] (float b) { return b > 0.001f; });
         while (st.scroll >= spacing)
         {
             st.scroll -= spacing;
-            std::array<float, 33> row {};   // (cols used)
+            std::array<float, 33> row {};
             for (int c = 0; c < cols; ++c)
             {
                 const float side = std::abs ((float) c - (float) (cols / 2)) / (float) (cols / 2);    // 0 centre .. 1 edge
-                const float road = juce::jlimit (0.0f, 1.0f, (side - 0.12f) / 0.3f);
-                const float band = side < 0.45f ? in.low : (side < 0.75f ? in.mid : in.high);
                 const float n = st.rng.nextFloat();
-                row[(size_t) c] = road * (0.15f + 3.8f * band * (0.55f + 0.45f * n) + 0.6f * n * side);
+                if (side < 0.12f)
+                {
+                    const int k = juce::jlimit (0, 63, (int) ((float) c / (float) (cols - 1) * 63.0f));
+                    row[(size_t) c] = 0.25f * std::abs (in.wave[(size_t) k]) * (0.4f + in.level);
+                    continue;
+                }
+                const float m = juce::jlimit (0.0f, 1.0f, (side - 0.12f) / 0.88f);
+                float band;
+                if (haveBands)
+                {
+                    const float pos = m * 23.0f;
+                    const int i0 = (int) pos;
+                    const float fr = pos - (float) i0;
+                    band = in.bands[(size_t) i0] * (1.0f - fr) + in.bands[(size_t) juce::jmin (23, i0 + 1)] * fr;
+                }
+                else
+                    band = m < 0.33f ? in.low : (m < 0.66f ? in.mid : in.high);
+                const float ramp = juce::jlimit (0.0f, 1.0f, (side - 0.12f) / 0.18f);
+                row[(size_t) c] = ramp * (0.2f + 5.2f * std::pow (band, 1.35f) * (0.8f + 0.2f * n) + 0.5f * n * m);
             }
-            st.rows.erase (st.rows.begin());     // nearest row leaves
-            st.rows.push_back (row);             // new row appears on the horizon
+            st.rows.erase (st.rows.begin());
+            st.rows.push_back (row);
         }
+
+        // every beat sends a wave of light from the horizon towards you
+        if (in.beat > 0.95f && st.lastBeat <= 0.95f)
+            for (auto& p : st.pulses)
+                if (p < 0.0f) { p = 1.2f + (float) numRows * spacing; break; }
+        st.lastBeat = in.beat;
+        for (auto& p : st.pulses)
+            if (p >= 0.0f) { p -= st.dt * (18.0f + speed); if (p < 0.4f) p = -1.0f; }
 
         // horizon line (behind the mountains)
         g.setColour (beam.withAlpha (0.6f));
@@ -146,21 +173,33 @@ namespace
 
         const float camH = 2.4f, f = r.getWidth() * 0.55f;
         auto project = [&] (float x, float y, float z) { return Point<float> (r.getCentreX() + x / z * f, horizonY + (camH - y) / z * f); };
+        const float hotLevel = 1.7f;
 
-        std::array<Point<float>, 33> prev {};   // (cols used)
+        std::array<Point<float>, 33> prev {};
+        std::array<float, 33> prevH {};
         bool havePrev = false;
         for (int i = numRows - 1; i >= 0; --i)       // far -> near
         {
             const float z = 1.2f + (float) i * spacing - st.scroll;
             if (z < 0.3f) continue;
+            const auto& hs = st.rows[(size_t) i];
             std::array<Point<float>, 33> pts {};
+            float maxH = 0.0f;
             for (int c = 0; c < cols; ++c)
             {
                 const float x = -halfWidth + 2.0f * halfWidth * (float) c / (float) (cols - 1);
-                pts[(size_t) c] = project (x, st.rows[(size_t) i][(size_t) c], z);
+                pts[(size_t) c] = project (x, hs[(size_t) c], z);
+                maxH = juce::jmax (maxH, hs[(size_t) c]);
             }
-            // the surface between this row and the farther one (painter's order hides what is behind;
-            // filling only the strip instead of everything below keeps the overdraw at ~1x)
+            // how close is a beat wave to this row
+            float pulse = 0.0f;
+            for (auto p : st.pulses)
+                if (p >= 0.0f) pulse = juce::jmax (pulse, 1.0f - std::abs (p - z) / 1.3f);
+            pulse = juce::jlimit (0.0f, 1.0f, pulse);
+
+            // surface between this row and the farther one (strip fill: ~1x overdraw)
+            const auto stripCol = ground.interpolatedWith (alt, juce::jlimit (0.0f, 0.22f, maxH * 0.035f))
+                                        .interpolatedWith (accent, 0.35f * pulse);
             if (havePrev)
             {
                 Path strip;
@@ -168,7 +207,7 @@ namespace
                 for (int c = 1; c < cols; ++c) strip.lineTo (pts[(size_t) c]);
                 for (int c = cols - 1; c >= 0; --c) strip.lineTo (prev[(size_t) c]);
                 strip.closeSubPath();
-                g.setColour (ground);
+                g.setColour (stripCol);
                 g.fillPath (strip);
             }
             if (i == 0 || z - spacing < 0.3f)
@@ -182,24 +221,51 @@ namespace
                 g.fillPath (below);
             }
 
+            // lines: cool where it is low, hot (alt colour) on the crests
             const float fade = 1.0f - (float) i / (float) numRows;
-            Path lines;
-            lines.startNewSubPath (pts[0]);
-            for (int c = 1; c < cols; ++c) lines.lineTo (pts[(size_t) c]);
+            Path cool, hot;
+            for (int c = 1; c < cols; ++c)
+            {
+                auto& path = (hs[(size_t) c] + hs[(size_t) c - 1]) * 0.5f > hotLevel ? hot : cool;
+                path.startNewSubPath (pts[(size_t) c - 1]);
+                path.lineTo (pts[(size_t) c]);
+            }
             if (havePrev)
                 for (int c = 0; c < cols; ++c)
                 {
-                    lines.startNewSubPath (pts[(size_t) c]);
-                    lines.lineTo (prev[(size_t) c]);
+                    auto& path = (hs[(size_t) c] + prevH[(size_t) c]) * 0.5f > hotLevel ? hot : cool;
+                    path.startNewSubPath (pts[(size_t) c]);
+                    path.lineTo (prev[(size_t) c]);
                 }
-            if (i < 7)       // a glow only on the nearest rows (strokes are the expensive part)
+            const auto coolCol = beam.interpolatedWith (accent, pulse);
+            const auto hotCol  = alt.interpolatedWith (juce::Colours::white, 0.25f * pulse);
+            const float w = 0.7f + 0.8f * fade + 1.6f * pulse;
+            if (i < 8 || pulse > 0.05f)       // glow on the nearest rows and on the beat wave
             {
-                g.setColour (beam.withAlpha (0.12f * fade));
-                g.strokePath (lines, juce::PathStrokeType (3.0f * fade + 0.5f));
+                g.setColour (coolCol.withAlpha ((0.10f + 0.25f * pulse) * juce::jmax (fade, pulse)));
+                g.strokePath (cool, juce::PathStrokeType (w * 3.0f));
+                g.setColour (hotCol.withAlpha (0.25f * juce::jmax (fade, 0.4f)));
+                g.strokePath (hot, juce::PathStrokeType (w * 3.5f));
             }
-            g.setColour (beam.withAlpha (0.25f + 0.65f * fade));
-            g.strokePath (lines, juce::PathStrokeType (0.7f + 0.8f * fade));
+            g.setColour (coolCol.withAlpha (juce::jmin (1.0f, 0.25f + 0.65f * fade + 0.5f * pulse)));
+            g.strokePath (cool, juce::PathStrokeType (w));
+            g.setColour (hotCol.withAlpha (juce::jmin (1.0f, 0.45f + 0.55f * fade)));
+            g.strokePath (hot, juce::PathStrokeType (w * 1.15f));
+
+            // sparks on the highest peaks of the nearest rows
+            if (i < 12)
+                for (int c = 0; c < cols; ++c)
+                    if (hs[(size_t) c] > 3.2f)
+                    {
+                        const float rr = 1.5f + fade * 2.5f;
+                        g.setColour (hotCol.withAlpha (0.3f * fade));
+                        g.fillEllipse (Rectangle<float> (rr * 4.0f, rr * 4.0f).withCentre (pts[(size_t) c]));
+                        g.setColour (juce::Colours::white.withAlpha (0.8f * fade));
+                        g.fillEllipse (Rectangle<float> (rr, rr).withCentre (pts[(size_t) c]));
+                    }
+
             prev = pts;
+            prevH = hs;
             havePrev = true;
         }
 
@@ -253,16 +319,27 @@ namespace
             }
     }
 
-    /** The villain: hood, riveted metal mask with a talking jaw plate, and a mic. Original design. */
+    /** The villain: hood, riveted metal mask with a talking jaw plate, and a mic. Original design.
+        Drawn like a printed comic: flat colours, solid black shadows (spot blacks), rim light,
+        hatching on the metal, heavy ink outlines.  Light comes from the upper left. */
     void villain (juce::Graphics& g, Point<float> base, float H, float jaw, float beat, const Theme& t, double seconds)
     {
-        const auto ink = Colour (0xff111111);
-        const auto cloth = t[Role::chassisEdge].darker (0.6f).withSaturation (0.25f);
-        const auto metal = Colour (0xffb9bec4), metalDark = Colour (0xff6c737b), metalLight = Colour (0xffe9edf0);
+        const auto ink = Colour (0xff0b0b0b);
+        const auto cloth = t[Role::chassisEdge].darker (0.55f).withSaturation (0.3f).withBrightness (0.28f);
+        const auto rim = t[Role::beamAlt];
+        const auto metal = Colour (0xffc9ced4), metalShade = Colour (0xff7b838c), white = Colour (0xfffbfbf6);
         const float s = H / 100.0f;
         const float bob = std::sin ((float) seconds * 2.2f) * 0.6f + beat * 1.6f;     // head nods with the beat
         auto P = [&] (float x, float y) { return Point<float> (base.x + x * s, base.y + (y + bob * (y < -40 ? 1.0f : 0.0f)) * s); };
-        const float ow = juce::jmax (2.0f, 1.6f * s);
+        const float ow = juce::jmax (2.2f, 2.0f * s);
+        auto outline = [&] (const Path& p, float w) { g.setColour (ink); g.strokePath (p, juce::PathStrokeType (w, juce::PathStrokeType::mitered, juce::PathStrokeType::butt)); };
+        auto spotBlack = [&] (const Path& clip, const Path& shadow)
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (clip);
+            g.setColour (ink);
+            g.fillPath (shadow);
+        };
 
         // shoulders / cloak
         Path cloak;
@@ -273,13 +350,20 @@ namespace
         cloak.closeSubPath();
         g.setColour (cloth);
         g.fillPath (cloak);
-        g.setColour (ink);
-        g.strokePath (cloak, juce::PathStrokeType (ow));
-        // folds
-        Path folds;
-        folds.startNewSubPath (P (-30, -30)); folds.quadraticTo (P (-26, -16), P (-30, 0));
-        folds.startNewSubPath (P (28, -31));  folds.quadraticTo (P (25, -15), P (29, 0));
-        g.strokePath (folds, juce::PathStrokeType (ow * 0.6f));
+        {
+            Path sh;   // the right side falls into black, with a jagged terminator
+            sh.startNewSubPath (P (6, -40)); sh.lineTo (P (14, -26)); sh.lineTo (P (9, -18)); sh.lineTo (P (17, -8)); sh.lineTo (P (12, 2));
+            sh.lineTo (P (60, 2)); sh.lineTo (P (60, -40)); sh.closeSubPath();
+            spotBlack (cloak, sh);
+            Path fold; fold.startNewSubPath (P (-31, -31)); fold.lineTo (P (-27, -17)); fold.lineTo (P (-33, -6)); fold.lineTo (P (-30, 2)); fold.lineTo (P (-25, 2));
+            fold.lineTo (P (-27, -7)); fold.lineTo (P (-22, -17)); fold.closeSubPath();
+            spotBlack (cloak, fold);
+        }
+        {
+            Path rimLine; rimLine.startNewSubPath (P (-44, -2)); rimLine.cubicTo (P (-43, -20), P (-29, -31), P (-17, -35));
+            g.setColour (rim); g.strokePath (rimLine, juce::PathStrokeType (juce::jmax (1.2f, 0.9f * s)));
+        }
+        outline (cloak, ow);
 
         // hood
         Path hood;
@@ -287,18 +371,23 @@ namespace
         hood.cubicTo (P (-30, -66), P (-20, -92), P (0, -94));
         hood.cubicTo (P (20, -92), P (30, -66), P (25, -36));
         hood.closeSubPath();
-        g.setColour (cloth.darker (0.25f));
+        g.setColour (cloth.brighter (0.15f));
         g.fillPath (hood);
-        g.setColour (ink);
-        g.strokePath (hood, juce::PathStrokeType (ow));
+        {
+            Path sh; sh.startNewSubPath (P (4, -96)); sh.cubicTo (P (12, -80), P (8, -60), P (16, -36)); sh.lineTo (P (40, -36)); sh.lineTo (P (40, -96)); sh.closeSubPath();
+            spotBlack (hood, sh);
+            Path rimLine; rimLine.startNewSubPath (P (-23, -40)); rimLine.cubicTo (P (-27, -64), P (-18, -86), P (-3, -91));
+            g.setColour (rim); g.strokePath (rimLine, juce::PathStrokeType (juce::jmax (1.2f, 0.9f * s)));
+        }
+        outline (hood, ow);
 
-        // face in shadow
+        // the face is lost in the hood's shadow
         Path face;
         face.addEllipse (Rectangle<float> (P (-17, -86), P (17, -38)));
-        g.setColour (Colour (0xff1d1a18));
+        g.setColour (ink);
         g.fillPath (face);
 
-        // the mask: a rounded shield with a brow, eye slots and a jaw plate
+        // mask
         Path mask;
         mask.startNewSubPath (P (-15, -80));
         mask.cubicTo (P (-6, -86), P (6, -86), P (15, -80));
@@ -307,63 +396,74 @@ namespace
         mask.lineTo (P (-12, -55));
         mask.lineTo (P (-16, -60));
         mask.closeSubPath();
-        juce::ColourGradient mg (metalLight, P (-6, -84).x, P (-6, -84).y, metalDark, P (14, -56).x, P (14, -56).y, false);
-        mg.addColour (0.45, metal);
-        g.setGradientFill (mg);
+        g.setColour (metal);
         g.fillPath (mask);
-        // hatching on the shadow side
         {
             juce::Graphics::ScopedSaveState ss (g);
             g.reduceClipRegion (mask);
-            g.setColour (ink.withAlpha (0.55f));
-            for (int i = 0; i < 9; ++i)
-                g.drawLine ({ P (6.0f + (float) i * 1.6f, -86), P (-2.0f + (float) i * 1.6f, -52) }, ow * 0.35f);
+            Path shade; shade.startNewSubPath (P (3, -88)); shade.lineTo (P (6, -74)); shade.lineTo (P (2, -66)); shade.lineTo (P (6, -54));
+            shade.lineTo (P (20, -54)); shade.lineTo (P (20, -88)); shade.closeSubPath();
+            g.setColour (metalShade);
+            g.fillPath (shade);
+            // cross-hatching in the shadow
+            g.setColour (ink.withAlpha (0.75f));
+            for (int i = 0; i < 10; ++i)
+            {
+                g.drawLine ({ P (4.0f + (float) i * 1.5f, -88), P (-4.0f + (float) i * 1.5f, -52) }, juce::jmax (0.6f, 0.32f * s));
+                if (i % 2 == 0) g.drawLine ({ P (6.0f + (float) i * 1.4f, -52), P (16.0f + (float) i * 1.4f, -88) }, juce::jmax (0.5f, 0.25f * s));
+            }
+            // a hard white specular streak, top left
+            Path spec; spec.startNewSubPath (P (-12, -79)); spec.quadraticTo (P (-7, -83), P (-1, -83)); spec.lineTo (P (-2, -81)); spec.quadraticTo (P (-7, -81), P (-11, -77)); spec.closeSubPath();
+            g.setColour (white); g.fillPath (spec);
         }
-        g.setColour (ink);
-        g.strokePath (mask, juce::PathStrokeType (ow));
-        // brow ridge + eye slots
+        outline (mask, ow * 1.1f);
+        // eye slots + glints
         Path eyes;
         eyes.startNewSubPath (P (-12, -71)); eyes.lineTo (P (-3, -69)); eyes.lineTo (P (-3, -66)); eyes.lineTo (P (-12, -67)); eyes.closeSubPath();
         eyes.startNewSubPath (P (12, -71));  eyes.lineTo (P (3, -69));  eyes.lineTo (P (3, -66));  eyes.lineTo (P (12, -67));  eyes.closeSubPath();
-        g.fillPath (eyes);
-        g.setColour (juce::Colours::white.withAlpha (0.85f));
-        g.fillEllipse (Rectangle<float> (1.4f * s, 1.4f * s).withCentre (P (-9, -68.5f)));
-        g.fillEllipse (Rectangle<float> (1.4f * s, 1.4f * s).withCentre (P (6, -68.5f)));
-        // rivets
+        g.setColour (ink); g.fillPath (eyes);
+        g.setColour (white);
+        g.fillEllipse (Rectangle<float> (1.5f * s, 1.5f * s).withCentre (P (-9, -68.5f)));
+        g.fillEllipse (Rectangle<float> (1.5f * s, 1.5f * s).withCentre (P (6, -68.5f)));
         g.setColour (ink);
         for (auto pt : { P (-13, -77), P (13, -77), P (-14, -61), P (14, -61) })
-            g.fillEllipse (Rectangle<float> (1.6f * s, 1.6f * s).withCentre (pt));
+            g.fillEllipse (Rectangle<float> (1.8f * s, 1.8f * s).withCentre (pt));
 
-        // jaw plate: opens with the voice/music, horizontal vents
+        // jaw plate: opens with the music, vents
         const float open = jaw * 7.0f;
+        g.setColour (ink);
+        g.fillRect (Rectangle<float> (P (-10, -56), P (10, -55 + open)));
         Path jawP;
         jawP.startNewSubPath (P (-11, -56 + open));
         jawP.lineTo (P (11, -56 + open));
         jawP.lineTo (P (8, -45 + open));
         jawP.quadraticTo (P (0, -42 + open), P (-8, -45 + open));
         jawP.closeSubPath();
-        g.setColour (Colour (0xff0a0a0a));
-        g.fillRect (Rectangle<float> (P (-10, -56), P (10, -55 + open)));       // the dark gap of the open mouth
-        g.setColour (metal.darker (0.1f));
+        g.setColour (metal);
         g.fillPath (jawP);
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (jawP);
+            g.setColour (metalShade);
+            g.fillRect (Rectangle<float> (P (3, -58 + open), P (14, -40 + open)));
+        }
+        outline (jawP, ow);
         g.setColour (ink);
-        g.strokePath (jawP, juce::PathStrokeType (ow));
         for (int i = 0; i < 4; ++i)
-            g.drawLine ({ P (-7, -53.0f + (float) i * 2.4f + open), P (7, -53.0f + (float) i * 2.4f + open) }, ow * 0.7f);
+            g.fillRect (Rectangle<float> (P (-7, -53.0f + (float) i * 2.4f + open), P (7, -52.0f + (float) i * 2.4f + open)));
 
-        // microphone on a stand, in front
+        // microphone on a stand
         Path stand;
         stand.startNewSubPath (P (30, 0)); stand.lineTo (P (24, -40));
         g.setColour (ink);
-        g.strokePath (stand, juce::PathStrokeType (ow * 1.3f));
+        g.strokePath (stand, juce::PathStrokeType (ow * 1.4f));
         const auto mic = Rectangle<float> (P (14, -52), P (24, -38));
-        g.setColour (Colour (0xff2a2a2a));
         g.fillRoundedRectangle (mic, 3.0f * s);
-        g.setColour (metalLight.withAlpha (0.7f));
+        g.setColour (white);
+        g.fillRect (Rectangle<float> (mic.getX() + 1.8f * s, mic.getY() + 2.0f * s, 1.4f * s, mic.getHeight() - 5.0f * s));
+        g.setColour (metalShade);
         for (int i = 0; i < 3; ++i)
-            g.drawLine ({ mic.getX() + 1.5f * s, mic.getY() + (2.5f + (float) i * 3.0f) * s, mic.getRight() - 1.5f * s, mic.getY() + (2.5f + (float) i * 3.0f) * s }, ow * 0.4f);
-        g.setColour (ink);
-        g.drawRoundedRectangle (mic, 3.0f * s, ow);
+            g.fillRect (mic.getX() + 4.0f * s, mic.getY() + (2.5f + (float) i * 3.0f) * s, mic.getWidth() - 5.5f * s, juce::jmax (0.8f, 0.5f * s));
     }
 
     void paintComic (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg, bool characters)
@@ -435,10 +535,12 @@ namespace
             g.setOpacity (juce::jlimit (0.0f, 1.0f, alpha));
             Path burst;
             burst.addStar (pos, 14, size * 0.75f, size * 1.25f, 0.2f);
+            g.setColour (ink);
+            g.fillPath (burst, juce::AffineTransform::translation (size * 0.08f, size * 0.08f));      // hard print shadow
             g.setColour (krak ? red : yellow);
             g.fillPath (burst);
             g.setColour (ink);
-            g.strokePath (burst, juce::PathStrokeType (2.5f));
+            g.strokePath (burst, juce::PathStrokeType (3.0f, juce::PathStrokeType::mitered));
             extrudedText (g, text, Rectangle<float> (size * 2.6f, size * 1.1f).withCentre (pos), sans (size * 0.62f),
                           krak ? yellow : red, ink, ink, juce::jmax (2.0f, size * 0.08f), { 1.0f, 1.0f });
         }
@@ -802,6 +904,65 @@ namespace
         g.drawText (text, r, juce::Justification::centred, false);
     }
 
+    /** A Portuguese windmill: white tower, dark conical cap, four triangular cloth sails. */
+    void windmill (juce::Graphics& g, Point<float> base, float s, float angle)
+    {
+        const float h = 58.0f * s, w = 22.0f * s;
+        Path tower;
+        tower.startNewSubPath (base.x - w * 0.5f, base.y);
+        tower.lineTo (base.x - w * 0.38f, base.y - h);
+        tower.lineTo (base.x + w * 0.38f, base.y - h);
+        tower.lineTo (base.x + w * 0.5f, base.y);
+        tower.closeSubPath();
+        g.setColour (Colour (0xfff4f0e6)); g.fillPath (tower);
+        g.setColour (Colour (0x22000000));
+        g.fillRect (Rectangle<float> (base.x + w * 0.1f, base.y - h, w * 0.32f, h));             // shaded side
+        g.setColour (Colour (0xff4a3a2a));
+        g.fillRect (Rectangle<float> (w * 0.22f, h * 0.24f).withCentre ({ base.x - w * 0.06f, base.y - h * 0.12f }));   // door
+        Path cap;
+        cap.addTriangle (base.x - w * 0.46f, base.y - h, base.x + w * 0.46f, base.y - h, base.x, base.y - h - 16.0f * s);
+        g.setColour (Colour (0xff6d4a32)); g.fillPath (cap);
+        const Point<float> hub { base.x - w * 0.05f, base.y - h - 3.0f * s };
+        for (int i = 0; i < 4; ++i)
+        {
+            const float a = angle + (float) i * pi * 0.5f;
+            const Point<float> tip { hub.x + std::cos (a) * 40.0f * s, hub.y + std::sin (a) * 40.0f * s };
+            g.setColour (Colour (0xff5a4634));
+            g.drawLine ({ hub, tip }, juce::jmax (1.0f, 1.4f * s));
+            // triangular sail along the pole
+            const Point<float> mid { hub.x + std::cos (a) * 36.0f * s, hub.y + std::sin (a) * 36.0f * s };
+            const Point<float> side { mid.x + std::cos (a + pi * 0.5f) * 13.0f * s, mid.y + std::sin (a + pi * 0.5f) * 13.0f * s };
+            const Point<float> root { hub.x + std::cos (a) * 6.0f * s, hub.y + std::sin (a) * 6.0f * s };
+            Path sail; sail.addTriangle (root, mid, side);
+            g.setColour (Colour (0xffece2c8)); g.fillPath (sail);
+            g.setColour (Colour (0x55000000)); g.strokePath (sail, juce::PathStrokeType (0.8f));
+        }
+        g.setColour (Colour (0xff3a2a1c));
+        g.fillEllipse (Rectangle<float> (4.0f * s, 4.0f * s).withCentre (hub));
+    }
+
+    void bird (juce::Graphics& g, Point<float> p, float s, float flap, bool flying, float dir)
+    {
+        const auto col = Colour (0xff2b2420);
+        if (! flying)
+        {
+            g.setColour (col);
+            g.fillEllipse (Rectangle<float> (7.0f * s, 5.0f * s).withCentre (p));
+            g.fillEllipse (Rectangle<float> (3.6f * s, 3.6f * s).withCentre (p.translated (3.2f * s * dir, -2.4f * s)));
+            Path beak; beak.addTriangle (p.x + 5.0f * s * dir, p.y - 2.6f * s, p.x + 7.0f * s * dir, p.y - 2.0f * s, p.x + 5.0f * s * dir, p.y - 1.6f * s);
+            g.setColour (Colour (0xffd9a23a)); g.fillPath (beak);
+            return;
+        }
+        const float wy = std::sin (flap) * 5.0f * s;
+        Path wings;
+        wings.startNewSubPath (p.x - 8.0f * s, p.y - wy);
+        wings.quadraticTo (p.x - 4.0f * s, p.y - 3.0f * s - wy * 0.3f, p.x, p.y);
+        wings.quadraticTo (p.x + 4.0f * s, p.y - 3.0f * s - wy * 0.3f, p.x + 8.0f * s, p.y - wy);
+        g.setColour (col);
+        g.strokePath (wings, juce::PathStrokeType (juce::jmax (1.2f, 1.6f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.fillEllipse (Rectangle<float> (3.0f * s, 2.6f * s).withCentre (p));
+    }
+
     void paintFarm (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg, bool characters)
     {
         // day / night: falls asleep after a few seconds of silence
@@ -872,6 +1033,13 @@ namespace
         }
         g.drawImageAt (st.hills, key.getX(), key.getY());
 
+        // windmill on a far hill: its sails turn faster the louder it gets
+        {
+            const float ms = juce::jmin (r.getHeight() / 270.0f, r.getWidth() / (bg ? 900.0f : 520.0f)) * 0.55f;
+            st.millAngle += st.dt * (in.silent ? 0.15f : 0.4f + 5.0f * in.level + 3.0f * in.beat);
+            windmill (g, { r.getX() + r.getWidth() * 0.9f, r.getY() + r.getHeight() * 0.6f }, ms, st.millAngle);
+        }
+
         // meadow in front, grass swaying with the music
         const float groundY = r.getY() + r.getHeight() * 0.88f;
         g.setColour (Colour (0xff7b8c3c));
@@ -896,6 +1064,84 @@ namespace
         corkOak (g, { treeX, groundY }, s * 1.5f, std::sin ((float) in.seconds * 0.8f) * 3.0f + in.level * 4.0f);
         // the name, on a tile plaque nailed to the cork oak
         tilePlaque (g, Rectangle<float> (96.0f * s, 27.0f * s).withCentre ({ treeX, groundY - 34.0f * s }), "BOI BURRO");
+
+        // the tree's life: birds take off on the big hits, acorns fall on the bass
+        {
+            const float ts = s * 1.5f;            // the tree's scale (units of the corkOak drawing)
+            auto toPx = [&] (float ux, float uy) { return Point<float> (treeX + ux * ts, groundY + uy * ts); };
+            if (st.birds.empty())
+                for (int i = 0; i < 6; ++i)
+                {
+                    State::Bird b;
+                    b.homeX = -40.0f + 16.0f * (float) i + 6.0f * hash (i + 3);
+                    b.homeY = -86.0f - 8.0f * std::sin ((float) i / 5.0f * pi) - 4.0f * hash (i + 9);
+                    b.x = b.homeX; b.y = b.homeY; b.phase = hash (i) * 6.0f;
+                    st.birds.push_back (b);
+                }
+            const bool hit = in.beat > 0.95f && st.farmBeat <= 0.95f;
+            st.farmBeat = in.beat;
+            if (hit && ! in.silent && in.level > 0.45f && in.seconds - st.lastFlight > 6.0)
+            {
+                st.lastFlight = in.seconds;
+                for (auto& b : st.birds)
+                    if (b.mode == 0)
+                    {
+                        b.mode = 1; b.since = in.seconds;
+                        b.vx = (st.rng.nextBool() ? 1.0f : -1.0f) * (40.0f + 40.0f * st.rng.nextFloat());
+                        b.vy = -(30.0f + 30.0f * st.rng.nextFloat());
+                    }
+            }
+            if (hit && ! in.silent && in.low > 0.55f && st.acorns.size() < 14 && st.rng.nextFloat() < 0.7f)
+            {
+                State::Acorn a;
+                a.x = -40.0f + 80.0f * st.rng.nextFloat();
+                a.y = -66.0f;
+                st.acorns.push_back (a);
+            }
+            for (auto& b : st.birds)
+            {
+                b.phase += st.dt * (b.mode == 0 ? 0.0f : 22.0f);
+                if (b.mode == 1)             // flying away
+                {
+                    b.x += b.vx * st.dt; b.y += b.vy * st.dt;
+                    b.vy -= 4.0f * st.dt;
+                    if (in.seconds - b.since > 4.5) { b.mode = 2; b.since = in.seconds; }
+                }
+                else if (b.mode == 2)        // coming back home
+                {
+                    const float k = juce::jlimit (0.0f, 1.0f, st.dt * 1.4f);
+                    b.x += (b.homeX - b.x) * k; b.y += (b.homeY - b.y) * k;
+                    if (std::abs (b.x - b.homeX) < 1.0f && std::abs (b.y - b.homeY) < 1.0f) { b.mode = 0; b.x = b.homeX; b.y = b.homeY; }
+                }
+                const bool flying = b.mode != 0;
+                const float dir = flying ? (b.mode == 1 ? (b.vx > 0 ? 1.0f : -1.0f) : (b.homeX > b.x ? 1.0f : -1.0f))
+                                         : (std::sin ((float) in.seconds * 0.5f + b.phase) > 0.0f ? 1.0f : -1.0f);
+                const float hop = flying ? 0.0f : -std::max (0.0f, std::sin ((float) in.seconds * 9.0f + b.phase)) * 1.5f * in.high;
+                bird (g, toPx (b.x, b.y + hop), ts * 0.9f, b.phase, flying, dir);
+            }
+            for (auto& a : st.acorns)
+            {
+                if (a.landed < 0.0)
+                {
+                    a.vy += 260.0f * st.dt;
+                    a.y += a.vy * st.dt;
+                    if (a.y >= -2.0f)
+                    {
+                        a.y = -2.0f;
+                        if (a.bounces < 1 && a.vy > 40.0f) { a.vy *= -0.35f; ++a.bounces; }
+                        else a.landed = in.seconds;
+                    }
+                }
+                const float alpha = a.landed < 0.0 ? 1.0f : juce::jlimit (0.0f, 1.0f, 1.0f - (float) (in.seconds - a.landed - 3.0) / 1.5f);
+                const auto p = toPx (a.x, a.y);
+                g.setColour (Colour (0xff8a5a2b).withAlpha (alpha));
+                g.fillEllipse (Rectangle<float> (3.2f * ts, 4.2f * ts).withCentre (p));
+                g.setColour (Colour (0xff4e3a22).withAlpha (alpha));
+                g.fillEllipse (Rectangle<float> (3.6f * ts, 1.8f * ts).withCentre (p.translated (0.0f, -1.8f * ts)));
+            }
+            st.acorns.erase (std::remove_if (st.acorns.begin(), st.acorns.end(),
+                                             [&] (const State::Acorn& a) { return a.landed >= 0.0 && in.seconds - a.landed > 4.5; }), st.acorns.end());
+        }
 
         // fence
         {
@@ -957,19 +1203,27 @@ namespace
                 }
         }
 
-        // speech bubbles
+        // speech bubbles: on clipping the donkey brays and the ox tells it off
         const auto ink = Colour (0xff22180f), paper = Colour (0xfffffbf0);
-        if (braying && characters)
+        auto bubbleFor = [&] (const juce::String& text, Point<float> anchor, Point<float> mouth, double start, double length)
         {
-            const float a = juce::jlimit (0.0f, 1.0f, 1.0f - (float) (in.seconds - st.brayStart - 0.8) / 0.3f);
-            speechBubble (g, Rectangle<float> (92.0f * s, 30.0f * s).withPosition (donkeyAt.x - 10.0f * s, donkeyAt.y - 190.0f * s),
-                          donkeyAt.translated (64.0f * s, -112.0f * s), "I-O! I-O!", paper, ink, a);
-        }
-        if (mooing && characters)
+            const float age = (float) (in.seconds - start);
+            if (age < 0.0f || age > (float) length) return;
+            const float a = juce::jlimit (0.0f, 1.0f, juce::jmin (age / 0.12f, ((float) length - age) / 0.3f));
+            const auto f = sans (30.0f * s * 0.55f);
+            const float w = suite::textWidth (f, text) + 22.0f * s;
+            auto box = Rectangle<float> (w, 30.0f * s).withCentre (anchor);
+            box = box.withX (juce::jlimit (r.getX() + 4.0f, juce::jmax (r.getX() + 4.0f, r.getRight() - w - 4.0f), box.getX()));
+            speechBubble (g, box, mouth, text, paper, ink, a);
+        };
+        if (characters)
         {
-            const float a = juce::jlimit (0.0f, 1.0f, 1.0f - (float) (in.seconds - st.mooStart - 0.9) / 0.3f);
-            speechBubble (g, Rectangle<float> (80.0f * s, 30.0f * s).withPosition (oxAt.x - 150.0f * s, oxAt.y - 200.0f * s),
-                          oxAt.translated (-100.0f * s, -100.0f * s), "MUUU!", paper, ink, a);
+            const auto io      = juce::String (juce::CharPointer_UTF8 ("I-\xc3\x93! I-\xc3\x93!"));
+            const auto inchado = juce::String (juce::CharPointer_UTF8 ("T\xc3\x81S TODO INCHADO!"));
+            bubbleFor (io, donkeyAt.translated (30.0f * s, -175.0f * s), donkeyAt.translated (64.0f * s, -112.0f * s), st.brayStart, 1.1);
+            bubbleFor (inchado, oxAt.translated (-90.0f * s, -205.0f * s), oxAt.translated (-100.0f * s, -100.0f * s), st.brayStart + 0.45, 2.0);
+            if (mooing && ! (in.seconds - st.brayStart < 2.5))
+                bubbleFor ("MUUU!", oxAt.translated (-110.0f * s, -195.0f * s), oxAt.translated (-100.0f * s, -100.0f * s), st.mooStart, 1.2);
         }
         juce::ignoreUnused (t);
     }

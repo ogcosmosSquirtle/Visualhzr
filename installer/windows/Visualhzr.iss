@@ -54,6 +54,8 @@ RestartApplications=no
 UninstallDisplayName={#AppName} (VST3 + Standalone)
 UninstallDisplayIcon={app}\Visualhzr.exe
 SetupLogging=yes
+SetupIconFile=..\..\resources\icon\visualhzr.ico
+WizardSmallImageFile=..\..\resources\icon\wizard_small.bmp,..\..\resources\icon\wizard_small_2x.bmp
 
 [Types]
 Name: "full";   Description: "Everything (VST3 plugin + Standalone app)"

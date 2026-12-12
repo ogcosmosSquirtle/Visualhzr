@@ -184,7 +184,7 @@ const std::vector<Theme>& Theme::factoryPresets()
         // themes with a living scene (scene::Kind) behind the panels and in the Art monitor
         withStyle (make ("Hyperdrive",    { 0x120A1F, 0x3A2458, 0x07040F, 0x2A1848, 0xF2E6FF, 0x8C79A8, 0xC9B6FF, 0x29F0FF, 0xFF3FD2, 0xFF2E88, 0x3CFFB0, 0xFFD23F, 0xFF3355, 0x29F0FF, 0xC86BFF, 0xFF2E88 }, 0.95f, 1.6f, 0.70f, 2.0f, false, 0.15f, 10.0f, true),
                    Theme::glossyFace, false, false, 2, 0, 1),
-        withStyle (make ("Comic Villain", { 0xF1E6C8, 0x111111, 0x111111, 0x3A3A3A, 0x111111, 0x5A4E3C, 0xF1E6C8, 0xFFD23F, 0x2BB3C0, 0xE23A2E, 0x3FA34D, 0xFFC21A, 0xE23A2E, 0x2BB3C0, 0xFFD23F, 0xE23A2E }, 0.25f, 2.2f, 0.50f, 0.0f, false, 0.10f, 0.0f, false),
+        withStyle (make ("Comic Villain", { 0xF1E6C8, 0x111111, 0x111111, 0x3A3A3A, 0x111111, 0x5A4E3C, 0xF1E6C8, 0xFFD23F, 0x2BB3C0, 0xE23A2E, 0x3FA34D, 0xFFC21A, 0xE23A2E, 0x2BB3C0, 0xFFD23F, 0xE23A2E }, 0.0f, 2.2f, 0.50f, 0.0f, false, 0.0f, 0.0f, false),
                    Theme::comicFace, false, false, 2, 0, 2),
         withStyle (make ("Boi Burro",     { 0x6B4A2E, 0x3B2615, 0x1E2416, 0x34402A, 0xF6EAD2, 0xC9AE86, 0xE9DDB8, 0xF2C14E, 0x4E8FD6, 0xD9622B, 0x8DBF4A, 0xF2A93B, 0xD9452B, 0x8DBF4A, 0xF2C14E, 0xD9452B }, 0.45f, 1.7f, 0.60f, 5.0f, false, 0.35f, 0.0f, false),
                    Theme::woodFace, false, false, 2, 0, 3),

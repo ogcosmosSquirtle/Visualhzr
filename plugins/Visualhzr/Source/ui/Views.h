@@ -55,6 +55,10 @@ private:
     void rebuildBackdrop();
     juce::Image backdrop, overlay;      // static bezel / glass, rendered once per size + theme
     float backdropScale = 1.0f;
+    // standby mascot: where it was, and the dissolve into the waveform when sound comes back
+    juce::AffineTransform mascotPose;
+    bool wasStandby = false, hadMascot = false;
+    double dissolveStartMs = -1.0;
 };
 
 std::unique_ptr<Display> createDisplay (ViewType, VisualhzrProcessor&);

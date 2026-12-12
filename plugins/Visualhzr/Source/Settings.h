@@ -88,7 +88,7 @@ public:
         def (id::xyAutoGain, true);
         def (id::xyDots, false);
         def (id::vuRef, -18.0f);        // dBFS that reads 0 VU
-        def (id::vuFace, 0);            // 0 classic ivory, 1 theme
+        def (id::vuFace, 0);            // 0 follows the theme, 1 classic backlit ivory
         def (id::vuMono, false);
         def (id::stMode, 0);            // 0 polar level, 1 polar dots
         def (id::sceneAnim, true);      // the theme's scene also moves behind the panels

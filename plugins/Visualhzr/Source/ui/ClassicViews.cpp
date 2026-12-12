@@ -35,23 +35,29 @@ namespace vu
         if (classic)
             return { juce::Colour (0xfff4e6bd), juce::Colour (0xffd9c28a), juce::Colour (0xff1b1712),
                      juce::Colour (0xffc8261e), juce::Colour (0xff15120e), juce::Colour (0xffffd98a) };
-        return { t[Role::screen].brighter (0.25f), t[Role::screen], t[Role::screenText],
+        if (t.isLightChassis())
+            // light themes: the face is printed on the instrument's own surface
+            return { t[Role::chassis].brighter (0.08f), t[Role::chassis].darker (0.14f), t[Role::label],
+                     t[Role::bad], t[Role::label], t[Role::accent] };
+        // dark themes: a backlit display in the theme's colours
+        return { t[Role::screen].brighter (0.22f), t[Role::screen].darker (0.2f), t[Role::screenText],
                  t[Role::bad], t[Role::beam], t[Role::beam] };
     }
+    inline bool classicFace (const Settings& s)   { return s.getInt (id::vuFace) == 1; }
 }
 
 void VUDisplay::fillMenu (juce::PopupMenu& m)
 {
     addChoice (m, "0 VU =", id::vuRef, { "-24 dBFS", "-20 dBFS", "-18 dBFS (common)", "-14 dBFS", "-12 dBFS", "-8 dBFS (hot)" },
                { -24.0f, -20.0f, -18.0f, -14.0f, -12.0f, -8.0f });
-    addChoice (m, "Meter face", id::vuFace, { "Classic (backlit ivory)", "Theme colours" }, { 0, 1 });
+    addChoice (m, "Meter face", id::vuFace, { "Follows the theme", "Classic (backlit ivory)" }, { 0, 1 });
     addToggle (m, "One needle (L+R)", id::vuMono);
 }
 
 juce::Image VUDisplay::renderFace (juce::Rectangle<float> area, const juce::String& label)
 {
     const auto& t = theme();
-    const bool classic = settings.getInt (id::vuFace) == 0;
+    const bool classic = vu::classicFace (settings);
     const auto pal = vu::palette (t, classic);
     const float scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
 
@@ -72,6 +78,16 @@ juce::Image VUDisplay::renderFace (juce::Rectangle<float> area, const juce::Stri
                                    pal.glow.withAlpha (0.0f), r.getCentreX(), r.getY() + r.getHeight() * 0.2f, true);
         g.setGradientFill (lamp);
         g.fillRoundedRectangle (r, corner);
+        if (! classic)
+        {
+            // the theme's material on the face too: wood grain, comic dots, brushed metal...
+            juce::Graphics::ScopedSaveState ss (g);
+            juce::Path facePath;
+            facePath.addRoundedRectangle (r, corner);
+            g.reduceClipRegion (facePath);
+            suite::draw::surface (g, r, t, true);
+            suite::draw::grime (g, r, t, t.grit * 0.45f);
+        }
         // paper fibre
         juce::Random rng (7);
         for (int i = 0; i < (int) (r.getWidth() * r.getHeight() / 90.0f); ++i)
@@ -164,7 +180,7 @@ juce::Image VUDisplay::renderFace (juce::Rectangle<float> area, const juce::Stri
 void VUDisplay::paintMeter (juce::Graphics& g, juce::Rectangle<float> face, float vuDbfs, float& needle, bool peakLed, const juce::String& label)
 {
     const auto& t = theme();
-    const bool classic = settings.getInt (id::vuFace) == 0;
+    const bool classic = vu::classicFace (settings);
     const auto pal = vu::palette (t, classic);
     const int idx = label == "R" ? 1 : 0;
 
@@ -457,6 +473,8 @@ void ArtDisplay::fillMenu (juce::PopupMenu& m)
 
 void ArtDisplay::frame()
 {
+    const auto kind = theme().scene != 0 ? theme().scene : (int) suite::scene::hyperdrive;
+    if (suite::scene::needsSpectrum (kind)) an.requestSpectrum();
     // 30 fps is plenty for the artwork (10 in standby): half the CPU of the meters' 60 fps
     const auto now = juce::Time::getMillisecondCounterHiRes();
     if (now - lastPaintMs < (an.isStandby() ? 100.0 : 32.0)) return;
