@@ -81,14 +81,6 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel 4
 
-      # note: no `find` in these steps - on Windows runners it resolves to find.exe
-      - name: Measurement tests (EBU R128 / BS.1770)
-        shell: bash
-        run: |
-          BIN=build/tests/LumaTests_artefacts/Release/LumaTests
-          if [ "$RUNNER_OS" == "Windows" ]; then BIN="$BIN.exe"; fi
-          "$BIN"
-
       - name: Locate build output
         id: out
         shell: bash
@@ -109,33 +101,7 @@ jobs:
             codesign --force --deep --sign - "$b"
           done
 
-      - name: Validate with pluginval
-        shell: bash
-        run: |
-          curl -sSfL -o pv.zip "https://github.com/Tracktion/pluginval/releases/latest/download/${{ matrix.pluginval }}"
-          unzip -q pv.zip
-          VST3="${{ steps.out.outputs.art }}/VST3/Luma.vst3"
-          if [ "$RUNNER_OS" == "Linux" ]; then
-            xvfb-run -a ./${{ matrix.pv_bin }} --strictness-level 10 --validate-in-process --output-dir pv-logs --validate "$VST3"
-          else
-            ./${{ matrix.pv_bin }} --strictness-level 10 --skip-gui-tests --validate-in-process --output-dir pv-logs --validate "$VST3"
-          fi
-          if [ "$RUNNER_OS" == "macOS" ]; then
-            mkdir -p ~/Library/Audio/Plug-Ins/Components
-            cp -R "${{ steps.out.outputs.art }}/AU/Luma.component" ~/Library/Audio/Plug-Ins/Components/
-            killall -9 AudioComponentRegistrar || true
-            auval -a | grep -i luma || true
-            ./${{ matrix.pv_bin }} --strictness-level 10 --skip-gui-tests --output-dir pv-logs --validate ~/Library/Audio/Plug-Ins/Components/Luma.component
-          fi
-
-      - name: Upload pluginval logs on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pluginval-logs-${{ matrix.slug }}
-          path: pv-logs
-          if-no-files-found: ignore
-
+      # package right after the build: a downloadable zip exists even if a later check fails
       - name: Package
         id: pkg
         shell: bash
@@ -164,6 +130,50 @@ jobs:
           name: ${{ steps.pkg.outputs.name }}
           path: ${{ steps.pkg.outputs.zip }}
           compression-level: 0
+
+      # note: no `find` in these steps - on Windows runners it resolves to find.exe
+      - name: Measurement tests (EBU R128 / BS.1770)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: build/tests/LumaTests_artefacts/Release/LumaTests
+
+      - name: Measurement tests (EBU R128 / BS.1770) - Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "build\tests\LumaTests_artefacts\Release\LumaTests.exe"
+          if ($LASTEXITCODE -ne 0) {
+            $code = "0x{0:X8}" -f $LASTEXITCODE
+            Write-Host "LumaTests exit code $code  (0xC0000135 = missing DLL, 0xC00000FD = stack overflow, 0xC0000005 = access violation)"
+            exit 1
+          }
+
+      - name: Validate with pluginval
+        shell: bash
+        run: |
+          curl -sSfL -o pv.zip "https://github.com/Tracktion/pluginval/releases/latest/download/${{ matrix.pluginval }}"
+          unzip -q pv.zip
+          VST3="${{ steps.out.outputs.art }}/VST3/Luma.vst3"
+          if [ "$RUNNER_OS" == "Linux" ]; then
+            xvfb-run -a ./${{ matrix.pv_bin }} --strictness-level 10 --validate-in-process --output-dir pv-logs --validate "$VST3"
+          else
+            ./${{ matrix.pv_bin }} --strictness-level 10 --skip-gui-tests --validate-in-process --output-dir pv-logs --validate "$VST3"
+          fi
+          if [ "$RUNNER_OS" == "macOS" ]; then
+            mkdir -p ~/Library/Audio/Plug-Ins/Components
+            cp -R "${{ steps.out.outputs.art }}/AU/Luma.component" ~/Library/Audio/Plug-Ins/Components/
+            killall -9 AudioComponentRegistrar || true
+            auval -a | grep -i luma || true
+            ./${{ matrix.pv_bin }} --strictness-level 10 --skip-gui-tests --output-dir pv-logs --validate ~/Library/Audio/Plug-Ins/Components/Luma.component
+          fi
+
+      - name: Upload pluginval logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluginval-logs-${{ matrix.slug }}
+          path: pv-logs
+          if-no-files-found: ignore
 
       - name: Reference test signals (WAV + expected values)
         if: runner.os == 'Linux'

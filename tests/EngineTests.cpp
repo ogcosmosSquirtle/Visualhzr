@@ -39,7 +39,7 @@ static int analyseFiles (int argc, char** argv)
         std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (f));
         if (reader == nullptr) { std::printf ("cannot read %s\n", argv[a]); continue; }
 
-        MeterEngine e; e.prepare (reader->sampleRate, (int) reader->numChannels);
+        auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (reader->sampleRate, (int) reader->numChannels);
         juce::AudioBuffer<float> buf ((int) reader->numChannels, 512);
         float minCorr = 1.0f;
         bool sawSilent = false;
@@ -62,6 +62,10 @@ static int analyseFiles (int argc, char** argv)
 
 int main (int argc, char** argv)
 {
+    // unbuffered: if anything ever crashes, the log still shows how far it got
+    std::setvbuf (stdout, nullptr, _IONBF, 0);
+    // MeterEngine holds ~250 KB of history buffers: tests keep them on the heap
+    // (Windows threads only have 1 MB of stack)
     if (argc > 1) return analyseFiles (argc, argv);
 
     const double twoPi = juce::MathConstants<double>::twoPi;
@@ -72,7 +76,7 @@ int main (int argc, char** argv)
 
         // EBU 3341 #1: stereo 1 kHz sine at -23 dBFS -> -23.0 LUFS (M, S, I)
         {
-            MeterEngine e; e.prepare (fs, 2);
+            auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
             const auto a = dbToGain (-23.0);
             run (e, fs, 20.0, [&] (int64_t i, float& l, float& r) { l = r = a * (float) std::sin (twoPi * 1000.0 * (double) i / fs); });
             check ("1k sine -23 dBFS: momentary", e.out.momentary.load(), -23.0, 0.1);
@@ -83,7 +87,7 @@ int main (int argc, char** argv)
 
         // EBU 3341 #3-ish: gating. 10 s @ -36, 60 s @ -23, 10 s @ -36 -> -23.0
         {
-            MeterEngine e; e.prepare (fs, 2);
+            auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
             run (e, fs, 80.0, [&] (int64_t i, float& l, float& r)
             {
                 const double t = (double) i / fs;
@@ -95,7 +99,7 @@ int main (int argc, char** argv)
 
         // relative gate: 20 s @ -72 (absolute-gated) + 20 s @ -23
         {
-            MeterEngine e; e.prepare (fs, 2);
+            auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
             run (e, fs, 40.0, [&] (int64_t i, float& l, float& r)
             {
                 const double t = (double) i / fs;
@@ -106,7 +110,7 @@ int main (int argc, char** argv)
 
         // true peak: fs/4 sine with 45 deg phase -> samples at 0.707, true peak 1.0 (0 dBTP)
         {
-            MeterEngine e; e.prepare (fs, 2);
+            auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
             run (e, fs, 1.0, [&] (int64_t i, float& l, float& r)
             {
                 l = r = (float) std::sin (twoPi * 0.25 * (double) i + juce::MathConstants<double>::pi / 4.0);
@@ -117,26 +121,26 @@ int main (int argc, char** argv)
 
         // true peak, 997 Hz at -6 dBFS: TP must equal sample peak (within 0.2)
         {
-            MeterEngine e; e.prepare (fs, 2);
+            auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
             run (e, fs, 2.0, [&] (int64_t i, float& l, float& r) { l = r = 0.5f * (float) std::sin (twoPi * 997.0 * (double) i / fs); });
             check ("997 Hz -6 dBFS: true peak", suite::gainToDb (e.out.truePeakMax.load()), -6.02, 0.2);
         }
 
         // correlation / balance / width
         {
-            MeterEngine e; e.prepare (fs, 2);
+            auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
             run (e, fs, 2.0, [&] (int64_t i, float& l, float& r) { l = 0.3f * (float) std::sin (twoPi * 440.0 * (double) i / fs); r = -l; });
             check ("anti-phase: correlation", e.out.correlation.load(), -1.0, 0.01);
             check ("anti-phase: width (side share)", e.out.width.load(), 1.0, 0.01);
         }
         {
-            MeterEngine e; e.prepare (fs, 2);
+            auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
             run (e, fs, 2.0, [&] (int64_t i, float& l, float& r) { l = 0.3f * (float) std::sin (twoPi * 440.0 * (double) i / fs); r = 0.0f; });
             check ("left channel only: correlation (undefined -> 0)", e.out.correlation.load(), 0.0, 0.001);
             check ("left channel only: balance (-1 = hard left)", e.out.balance.load(), -1.0, 0.001);
         }
         {
-            MeterEngine e; e.prepare (fs, 2);
+            auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
             juce::Random rnd (7);
             run (e, fs, 3.0, [&] (int64_t, float& l, float& r) { l = rnd.nextFloat() - 0.5f; r = rnd.nextFloat() - 0.5f; });
             check ("uncorrelated noise: correlation", e.out.correlation.load(), 0.0, 0.08);
@@ -144,7 +148,7 @@ int main (int argc, char** argv)
 
         // silence detection: wakes within one block
         {
-            MeterEngine e; e.prepare (fs, 2);
+            auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
             run (e, fs, 1.0, [&] (int64_t, float& l, float& r) { l = r = 0.0f; });
             const bool asleep = e.out.silent.load();
             std::vector<float> l (64, 0.1f), r (64, 0.1f);
@@ -155,7 +159,7 @@ int main (int argc, char** argv)
 
         // mono input: a mono -23 dBFS 1 kHz sine = -26 LUFS (single channel)
         {
-            MeterEngine e; e.prepare (fs, 1);
+            auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 1);
             const auto a = dbToGain (-23.0);
             run (e, fs, 10.0, [&] (int64_t i, float& l, float& r) { l = r = a * (float) std::sin (twoPi * 1000.0 * (double) i / fs); });
             check ("mono channel 1k -23 dBFS: integrated", e.out.integrated.load(), -26.01, 0.1);
@@ -165,7 +169,7 @@ int main (int argc, char** argv)
     // LRA: 20 s @ -20 + 20 s @ -30 (EBU 3342 #1 style -> 10 LU)
     {
         const double fs = 48000.0;
-        MeterEngine e; e.prepare (fs, 2);
+        auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
         run (e, fs, 40.0, [&] (int64_t i, float& l, float& r)
         {
             const double t = (double) i / fs;
@@ -178,7 +182,7 @@ int main (int argc, char** argv)
     // CPU: how much of one core the always-on engine needs
     {
         const double fs = 48000.0;
-        MeterEngine e; e.prepare (fs, 2);
+        auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
         juce::Random rnd (1);
         std::vector<float> l (512), r (512);
         for (size_t i = 0; i < 512; ++i) { l[i] = rnd.nextFloat() - 0.5f; r[i] = rnd.nextFloat() - 0.5f; }
