@@ -42,7 +42,9 @@ target_sources(Visualhzr PRIVATE
     Source/ui/MeterBlocks.cpp
     Source/ui/Panels.cpp
     Source/ui/MiniBar.cpp
-    Source/ui/Workspace.cpp)
+    Source/ui/Workspace.cpp
+    Source/ui/RecordControl.cpp
+    Source/audio/ClipRecorder.cpp)
 
 # "what you hear" capture: WASAPI loopback on Windows, stub elsewhere (for now)
 if(WIN32)

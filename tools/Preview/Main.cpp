@@ -195,6 +195,17 @@ public:
 
         if (args.contains ("--minibar")) proc->setMiniBarVisible (true);
 
+        if (auto secs = arg ("--record"); secs.isNotEmpty())
+        {
+            juce::Timer::callAfterDelay (1000, [this] { proc->toggleRecording (nullptr); });
+            juce::Timer::callAfterDelay (1000 + (int) (secs.getDoubleValue() * 1000.0), [this]
+            {
+                proc->toggleRecording (nullptr);
+                std::printf ("RECORDED %s (%.2f s)\n", proc->recorder.lastClip.getFullPathName().toRawUTF8(), proc->recorder.lastClipSeconds);
+                std::fflush (stdout);
+            });
+        }
+
         if (auto k = arg ("--key"); k.isNotEmpty())
             juce::Timer::callAfterDelay (400, [this, k] { editor->keyPressed (juce::KeyPress (k[0], 0, k[0])); });
 

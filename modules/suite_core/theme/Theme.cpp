@@ -46,7 +46,8 @@ bool Theme::operator== (const Theme& o) const noexcept
 {
     return name == o.name && colours == o.colours && juce::exactlyEqual (glow, o.glow) && juce::exactlyEqual (beamWidth, o.beamWidth)
         && juce::exactlyEqual (persistence, o.persistence) && juce::exactlyEqual (cornerRadius, o.cornerRadius) && scanlines == o.scanlines
-        && juce::exactlyEqual (grit, o.grit) && juce::exactlyEqual (chamfer, o.chamfer) && hud == o.hud;
+        && juce::exactlyEqual (grit, o.grit) && juce::exactlyEqual (chamfer, o.chamfer) && hud == o.hud
+        && face == o.face && segment == o.segment && graticule == o.graticule && backdrop == o.backdrop && mascot == o.mascot;
 }
 
 //==============================================================================
@@ -70,6 +71,11 @@ juce::var Theme::toVar() const
     root->setProperty ("grit", grit);
     root->setProperty ("chamfer", chamfer);
     root->setProperty ("hud", hud);
+    root->setProperty ("face", face);
+    root->setProperty ("segment", segment);
+    root->setProperty ("graticule", graticule);
+    root->setProperty ("backdrop", backdrop);
+    root->setProperty ("mascot", mascot);
     return juce::var (root);
 }
 
@@ -105,6 +111,11 @@ Theme Theme::fromVar (const juce::var& v, const Theme& fallback)
     t.grit         = juce::jlimit (0.0f, 1.0f,  (float) v.getProperty ("grit", fallback.grit));
     t.chamfer      = juce::jlimit (0.0f, 20.0f, (float) v.getProperty ("chamfer", fallback.chamfer));
     t.hud          = (bool) v.getProperty ("hud", fallback.hud);
+    t.face         = juce::jlimit (0, 3, (int) v.getProperty ("face", fallback.face));
+    t.segment      = (bool) v.getProperty ("segment", fallback.segment);
+    t.graticule    = (bool) v.getProperty ("graticule", fallback.graticule);
+    t.backdrop     = juce::jlimit (0, 2, (int) v.getProperty ("backdrop", fallback.backdrop));
+    t.mascot       = juce::jlimit (0, 1, (int) v.getProperty ("mascot", fallback.mascot));
     return t;
 }
 
@@ -136,6 +147,15 @@ namespace
     }
 }
 
+namespace
+{
+    Theme withStyle (Theme t, int face, bool segment, bool graticule, int backdrop, int mascot)
+    {
+        t.face = face; t.segment = segment; t.graticule = graticule; t.backdrop = backdrop; t.mascot = mascot;
+        return t;
+    }
+}
+
 const std::vector<Theme>& Theme::factoryPresets()
 {
     //                      chassis   edge      screen    grid      label     labelDim  scrText   beam      beamAlt   accent    good      warn      bad       mLow      mMid      mHigh
@@ -150,6 +170,12 @@ const std::vector<Theme>& Theme::factoryPresets()
         make ("Amber",      { 0x1F1913, 0x3B2F23, 0x0C0805, 0x2C1E10, 0xF1D8B2, 0x8B7459, 0xFFB347, 0xFFB347, 0xFF7A2F, 0xFFCC66, 0xC9D96B, 0xFFCC66, 0xFF5533, 0xD98C2B, 0xFFC04D, 0xFF5533 }, 0.75f, 1.6f, 0.70f, 4.0f, true,  0.50f, 6.0f, true),
         make ("Arctic",     { 0xE8ECF0, 0xC2CAD2, 0x0F1721, 0x1F2C3A, 0x1C2632, 0x6A7685, 0xBFD6EA, 0x7FE3FF, 0xC79BFF, 0x2F7BFF, 0x2FBF8A, 0xF2A93B, 0xEF4B5B, 0x34C3A0, 0x7FC8FF, 0xEF4B5B }, 0.55f, 1.5f, 0.55f, 8.0f, false, 0.08f, 0.0f, false),
         make ("Dusk",       { 0x221E2B, 0x3A3347, 0x0F0C15, 0x241E31, 0xE9E1F5, 0x8D83A0, 0xD8C8FF, 0xFF8AD8, 0x8AB4FF, 0xFF5FA8, 0x7AE0B5, 0xFFC46B, 0xFF5470, 0x8A7CFF, 0xFF8AD8, 0xFF5470 }, 0.65f, 1.6f, 0.60f, 10.0f, false, 0.25f, 8.0f, true),
+        withStyle (make ("Oscilloscope", { 0x3A444B, 0x5B6870, 0x06110A, 0x24583A, 0xEEF2F0, 0xA3AFB6, 0x8CFFB0, 0x7DFF9A, 0xFFD166, 0x4AA3FF, 0x7DFF9A, 0xFFD166, 0xFF5A4E, 0x2FBF6A, 0xC8FF6A, 0xFF5A4E }, 0.85f, 1.4f, 0.80f, 7.0f, false, 0.20f, 0.0f, false),
+                   Theme::brushedFace, false, true, 2, 0),
+        withStyle (make ("Dolphin",      { 0x0A0B0E, 0x25272E, 0x03141A, 0x0A2C33, 0xD8E8FF, 0x6D7787, 0x58E8FF, 0x39E6FF, 0xFF4FD8, 0xFF2A2A, 0x39FFB0, 0xFFCF3A, 0xFF2A4A, 0x1FD1FF, 0x7CFF6A, 0xFF2A4A }, 0.85f, 1.6f, 0.60f, 10.0f, false, 0.04f, 0.0f, false),
+                   Theme::glossyFace, true, false, 2, 1),
+        withStyle (make ("Tower Boot",   { 0x05070F, 0x1A2140, 0x02040C, 0x0F1838, 0xDFE8FF, 0x6A7499, 0x9FB8FF, 0x8FB7FF, 0xC9A7FF, 0x3D7BFF, 0x6FE0FF, 0xFFD36A, 0xFF4F6D, 0x2B5CFF, 0x8FB7FF, 0xFF4F6D }, 0.95f, 1.5f, 0.70f, 4.0f, false, 0.10f, 0.0f, false),
+                   Theme::frostedFace, false, false, 1, 0),
         make ("Signal",     { 0x000000, 0xFFFFFF, 0x000000, 0x3A3A3A, 0xFFFFFF, 0xC4C4C4, 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0xFFFF00, 0x00FF66, 0xFFAA00, 0xFF3355, 0x00FF66, 0xFFFF00, 0xFF3355 }, 0.0f,  2.0f, 0.30f, 2.0f, false, 0.0f,  0.0f, false),
     };
     return presets;

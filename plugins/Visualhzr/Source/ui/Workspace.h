@@ -2,6 +2,7 @@
 
 #include "Views.h"
 #include "MeterBlocks.h"
+#include "RecordControl.h"
 
 namespace visualhzr
 {
@@ -82,6 +83,7 @@ private:
     Workspace& workspace;
     VisualhzrProcessor& proc;
     std::unique_ptr<Chrome> chrome;
+    std::unique_ptr<RecordControl> rec;     // monitors and level meters get a REC button
     bool hot = false;
     float flash = 0.0f;
 };
@@ -171,6 +173,7 @@ private:
     VisualhzrProcessor& proc;
     suite::SuiteLookAndFeel lnf;
     PanelContent content;
+    RecordControl rec { proc };             // always visible: record from a tiny corner window
     std::unique_ptr<juce::VBlankAttachment> vblank;
     uint32_t frameIndex = 0;
     double lastDrawnMs = 0.0;

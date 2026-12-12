@@ -347,6 +347,12 @@ PanelFrame::PanelFrame (Workspace& w, const PanelSpec& s, VisualhzrProcessor& p)
 {
     setOpaque (true);
     chrome = std::make_unique<Chrome> (*this);
+    if (spec.kind != PanelKind::block)
+    {
+        rec = std::make_unique<RecordControl> (proc);
+        rec->setShowIdle (false);
+        rec->onSizeChanged = [this] { resized(); };
+    }
     rebuildContent();
     addMouseListener (this, true);
 }
@@ -361,6 +367,7 @@ void PanelFrame::rebuildContent()
     if (content.component != nullptr) removeChildComponent (content.component.get());
     content = createPanelContent (spec, proc);
     addAndMakeVisible (*content.component);
+    if (rec != nullptr) addAndMakeVisible (*rec);
     addAndMakeVisible (*chrome);
     chrome->toFront (false);
 
@@ -418,6 +425,11 @@ void PanelFrame::paint (juce::Graphics& g)
 void PanelFrame::resized()
 {
     if (content.component != nullptr) content.component->setBounds (getLocalBounds());
+    if (rec != nullptr)
+    {
+        const auto w = rec->getPreferredWidth();
+        rec->setBounds (getWidth() - w - 10, Chrome::headerH + 4, w, 24);
+    }
     chrome->setBounds (getLocalBounds());
 }
 
@@ -440,7 +452,12 @@ void PanelFrame::flashHighlight()
 void PanelFrame::updateHover()
 {
     const bool h = isMouseOver (true) || chrome->dragging;
-    if (h != hot) { hot = h; chrome->repaint(); }
+    if (h != hot)
+    {
+        hot = h;
+        chrome->repaint();
+        if (rec != nullptr) rec->setShowIdle (hot && ! workspace.locked());
+    }
 }
 
 //==============================================================================
@@ -538,7 +555,9 @@ void Workspace::paint (juce::Graphics& g)
         backdrop = juce::Image (juce::Image::RGB, juce::jmax (1, getWidth()), juce::jmax (1, getHeight()), false);
         juce::Graphics bg (backdrop);
         suite::draw::chassis (bg, getLocalBounds().toFloat(), t);
-        if (t.hud)
+        if (t.backdrop == 1)
+            suite::draw::towers (bg, getLocalBounds().toFloat(), t);
+        else if (t.backdrop == 0 && t.hud)
         {
             // faint HUD crosses: a technical grid that also helps aligning panels
             bg.setColour (t[Role::labelDim].withAlpha (0.12f));
@@ -840,6 +859,11 @@ FloatingPanel::FloatingPanel (VisualhzrProcessor& p, const PanelSpec& s, juce::R
     }
     setContentNonOwned (content.component.get(), false);
     setBackgroundColour (theme()[Role::chassis]);
+    if (spec.kind != PanelKind::block)
+    {
+        addAndMakeVisible (rec);
+        rec.onSizeChanged = [this] { resized(); };
+    }
 
     setBounds (screenBounds.withSize (juce::jmax (minSize.x, screenBounds.getWidth()), juce::jmax (minSize.y, screenBounds.getHeight())));
     setAlwaysOnTop (onTop);
@@ -879,6 +903,17 @@ void FloatingPanel::closeButtonPressed()
 }
 
 void FloatingPanel::moved()    { DocumentWindow::moved();   proc.saveFloating(); }
-void FloatingPanel::resized()  { DocumentWindow::resized(); proc.saveFloating(); }
+void FloatingPanel::resized()
+{
+    DocumentWindow::resized();
+    if (auto* c = getContentComponent())
+    {
+        const auto cb = c->getBounds();
+        const auto w = rec.getPreferredWidth();
+        rec.setBounds (cb.getRight() - w - 8, cb.getY() + 6, w, 24);
+        rec.toFront (false);
+    }
+    proc.saveFloating();
+}
 
 } // namespace visualhzr

@@ -7,8 +7,10 @@ using suite::Role;
 //==============================================================================
 //  TOP BAR
 //==============================================================================
-TopBar::TopBar (VisualhzrProcessor& p) : proc (p)
+TopBar::TopBar (VisualhzrProcessor& p) : rec (p), proc (p)
 {
+    addAndMakeVisible (rec);
+    rec.onSizeChanged = [this] { resized(); };
     tabs.setShowShortcuts (false);
     tabs.setShortItems ({ "Ovw", "Mst", "Ster", "Spec", "All", "Free" });
     addAndMakeVisible (tabs);
@@ -26,6 +28,9 @@ void TopBar::resized()
         btn->setBounds (r.removeFromRight (b));
         r.removeFromRight (2);
     }
+    const auto rw = rec.getPreferredWidth();
+    rec.setBounds (r.removeFromRight (rw).withSizeKeepingCentre (rw, 24));
+    r.removeFromRight (8);
     r.removeFromRight (96);                     // signal LED area
     tabs.setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 560), r.getHeight()));
 }
@@ -55,13 +60,16 @@ void TopBar::paint (juce::Graphics& g)
     suite::draw::beam (g, beam, t[Role::beam], small);
 
     logo.removeFromLeft (8.0f);
-    suite::draw::glitchText (g, "VISUALHZR", logo, t[Role::label], suite::labelFont (14.0f, true).withExtraKerningFactor (0.16f),
+    // "VISUAL" in the text colour, "HZR" in the accent: the name reads as two parts
+    const auto logoFont = suite::labelFont (14.0f, true).withExtraKerningFactor (0.16f);
+    suite::draw::glitchText (g, "VISUAL", logo, t[Role::label], logoFont, juce::Justification::centredLeft, t.grit);
+    suite::draw::glitchText (g, "HZR", logo.withTrimmedLeft (suite::textWidth (logoFont, "VISUAL")), t[Role::accent], logoFont,
                              juce::Justification::centredLeft, t.grit);
 
     // signal LED
     const auto& a = proc.analyzer;
     auto led = getLocalBounds().toFloat().reduced (8.0f, 6.0f);
-    led.removeFromRight ((float) (7 * (led.getHeight() + 2.0f)));
+    led.removeFromRight ((float) (7 * (led.getHeight() + 2.0f)) + (float) rec.getPreferredWidth() + 8.0f);
     led = led.removeFromRight (92.0f);
     const bool live = ! a.isStandby();
     const auto col = live ? t[Role::good] : t[Role::labelDim];
@@ -467,7 +475,13 @@ void HelpOverlay::paint (juce::Graphics& g)
     suite::draw::card (g, r, t, true, t[Role::accent].withAlpha (0.6f));
     r = r.reduced (26.0f, 20.0f);
 
-    suite::draw::label (g, "Visualhzr  -  quick guide", r.removeFromTop (22.0f), t[Role::label], 14.0f);
+    {
+        auto titleRow = r.removeFromTop (22.0f);
+        const auto f = suite::labelFont (14.0f, true);
+        suite::draw::label (g, "Visual", titleRow, t[Role::label], 14.0f);
+        suite::draw::label (g, "hzr", titleRow.withTrimmedLeft (suite::textWidth (f, "VISUAL")), t[Role::accent], 14.0f);
+        suite::draw::label (g, "  -  quick guide", titleRow.withTrimmedLeft (suite::textWidth (f, "VISUALHZR")), t[Role::label], 14.0f);
+    }
     r.removeFromTop (8.0f);
 
     const std::pair<const char*, const char*> tips[] = {

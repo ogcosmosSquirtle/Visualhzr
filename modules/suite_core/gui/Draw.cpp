@@ -41,6 +41,18 @@ Textures::Textures()
             g.fillEllipse (x - s * 0.5f, y - s * 0.5f, s, s);
         }
     }
+
+    brushed = juce::Image (juce::Image::ARGB, 512, 96, true, juce::SoftwareImageType());
+    {
+        juce::Graphics g (brushed);
+        for (int i = 0; i < 900; ++i)
+        {
+            const auto y = rnd.nextFloat() * 96.0f, x = rnd.nextFloat() * 512.0f, len = 30.0f + rnd.nextFloat() * 260.0f;
+            g.setColour ((rnd.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (0.02f + rnd.nextFloat() * 0.05f));
+            g.fillRect (x, y, len, 0.6f + rnd.nextFloat() * 0.5f);
+            if (x + len > 512.0f) g.fillRect (x - 512.0f, y, len, 0.8f);   // seamless tile
+        }
+    }
 }
 
 namespace draw
@@ -79,6 +91,49 @@ void grime (juce::Graphics& g, juce::Rectangle<float> r, const Theme&, float amo
     g.fillRect (r);
 }
 
+void surface (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool isCard)
+{
+    switch (t.face)
+    {
+        case Theme::brushedFace:
+        {
+            juce::SharedResourcePointer<Textures> tex;
+            g.setTiledImageFill (tex->brushed, 0, 0, isCard ? 0.8f : 1.0f);
+            g.fillRect (r);
+            // machined edge highlight
+            g.setColour (juce::Colours::white.withAlpha (0.06f));
+            g.fillRect (r.withHeight (1.0f));
+            break;
+        }
+        case Theme::glossyFace:
+        {
+            // plastic: a bright reflection band over the top half, a soft dark bottom
+            juce::ColourGradient refl (juce::Colours::white.withAlpha (isCard ? 0.09f : 0.06f), r.getX(), r.getY(),
+                                       juce::Colours::white.withAlpha (0.0f), r.getX(), r.getY() + r.getHeight() * 0.48f, false);
+            g.setGradientFill (refl);
+            g.fillRect (r.withHeight (r.getHeight() * 0.48f));
+            g.setColour (juce::Colours::white.withAlpha (isCard ? 0.10f : 0.05f));
+            g.fillRect (r.getX(), r.getY() + 1.0f, r.getWidth(), 1.0f);
+            break;
+        }
+        case Theme::frostedFace:
+        {
+            // frosted glass lit from behind by the accent colour
+            const auto glowC = t[Role::accent];
+            juce::ColourGradient a (glowC.withAlpha (isCard ? 0.10f : 0.13f), r.getX() + r.getWidth() * 0.2f, r.getY() + r.getHeight() * 0.1f,
+                                    glowC.withAlpha (0.0f), r.getX() + r.getWidth() * 0.75f, r.getBottom(), true);
+            g.setGradientFill (a);
+            g.fillRect (r);
+            juce::ColourGradient sheen (juce::Colours::white.withAlpha (0.05f), r.getX(), r.getY(),
+                                        juce::Colours::white.withAlpha (0.0f), r.getX() + r.getWidth() * 0.4f, r.getY() + r.getHeight() * 0.6f, false);
+            g.setGradientFill (sheen);
+            g.fillRect (r);
+            break;
+        }
+        default: break;
+    }
+}
+
 void chassis (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t)
 {
     const auto base = t[Role::chassis];
@@ -87,6 +142,7 @@ void chassis (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t)
                                base.darker   (light ? 0.06f : 0.25f), r.getX(), r.getBottom(), false);
     g.setGradientFill (grad);
     g.fillRect (r);
+    surface (g, r, t, false);
     grime (g, r, t, t.grit * (light ? 0.5f : 0.75f));
 }
 
@@ -225,6 +281,7 @@ void card (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool hig
     {
         juce::Graphics::ScopedSaveState s (g);
         g.reduceClipRegion (body);
+        surface (g, r, t, true);
         grime (g, r, t, t.grit * 0.7f);
     }
 
@@ -276,6 +333,214 @@ void hazard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, float 
     }
     g.setColour (c);
     g.fillPath (p);
+}
+
+//==============================================================================
+bool segmentCanShow (const juce::String& text)
+{
+    return text.containsOnly ("0123456789-+.: ");
+}
+
+float segmentText (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> r, juce::Colour c,
+                   juce::Justification j, float ghostAlpha)
+{
+    if (! segmentCanShow (text))
+    {
+        g.setColour (c);
+        g.setFont (mono (r.getHeight(), true));
+        g.drawText (text, r, j, false);
+        return textWidth (mono (r.getHeight(), true), text);
+    }
+
+    const auto h = r.getHeight();
+    const auto cw = h * 0.56f, gap = h * 0.12f, th = juce::jmax (1.5f, h * 0.11f), slant = h * 0.08f;
+    auto advance = [&] (juce::juce_wchar ch) { return (ch == '.' || ch == ':') ? th * 1.8f : cw + gap; };
+
+    float total = 0.0f;
+    for (auto ch : text) total += advance (ch);
+
+    float x = r.getX();
+    if (j.testFlags (juce::Justification::right)) x = r.getRight() - total;
+    else if (j.testFlags (juce::Justification::horizontallyCentred)) x = r.getCentreX() - total * 0.5f;
+    const auto y0 = r.getY();
+
+    // segment polygons a..g (classic hexagonal bars), slanted like an LCD
+    auto seg = [&] (float x0, int index) -> juce::Path
+    {
+        const auto w = cw, half = h * 0.5f, e = th * 0.5f;
+        juce::Point<float> p1, p2;
+        bool horizontal = true;
+        switch (index)
+        {
+            case 0: p1 = { x0 + e, y0 + e };        p2 = { x0 + w - e, y0 + e };        break;             // a
+            case 1: p1 = { x0 + w - e, y0 + e };    p2 = { x0 + w - e, y0 + half };     horizontal = false; break; // b
+            case 2: p1 = { x0 + w - e, y0 + half }; p2 = { x0 + w - e, y0 + h - e };    horizontal = false; break; // c
+            case 3: p1 = { x0 + e, y0 + h - e };    p2 = { x0 + w - e, y0 + h - e };    break;             // d
+            case 4: p1 = { x0 + e, y0 + half };     p2 = { x0 + e, y0 + h - e };        horizontal = false; break; // e
+            case 5: p1 = { x0 + e, y0 + e };        p2 = { x0 + e, y0 + half };         horizontal = false; break; // f
+            default: p1 = { x0 + e, y0 + half };    p2 = { x0 + w - e, y0 + half };     break;             // g
+        }
+        const auto inset = e * 1.15f;
+        juce::Path p;
+        if (horizontal)
+        {
+            p.startNewSubPath (p1.x + inset - e, p1.y); p.lineTo (p1.x + inset, p1.y - e); p.lineTo (p2.x - inset, p2.y - e);
+            p.lineTo (p2.x - inset + e, p2.y); p.lineTo (p2.x - inset, p2.y + e); p.lineTo (p1.x + inset, p1.y + e);
+        }
+        else
+        {
+            p.startNewSubPath (p1.x, p1.y + inset - e); p.lineTo (p1.x + e, p1.y + inset); p.lineTo (p2.x + e, p2.y - inset);
+            p.lineTo (p2.x, p2.y - inset + e); p.lineTo (p2.x - e, p2.y - inset); p.lineTo (p1.x - e, p1.y + inset);
+        }
+        p.closeSubPath();
+        // slant: shear around the vertical centre
+        p.applyTransform (juce::AffineTransform::shear (-slant / h, 0.0f).translated (slant * (y0 + h) / h, 0.0f));
+        return p;
+    };
+
+    static const juce::uint8 masks[] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };  // gfedcba
+
+    for (auto ch : text)
+    {
+        juce::uint8 mask = 0;
+        bool drawCell = true;
+        if (ch >= '0' && ch <= '9') mask = masks[ch - '0'];
+        else if (ch == '-') mask = 0x40;
+        else if (ch == '+') mask = 0x40;
+        else if (ch == ' ') mask = 0;
+        else drawCell = false;
+
+        if (drawCell)
+        {
+            for (int sgi = 0; sgi < 7; ++sgi)
+            {
+                const bool on = (mask >> sgi) & 1;
+                if (! on && ghostAlpha <= 0.0f) continue;
+                g.setColour (on ? c : c.withMultipliedAlpha (ghostAlpha));
+                g.fillPath (seg (x, sgi));
+            }
+            if (ch == '+')
+            {
+                g.setColour (c);
+                g.fillRect (x + cw * 0.5f - th * 0.5f, y0 + h * 0.3f, th, h * 0.4f);
+            }
+        }
+        else if (ch == '.')
+        {
+            g.setColour (c);
+            g.fillRect (x - gap * 0.2f, y0 + h - th, th, th);
+        }
+        else if (ch == ':')
+        {
+            g.setColour (c);
+            g.fillRect (x, y0 + h * 0.3f, th, th);
+            g.fillRect (x, y0 + h * 0.65f, th, th);
+        }
+        x += advance (ch);
+    }
+    return total;
+}
+
+void graticule (juce::Graphics& g, juce::Rectangle<float> plot, const Theme& t, int divX, int divY)
+{
+    const auto col = t[Role::grid].brighter (0.35f);
+    // dotted division lines
+    g.setColour (col.withAlpha (0.55f));
+    for (int i = 1; i < divX; ++i)
+    {
+        const auto x = plot.getX() + plot.getWidth() * (float) i / (float) divX;
+        for (auto y = plot.getY(); y < plot.getBottom(); y += 4.0f) g.fillRect (x, y, 1.0f, 1.0f);
+    }
+    for (int i = 1; i < divY; ++i)
+    {
+        const auto y = plot.getY() + plot.getHeight() * (float) i / (float) divY;
+        for (auto x = plot.getX(); x < plot.getRight(); x += 4.0f) g.fillRect (x, y, 1.0f, 1.0f);
+    }
+    // centre axes with minor ticks (5 per division)
+    g.setColour (col.withAlpha (0.8f));
+    const auto cx = plot.getCentreX(), cy = plot.getCentreY();
+    g.fillRect (plot.getX(), cy, plot.getWidth(), 1.0f);
+    g.fillRect (cx, plot.getY(), 1.0f, plot.getHeight());
+    const auto stepX = plot.getWidth() / (float) (divX * 5), stepY = plot.getHeight() / (float) (divY * 5);
+    for (int i = 0; i <= divX * 5; ++i) g.fillRect (plot.getX() + stepX * (float) i, cy - 3.0f, 1.0f, 7.0f);
+    for (int i = 0; i <= divY * 5; ++i) g.fillRect (cx - 3.0f, plot.getY() + stepY * (float) i, 7.0f, 1.0f);
+    // frame
+    g.drawRect (plot, 1.0f);
+}
+
+void towers (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t)
+{
+    juce::Random rnd (0x2000);
+    const auto c = t[Role::beam];
+    // fog
+    juce::ColourGradient fog (t[Role::accent].withAlpha (0.16f), r.getCentreX(), r.getBottom(),
+                              t[Role::accent].withAlpha (0.0f), r.getCentreX(), r.getY(), true);
+    g.setGradientFill (fog);
+    g.fillRect (r);
+
+    const float cube = 12.0f, gap = 4.0f;
+    for (float x = r.getX() + 6.0f; x < r.getRight(); x += cube + gap)
+    {
+        const auto towerH = (0.15f + std::pow (rnd.nextFloat(), 1.6f) * 0.7f) * r.getHeight();
+        const int n = (int) (towerH / (cube + gap));
+        for (int k = 0; k < n; ++k)
+        {
+            const auto y = r.getBottom() - (float) (k + 1) * (cube + gap);
+            const auto fade = 1.0f - (float) k / (float) juce::jmax (1, n);
+            const auto a = (0.04f + 0.10f * fade) * (0.6f + 0.4f * rnd.nextFloat());
+            g.setColour (c.withAlpha (a));
+            g.fillRect (x, y, cube, cube);
+            g.setColour (c.withAlpha (a * 1.8f));
+            g.drawRect (x, y, cube, cube, 0.6f);
+        }
+        if (n > 0 && rnd.nextFloat() > 0.6f)   // a bright cap on some towers
+        {
+            g.setColour (c.withAlpha (0.35f));
+            g.fillRect (x + 3.0f, r.getBottom() - (float) n * (cube + gap) + 3.0f, cube - 6.0f, cube - 6.0f);
+        }
+    }
+}
+
+void dolphin (juce::Graphics& g, juce::Rectangle<float> area, double seconds, juce::Colour c, const Theme& t)
+{
+    // one leap every 5 s from left to right, arcing out of a "water line"
+    const auto period = 5.0;
+    const auto ph = (float) std::fmod (seconds, period) / (float) period;
+    const auto size = juce::jlimit (18.0f, 70.0f, area.getHeight() * 0.22f);
+    const auto water = area.getY() + area.getHeight() * 0.72f;
+    const auto x = area.getX() - size + (area.getWidth() + size * 2.0f) * ph;
+    const auto arc = std::sin (ph * juce::MathConstants<float>::pi * 3.0f);
+    const auto y = water - std::abs (arc) * area.getHeight() * 0.4f;
+    const auto angle = std::cos (ph * juce::MathConstants<float>::pi * 3.0f) * (arc >= 0 ? -0.6f : 0.6f);
+
+    // silhouette in unit space (facing right), then scaled
+    juce::Path d;
+    d.startNewSubPath (1.0f, 0.0f);                                   // snout
+    d.cubicTo (0.8f, -0.12f, 0.55f, -0.28f, 0.2f, -0.25f);          // head / back
+    d.lineTo (0.05f, -0.5f); d.lineTo (-0.05f, -0.22f);              // dorsal fin
+    d.cubicTo (-0.4f, -0.18f, -0.7f, -0.08f, -0.85f, 0.0f);          // back to tail
+    d.lineTo (-1.05f, -0.22f); d.lineTo (-0.95f, 0.05f); d.lineTo (-1.08f, 0.26f);  // fluke
+    d.lineTo (-0.82f, 0.08f);
+    d.cubicTo (-0.5f, 0.2f, 0.0f, 0.22f, 0.3f, 0.12f);               // belly
+    d.lineTo (0.2f, 0.32f); d.lineTo (0.42f, 0.1f);                   // flipper
+    d.cubicTo (0.7f, 0.08f, 0.9f, 0.06f, 1.0f, 0.0f);
+    d.closeSubPath();
+    d.applyTransform (juce::AffineTransform::scale (size, size).rotated (angle).translated (x, y));
+
+    // water line ripples
+    g.setColour (c.withAlpha (0.25f));
+    for (int i = 0; i < 6; ++i)
+    {
+        const auto wx = area.getX() + area.getWidth() * (float) std::fmod (ph * 0.3 + i / 6.0, 1.0);
+        g.fillRect (wx, water + 6.0f, size * 0.6f, 1.5f);
+    }
+    if (t.glow > 0.01f)
+    {
+        g.setColour (c.withAlpha (0.18f * t.glow));
+        g.strokePath (d, juce::PathStrokeType (4.0f));
+    }
+    g.setColour (c.withAlpha (0.85f));
+    g.fillPath (d);
 }
 
 juce::String db (float v, int decimals, float floor)

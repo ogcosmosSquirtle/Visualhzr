@@ -32,6 +32,8 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] **Standalone**: arranca em "System audio"; **nunca** se ouve o microfone nas colunas. Mudar para "Audio input" → reage ao microfone mas continua sem o reproduzir.
 - [ ] Mudar o dispositivo de saída do Windows enquanto captura: segue o novo dispositivo em ~1 s.
 
+- [ ] **Gravar**: botão REC num monitor (ou numa janela destacada num canto do ecrã) a ouvir um podcast em "System audio" → parar → arrastar o clip para uma pista do DAW. O ficheiro fica em `Música/Visualhzr Recordings`.
+
 ## 4. "Sempre ligado" e reação em tempo real
 - [ ] Fecha a janela, toca 30 s, reabre: Integrated já tem os 30 s medidos.
 - [ ] Bypass do plugin no DAW: continua a medir (é só um observador; o áudio não muda).

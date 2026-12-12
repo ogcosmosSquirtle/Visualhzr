@@ -56,6 +56,13 @@ struct Theme
     float grit         = 0.0f;   // 0..1   grain, scratches and dust ("used future" look)
     float chamfer      = 0.0f;   // px     cut corners instead of rounded ones (0 = rounded)
     bool  hud          = false;  //        HUD corner brackets and tick marks
+    int   face         = 0;      //        surface: 0 plain, 1 brushed metal, 2 glossy plastic, 3 frosted glass
+    bool  segment      = false;  //        big numbers as 7-segment LCD / VFD digits
+    bool  graticule    = false;  //        oscilloscope graticule (divisions + minor ticks) on scopes
+    int   backdrop     = 0;      //        workspace background: 0 HUD grid, 1 light towers, 2 clean
+    int   mascot       = 0;      //        standby animation: 0 none, 1 dolphin
+
+    enum Face { plainFace = 0, brushedFace, glossyFace, frostedFace };
 
     juce::Colour  operator[] (Role r) const noexcept  { return colours[(size_t) r]; }
     juce::Colour& operator[] (Role r) noexcept        { return colours[(size_t) r]; }

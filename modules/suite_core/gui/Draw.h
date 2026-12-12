@@ -6,7 +6,7 @@ namespace suite
 struct Textures
 {
     Textures();
-    juce::Image grain, scratches;
+    juce::Image grain, scratches, brushed;
 };
 }
 
@@ -61,6 +61,24 @@ void brackets (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, floa
 
 /** Diagonal hazard stripes (warnings). */
 void hazard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, float spacing = 7.0f);
+
+/** Material of a surface (theme.face): brushed metal streaks, glossy reflection, frosted glow. */
+void surface (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool isCard);
+
+/** 7-segment LCD/VFD digits (0-9 - + . : and space; other text falls back to the mono font).
+    Unlit segments are drawn faintly, like a real display.  Returns the width used. */
+float segmentText (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> r, juce::Colour c,
+                   juce::Justification j, float ghostAlpha = 0.07f);
+bool  segmentCanShow (const juce::String& text);
+
+/** Oscilloscope graticule: divisions, centre axes with minor ticks. */
+void graticule (juce::Graphics& g, juce::Rectangle<float> plot, const Theme& t, int divX = 10, int divY = 8);
+
+/** Background of floating light towers (late-90s console boot screen style). */
+void towers (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t);
+
+/** A leaping dolphin silhouette (car-stereo display style); t in seconds. */
+void dolphin (juce::Graphics& g, juce::Rectangle<float> area, double seconds, juce::Colour c, const Theme& t);
 
 /** Formats a dB / LUFS value, "-inf" when below floor. */
 juce::String db (float v, int decimals = 1, float floor = -99.0f);

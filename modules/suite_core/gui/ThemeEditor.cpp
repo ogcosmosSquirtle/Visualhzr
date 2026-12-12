@@ -176,6 +176,26 @@ public:
         setupSlider (grit,        0.0, 1.0,  0.01, "Grain, scratches and dust: from clean to well-worn");
         setupSlider (chamfer,     0.0, 16.0, 0.5,  "Cut corners (futuristic). 0 = rounded corners");
 
+        surface.addItemList ({ "Plain", "Brushed metal", "Glossy plastic", "Frosted glass" }, 1);
+        surface.setTooltip ("Material of the body and panels");
+        surface.onChange = [this] { pushStyle(); };
+        addAndMakeVisible (surface);
+        background.addItemList ({ "HUD grid", "Light towers", "Clean" }, 1);
+        background.setTooltip ("What is drawn behind the panels");
+        background.onChange = [this] { pushStyle(); };
+        addAndMakeVisible (background);
+        for (auto* b : { &lcd, &grat, &mascot })
+        {
+            b->onClick = [this] { pushStyle(); };
+            addAndMakeVisible (b);
+        }
+        lcd.setButtonText ("LCD numbers");
+        lcd.setTooltip ("Big readouts as 7-segment display digits");
+        grat.setButtonText ("Scope graticule");
+        grat.setTooltip ("Oscilloscope-style divisions and minor ticks on the scope and X-Y displays");
+        mascot.setButtonText ("Dolphin");
+        mascot.setTooltip ("A dolphin swims across the displays while there is no sound");
+
         hud.setButtonText ("HUD marks");
         hud.setTooltip ("Corner brackets and tick marks on panels and displays");
         hud.onClick = [this] { pushStyle(); };
@@ -199,6 +219,8 @@ public:
                 t.persistence = manager->current().persistence; t.cornerRadius = manager->current().cornerRadius;
                 t.scanlines = manager->current().scanlines;
                 t.grit = manager->current().grit; t.chamfer = manager->current().chamfer; t.hud = manager->current().hud;
+                t.face = manager->current().face; t.segment = manager->current().segment; t.graticule = manager->current().graticule;
+                t.backdrop = manager->current().backdrop; t.mascot = manager->current().mascot;
                 manager->setCurrent (t);
             });
         };
@@ -259,6 +281,11 @@ public:
         grit.setValue (t.grit, juce::dontSendNotification);
         chamfer.setValue (t.chamfer, juce::dontSendNotification);
         hud.setToggleState (t.hud, juce::dontSendNotification);
+        surface.setSelectedItemIndex (t.face, juce::dontSendNotification);
+        background.setSelectedItemIndex (t.backdrop, juce::dontSendNotification);
+        lcd.setToggleState (t.segment, juce::dontSendNotification);
+        grat.setToggleState (t.graticule, juce::dontSendNotification);
+        mascot.setToggleState (t.mascot == 1, juce::dontSendNotification);
         lightBody.setToggleState (t.isLightChassis(), juce::dontSendNotification);
 
         for (int i = 0; i < cards.size(); ++i)
@@ -342,8 +369,15 @@ public:
         styleRow (corner, "Roundness");
         styleRow (grit, "Grit");
         styleRow (chamfer, "Cut corners");
+        styleRow (surface, "Surface");
+        styleRow (background, "Background");
         scan.setBounds (r.getX(), y, r.getWidth() / 2, 26);
         hud.setBounds (r.getX() + r.getWidth() / 2, y, r.getWidth() / 2, 26);
+        y += 30;
+        lcd.setBounds (r.getX(), y, r.getWidth() / 2, 26);
+        grat.setBounds (r.getX() + r.getWidth() / 2, y, r.getWidth() / 2, 26);
+        y += 30;
+        mascot.setBounds (r.getX(), y, r.getWidth() / 2, 26);
         y += 30;
 
         if (getHeight() < y + 20) setSize (getWidth(), y + 20);
@@ -382,6 +416,11 @@ private:
         t.grit = (float) grit.getValue();
         t.chamfer = (float) chamfer.getValue();
         t.hud = hud.getToggleState();
+        t.face = juce::jmax (0, surface.getSelectedItemIndex());
+        t.backdrop = juce::jmax (0, background.getSelectedItemIndex());
+        t.segment = lcd.getToggleState();
+        t.graticule = grat.getToggleState();
+        t.mascot = mascot.getToggleState() ? 1 : 0;
         manager->setCurrent (t);
     }
 
@@ -392,7 +431,8 @@ private:
     juce::OwnedArray<PresetCard> cards;
     juce::OwnedArray<ColourRow> rows;
     juce::Slider glow, width, persistence, corner, grit, chamfer;
-    juce::ToggleButton scan, lightBody, hud;
+    juce::ToggleButton scan, lightBody, hud, lcd, grat, mascot;
+    juce::ComboBox surface, background;
     juce::TextButton oneColour { "ONE COLOUR" };
     std::vector<Section> sections;
     juce::HashMap<juce::String, int> groupLabels, styleLabels;

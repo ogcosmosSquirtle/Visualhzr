@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../PluginProcessor.h"
+#include "RecordControl.h"
 
 namespace visualhzr
 {
@@ -17,6 +18,7 @@ public:
     void resized() override;
 
     suite::Segmented tabs { {} };
+    RecordControl rec;
     suite::IconButton addButton    { suite::Icon::plus,    "Add a display, levels or a meter to this page (A)" };
     suite::IconButton pageButton   { suite::Icon::layout,  "Page: lock layout, reset, tips (L)" };
     suite::IconButton freezeButton { suite::Icon::freeze,  "Freeze the displays (F). Meters keep measuring.", true };

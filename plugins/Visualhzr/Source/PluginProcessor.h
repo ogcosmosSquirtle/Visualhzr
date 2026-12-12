@@ -5,6 +5,7 @@
 #include "dsp/MeterEngine.h"
 #include "dsp/VisualAnalyzer.h"
 #include "audio/SystemAudioCapture.h"
+#include "audio/ClipRecorder.h"
 
 namespace visualhzr
 {
@@ -62,6 +63,10 @@ public:
     //==========================================================================
     MeterEngine engine;
     suite::StereoRing ring;
+    ClipRecorder recorder;          // REC: what Visualhzr hears -> WAV clip (drag into the DAW)
+
+    /** Starts or stops a recording; `owner` is the control that shows the resulting clip. */
+    void toggleRecording (const void* owner);
     Settings settings;
     VisualAnalyzer analyzer { *this };
 

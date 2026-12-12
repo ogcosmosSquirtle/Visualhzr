@@ -62,6 +62,7 @@ void VisualhzrProcessor::feed (const float* l, const float* r, int n) noexcept
     if (engineBusy.test_and_set (std::memory_order_acquire)) return;
     engine.process (l, r, n);
     ring.push (l, r, n);
+    recorder.write (l, r, n);
     engineBusy.clear (std::memory_order_release);
 }
 
@@ -196,9 +197,23 @@ juce::String VisualhzrProcessor::sourceName (Source s)
     return {};
 }
 
+void VisualhzrProcessor::toggleRecording (const void* owner)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (recorder.isRecording())
+    {
+        recorder.lastClipOwner = owner;
+        recorder.stop();
+    }
+    else
+        recorder.start (engine.getSampleRate(), sourceName (getSource()));
+}
+
 void VisualhzrProcessor::applySource (Source s)
 {
     JUCE_ASSERT_MESSAGE_THREAD
+    if (recorder.isRecording() && s != getSource())
+        recorder.stop();               // a clip never mixes two sources / sample rates
     activeSource.store ((int) s);
 
     if (s == Source::system)
@@ -365,6 +380,8 @@ juce::String VisualhzrProcessor::getDiagnostics() const
       << "Target: " << settings.targetName() << " " << juce::String (settings.targetLufs(), 1)
       << " LUFS / " << juce::String (settings.ceiling(), 1) << " dBTP\n"
       << "Source: " << sourceName (getSource()) << " - " << getSourceStatus() << "\n"
+      << "Recording: " << (recorder.isRecording() ? "yes, " + juce::String (recorder.getSeconds(), 1) + " s" : juce::String ("no"))
+      << "  folder " << ClipRecorder::getFolder().getFullPathName() << "\n"
       << "Mini bar: " << (isMiniBarVisible() ? "open" : "closed") << ", floating panels: " << (int) floating.size() << "\n"
       << "Settings: " << settings.tree.toXmlString (juce::XmlElement::TextFormat().singleLine().withoutHeader()) << "\n";
     return d;

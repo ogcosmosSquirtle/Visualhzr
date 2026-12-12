@@ -168,10 +168,23 @@ void MeterBlock::paint (juce::Graphics& g)
     while (suite::textWidth (valueFont, value) + unitW > content.getWidth() && valueFont.getHeight() > 10.0f)
         valueFont = suite::mono (valueFont.getHeight() - 1.0f, true);
 
-    g.setColour (status == t[Role::labelDim] ? t[Role::label].withAlpha (0.55f) : t[Role::label]);
-    g.setFont (valueFont);
+    const auto valueCol = status == t[Role::labelDim] ? t[Role::label].withAlpha (0.55f) : t[Role::label];
     auto valueArea = content;
-    g.drawText (value, valueArea.removeFromLeft (content.getWidth() - unitW), juce::Justification::centredLeft, false);
+    auto numberArea = valueArea.removeFromLeft (content.getWidth() - unitW);
+    if (t.segment && suite::draw::segmentCanShow (value))
+    {
+        // LCD / VFD digits: lit in the status colour family, like a car-stereo display
+        const auto segH = juce::jmin (valueH * 0.9f, numberArea.getWidth() / juce::jmax (1.0f, (float) value.length() * 0.7f));
+        const auto lcd = status == t[Role::labelDim] ? t[Role::screenText].withAlpha (0.6f) : t[Role::screenText];
+        suite::draw::segmentText (g, value, numberArea.withSizeKeepingCentre (numberArea.getWidth(), segH), lcd,
+                                  juce::Justification::centredLeft, 0.08f);
+    }
+    else
+    {
+        g.setColour (valueCol);
+        g.setFont (valueFont);
+        g.drawText (value, numberArea, juce::Justification::centredLeft, false);
+    }
     g.setFont (unitFont);
     g.setColour (t[Role::labelDim]);
     g.drawText (unit, valueArea.withTrimmedBottom (valueH * 0.12f), juce::Justification::bottomLeft, false);

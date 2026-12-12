@@ -116,6 +116,12 @@ void MiniBar::paint (juce::Graphics& g)
         g.fillRoundedRectangle (b.removeFromLeft (3.0f).reduced (0, 4.0f), 1.5f);
         b.removeFromLeft (5.0f);
         g.setColour (t[Role::label]);
+        if (t.segment && suite::draw::segmentCanShow (value))
+        {
+            const auto h = juce::jmin (b.getHeight() * 0.75f, b.getWidth() / juce::jmax (1.0f, (float) value.length() * 0.7f));
+            suite::draw::segmentText (g, value, b.withSizeKeepingCentre (b.getWidth(), h), t[Role::screenText], juce::Justification::centredLeft);
+            return;
+        }
         auto f = suite::mono (juce::jmin (22.0f, b.getHeight() * 0.85f), true);
         while (suite::textWidth (f, value) > b.getWidth() - 2.0f && f.getHeight() > 9.0f)
             f = suite::mono (f.getHeight() - 1.0f, true);

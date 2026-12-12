@@ -58,6 +58,8 @@ void Display::paint (juce::Graphics& g)
         {
             g.setColour (t[Role::screen].withAlpha (0.35f));
             g.fillRect (inner);
+            if (t.mascot == 1)
+                suite::draw::dolphin (g, inner.reduced (10.0f, 24.0f), juce::Time::getMillisecondCounterHiRes() / 1000.0, t[Role::beam], t);
             suite::draw::label (g, an.meters.hostIdle ? "standby // no audio" : "standby // waiting for signal",
                                 inner.withTrimmedBottom (10.0f).removeFromBottom (18.0f), t[Role::screenText].withAlpha (0.55f), 9.5f,
                                 juce::Justification::centred, false);
@@ -157,12 +159,17 @@ void ScopeDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     const int span = juce::jlimit (32, VisualAnalyzer::latestSize / 2, (int) (sr * ms / 1000.0f));
     const auto mode = settings.getInt (id::scopeMode);
 
-    // grid
-    g.setColour (t[Role::grid]);
-    for (int i = 1; i < 10; ++i) drawVLine (g, r.getX() + r.getWidth() * (float) i / 10.0f, r);
-    for (int i = 1; i < 4; ++i)  drawHLine (g, r.getY() + r.getHeight() * (float) i / 4.0f, r);
-    g.setColour (t[Role::grid].brighter (0.25f));
-    drawHLine (g, r.getCentreY(), r);
+    // grid (a real 10 x 8 graticule on instrument-style themes)
+    if (t.graticule)
+        suite::draw::graticule (g, r.reduced (14.0f, 22.0f), t, 10, 8);
+    else
+    {
+        g.setColour (t[Role::grid]);
+        for (int i = 1; i < 10; ++i) drawVLine (g, r.getX() + r.getWidth() * (float) i / 10.0f, r);
+        for (int i = 1; i < 4; ++i)  drawHLine (g, r.getY() + r.getHeight() * (float) i / 4.0f, r);
+        g.setColour (t[Role::grid].brighter (0.25f));
+        drawHLine (g, r.getCentreY(), r);
+    }
 
     g.setColour (t[Role::screenText].withAlpha (0.5f));
     g.setFont (suite::mono (9.5f));
@@ -336,6 +343,9 @@ void XYDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     auto plot = r.withTrimmedBottom (22.0f);
     const auto c = plot.getCentre();
     const auto radius = juce::jmin (plot.getWidth(), plot.getHeight()) * 0.47f;
+
+    if (t.graticule)
+        suite::draw::graticule (g, juce::Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (c), t, 8, 8);
 
     // guides: M vertical, S horizontal, L/R diagonals, unit circle
     g.setColour (t[Role::grid]);
