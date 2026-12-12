@@ -160,13 +160,14 @@ public:
 
         juce::Desktop::setMousePosition ({ 4000, 4000 });   // no hover/tooltips in screenshots
         juce::SharedResourcePointer<suite::ThemeManager> tm;
-        tm->getSuiteSettings().setValue ("guideSeen", true);
+        tm->getSuiteSettings().setValue ("guideSeen2", true);
         if (auto name = arg ("--theme"); name.isNotEmpty())
             for (auto& t : tm->getAllThemes())
                 if (t.name.equalsIgnoreCase (name)) tm->setCurrent (t);
 
         proc = std::make_unique<visualhzr::VisualhzrProcessor>();
         auto& s = proc->settings;
+        if (auto v = arg ("--page"); v.isNotEmpty())  s.set (visualhzr::id::page, v.getIntValue());
         if (auto v = arg ("--view"); v.isNotEmpty())  s.set (visualhzr::id::viewA, v.getIntValue());
         if (auto v = arg ("--viewB"); v.isNotEmpty()) s.set (visualhzr::id::viewB, v.getIntValue());
         s.set (visualhzr::id::split, args.contains ("--split"));

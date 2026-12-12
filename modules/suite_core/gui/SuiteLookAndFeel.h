@@ -34,7 +34,8 @@ public:
 
 private:
     void themeChanged() override   { applyTheme (theme()); }
-    juce::SharedResourcePointer<Fonts> fonts;   // keeps embedded typefaces alive
+    juce::SharedResourcePointer<Fonts> fonts;       // keeps embedded typefaces alive
+    juce::SharedResourcePointer<Textures> textures; // keeps procedural textures alive
 };
 
 } // namespace suite

@@ -14,6 +14,7 @@ target_sources(VisualhzrPreview PRIVATE
     ${VHZ_SRC}/ui/MeterBlocks.cpp
     ${VHZ_SRC}/ui/Panels.cpp
     ${VHZ_SRC}/ui/MiniBar.cpp
+    ${VHZ_SRC}/ui/Workspace.cpp
     ${VHZ_SRC}/audio/SystemAudioCapture_stub.cpp)
 target_include_directories(VisualhzrPreview PRIVATE ${VHZ_SRC})
 target_compile_definitions(VisualhzrPreview PRIVATE

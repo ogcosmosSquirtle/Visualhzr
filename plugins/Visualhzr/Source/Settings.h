@@ -8,7 +8,7 @@ namespace visualhzr
 /** The displays the user can put on screen. */
 enum class ViewType { scope = 0, xy, spectrum, spectrogram, loudness, waveform, count };
 
-inline juce::StringArray viewNames()      { return { "Scope", "X-Y", "Spectrum", "Spectro", "Loudness", "Wave" }; }
+inline juce::StringArray viewNames()      { return { "Scope", "X-Y", "Spectrum", "Spectrogram", "Loudness", "Waveform" }; }
 inline juce::StringArray viewTooltips()
 {
     return { "Oscilloscope: the waveform in real time, triggered so it stands still (1)",
@@ -52,6 +52,7 @@ namespace id
     VHZ_ID (waveSeconds) VHZ_ID (loudMinutes)
     VHZ_ID (autoReset) VHZ_ID (standby) VHZ_ID (smart) VHZ_ID (fps) VHZ_ID (diag) VHZ_ID (source)
     VHZ_ID (layouts) VHZ_ID (blocksMask) VHZ_ID (sameLayout)
+    VHZ_ID (pages) VHZ_ID (page) VHZ_ID (locked) VHZ_ID (floating)
     VHZ_ID (width) VHZ_ID (height)
     VHZ_ID (miniOpen) VHZ_ID (miniX) VHZ_ID (miniY) VHZ_ID (miniW) VHZ_ID (miniDock)
     #undef VHZ_ID
@@ -93,6 +94,10 @@ public:
         def (id::layouts, juce::String());
         def (id::blocksMask, 63);
         def (id::sameLayout, false);
+        def (id::pages, juce::String());     // free layouts of every page (JSON), empty = defaults
+        def (id::page, 0);
+        def (id::locked, false);
+        def (id::floating, juce::String());  // detached panels (JSON)
         def (id::width, 980);
         def (id::height, 620);
         def (id::miniOpen, false);

@@ -14,19 +14,43 @@ Display::Display (VisualhzrProcessor& p)
 void Display::resized()
 {
     inner = {};
+    backdrop = {};
     layoutChanged();
+}
+
+void Display::rebuildBackdrop()
+{
+    const auto& t = theme();
+    backdropScale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+    const int w = juce::jmax (1, juce::roundToInt ((float) getWidth() * backdropScale));
+    const int h = juce::jmax (1, juce::roundToInt ((float) getHeight() * backdropScale));
+
+    backdrop = juce::Image (juce::Image::ARGB, w, h, true);
+    {
+        juce::Graphics g (backdrop);
+        g.addTransform (juce::AffineTransform::scale (backdropScale));
+        inner = suite::draw::screen (g, getLocalBounds().toFloat().reduced (1.0f), t);
+    }
+    overlay = juce::Image (juce::Image::ARGB, w, h, true);
+    {
+        juce::Graphics g (overlay);
+        g.addTransform (juce::AffineTransform::scale (backdropScale));
+        g.reduceClipRegion (suite::draw::shape (inner, t));
+        suite::draw::screenOverlay (g, inner, t);
+    }
 }
 
 void Display::paint (juce::Graphics& g)
 {
     const auto& t = theme();
-    inner = suite::draw::screen (g, getLocalBounds().toFloat().reduced (1.0f), t);
+    if (! backdrop.isValid()) rebuildBackdrop();
+
+    const auto bounds = getLocalBounds().toFloat();
+    g.drawImage (backdrop, bounds);   // bezel, vignette, grime, HUD: one blit per frame
 
     {
         juce::Graphics::ScopedSaveState s (g);
-        juce::Path clip;
-        clip.addRoundedRectangle (inner, t.cornerRadius);
-        g.reduceClipRegion (clip);
+        g.reduceClipRegion (suite::draw::shape (inner, t));
 
         paintScreen (g, inner);
 
@@ -34,27 +58,20 @@ void Display::paint (juce::Graphics& g)
         {
             g.setColour (t[Role::screen].withAlpha (0.35f));
             g.fillRect (inner);
-            suite::draw::label (g, an.meters.hostIdle ? "standby // host idle" : "standby // waiting for signal",
-                                inner.withTrimmedBottom (8.0f).removeFromBottom (18.0f), t[Role::screenText].withAlpha (0.55f), 9.5f,
+            suite::draw::label (g, an.meters.hostIdle ? "standby // no audio" : "standby // waiting for signal",
+                                inner.withTrimmedBottom (10.0f).removeFromBottom (18.0f), t[Role::screenText].withAlpha (0.55f), 9.5f,
                                 juce::Justification::centred, false);
         }
-        suite::draw::screenOverlay (g, inner, t);
     }
+    g.drawImage (overlay, bounds);    // glass + scanlines
 
-    // title chip
-    const auto title = viewNames()[(int) type()];
-    suite::draw::label (g, title, inner.reduced (10.0f, 7.0f).removeFromTop (12.0f), t[Role::screenText].withAlpha (0.55f), 9.0f);
+    // title chip: "03 // SPECTRUM"
+    const auto title = juce::String ((int) type() + 1).paddedLeft ('0', 2) + " // " + viewNames()[(int) type()];
+    auto titleArea = inner.reduced (12.0f, 8.0f).removeFromTop (12.0f);
+    suite::draw::label (g, title, titleArea, t[Role::screenText].withAlpha (0.6f), 9.0f);
 
     if (an.frozen)
-        suite::draw::label (g, "frozen", inner.reduced (10.0f, 7.0f).removeFromTop (12.0f), t[Role::accent], 9.0f, juce::Justification::centredRight);
-    else if (hovering)
-        suite::draw::label (g, "right-click: options", inner.reduced (10.0f, 7.0f).removeFromTop (12.0f), t[Role::screenText].withAlpha (0.35f), 8.0f, juce::Justification::centredRight, false);
-
-    if (showFocus && focused)
-    {
-        g.setColour (t[Role::accent].withAlpha (0.85f));
-        g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), t.cornerRadius + 1.5f, 1.5f);
-    }
+        suite::draw::label (g, "frozen", titleArea, t[Role::accent], 9.0f, juce::Justification::centredRight);
 }
 
 void Display::drawHint (juce::Graphics& g, juce::Rectangle<float> area, const juce::String& text)
@@ -96,7 +113,6 @@ void Display::addChoice (juce::PopupMenu& m, const juce::String& name, const juc
 
 void Display::mouseDown (const juce::MouseEvent& e)
 {
-    if (onFocus) onFocus();
     if (! e.mods.isPopupMenu()) return;
 
     juce::PopupMenu m;
@@ -109,6 +125,7 @@ void Display::mouseDown (const juce::MouseEvent& e)
     m.addSeparator();
     m.addSubMenu ("Show here", show);
     m.addItem (an.frozen ? "Unfreeze (F)" : "Freeze (F)", [this] { an.frozen = ! an.frozen; });
+    if (extendMenu) extendMenu (m);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
@@ -562,6 +579,7 @@ void SpectrogramDisplay::buildLut()
 
 void SpectrogramDisplay::frame()
 {
+    an.requestSpectrum();
     if (an.frameCounter == lastFrame) { repaint(); return; }
     lastFrame = an.frameCounter;
 

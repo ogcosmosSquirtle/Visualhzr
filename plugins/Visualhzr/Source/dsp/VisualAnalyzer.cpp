@@ -73,7 +73,8 @@ void VisualAnalyzer::tick()
     if (frozen) return;
 
     proc.ring.copyLatest (latestL.data(), latestR.data(), latestSize);
-    updateSpectrum (frameMs);
+    if (now < spectrumWantedUntil)
+        updateSpectrum (frameMs);
     ++frameCounter;
 }
 

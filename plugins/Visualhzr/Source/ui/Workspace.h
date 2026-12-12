@@ -1,0 +1,178 @@
+#pragma once
+
+#include "Views.h"
+#include "MeterBlocks.h"
+
+namespace visualhzr
+{
+
+//==============================================================================
+/** What a panel shows and where it sits (relative to the workspace, 0..1). */
+enum class PanelKind { display = 0, levels = 1, block = 2 };
+
+struct PanelSpec
+{
+    PanelKind kind = PanelKind::display;
+    int type = 0;                        // ViewType for displays, MeterBlock::Kind for blocks
+    juce::Rectangle<float> rel;          // x, y, w, h relative to the workspace
+
+    juce::String name() const;
+    juce::var toVar() const;
+    static PanelSpec fromVar (const juce::var&);
+};
+
+/** A page = one tab at the top: a free arrangement of any number of panels. */
+struct Page
+{
+    juce::String name;
+    std::vector<PanelSpec> panels;
+};
+
+namespace pages
+{
+    std::vector<Page> defaults();
+    Page defaultPage (int index);
+    std::vector<Page> load (const Settings&);
+    juce::String serialise (const std::vector<Page>&);
+}
+
+//==============================================================================
+/** The live component of a panel + how to update it each frame. */
+struct PanelContent
+{
+    std::unique_ptr<juce::Component> component;
+    std::function<void (bool fullRate)> frame;
+    Display* display = nullptr;
+};
+
+PanelContent createPanelContent (const PanelSpec&, VisualhzrProcessor&);
+
+class Workspace;
+
+//==============================================================================
+/** Hosts one panel's content and its "chrome": a header (drag to move, detach,
+    close) that appears on hover and resize edges.  Everything else of the
+    content stays fully interactive. */
+class PanelFrame : public juce::Component,
+                   private suite::ThemeListener
+{
+public:
+    PanelFrame (Workspace&, const PanelSpec&, VisualhzrProcessor&);
+    ~PanelFrame() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseEnter (const juce::MouseEvent&) override  { updateHover(); }
+    void mouseExit (const juce::MouseEvent&) override   { updateHover(); }
+    void mouseMove (const juce::MouseEvent&) override   { updateHover(); }
+
+    void frame (bool fullRate);
+    void flashHighlight();
+    void rebuildContent();
+
+    PanelSpec spec;
+    PanelContent content;
+
+private:
+    friend class Workspace;
+    class Chrome;
+    void updateHover();
+    void themeChanged() override   { repaint(); }
+
+    Workspace& workspace;
+    VisualhzrProcessor& proc;
+    std::unique_ptr<Chrome> chrome;
+    bool hot = false;
+    float flash = 0.0f;
+};
+
+//==============================================================================
+/** The free canvas between the top bar and the status bar. */
+class Workspace : public juce::Component,
+                  private suite::ThemeListener
+{
+public:
+    explicit Workspace (VisualhzrProcessor&);
+    ~Workspace() override;
+
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void resized() override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+    int  getNumPages() const noexcept            { return (int) pagesList.size(); }
+    int  getPage() const noexcept                { return current; }
+    juce::StringArray getPageNames() const;
+    void setPage (int);
+    void reloadFromSettings();
+
+    void frame (bool fullRate);
+
+    void addPanel (PanelSpec);
+    void showAddMenu (juce::Component* target);
+    void showPageMenu (juce::Component* target);
+    void resetPage();
+    bool reveal (ViewType);
+    int  findPageWith (ViewType) const;
+
+    bool locked() const;
+    juce::Rectangle<int> area() const            { return getLocalBounds().reduced (8); }
+    const juce::Image& getBackdrop() const       { return backdrop; }
+
+    // --- used by PanelFrame
+    enum Edge { none = 0, left = 1, right = 2, top = 4, bottom = 8, move = 16 };
+    void beginInteraction (PanelFrame&);
+    juce::Rectangle<int> constrain (PanelFrame&, juce::Rectangle<int> wanted, int edges);
+    void endInteraction (PanelFrame&);
+    void removePanel (PanelFrame&);
+    void detachPanel (PanelFrame&);
+    void changePanelType (PanelFrame&, int newType);
+    juce::Rectangle<int> boundsFor (const PanelSpec&) const;
+
+    std::function<void()> onPagesChanged;    // tabs need new names / selection
+
+private:
+    void themeChanged() override   { backdrop = {}; repaint(); }
+    void rebuildFrames();
+    void save();
+    void storeRel (PanelFrame&);
+
+    VisualhzrProcessor& proc;
+    std::vector<Page> pagesList;
+    int current = 0;
+    juce::OwnedArray<PanelFrame> frames;
+    juce::Image backdrop;
+    std::vector<juce::Line<float>> guides;      // snapping guides while dragging
+    bool saving = false;
+};
+
+//==============================================================================
+/** A panel pulled out of the plugin window: its own window, anywhere on screen
+    (also other monitors).  Owned by the processor, so it stays open with the
+    plugin window closed.  Closing it puts the panel back on the current page. */
+class FloatingPanel : public juce::DocumentWindow,
+                      private suite::ThemeListener
+{
+public:
+    FloatingPanel (VisualhzrProcessor&, const PanelSpec&, juce::Rectangle<int> screenBounds, bool onTop);
+    ~FloatingPanel() override;
+
+    void closeButtonPressed() override;
+    void moved() override;
+    void resized() override;
+
+    PanelSpec spec;
+
+private:
+    void themeChanged() override;
+    void onFrame();
+
+    VisualhzrProcessor& proc;
+    suite::SuiteLookAndFeel lnf;
+    PanelContent content;
+    std::unique_ptr<juce::VBlankAttachment> vblank;
+    uint32_t frameIndex = 0;
+    double lastDrawnMs = 0.0;
+};
+
+} // namespace visualhzr

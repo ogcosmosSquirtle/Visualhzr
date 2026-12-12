@@ -65,6 +65,9 @@ public:
 
     /** Very cheap standby check (two atomics), safe to call on every vblank. */
     bool peekStandby();
+
+    /** Displays that need the FFT call this every frame; nobody asking = no FFT (saves CPU). */
+    void requestSpectrum() noexcept   { spectrumWantedUntil = juce::Time::getMillisecondCounterHiRes() + 300.0; }
     double getSampleRate() const noexcept;
 
     // --- spectrum (dB per FFT bin, slope applied) ---------------------------
@@ -105,6 +108,7 @@ private:
     float phaseMs = 0, loudMs = 0, balanceMs = 0;
     double lastTpOverMs = -1.0e9;
     float lastTpOverDb = -120;
+    double spectrumWantedUntil = 0.0;
 };
 
 } // namespace visualhzr

@@ -10,9 +10,9 @@ using suite::Role;
 TopBar::TopBar (VisualhzrProcessor& p) : proc (p)
 {
     tabs.setShowShortcuts (false);
-    tabs.setShortItems ({ "Scp", "X-Y", "Spec", "Sgram", "LUFS", "Wave" });
+    tabs.setShortItems ({ "Ovw", "Mst", "Ster", "Spec", "All", "Free" });
     addAndMakeVisible (tabs);
-    for (auto* b : { &layoutButton, &splitButton, &freezeButton, &miniButton, &themeButton, &settingsButton, &helpButton })
+    for (auto* b : { &addButton, &pageButton, &freezeButton, &miniButton, &themeButton, &settingsButton, &helpButton })
         addAndMakeVisible (b);
 }
 
@@ -21,7 +21,7 @@ void TopBar::resized()
     auto r = getLocalBounds().reduced (8, 6);
     r.removeFromLeft (166);                     // logo
     const int b = r.getHeight();
-    for (auto* btn : { &helpButton, &settingsButton, &themeButton, &miniButton, &freezeButton, &splitButton, &layoutButton })
+    for (auto* btn : { &helpButton, &settingsButton, &themeButton, &miniButton, &freezeButton, &pageButton, &addButton })
     {
         btn->setBounds (r.removeFromRight (b));
         r.removeFromRight (2);
@@ -55,9 +55,8 @@ void TopBar::paint (juce::Graphics& g)
     suite::draw::beam (g, beam, t[Role::beam], small);
 
     logo.removeFromLeft (8.0f);
-    g.setColour (t[Role::label]);
-    g.setFont (suite::labelFont (14.0f, true).withExtraKerningFactor (0.16f));
-    g.drawText ("VISUALHZR", logo, juce::Justification::centredLeft);
+    suite::draw::glitchText (g, "VISUALHZR", logo, t[Role::label], suite::labelFont (14.0f, true).withExtraKerningFactor (0.16f),
+                             juce::Justification::centredLeft, t.grit);
 
     // signal LED
     const auto& a = proc.analyzer;
@@ -463,8 +462,8 @@ void HelpOverlay::paint (juce::Graphics& g)
     const auto& t = theme();
     g.fillAll (t[Role::screen].withAlpha (0.88f));
 
-    auto r = getLocalBounds().toFloat().withSizeKeepingCentre (juce::jmin (640.0f, (float) getWidth() - 40.0f),
-                                                                 juce::jmin (440.0f, (float) getHeight() - 40.0f));
+    auto r = getLocalBounds().toFloat().withSizeKeepingCentre (juce::jmin (700.0f, (float) getWidth() - 40.0f),
+                                                                 juce::jmin (470.0f, (float) getHeight() - 40.0f));
     suite::draw::card (g, r, t, true, t[Role::accent].withAlpha (0.6f));
     r = r.reduced (26.0f, 20.0f);
 
@@ -472,28 +471,28 @@ void HelpOverlay::paint (juce::Graphics& g)
     r.removeFromTop (8.0f);
 
     const std::pair<const char*, const char*> tips[] = {
-        { "Always on",      "Visualhzr measures in the background, even when this window is closed or the plugin is bypassed." },
-        { "Click a meter",  "Each meter block opens the display that explains it. Double-click resets it." },
-        { "Right-click",    "Any display shows its options and lets you swap what is shown there." },
-        { "Context line",   "The bottom line tells you what needs attention (peaks, phase, loudness...). Click it." },
-        { "Target chip",    "Choose Streaming, Apple, Club, Broadcast... every colour adapts to it." },
-        { "Mini bar",       "A compact always-on-top strip that stays open while you work in the DAW." },
+        { "Pages",          "The tabs at the top are pages. Each one is a free arrangement of displays and meters (All shows the six displays at once)." },
+        { "Move & resize",  "Hover a panel: drag its top edge to move it anywhere, drag any edge or corner to resize. Panels snap to each other." },
+        { "Add / remove",   "+ adds displays, level meters and meter blocks. The x on a panel removes it. Right-click a display for its options." },
+        { "Detach",         "The arrow on a panel pulls it into its own window: put it anywhere on screen, even on another monitor." },
+        { "Source",         "Bottom chip: listen to the DAW track, to everything the computer plays, or to an input. Never played back." },
+        { "Always on",      "Measures in the background, even with this window closed. The context line tells you what needs attention." },
     };
     for (auto& [k, v] : tips)
     {
-        auto row = r.removeFromTop (34.0f);
+        auto row = r.removeFromTop (36.0f);
         suite::draw::label (g, k, row.removeFromLeft (130.0f), t[Role::accent], 10.0f, juce::Justification::topLeft);
         g.setColour (t[Role::label]);
         g.setFont (suite::mono (12.0f));
         g.drawFittedText (v, row.toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
     }
 
-    r.removeFromTop (6.0f);
+    r.removeFromTop (4.0f);
     suite::draw::label (g, "Shortcuts", r.removeFromTop (18.0f), t[Role::labelDim], 10.0f);
     g.setFont (suite::mono (12.0f));
     g.setColour (t[Role::label]);
-    g.drawFittedText ("1-6 displays    S split    F freeze    R reset loudness\n"
-                      "M mini bar      T theme    G settings  H this guide    D diagnostics",
+    g.drawFittedText ("1-6 pages    A add panel    L page menu    F freeze    R reset loudness\n"
+                      "M mini bar   T theme        G settings     D diagnostics  H this guide",
                       r.removeFromTop (40.0f).toNearestInt(), juce::Justification::topLeft, 2, 1.0f);
 
     suite::draw::label (g, "click anywhere to start", r.removeFromBottom (14.0f), t[Role::labelDim], 9.0f, juce::Justification::centredRight, false);

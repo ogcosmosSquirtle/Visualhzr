@@ -1,0 +1,881 @@
+#include "Workspace.h"
+
+namespace visualhzr
+{
+using suite::Role;
+
+//==============================================================================
+//  MODEL
+//==============================================================================
+static const char* blockName (int kind)
+{
+    static const char* names[] = { "Momentary", "Short-term", "Integrated", "True peak", "Dynamics", "Correlation" };
+    return names[juce::jlimit (0, 5, kind)];
+}
+
+juce::String PanelSpec::name() const
+{
+    switch (kind)
+    {
+        case PanelKind::display: return viewNames()[juce::jlimit (0, (int) ViewType::count - 1, type)];
+        case PanelKind::levels:  return "Levels";
+        case PanelKind::block:   return blockName (type);
+    }
+    return {};
+}
+
+juce::var PanelSpec::toVar() const
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("k", (int) kind);
+    o->setProperty ("t", type);
+    o->setProperty ("x", rel.getX());
+    o->setProperty ("y", rel.getY());
+    o->setProperty ("w", rel.getWidth());
+    o->setProperty ("h", rel.getHeight());
+    return juce::var (o);
+}
+
+PanelSpec PanelSpec::fromVar (const juce::var& v)
+{
+    PanelSpec s;
+    s.kind = (PanelKind) juce::jlimit (0, 2, (int) v.getProperty ("k", 0));
+    s.type = juce::jlimit (0, s.kind == PanelKind::display ? (int) ViewType::count - 1 : 5, (int) v.getProperty ("t", 0));
+    s.rel = { juce::jlimit (0.0f, 0.95f, (float) v.getProperty ("x", 0.1)), juce::jlimit (0.0f, 0.95f, (float) v.getProperty ("y", 0.1)),
+              juce::jlimit (0.03f, 1.0f, (float) v.getProperty ("w", 0.4)),  juce::jlimit (0.03f, 1.0f, (float) v.getProperty ("h", 0.4)) };
+    return s;
+}
+
+namespace pages
+{
+    static PanelSpec disp (ViewType v, float x, float y, float w, float h)  { return { PanelKind::display, (int) v, { x, y, w, h } }; }
+    static PanelSpec lev (float x, float y, float w, float h)               { return { PanelKind::levels, 0, { x, y, w, h } }; }
+    static PanelSpec blk (int k, float x, float y, float w, float h)        { return { PanelKind::block, k, { x, y, w, h } }; }
+
+    static void blockRow (Page& p, std::initializer_list<int> kinds, float y, float h, float x0 = 0.0f, float x1 = 1.0f)
+    {
+        const auto n = (float) kinds.size();
+        int i = 0;
+        for (auto k : kinds)
+            p.panels.push_back (blk (k, x0 + (x1 - x0) * (float) i++ / n, y, (x1 - x0) / n, h));
+    }
+
+    Page defaultPage (int index)
+    {
+        Page p;
+        switch (index)
+        {
+            case 0:
+                p.name = "Overview";
+                p.panels = { disp (ViewType::spectrum, 0.0f, 0.0f, 0.87f, 0.78f), lev (0.87f, 0.0f, 0.13f, 0.78f) };
+                blockRow (p, { 0, 1, 2, 3, 4, 5 }, 0.78f, 0.22f);
+                break;
+            case 1:
+                p.name = "Master";
+                p.panels = { disp (ViewType::loudness, 0.0f, 0.0f, 0.58f, 0.48f), disp (ViewType::waveform, 0.0f, 0.48f, 0.58f, 0.30f),
+                             disp (ViewType::spectrum, 0.58f, 0.0f, 0.29f, 0.78f), lev (0.87f, 0.0f, 0.13f, 0.78f) };
+                blockRow (p, { 0, 1, 2, 3, 4 }, 0.78f, 0.22f);
+                break;
+            case 2:
+                p.name = "Stereo";
+                p.panels = { disp (ViewType::xy, 0.0f, 0.0f, 0.42f, 0.78f), disp (ViewType::scope, 0.42f, 0.0f, 0.45f, 0.39f),
+                             disp (ViewType::spectrum, 0.42f, 0.39f, 0.45f, 0.39f), lev (0.87f, 0.0f, 0.13f, 0.78f) };
+                blockRow (p, { 5, 1, 3 }, 0.78f, 0.22f);
+                break;
+            case 3:
+                p.name = "Spectral";
+                p.panels = { disp (ViewType::spectrum, 0.0f, 0.0f, 0.87f, 0.44f), disp (ViewType::spectrogram, 0.0f, 0.44f, 0.87f, 0.56f),
+                             lev (0.87f, 0.0f, 0.13f, 1.0f) };
+                break;
+            case 4:
+            {
+                p.name = "All";
+                const ViewType all[] = { ViewType::spectrum, ViewType::xy, ViewType::scope, ViewType::spectrogram, ViewType::loudness, ViewType::waveform };
+                for (int i = 0; i < 6; ++i)
+                    p.panels.push_back (disp (all[i], 0.88f / 3.0f * (float) (i % 3), 0.39f * (float) (i / 3), 0.88f / 3.0f, 0.39f));
+                p.panels.push_back (lev (0.88f, 0.0f, 0.12f, 0.78f));
+                blockRow (p, { 0, 1, 2, 3, 4, 5 }, 0.78f, 0.22f);
+                break;
+            }
+            default:
+                p.name = "Free";
+                p.panels = { disp (ViewType::spectrum, 0.05f, 0.06f, 0.6f, 0.55f), lev (0.7f, 0.06f, 0.12f, 0.55f) };
+                break;
+        }
+        return p;
+    }
+
+    std::vector<Page> defaults()
+    {
+        std::vector<Page> v;
+        for (int i = 0; i < 6; ++i) v.push_back (defaultPage (i));
+        return v;
+    }
+
+    std::vector<Page> load (const Settings& s)
+    {
+        const auto parsed = juce::JSON::parse (s.get (id::pages).toString());
+        std::vector<Page> result;
+        if (auto* arr = parsed.getArray())
+            for (auto& pv : *arr)
+            {
+                Page p;
+                p.name = pv.getProperty ("name", "Page").toString().substring (0, 24);
+                if (auto* panels = pv.getProperty ("panels", {}).getArray())
+                    for (auto& sv : *panels)
+                        p.panels.push_back (PanelSpec::fromVar (sv));
+                result.push_back (std::move (p));
+            }
+        return result.empty() ? defaults() : result;
+    }
+
+    juce::String serialise (const std::vector<Page>& list)
+    {
+        juce::Array<juce::var> arr;
+        for (auto& p : list)
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("name", p.name);
+            juce::Array<juce::var> panels;
+            for (auto& s : p.panels) panels.add (s.toVar());
+            o->setProperty ("panels", panels);
+            arr.add (juce::var (o));
+        }
+        return juce::JSON::toString (juce::var (arr), true);
+    }
+}
+
+//==============================================================================
+PanelContent createPanelContent (const PanelSpec& spec, VisualhzrProcessor& proc)
+{
+    PanelContent c;
+    switch (spec.kind)
+    {
+        case PanelKind::display:
+        {
+            auto d = createDisplay ((ViewType) spec.type, proc);
+            auto* raw = d.get();
+            c.display = raw;
+            c.frame = [raw] (bool) { raw->frame(); };
+            c.component = std::move (d);
+            break;
+        }
+        case PanelKind::levels:
+        {
+            auto l = std::make_unique<LevelsPanel> (proc);
+            auto* raw = l.get();
+            c.frame = [raw] (bool) { raw->repaint(); };
+            c.component = std::move (l);
+            break;
+        }
+        case PanelKind::block:
+        {
+            auto b = std::make_unique<MeterBlock> (proc, (MeterBlock::Kind) spec.type);
+            auto* raw = b.get();
+            c.frame = [raw] (bool fullRate) { if (fullRate) raw->repaint(); };   // numbers: 30 fps is plenty
+            c.component = std::move (b);
+            break;
+        }
+    }
+    return c;
+}
+
+//==============================================================================
+//  PANEL FRAME + CHROME
+//==============================================================================
+class PanelFrame::Chrome : public juce::Component
+{
+public:
+    explicit Chrome (PanelFrame& f) : owner (f) { setInterceptsMouseClicks (true, false); }
+
+    static constexpr int headerH = 20, edge = 6, btn = 20;
+    enum { zClose = 100, zDetach = 101 };
+
+    int zoneAt (juce::Point<int> p) const
+    {
+        const auto w = getWidth(), h = getHeight();
+        if (p.y < headerH)
+        {
+            if (p.x >= w - btn) return zClose;
+            if (p.x >= w - 2 * btn) return zDetach;
+        }
+        int z = 0;
+        if (p.x < edge) z |= Workspace::left;
+        if (p.x >= w - edge) z |= Workspace::right;
+        if (p.y >= h - edge) z |= Workspace::bottom;
+        if (p.y < 3) z |= Workspace::top;
+        if (p.x >= w - 14 && p.y >= h - 14) z = Workspace::right | Workspace::bottom;
+        if (z == 0 && p.y < headerH) z = Workspace::move;
+        return z;
+    }
+
+    bool hitTest (int x, int y) override
+    {
+        if (owner.workspace.locked()) return false;
+        if (! owner.hot && ! dragging) return false;
+        return zoneAt ({ x, y }) != 0;
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& t = owner.theme();
+        auto r = getLocalBounds().toFloat();
+
+        if (owner.flash > 0.0f)
+        {
+            g.setColour (t[Role::accent].withAlpha (owner.flash));
+            g.strokePath (suite::draw::shape (r, t, 1.0f), juce::PathStrokeType (2.0f));
+        }
+
+        if (owner.workspace.locked() || ! (owner.hot || dragging)) return;
+
+        // header: drag strip with the panel name and its buttons
+        auto header = r.removeFromTop ((float) headerH);
+        g.setColour (t[Role::chassis].withAlpha (0.88f));
+        g.fillRect (header.reduced (1.0f, 1.0f));
+        g.setColour (t[Role::accent].withAlpha (0.8f));
+        g.fillRect (header.getX() + 1.0f, header.getBottom() - 1.0f, header.getWidth() - 2.0f, 1.0f);
+
+        auto hdr = header.reduced (6.0f, 0.0f);
+        g.setColour (t[Role::labelDim]);
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 2; ++j)
+                g.fillRect (hdr.getX() + (float) j * 4.0f, hdr.getCentreY() - 4.0f + (float) i * 4.0f, 2.0f, 2.0f);
+        hdr.removeFromLeft (12.0f);
+
+        auto closeR  = header.removeFromRight ((float) btn);
+        auto detachR = header.removeFromRight ((float) btn);
+        suite::drawIcon (g, suite::Icon::close,  closeR.reduced (4.0f),  hoverZone == zClose  ? t[Role::bad]   : t[Role::labelDim], 1.4f);
+        suite::drawIcon (g, suite::Icon::popout, detachR.reduced (4.0f), hoverZone == zDetach ? t[Role::accent] : t[Role::labelDim], 1.3f);
+
+        suite::draw::label (g, owner.spec.name() + (dragging ? "" : "   // drag"), hdr.withTrimmedRight ((float) btn * 2.0f),
+                            t[Role::label], 8.5f, juce::Justification::centredLeft);
+
+        // resize grip
+        g.setColour (t[Role::accent].withAlpha (0.8f));
+        const auto br = getLocalBounds().toFloat().getBottomRight();
+        for (int i = 1; i <= 3; ++i)
+            g.drawLine (br.x - 3.0f - (float) i * 3.5f, br.y - 3.0f, br.x - 3.0f, br.y - 3.0f - (float) i * 3.5f, 1.2f);
+
+        if (dragging)
+        {
+            g.setColour (t[Role::accent]);
+            g.strokePath (suite::draw::shape (getLocalBounds().toFloat(), t, 0.5f), juce::PathStrokeType (1.5f));
+        }
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const auto z = zoneAt (e.getPosition());
+        if (z != hoverZone) { hoverZone = z; repaint(); }
+        using MC = juce::MouseCursor;
+        auto mc = MC::NormalCursor;
+        if (z == Workspace::move) mc = MC::DraggingHandCursor;
+        else if (z >= 100) mc = MC::PointingHandCursor;
+        else if (z == (Workspace::right | Workspace::bottom)) mc = MC::BottomRightCornerResizeCursor;
+        else if (z & (Workspace::left | Workspace::right)) mc = MC::LeftRightResizeCursor;
+        else if (z & (Workspace::top | Workspace::bottom)) mc = MC::UpDownResizeCursor;
+        setMouseCursor (mc);
+        owner.updateHover();
+    }
+
+    void mouseExit (const juce::MouseEvent&) override   { hoverZone = 0; owner.updateHover(); repaint(); }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        zone = zoneAt (e.getPosition());
+        if (zone >= 100) return;
+        dragging = true;
+        start = owner.getBounds();
+        owner.workspace.beginInteraction (owner);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! dragging) return;
+        const auto dx = e.getDistanceFromDragStartX(), dy = e.getDistanceFromDragStartY();
+        auto r = start;
+        if (zone == Workspace::move) r.translate (dx, dy);
+        else
+        {
+            if (zone & Workspace::left)   r.setLeft (start.getX() + dx);
+            if (zone & Workspace::right)  r.setRight (start.getRight() + dx);
+            if (zone & Workspace::top)    r.setTop (start.getY() + dy);
+            if (zone & Workspace::bottom) r.setBottom (start.getBottom() + dy);
+        }
+        owner.setBounds (owner.workspace.constrain (owner, r, zone));
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (dragging)
+        {
+            dragging = false;
+            owner.workspace.endInteraction (owner);
+            repaint();
+            return;
+        }
+        if (! e.mouseWasClicked()) return;
+        auto* ws = &owner.workspace;
+        auto* frame = &owner;
+        if (zone == zClose)  ws->removePanel (*frame);
+        if (zone == zDetach) ws->detachPanel (*frame);
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (zoneAt (e.getPosition()) != Workspace::move) return;
+        // double-click the header: maximise / restore
+        auto& ws = owner.workspace;
+        ws.beginInteraction (owner);
+        if (owner.getBounds() == ws.area()) owner.setBounds (restore.isEmpty() ? ws.boundsFor (owner.spec) : restore);
+        else { restore = owner.getBounds(); owner.setBounds (ws.area()); }
+        ws.endInteraction (owner);
+    }
+
+    bool dragging = false;
+
+private:
+    PanelFrame& owner;
+    int zone = 0, hoverZone = 0;
+    juce::Rectangle<int> start, restore;
+};
+
+//==============================================================================
+PanelFrame::PanelFrame (Workspace& w, const PanelSpec& s, VisualhzrProcessor& p)
+    : spec (s), workspace (w), proc (p)
+{
+    setOpaque (true);
+    chrome = std::make_unique<Chrome> (*this);
+    rebuildContent();
+    addMouseListener (this, true);
+}
+
+PanelFrame::~PanelFrame()
+{
+    removeMouseListener (this);
+}
+
+void PanelFrame::rebuildContent()
+{
+    if (content.component != nullptr) removeChildComponent (content.component.get());
+    content = createPanelContent (spec, proc);
+    addAndMakeVisible (*content.component);
+    addAndMakeVisible (*chrome);
+    chrome->toFront (false);
+
+    juce::Component::SafePointer<PanelFrame> sp (this);
+    auto* ws = &workspace;
+
+    if (auto* d = content.display)
+    {
+        d->onSwitch = [sp, ws] (ViewType v) { if (sp) ws->changePanelType (*sp, (int) v); };
+        d->extendMenu = [sp, ws] (juce::PopupMenu& m)
+        {
+            m.addSeparator();
+            m.addItem ("Detach to its own window", [sp, ws] { if (sp) ws->detachPanel (*sp); });
+            m.addItem ("Remove from this page",    [sp, ws] { if (sp) ws->removePanel (*sp); });
+        };
+    }
+    else if (auto* b = dynamic_cast<MeterBlock*> (content.component.get()))
+    {
+        b->onInspect = [ws] (ViewType v) { ws->reveal (v); };
+        b->onContextMenu = [sp, ws]
+        {
+            if (! sp) return;
+            juce::PopupMenu m, kinds;
+            for (int k = 0; k < 6; ++k)
+                kinds.addItem (blockName (k), true, sp->spec.type == k, [sp, ws, k] { if (sp) ws->changePanelType (*sp, k); });
+            m.addSubMenu ("Show here", kinds);
+            m.addItem ("Detach to its own window", [sp, ws] { if (sp) ws->detachPanel (*sp); });
+            m.addItem ("Remove from this page",    [sp, ws] { if (sp) ws->removePanel (*sp); });
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+        };
+    }
+    else if (auto* l = dynamic_cast<LevelsPanel*> (content.component.get()))
+    {
+        l->onContextMenu = [sp, ws]
+        {
+            juce::PopupMenu m;
+            m.addItem ("Detach to its own window", [sp, ws] { if (sp) ws->detachPanel (*sp); });
+            m.addItem ("Remove from this page",    [sp, ws] { if (sp) ws->removePanel (*sp); });
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+        };
+    }
+    resized();
+}
+
+void PanelFrame::paint (juce::Graphics& g)
+{
+    // opaque: draw our piece of the workspace background behind cut corners
+    const auto& bd = workspace.getBackdrop();
+    if (bd.isValid())
+        g.drawImage (bd, juce::Rectangle<float> ((float) -getX(), (float) -getY(), (float) workspace.getWidth(), (float) workspace.getHeight()));
+    else
+        g.fillAll (theme()[Role::chassis]);
+}
+
+void PanelFrame::resized()
+{
+    if (content.component != nullptr) content.component->setBounds (getLocalBounds());
+    chrome->setBounds (getLocalBounds());
+}
+
+void PanelFrame::frame (bool fullRate)
+{
+    if (content.frame) content.frame (fullRate);
+    if (flash > 0.0f)
+    {
+        flash = juce::jmax (0.0f, flash - 0.025f);
+        chrome->repaint();
+    }
+}
+
+void PanelFrame::flashHighlight()
+{
+    flash = 1.0f;
+    chrome->repaint();
+}
+
+void PanelFrame::updateHover()
+{
+    const bool h = isMouseOver (true) || chrome->dragging;
+    if (h != hot) { hot = h; chrome->repaint(); }
+}
+
+//==============================================================================
+//  WORKSPACE
+//==============================================================================
+Workspace::Workspace (VisualhzrProcessor& p) : proc (p)
+{
+    setOpaque (true);
+    pagesList = pages::load (proc.settings);
+    current = juce::jlimit (0, (int) pagesList.size() - 1, proc.settings.getInt (id::page));
+    rebuildFrames();
+}
+
+Workspace::~Workspace() = default;
+
+juce::StringArray Workspace::getPageNames() const
+{
+    juce::StringArray names;
+    for (auto& p : pagesList) names.add (p.name);
+    return names;
+}
+
+void Workspace::setPage (int index)
+{
+    index = juce::jlimit (0, (int) pagesList.size() - 1, index);
+    if (index == current && frames.size() > 0) return;
+    current = index;
+    proc.settings.set (id::page, index);
+    rebuildFrames();
+    if (onPagesChanged) onPagesChanged();
+}
+
+void Workspace::reloadFromSettings()
+{
+    if (saving) return;
+    pagesList = pages::load (proc.settings);
+    current = juce::jlimit (0, (int) pagesList.size() - 1, proc.settings.getInt (id::page));
+    rebuildFrames();
+    if (onPagesChanged) onPagesChanged();
+}
+
+void Workspace::rebuildFrames()
+{
+    frames.clear();
+    for (auto& spec : pagesList[(size_t) current].panels)
+    {
+        auto* f = frames.add (new PanelFrame (*this, spec, proc));
+        addAndMakeVisible (f);
+        f->setBounds (boundsFor (spec));
+    }
+    repaint();
+}
+
+void Workspace::save()
+{
+    auto& page = pagesList[(size_t) current];
+    page.panels.clear();
+    for (auto* f : frames) page.panels.push_back (f->spec);
+    const juce::ScopedValueSetter<bool> svs (saving, true);
+    proc.settings.set (id::pages, pages::serialise (pagesList));
+}
+
+bool Workspace::locked() const   { return proc.settings.getBool (id::locked); }
+
+juce::Rectangle<int> Workspace::boundsFor (const PanelSpec& s) const
+{
+    const auto a = area().toFloat();
+    return juce::Rectangle<float> (a.getX() + s.rel.getX() * a.getWidth(), a.getY() + s.rel.getY() * a.getHeight(),
+                                   s.rel.getWidth() * a.getWidth(), s.rel.getHeight() * a.getHeight())
+               .reduced (4.0f).toNearestInt();
+}
+
+void Workspace::storeRel (PanelFrame& f)
+{
+    const auto a = area().toFloat();
+    const auto b = f.getBounds().toFloat().expanded (4.0f);
+    f.spec.rel = { (b.getX() - a.getX()) / a.getWidth(), (b.getY() - a.getY()) / a.getHeight(),
+                   b.getWidth() / a.getWidth(), b.getHeight() / a.getHeight() };
+}
+
+void Workspace::resized()
+{
+    backdrop = {};
+    for (auto* f : frames) f->setBounds (boundsFor (f->spec));
+}
+
+void Workspace::paint (juce::Graphics& g)
+{
+    if (! backdrop.isValid() || backdrop.getWidth() < getWidth())
+    {
+        const auto& t = theme();
+        backdrop = juce::Image (juce::Image::RGB, juce::jmax (1, getWidth()), juce::jmax (1, getHeight()), false);
+        juce::Graphics bg (backdrop);
+        suite::draw::chassis (bg, getLocalBounds().toFloat(), t);
+        if (t.hud)
+        {
+            // faint HUD crosses: a technical grid that also helps aligning panels
+            bg.setColour (t[Role::labelDim].withAlpha (0.12f));
+            for (int y = 24; y < getHeight(); y += 48)
+                for (int x = 24; x < getWidth(); x += 48)
+                {
+                    bg.fillRect ((float) x - 2.0f, (float) y, 5.0f, 1.0f);
+                    bg.fillRect ((float) x, (float) y - 2.0f, 1.0f, 5.0f);
+                }
+        }
+    }
+    g.drawImageAt (backdrop, 0, 0);
+
+    if (frames.isEmpty())
+        suite::draw::label (g, "Empty page  //  click + (or right-click here) to add displays, levels and meters",
+                            getLocalBounds().toFloat(), theme()[Role::labelDim], 10.0f, juce::Justification::centred, false);
+}
+
+void Workspace::paintOverChildren (juce::Graphics& g)
+{
+    if (guides.empty()) return;
+    g.setColour (theme()[Role::accent].withAlpha (0.7f));
+    const float dash[] = { 4.0f, 4.0f };
+    for (auto& l : guides) g.drawDashedLine (l, dash, 2, 1.0f);
+}
+
+void Workspace::mouseUp (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) showAddMenu (nullptr);
+}
+
+void Workspace::frame (bool fullRate)
+{
+    for (auto* f : frames)
+        if (f->isVisible()) f->frame (fullRate);
+}
+
+//==============================================================================
+static juce::Point<int> minSizeFor (PanelKind k)
+{
+    switch (k)
+    {
+        case PanelKind::display: return { 150, 100 };
+        case PanelKind::levels:  return { 70, 140 };
+        case PanelKind::block:   return { 96, 58 };
+    }
+    return { 80, 60 };
+}
+
+void Workspace::beginInteraction (PanelFrame& f)
+{
+    // bring to front (also in the saved z-order)
+    const auto idx = frames.indexOf (&f);
+    if (idx >= 0) frames.move (idx, frames.size() - 1);
+    f.toFront (false);
+}
+
+juce::Rectangle<int> Workspace::constrain (PanelFrame& f, juce::Rectangle<int> r, int edges)
+{
+    const auto a = area();
+    const auto minSize = minSizeFor (f.spec.kind);
+    const int snap = 8, gap = 8;
+    guides.clear();
+
+    // minimum size / stay inside
+    if (edges == move)
+        r = r.constrainedWithin (a);
+    else
+    {
+        if (edges & left)   r.setLeft   (juce::jlimit (a.getX(), r.getRight() - minSize.x, r.getX()));
+        if (edges & right)  r.setRight  (juce::jlimit (r.getX() + minSize.x, a.getRight(), r.getRight()));
+        if (edges & top)    r.setTop    (juce::jlimit (a.getY(), r.getBottom() - minSize.y, r.getY()));
+        if (edges & bottom) r.setBottom (juce::jlimit (r.getY() + minSize.y, a.getBottom(), r.getBottom()));
+    }
+
+    // magnetic edges: workspace border and the other panels (with a tidy gap)
+    std::vector<int> xs { a.getX(), a.getRight() }, ys { a.getY(), a.getBottom() };
+    for (auto* o : frames)
+    {
+        if (o == &f) continue;
+        const auto b = o->getBounds();
+        xs.insert (xs.end(), { b.getX(), b.getRight(), b.getRight() + gap, b.getX() - gap });
+        ys.insert (ys.end(), { b.getY(), b.getBottom(), b.getBottom() + gap, b.getY() - gap });
+    }
+
+    auto best = [snap] (int value, const std::vector<int>& targets, int& found)
+    {
+        int d = snap + 1;
+        for (auto t : targets) if (std::abs (t - value) < std::abs (d)) { d = t - value; found = t; }
+        return std::abs (d) <= snap ? d : 0;
+    };
+
+    int fx = 0, fy = 0;
+    if (edges == move)
+    {
+        int tL = 0, tR = 0;
+        const auto dL = best (r.getX(), xs, tL), dR = best (r.getRight(), xs, tR);
+        const auto dx = (dL != 0 && (dR == 0 || std::abs (dL) <= std::abs (dR))) ? dL : dR;
+        if (dx != 0) { r.translate (dx, 0); fx = dx == dL ? tL : tR; }
+        else r.setX ((r.getX() / 4) * 4);
+
+        int tT = 0, tB = 0;
+        const auto dT = best (r.getY(), ys, tT), dB = best (r.getBottom(), ys, tB);
+        const auto dy = (dT != 0 && (dB == 0 || std::abs (dT) <= std::abs (dB))) ? dT : dB;
+        if (dy != 0) { r.translate (0, dy); fy = dy == dT ? tT : tB; }
+        else r.setY ((r.getY() / 4) * 4);
+        r = r.constrainedWithin (a);
+    }
+    else
+    {
+        int t = 0;
+        if (edges & left)   if (auto d = best (r.getX(), xs, t))      { r.setLeft (r.getX() + d); fx = t; }
+        if (edges & right)  if (auto d = best (r.getRight(), xs, t))  { r.setRight (r.getRight() + d); fx = t; }
+        if (edges & top)    if (auto d = best (r.getY(), ys, t))      { r.setTop (r.getY() + d); fy = t; }
+        if (edges & bottom) if (auto d = best (r.getBottom(), ys, t)) { r.setBottom (r.getBottom() + d); fy = t; }
+    }
+
+    if (fx != 0) guides.push_back ({ (float) fx, (float) a.getY(), (float) fx, (float) a.getBottom() });
+    if (fy != 0) guides.push_back ({ (float) a.getX(), (float) fy, (float) a.getRight(), (float) fy });
+    repaint();
+    return r;
+}
+
+void Workspace::endInteraction (PanelFrame& f)
+{
+    storeRel (f);
+    guides.clear();
+    save();
+    repaint();
+}
+
+void Workspace::removePanel (PanelFrame& f)
+{
+    juce::Component::SafePointer<Workspace> self (this);
+    auto* target = &f;
+    juce::MessageManager::callAsync ([self, target]
+    {
+        if (self == nullptr) return;
+        const auto idx = self->frames.indexOf (target);
+        if (idx < 0) return;
+        self->frames.remove (idx);
+        self->save();
+        self->repaint();
+    });
+}
+
+void Workspace::detachPanel (PanelFrame& f)
+{
+    // pop it out slightly offset so it is obvious that it now floats on its own
+    auto screen = f.getScreenBounds().translated (40, 40);
+    if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (screen))
+        screen = screen.constrainedWithin (d->userBounds.toNearestInt());
+    proc.detachPanel (f.spec.toVar(), screen);
+    removePanel (f);
+}
+
+void Workspace::changePanelType (PanelFrame& f, int newType)
+{
+    juce::Component::SafePointer<PanelFrame> sp (&f);
+    juce::Component::SafePointer<Workspace> self (this);
+    juce::MessageManager::callAsync ([sp, self, newType]
+    {
+        if (sp == nullptr || self == nullptr) return;
+        sp->spec.type = newType;
+        sp->rebuildContent();
+        self->save();
+    });
+}
+
+void Workspace::addPanel (PanelSpec spec)
+{
+    if (spec.rel.isEmpty())
+    {
+        const auto n = (float) (frames.size() % 6);
+        switch (spec.kind)
+        {
+            case PanelKind::display: spec.rel = { 0.2f + 0.03f * n, 0.12f + 0.03f * n, 0.45f, 0.45f }; break;
+            case PanelKind::levels:  spec.rel = { 0.8f - 0.02f * n, 0.08f + 0.02f * n, 0.12f, 0.6f };  break;
+            case PanelKind::block:   spec.rel = { 0.35f + 0.03f * n, 0.6f + 0.02f * n, 0.17f, 0.2f }; break;
+        }
+    }
+    auto* fr = frames.add (new PanelFrame (*this, spec, proc));
+    addAndMakeVisible (fr);
+    fr->setBounds (boundsFor (spec));
+    fr->flashHighlight();
+    save();
+    repaint();
+}
+
+void Workspace::showAddMenu (juce::Component* target)
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("Add to this page");
+    for (int i = 0; i < (int) ViewType::count; ++i)
+        m.addItem (viewNames()[i], [this, i] { addPanel ({ PanelKind::display, i, {} }); });
+    m.addSeparator();
+    m.addItem ("Levels (L / R + loudness)", [this] { addPanel ({ PanelKind::levels, 0, {} }); });
+    juce::PopupMenu blocks;
+    for (int k = 0; k < 6; ++k)
+        blocks.addItem (blockName (k), [this, k] { addPanel ({ PanelKind::block, k, {} }); });
+    m.addSubMenu ("Meter block", blocks);
+    auto opts = juce::PopupMenu::Options();
+    m.showMenuAsync (target != nullptr ? opts.withTargetComponent (target) : opts.withMousePosition());
+}
+
+void Workspace::showPageMenu (juce::Component* target)
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("Page: " + pagesList[(size_t) current].name);
+    m.addItem ("Lock layout (no accidental moves)", true, locked(), [this] { proc.settings.set (id::locked, ! locked()); repaint(); });
+    m.addItem ("Reset this page", [this] { resetPage(); });
+    m.addItem ("Reset all pages", [this]
+    {
+        pagesList = pages::defaults();
+        rebuildFrames();
+        save();
+        if (onPagesChanged) onPagesChanged();
+    });
+    m.addSeparator();
+    m.addItem ("Move a panel: drag its top edge (appears on hover)", false, false, [] {});
+    m.addItem ("Resize: drag any edge or the corner; double-click the top edge to maximise", false, false, [] {});
+    m.addItem ("Detach (top-right icon): the panel gets its own window, anywhere on screen", false, false, [] {});
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target));
+}
+
+void Workspace::resetPage()
+{
+    pagesList[(size_t) current] = pages::defaultPage (current);
+    rebuildFrames();
+    save();
+}
+
+bool Workspace::reveal (ViewType v)
+{
+    for (auto* f : frames)
+        if (f->spec.kind == PanelKind::display && f->spec.type == (int) v)
+        {
+            f->flashHighlight();
+            return true;
+        }
+
+    // not on this page: go to the first page that has it
+    const auto other = findPageWith (v);
+    if (other >= 0)
+    {
+        setPage (other);
+        for (auto* f : frames)
+            if (f->spec.kind == PanelKind::display && f->spec.type == (int) v) f->flashHighlight();
+        return true;
+    }
+
+    addPanel ({ PanelKind::display, (int) v, {} });
+    return true;
+}
+
+int Workspace::findPageWith (ViewType v) const
+{
+    for (int i = 0; i < (int) pagesList.size(); ++i)
+        for (auto& s : pagesList[(size_t) i].panels)
+            if (s.kind == PanelKind::display && s.type == (int) v) return i;
+    return -1;
+}
+
+//==============================================================================
+//  FLOATING PANEL
+//==============================================================================
+FloatingPanel::FloatingPanel (VisualhzrProcessor& p, const PanelSpec& s, juce::Rectangle<int> screenBounds, bool onTop)
+    : juce::DocumentWindow ("Visualhzr  //  " + s.name(), juce::Colours::black, juce::DocumentWindow::closeButton, true),
+      spec (s), proc (p)
+{
+    setLookAndFeel (&lnf);
+    setUsingNativeTitleBar (true);
+    setResizable (true, false);
+    const auto minSize = minSizeFor (spec.kind);
+    setResizeLimits (minSize.x, minSize.y, 4000, 3000);
+
+    content = createPanelContent (spec, proc);
+    if (auto* d = content.display)
+    {
+        d->extendMenu = [this] (juce::PopupMenu& m)
+        {
+            m.addSeparator();
+            m.addItem ("Always on top", true, isAlwaysOnTop(), [this] { setAlwaysOnTop (! isAlwaysOnTop()); proc.saveFloating(); });
+            m.addItem ("Put back into the plugin window", [this] { closeButtonPressed(); });
+        };
+        d->onSwitch = [this] (ViewType v)
+        {
+            juce::Component::SafePointer<FloatingPanel> sp (this);
+            juce::MessageManager::callAsync ([sp, v]
+            {
+                if (sp == nullptr) return;
+                sp->spec.type = (int) v;
+                sp->setName ("Visualhzr  //  " + sp->spec.name());
+                sp->content = createPanelContent (sp->spec, sp->proc);
+                sp->setContentNonOwned (sp->content.component.get(), false);
+                sp->proc.saveFloating();
+            });
+        };
+    }
+    setContentNonOwned (content.component.get(), false);
+    setBackgroundColour (theme()[Role::chassis]);
+
+    setBounds (screenBounds.withSize (juce::jmax (minSize.x, screenBounds.getWidth()), juce::jmax (minSize.y, screenBounds.getHeight())));
+    setAlwaysOnTop (onTop);
+    setVisible (true);
+    vblank = std::make_unique<juce::VBlankAttachment> (this, [this] { onFrame(); });
+}
+
+FloatingPanel::~FloatingPanel()
+{
+    vblank.reset();
+    clearContentComponent();
+    setLookAndFeel (nullptr);
+}
+
+void FloatingPanel::themeChanged()
+{
+    setBackgroundColour (theme()[Role::chassis]);
+    repaint();
+}
+
+void FloatingPanel::onFrame()
+{
+    const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby();
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (now - lastDrawnMs < (standby ? 90.0 : 12.0)) return;
+    lastDrawnMs = now;
+    ++frameIndex;
+    proc.analyzer.tick();
+    if (content.frame) content.frame (frameIndex % 2 == 0);
+}
+
+void FloatingPanel::closeButtonPressed()
+{
+    juce::Component::SafePointer<FloatingPanel> sp (this);
+    auto* p = &proc;
+    juce::MessageManager::callAsync ([sp, p] { if (sp != nullptr) p->dockPanel (sp.getComponent()); });
+}
+
+void FloatingPanel::moved()    { DocumentWindow::moved();   proc.saveFloating(); }
+void FloatingPanel::resized()  { DocumentWindow::resized(); proc.saveFloating(); }
+
+} // namespace visualhzr

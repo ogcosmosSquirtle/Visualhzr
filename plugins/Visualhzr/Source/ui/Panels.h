@@ -16,9 +16,9 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    suite::Segmented tabs { viewNames(), viewTooltips() };
-    suite::IconButton layoutButton { suite::Icon::layout,  "Layout: show/hide panels and meter blocks. Drag the dividers to resize (L)" };
-    suite::IconButton splitButton  { suite::Icon::split,   "Split screen: two displays side by side (S)", true };
+    suite::Segmented tabs { {} };
+    suite::IconButton addButton    { suite::Icon::plus,    "Add a display, levels or a meter to this page (A)" };
+    suite::IconButton pageButton   { suite::Icon::layout,  "Page: lock layout, reset, tips (L)" };
     suite::IconButton freezeButton { suite::Icon::freeze,  "Freeze the displays (F). Meters keep measuring.", true };
     suite::IconButton miniButton   { suite::Icon::popout,  "Mini bar: a compact always-on-top meter strip that stays open while you work (M)", true };
     suite::IconButton themeButton  { suite::Icon::palette, "Theme: presets, colours, glow... (T)", true };

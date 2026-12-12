@@ -173,6 +173,13 @@ public:
         setupSlider (width,       0.5, 4.0,  0.05, "Thickness of the beam");
         setupSlider (persistence, 0.0, 0.95, 0.01, "Phosphor afterglow on the X-Y display");
         setupSlider (corner,      0.0, 16.0, 0.5,  "Roundness of panels and displays");
+        setupSlider (grit,        0.0, 1.0,  0.01, "Grain, scratches and dust: from clean to well-worn");
+        setupSlider (chamfer,     0.0, 16.0, 0.5,  "Cut corners (futuristic). 0 = rounded corners");
+
+        hud.setButtonText ("HUD marks");
+        hud.setTooltip ("Corner brackets and tick marks on panels and displays");
+        hud.onClick = [this] { pushStyle(); };
+        addAndMakeVisible (hud);
 
         scan.setButtonText ("CRT scanlines");
         scan.onClick = [this] { pushStyle(); };
@@ -191,6 +198,7 @@ public:
                 t.glow = manager->current().glow; t.beamWidth = manager->current().beamWidth;
                 t.persistence = manager->current().persistence; t.cornerRadius = manager->current().cornerRadius;
                 t.scanlines = manager->current().scanlines;
+                t.grit = manager->current().grit; t.chamfer = manager->current().chamfer; t.hud = manager->current().hud;
                 manager->setCurrent (t);
             });
         };
@@ -248,6 +256,9 @@ public:
         persistence.setValue (t.persistence, juce::dontSendNotification);
         corner.setValue (t.cornerRadius, juce::dontSendNotification);
         scan.setToggleState (t.scanlines, juce::dontSendNotification);
+        grit.setValue (t.grit, juce::dontSendNotification);
+        chamfer.setValue (t.chamfer, juce::dontSendNotification);
+        hud.setToggleState (t.hud, juce::dontSendNotification);
         lightBody.setToggleState (t.isLightChassis(), juce::dontSendNotification);
 
         for (int i = 0; i < cards.size(); ++i)
@@ -329,7 +340,10 @@ public:
         styleRow (width, "Beam");
         styleRow (persistence, "Afterglow");
         styleRow (corner, "Roundness");
-        scan.setBounds (r.getX(), y, r.getWidth(), 26);
+        styleRow (grit, "Grit");
+        styleRow (chamfer, "Cut corners");
+        scan.setBounds (r.getX(), y, r.getWidth() / 2, 26);
+        hud.setBounds (r.getX() + r.getWidth() / 2, y, r.getWidth() / 2, 26);
         y += 30;
 
         if (getHeight() < y + 20) setSize (getWidth(), y + 20);
@@ -365,6 +379,9 @@ private:
         t.persistence = (float) persistence.getValue();
         t.cornerRadius = (float) corner.getValue();
         t.scanlines = scan.getToggleState();
+        t.grit = (float) grit.getValue();
+        t.chamfer = (float) chamfer.getValue();
+        t.hud = hud.getToggleState();
         manager->setCurrent (t);
     }
 
@@ -374,8 +391,8 @@ private:
     juce::SharedResourcePointer<ThemeManager> manager;
     juce::OwnedArray<PresetCard> cards;
     juce::OwnedArray<ColourRow> rows;
-    juce::Slider glow, width, persistence, corner;
-    juce::ToggleButton scan, lightBody;
+    juce::Slider glow, width, persistence, corner, grit, chamfer;
+    juce::ToggleButton scan, lightBody, hud;
     juce::TextButton oneColour { "ONE COLOUR" };
     std::vector<Section> sections;
     juce::HashMap<juce::String, int> groupLabels, styleLabels;

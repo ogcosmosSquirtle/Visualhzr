@@ -16,16 +16,22 @@ identidade visual própria.
 
 | | |
 |---|---|
+| **Espaço de trabalho livre** | Cada ecrã, o painel de níveis e cada bloco de medição é um painel: arrasta-o (borda de cima, aparece ao passar o rato) para qualquer sítio, redimensiona por qualquer borda/canto, com encaixe magnético. Duplo clique na borda de cima maximiza. **+** adiciona quantos ecrãs quiseres (até repetidos) |
+| **Páginas** | As abas do topo são páginas com disposições prontas: Overview, Master, Stereo, Spectral, **All (os 6 ecrãs ao mesmo tempo)** e Free. Cada página guarda a tua disposição |
+| **Janelas flutuantes** | Qualquer painel pode ser destacado para uma janela própria, em qualquer sítio do ecrã (até noutro monitor), sempre por cima. Fecha a janela e o painel volta à página |
+| **Fonte de áudio** | DAW (a pista onde está), **Sons do sistema** (tudo o que o Windows reproduz, sem microfone) ou Entrada de áudio (Standalone). O Standalone **nunca** reproduz o som de entrada nas colunas |
 | **6 ecrãs** | Osciloscópio com trigger (a forma de onda fica parada) · X‑Y/goniómetro com rasto de fósforo · Espectro (hover mostra Hz + nota musical + dB) · Espectrograma · Histórico de loudness vs alvo · Histórico de waveform com zonas de clip |
 | **6 blocos de medição** | Momentary · Short‑term · Integrated (EBU R128 com gating) · True peak (oversampling 4×) · Dinâmica (PLR + LRA) · Correlação/largura |
 | **Níveis** | Barras L/R com peak + RMS + hold + LEDs de clip, e barra de loudness com o alvo marcado |
 | **Mini bar** | Faixa compacta, sempre por cima, que fica aberta mesmo com a janela do plugin fechada. Arrasta‑se e encaixa nos bordos do ecrã (estilo MiniMeters) |
-| **Temas** | 7 presets, editor de todas as cores, “**uma cor → tema completo**”, brilho, espessura do feixe, rasto de fósforo, arredondamento, scanlines CRT. Guardar / importar / exportar `.json`. O tema é **partilhado por todas as instâncias e por todos os plugins do futuro pack**, ao vivo |
+| **Estética** | Estilo "sujo futurista": grão, riscos, cantos cortados, molduras HUD, riscas de perigo nos alertas — tudo regulável no editor de temas (Grit, Cut corners, HUD marks) |
+| **Temas** | 9 presets (Grime por defeito, Rust, Lab Cream, Carbon, Phosphor, Amber, Arctic, Dusk, Signal), editor de todas as cores, “**uma cor → tema completo**”, brilho, espessura do feixe, rasto de fósforo, arredondamento, scanlines CRT. Guardar / importar / exportar `.json`. O tema é **partilhado por todas as instâncias e por todos os plugins do futuro pack**, ao vivo |
 | **Alvos de loudness** | Streaming −14 · Apple −16 · Loud master −9 · Club −7 · EBU R128 −23 · ATSC −24 · Mixing −18 · Custom. Todas as cores (verde/âmbar/vermelho) adaptam‑se ao alvo |
 
 ### Sempre ligado, sempre pronto
 * O motor de medição corre **no thread de áudio, o tempo todo** — também com a janela fechada e com o plugin em *bypass*. Quando abres a janela, os valores já estão atualizados.
 * Custo: **≈0,23 % de um core** (medido: 60 s de áudio estéreo 48 kHz em 135 ms).
+* Interface: fundos, molduras e texturas renderizados uma vez e reutilizados; FFT só quando há um espectro visível; ritmo de frames por tempo (um ecrã de 144 Hz não custa 144 desenhos/s).
 * A análise visual (FFT, etc.) só corre quando há algo visível, e uma só vez por frame mesmo com a janela principal e a mini bar abertas.
 * **Standby automático**: após 0,4 s de silêncio os ecrãs abrandam (menos CPU) e **acordam no bloco de áudio seguinte**. Também deteta quando o DAW deixa de enviar áudio (“idle”).
 * **Reset automático do integrado** sempre que carregas play no DAW (desligável).
@@ -40,8 +46,8 @@ compressão excessiva (PLR baixo) · desequilíbrio L/R. Um clique leva-te ao ec
 * Clicar num bloco → abre o ecrã que o explica. Duplo clique → reset.
 * Botão direito em qualquer ecrã → opções desse ecrã e “mostrar aqui” outro ecrã.
 * Tooltips explicativos em tudo; guia rápido na primeira utilização.
-* Split‑screen (dois ecrãs lado a lado), freeze, janela redimensionável (guarda o tamanho).
-* Atalhos: `1‑6` ecrãs · `S` split · `F` freeze · `R` reset · `M` mini bar · `T` tema · `G` definições · `H` guia · `D` diagnóstico · `Esc`.
+* Freeze, janela redimensionável (guarda o tamanho), página "Lock layout" para não mover nada sem querer.
+* Atalhos: `1‑6` páginas · `A` adicionar painel · `L` menu da página · `F` freeze · `R` reset · `M` mini bar · `T` tema · `G` definições · `H` guia · `D` diagnóstico · `Esc`.
 
 ### Precisão (verificado automaticamente — `tests/EngineTests.cpp`)
 Casos de teste ao estilo EBU Tech 3341/3342 a 44.1, 48 e 96 kHz: seno 1 kHz −23 dBFS → −23.0 LUFS (±0.05),

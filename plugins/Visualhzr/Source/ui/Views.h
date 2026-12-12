@@ -29,15 +29,14 @@ public:
     void mouseExit (const juce::MouseEvent&) override    { hovering = false; mousePos.reset(); repaint(); }
     void mouseMove (const juce::MouseEvent& e) override  { mousePos = e.position; }
 
-    bool focused = false, showFocus = false;
-    std::function<void()> onFocus;
-    std::function<void (ViewType)> onSwitch;   // "show another display here"
+    std::function<void (ViewType)> onSwitch;               // "show another display here"
+    std::function<void (juce::PopupMenu&)> extendMenu;     // owner adds detach / remove ...
 
 protected:
     virtual void paintScreen (juce::Graphics&, juce::Rectangle<float>) = 0;
     virtual void fillMenu (juce::PopupMenu&) {}
     virtual void layoutChanged() {}
-    void themeChanged() override   { layoutChanged(); repaint(); }
+    void themeChanged() override   { backdrop = {}; layoutChanged(); repaint(); }
 
     void drawHint (juce::Graphics&, juce::Rectangle<float> area, const juce::String& text);
     void addToggle (juce::PopupMenu&, const juce::String& name, const juce::Identifier& key);
@@ -49,6 +48,11 @@ protected:
     juce::Rectangle<float> inner;
     std::optional<juce::Point<float>> mousePos;
     bool hovering = false;
+
+private:
+    void rebuildBackdrop();
+    juce::Image backdrop, overlay;      // static bezel / glass, rendered once per size + theme
+    float backdropScale = 1.0f;
 };
 
 std::unique_ptr<Display> createDisplay (ViewType, VisualhzrProcessor&);
@@ -88,6 +92,7 @@ class SpectrumDisplay : public Display
 public:
     using Display::Display;
     ViewType type() const override { return ViewType::spectrum; }
+    void frame() override          { an.requestSpectrum(); repaint(); }
 protected:
     void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
     void fillMenu (juce::PopupMenu&) override;

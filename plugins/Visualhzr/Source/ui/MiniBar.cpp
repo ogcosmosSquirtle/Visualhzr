@@ -38,10 +38,14 @@ MiniBar::~MiniBar()
 void MiniBar::onFrame()
 {
     const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby();
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    const auto interval = standby ? 92.0 : (proc.settings.getInt (id::fps) <= 30 ? 30.0 : 14.0);
     ++frameIndex;
-    if (standby != wasStandby || frameIndex % (standby ? 6u : (proc.settings.getInt (id::fps) <= 30 ? 2u : 1u)) == 0)
+    if (standby != wasStandby || now - lastDrawnMs >= interval - 2.0)
     {
+        lastDrawnMs = now;
         wasStandby = standby;
+        proc.analyzer.requestSpectrum();
         proc.analyzer.tick();
         repaint();
     }

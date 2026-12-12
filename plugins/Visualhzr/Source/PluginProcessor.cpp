@@ -36,6 +36,8 @@ VisualhzrProcessor::~VisualhzrProcessor()
 {
     capture.reset();               // joins the capture thread before anything it uses goes away
     settings.tree.removeListener (this);
+    restoringFloating = true;      // closing windows must not rewrite the saved list
+    floating.clear();
     miniBar.reset();
 }
 
@@ -302,6 +304,7 @@ void VisualhzrProcessor::setStateInformation (const void* data, int size)
         p.autoResetOnPlay = p.settings.getBool (id::autoReset);
         if (p.settings.getBool (id::miniOpen) && ! p.isMiniBarVisible())
             p.setMiniBarVisible (true);
+        p.restoreFloating();
     };
 
     // UI state lives on the message thread; hosts may restore from any thread
@@ -309,11 +312,14 @@ void VisualhzrProcessor::setStateInformation (const void* data, int size)
     {
         settings.replaceState (loaded);
         autoResetOnPlay = settings.getBool (id::autoReset);
-        if (settings.getBool (id::miniOpen))
-            juce::MessageManager::callAsync ([sp = juce::WeakReference<VisualhzrProcessor> (this)]
+        juce::MessageManager::callAsync ([sp = juce::WeakReference<VisualhzrProcessor> (this)]
+        {
+            if (auto* p = sp.get())
             {
-                if (auto* p = sp.get()) if (! p->isMiniBarVisible()) p->setMiniBarVisible (true);
-            });
+                if (p->settings.getBool (id::miniOpen) && ! p->isMiniBarVisible()) p->setMiniBarVisible (true);
+                p->restoreFloating();
+            }
+        });
     }
     else
     {
@@ -359,7 +365,7 @@ juce::String VisualhzrProcessor::getDiagnostics() const
       << "Target: " << settings.targetName() << " " << juce::String (settings.targetLufs(), 1)
       << " LUFS / " << juce::String (settings.ceiling(), 1) << " dBTP\n"
       << "Source: " << sourceName (getSource()) << " - " << getSourceStatus() << "\n"
-      << "Mini bar: " << (isMiniBarVisible() ? "open" : "closed") << "\n"
+      << "Mini bar: " << (isMiniBarVisible() ? "open" : "closed") << ", floating panels: " << (int) floating.size() << "\n"
       << "Settings: " << settings.tree.toXmlString (juce::XmlElement::TextFormat().singleLine().withoutHeader()) << "\n";
     return d;
 }
@@ -373,6 +379,71 @@ void VisualhzrProcessor::setMiniBarVisible (bool shouldShow)
     else            miniBar.reset();
 
     settings.set (id::miniOpen, shouldShow);
+}
+
+//==============================================================================
+void VisualhzrProcessor::detachPanel (const juce::var& spec, juce::Rectangle<int> screenBounds, bool onTop)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    floating.push_back (std::make_unique<FloatingPanel> (*this, PanelSpec::fromVar (spec), screenBounds, onTop));
+    saveFloating();
+}
+
+void VisualhzrProcessor::dockPanel (juce::Component* window)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    for (auto it = floating.begin(); it != floating.end(); ++it)
+    {
+        if (it->get() != window) continue;
+        auto spec = static_cast<FloatingPanel*> (window)->spec;
+        floating.erase (it);   // closes the window
+
+        // put it back where it was (relative position kept from when it was detached)
+        auto list = pages::load (settings);
+        const auto page = juce::jlimit (0, (int) list.size() - 1, settings.getInt (id::page));
+        if (spec.rel.isEmpty()) spec.rel = { 0.25f, 0.2f, 0.5f, 0.5f };
+        list[(size_t) page].panels.push_back (spec);
+        settings.set (id::pages, pages::serialise (list));
+        saveFloating();
+        return;
+    }
+}
+
+void VisualhzrProcessor::saveFloating()
+{
+    if (restoringFloating) return;
+    juce::Array<juce::var> arr;
+    for (auto& w : floating)
+        if (auto* fp = dynamic_cast<FloatingPanel*> (w.get()))
+        {
+            auto v = fp->spec.toVar();
+            auto* o = v.getDynamicObject();
+            const auto b = fp->getBounds();
+            o->setProperty ("sx", b.getX()); o->setProperty ("sy", b.getY());
+            o->setProperty ("sw", b.getWidth()); o->setProperty ("sh", b.getHeight());
+            o->setProperty ("top", fp->isAlwaysOnTop());
+            arr.add (v);
+        }
+    settings.set (id::floating, juce::JSON::toString (juce::var (arr), true));
+}
+
+void VisualhzrProcessor::restoreFloating()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (! floating.empty()) return;
+    const auto parsed = juce::JSON::parse (settings.get (id::floating).toString());
+    auto* arr = parsed.getArray();
+    if (arr == nullptr) return;
+
+    const juce::ScopedValueSetter<bool> svs (restoringFloating, true);
+    const auto screens = juce::Desktop::getInstance().getDisplays().getTotalBounds (true);
+    for (auto& v : *arr)
+    {
+        juce::Rectangle<int> b ((int) v.getProperty ("sx", 100), (int) v.getProperty ("sy", 100),
+                                (int) v.getProperty ("sw", 500), (int) v.getProperty ("sh", 320));
+        if (! screens.intersects (b)) b.setPosition (screens.getCentre() - juce::Point<int> (b.getWidth() / 2, b.getHeight() / 2));
+        floating.push_back (std::make_unique<FloatingPanel> (*this, PanelSpec::fromVar (v), b, (bool) v.getProperty ("top", true)));
+    }
 }
 
 juce::AudioProcessorEditor* VisualhzrProcessor::createEditor()

@@ -73,6 +73,15 @@ public:
     std::atomic<bool> hostIsPlaying { false };
 
     //==========================================================================
+    /** Panels pulled out of the plugin window into their own windows (anywhere on
+        screen).  Owned here so they stay open with the plugin window closed. */
+    void detachPanel (const juce::var& panelSpec, juce::Rectangle<int> screenBounds, bool alwaysOnTop = true);
+    void dockPanel (juce::Component* floatingWindow);   // back into the current page
+    void saveFloating();
+    void restoreFloating();
+    int  getNumFloating() const noexcept       { return (int) floating.size(); }
+
+    //==========================================================================
     enum class Source { daw = 0, system = 1, input = 2 };
 
     Source getSource() const noexcept          { return (Source) activeSource.load(); }
@@ -114,6 +123,8 @@ private:
     int convSize = 0;
 
     std::unique_ptr<juce::Component> miniBar;
+    std::vector<std::unique_ptr<juce::Component>> floating;
+    bool restoringFloating = false;
 
     std::atomic<int> activeSource { (int) Source::daw };
     std::atomic_flag engineBusy = ATOMIC_FLAG_INIT;     // two producers (host / capture) never write at once

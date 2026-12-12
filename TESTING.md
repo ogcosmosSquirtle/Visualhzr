@@ -13,7 +13,9 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] Inserir o Visualhzr no **master**, carregar play: medidores e ecrãs reagem.
 - [ ] Abrir e fechar a janela **10×** seguidas, com o áudio a tocar.
 - [ ] Redimensionar a janela (canto inferior direito) para o mínimo e para ecrã inteiro.
-- [ ] Percorrer os 6 ecrãs (teclas 1–6), split (S), freeze (F), tema (T), definições (G), guia (H).
+- [ ] Percorrer as 6 páginas (teclas 1–6), freeze (F), tema (T), definições (G), guia (H).
+- [ ] **Painéis**: arrastar pela borda de cima, redimensionar pelas bordas/canto, duplo clique para maximizar, **+** para adicionar, **x** para remover. Mudar de página e voltar: a disposição mantém-se. Fechar e reabrir o projeto: idem.
+- [ ] **Destacar**: botão com a seta num painel → abre janela própria. Movê-la para outro monitor, redimensionar, fechar (volta à página). Fechar a janela do plugin com janelas destacadas abertas: continuam a funcionar.
 - [ ] Clicar em cada bloco de medição (abre o ecrã certo) e duplo clique (reset).
 - [ ] Botão direito em cada ecrã: experimentar as opções.
 - [ ] **Gravar o projeto, fechar e reabrir** → mesmo ecrã, mesmo alvo, mesmo tamanho de janela; a mini bar volta a abrir se estava aberta.
@@ -24,14 +26,20 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] Compara numa música real com outro medidor em que confies (medidor do DAW, Youlean Loudness Meter, etc.): Integrated e True peak devem coincidir dentro de ±0.3.
 - [ ] Mudar o alvo na linha de baixo (Streaming / Apple / Club...) muda as cores e os alertas de acordo.
 
-## 3. "Sempre ligado" e reação em tempo real
+## 3. Fonte de áudio (chip na linha de baixo)
+- [ ] **No DAW**: "DAW track" reage só à pista/bus onde o plugin está.
+- [ ] **No DAW → System audio**: tocar um vídeo no browser → o Visualhzr reage a esse som (sem precisar de tocar no DAW).
+- [ ] **Standalone**: arranca em "System audio"; **nunca** se ouve o microfone nas colunas. Mudar para "Audio input" → reage ao microfone mas continua sem o reproduzir.
+- [ ] Mudar o dispositivo de saída do Windows enquanto captura: segue o novo dispositivo em ~1 s.
+
+## 4. "Sempre ligado" e reação em tempo real
 - [ ] Fecha a janela, toca 30 s, reabre: Integrated já tem os 30 s medidos.
 - [ ] Bypass do plugin no DAW: continua a medir (é só um observador; o áudio não muda).
 - [ ] Silêncio > 0,5 s → "standby"; o primeiro som acorda os medidores **instantaneamente**.
 - [ ] Parar o transporte: estado "idle" (se o DAW deixar de enviar áudio). Play → reset automático do Integrated (se *auto-reset* ligado).
 - [ ] **Mini bar (M)**: abre, arrasta, encaixa no topo/base do ecrã, fica por cima de tudo; fecha a janela do plugin e a mini bar continua a funcionar. Muda o tema: a mini bar acompanha.
 
-## 4. Situações de uso real (onde aparecem os bugs)
+## 5. Situações de uso real (onde aparecem os bugs)
 - [ ] **Sessão pesada**: projeto com muitas pistas/plugins; ver a carga DSP no overlay (deve ficar ≈ 0,1–0,5 %) e que o DAW não dá cliques/xruns.
 - [ ] **Várias instâncias**: Visualhzr em 10 pistas ao mesmo tempo, janelas abertas. Mudar o tema numa → todas mudam.
 - [ ] **Buffer size**: 32, 64, 128 ... 2048 amostras (overlay mostra o valor). Sem cliques, medidores coerentes.
@@ -55,7 +63,7 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 | Bitwig | Modos *plug-in hosting* (Within Bitwig / Together / By manufacturer / Individually). |
 | Pro Tools | Ainda não suportado (precisa de AAX). |
 
-## 5. Como reportar um bug
+## 6. Como reportar um bug
 1. Abre o Visualhzr → **G** (Definições) → **About → COPY DIAGNOSTICS** (copia versão, DAW, formato, sistema, sample rate, buffer, carga e definições).
 2. GitHub → **Issues → New issue → Bug**. Cola o diagnóstico, descreve os passos para repetir, o que esperavas e o que aconteceu. Um screenshot ou vídeo curto ajuda muito.
 3. Se o DAW **crashou**: anexa o relatório de crash

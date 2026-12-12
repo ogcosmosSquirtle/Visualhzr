@@ -134,11 +134,19 @@ void MeterBlock::paint (juce::Graphics& g)
     const auto alertCol = severity >= 2 ? t[Role::bad] : (severity == 1 ? t[Role::warn] : t[Role::accent]);
     pulse = alert ? 0.5f + 0.5f * std::sin ((float) juce::Time::getMillisecondCounter() * 0.008f) : 0.0f;
 
-    suite::draw::card (g, r, t, alert || hover, alert ? alertCol.withAlpha (0.55f + 0.45f * pulse) : t[Role::label].withAlpha (0.35f));
+    cardCache.draw (g, r, t, *this);
+    if (alert || hover)
+    {
+        const auto hl = alert ? alertCol.withAlpha (0.55f + 0.45f * pulse) : t[Role::label].withAlpha (0.35f);
+        g.setColour (hl);
+        g.strokePath (suite::draw::shape (r, t, 0.5f), juce::PathStrokeType (1.6f));
+    }
     if (alert)
     {
         g.setColour (alertCol.withAlpha (0.06f + 0.06f * pulse));
-        g.fillRoundedRectangle (r, t.cornerRadius);
+        g.fillPath (suite::draw::shape (r, t));
+        // hazard stripe along the top edge: "look here"
+        suite::draw::hazard (g, r.reduced (r.getWidth() * 0.25f, 0.0f).withHeight (3.0f).translated (0.0f, 1.0f), alertCol.withAlpha (0.7f), 4.0f);
     }
 
     auto content = r.reduced (10.0f, 7.0f);
@@ -292,7 +300,7 @@ void LevelsPanel::paint (juce::Graphics& g)
     const auto& m = proc.analyzer.meters;
     auto r = getLocalBounds().toFloat();
 
-    suite::draw::card (g, r.reduced (1.0f), t);
+    cardCache.draw (g, r.reduced (1.0f), t, *this);
     auto content = r.reduced (10.0f, 8.0f);
     suite::draw::label (g, "Levels", content.removeFromTop (12.0f), t[Role::labelDim], 9.0f);
 

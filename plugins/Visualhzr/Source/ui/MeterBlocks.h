@@ -31,13 +31,14 @@ public:
     float compactness = 0.0f;    // 0 normal, 1 very small
 
 private:
-    void themeChanged() override   { repaint(); }
+    void themeChanged() override   { cardCache.invalidate(); repaint(); }
     juce::Colour statusColour (float& normForBar, juce::String& value, juce::String& unit, juce::String& foot) const;
 
     VisualhzrProcessor& proc;
     Kind kind;
     bool hover = false;
     float pulse = 0.0f;
+    suite::draw::CardCache cardCache;
 };
 
 //==============================================================================
@@ -53,11 +54,12 @@ public:
     std::function<void()> onContextMenu;
 
 private:
-    void themeChanged() override   { repaint(); }
+    void themeChanged() override   { cardCache.invalidate(); repaint(); }
     float yFor (float db, juce::Rectangle<float> r) const;
     void drawBar (juce::Graphics&, juce::Rectangle<float> r, float peakDb, float rmsDb, float holdDb, bool clip);
 
     VisualhzrProcessor& proc;
+    suite::draw::CardCache cardCache;
     static constexpr float minDb = -60.0f, maxDb = 3.0f;
 };
 

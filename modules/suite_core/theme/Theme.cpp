@@ -45,7 +45,8 @@ juce::ColourGradient Theme::meterGradient (juce::Point<float> bottom, juce::Poin
 bool Theme::operator== (const Theme& o) const noexcept
 {
     return name == o.name && colours == o.colours && juce::exactlyEqual (glow, o.glow) && juce::exactlyEqual (beamWidth, o.beamWidth)
-        && juce::exactlyEqual (persistence, o.persistence) && juce::exactlyEqual (cornerRadius, o.cornerRadius) && scanlines == o.scanlines;
+        && juce::exactlyEqual (persistence, o.persistence) && juce::exactlyEqual (cornerRadius, o.cornerRadius) && scanlines == o.scanlines
+        && juce::exactlyEqual (grit, o.grit) && juce::exactlyEqual (chamfer, o.chamfer) && hud == o.hud;
 }
 
 //==============================================================================
@@ -66,6 +67,9 @@ juce::var Theme::toVar() const
     root->setProperty ("persistence", persistence);
     root->setProperty ("cornerRadius", cornerRadius);
     root->setProperty ("scanlines", scanlines);
+    root->setProperty ("grit", grit);
+    root->setProperty ("chamfer", chamfer);
+    root->setProperty ("hud", hud);
     return juce::var (root);
 }
 
@@ -98,6 +102,9 @@ Theme Theme::fromVar (const juce::var& v, const Theme& fallback)
     t.persistence  = juce::jlimit (0.0f, 0.95f, (float) v.getProperty ("persistence", fallback.persistence));
     t.cornerRadius = juce::jlimit (0.0f, 16.0f, (float) v.getProperty ("cornerRadius", fallback.cornerRadius));
     t.scanlines    = (bool) v.getProperty ("scanlines", fallback.scanlines);
+    t.grit         = juce::jlimit (0.0f, 1.0f,  (float) v.getProperty ("grit", fallback.grit));
+    t.chamfer      = juce::jlimit (0.0f, 20.0f, (float) v.getProperty ("chamfer", fallback.chamfer));
+    t.hud          = (bool) v.getProperty ("hud", fallback.hud);
     return t;
 }
 
@@ -114,7 +121,8 @@ namespace
 
     Theme make (const char* name,
                 std::initializer_list<juce::uint32> rgb,
-                float glow, float width, float persistence, float corner, bool scan)
+                float glow, float width, float persistence, float corner, bool scan,
+                float grit = 0.0f, float chamfer = 0.0f, bool hud = false)
     {
         Theme t;
         t.name = name;
@@ -123,6 +131,7 @@ namespace
         for (auto c : rgb) t.colours[i++] = hex (c);
         jassert (i == (size_t) numRoles);
         t.glow = glow; t.beamWidth = width; t.persistence = persistence; t.cornerRadius = corner; t.scanlines = scan;
+        t.grit = grit; t.chamfer = chamfer; t.hud = hud;
         return t;
     }
 }
@@ -132,13 +141,16 @@ const std::vector<Theme>& Theme::factoryPresets()
     //                      chassis   edge      screen    grid      label     labelDim  scrText   beam      beamAlt   accent    good      warn      bad       mLow      mMid      mHigh
     static const std::vector<Theme> presets
     {
-        make ("Lab Cream",  { 0xE6DECB, 0xBDB39C, 0x16181A, 0x2A2F32, 0x2A2723, 0x7C7466, 0xC8C1AD, 0xF3EAD2, 0xE3A35A, 0xD4552B, 0x5E9F59, 0xD99A2E, 0xD0412A, 0x6FA56B, 0xE0B342, 0xD8452B }, 0.55f, 1.6f, 0.60f, 6.0f, false),
-        make ("Carbon",     { 0x151515, 0x2B2B2B, 0x0A0A0A, 0x1E1E1E, 0xE7E3D9, 0x7F7B74, 0xBDB8AC, 0xF2EEE4, 0x8DB6FF, 0xFF6B3D, 0x6BCB77, 0xFFC24B, 0xFF5A4E, 0x5FBF6C, 0xF2C94C, 0xFF5A4E }, 0.50f, 1.5f, 0.55f, 6.0f, false),
-        make ("Phosphor",   { 0x1A201B, 0x2F3B31, 0x040A05, 0x123019, 0xB9E2BF, 0x5F8166, 0x7CFF9A, 0x66FF8C, 0x2CD9A3, 0x9CFF6A, 0x66FF8C, 0xE6FF6A, 0xFF5F4A, 0x2FBF5A, 0xC8FF4A, 0xFF5F4A }, 0.80f, 1.6f, 0.75f, 4.0f, true),
-        make ("Amber",      { 0x1F1913, 0x3B2F23, 0x0C0805, 0x2C1E10, 0xF1D8B2, 0x8B7459, 0xFFB347, 0xFFB347, 0xFF7A2F, 0xFFCC66, 0xC9D96B, 0xFFCC66, 0xFF5533, 0xD98C2B, 0xFFC04D, 0xFF5533 }, 0.75f, 1.6f, 0.70f, 4.0f, true),
-        make ("Arctic",     { 0xE8ECF0, 0xC2CAD2, 0x0F1721, 0x1F2C3A, 0x1C2632, 0x6A7685, 0xBFD6EA, 0x7FE3FF, 0xC79BFF, 0x2F7BFF, 0x2FBF8A, 0xF2A93B, 0xEF4B5B, 0x34C3A0, 0x7FC8FF, 0xEF4B5B }, 0.55f, 1.5f, 0.55f, 8.0f, false),
-        make ("Dusk",       { 0x221E2B, 0x3A3347, 0x0F0C15, 0x241E31, 0xE9E1F5, 0x8D83A0, 0xD8C8FF, 0xFF8AD8, 0x8AB4FF, 0xFF5FA8, 0x7AE0B5, 0xFFC46B, 0xFF5470, 0x8A7CFF, 0xFF8AD8, 0xFF5470 }, 0.65f, 1.6f, 0.60f, 10.0f, false),
-        make ("Signal",     { 0x000000, 0xFFFFFF, 0x000000, 0x3A3A3A, 0xFFFFFF, 0xC4C4C4, 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0xFFFF00, 0x00FF66, 0xFFAA00, 0xFF3355, 0x00FF66, 0xFFFF00, 0xFF3355 }, 0.0f,  2.0f, 0.30f, 2.0f, false),
+        //                                                                                                                                                                  glow  width  after  corner scan   grit  chamf  hud
+        make ("Grime",      { 0x141618, 0x2D3236, 0x0A0C0D, 0x1B2226, 0xCFD2C8, 0x6E756F, 0x9DB5A2, 0xE4FF5E, 0x3ED6C8, 0xFF5F1F, 0x8FD14F, 0xFFB000, 0xFF3B30, 0x6FBF4A, 0xE4FF5E, 0xFF3B30 }, 0.70f, 1.5f, 0.65f, 3.0f, true,  0.65f, 9.0f, true),
+        make ("Rust",       { 0x1A1512, 0x3A2C22, 0x0C0907, 0x2A1D14, 0xE8D7C3, 0x8C7560, 0xD9A066, 0xFF9A3D, 0x61C0B5, 0xFF4E1A, 0x9BCB5C, 0xFFC247, 0xFF3D2E, 0xB8742E, 0xFFB347, 0xFF3D2E }, 0.70f, 1.5f, 0.65f, 3.0f, true,  0.80f, 9.0f, true),
+        make ("Lab Cream",  { 0xE6DECB, 0xBDB39C, 0x16181A, 0x2A2F32, 0x2A2723, 0x7C7466, 0xC8C1AD, 0xF3EAD2, 0xE3A35A, 0xD4552B, 0x5E9F59, 0xD99A2E, 0xD0412A, 0x6FA56B, 0xE0B342, 0xD8452B }, 0.55f, 1.6f, 0.60f, 6.0f, false, 0.12f, 0.0f, false),
+        make ("Carbon",     { 0x151515, 0x2B2B2B, 0x0A0A0A, 0x1E1E1E, 0xE7E3D9, 0x7F7B74, 0xBDB8AC, 0xF2EEE4, 0x8DB6FF, 0xFF6B3D, 0x6BCB77, 0xFFC24B, 0xFF5A4E, 0x5FBF6C, 0xF2C94C, 0xFF5A4E }, 0.50f, 1.5f, 0.55f, 6.0f, false, 0.30f, 6.0f, true),
+        make ("Phosphor",   { 0x1A201B, 0x2F3B31, 0x040A05, 0x123019, 0xB9E2BF, 0x5F8166, 0x7CFF9A, 0x66FF8C, 0x2CD9A3, 0x9CFF6A, 0x66FF8C, 0xE6FF6A, 0xFF5F4A, 0x2FBF5A, 0xC8FF4A, 0xFF5F4A }, 0.80f, 1.6f, 0.75f, 4.0f, true,  0.45f, 4.0f, true),
+        make ("Amber",      { 0x1F1913, 0x3B2F23, 0x0C0805, 0x2C1E10, 0xF1D8B2, 0x8B7459, 0xFFB347, 0xFFB347, 0xFF7A2F, 0xFFCC66, 0xC9D96B, 0xFFCC66, 0xFF5533, 0xD98C2B, 0xFFC04D, 0xFF5533 }, 0.75f, 1.6f, 0.70f, 4.0f, true,  0.50f, 6.0f, true),
+        make ("Arctic",     { 0xE8ECF0, 0xC2CAD2, 0x0F1721, 0x1F2C3A, 0x1C2632, 0x6A7685, 0xBFD6EA, 0x7FE3FF, 0xC79BFF, 0x2F7BFF, 0x2FBF8A, 0xF2A93B, 0xEF4B5B, 0x34C3A0, 0x7FC8FF, 0xEF4B5B }, 0.55f, 1.5f, 0.55f, 8.0f, false, 0.08f, 0.0f, false),
+        make ("Dusk",       { 0x221E2B, 0x3A3347, 0x0F0C15, 0x241E31, 0xE9E1F5, 0x8D83A0, 0xD8C8FF, 0xFF8AD8, 0x8AB4FF, 0xFF5FA8, 0x7AE0B5, 0xFFC46B, 0xFF5470, 0x8A7CFF, 0xFF8AD8, 0xFF5470 }, 0.65f, 1.6f, 0.60f, 10.0f, false, 0.25f, 8.0f, true),
+        make ("Signal",     { 0x000000, 0xFFFFFF, 0x000000, 0x3A3A3A, 0xFFFFFF, 0xC4C4C4, 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0xFFFF00, 0x00FF66, 0xFFAA00, 0xFF3355, 0x00FF66, 0xFFFF00, 0xFF3355 }, 0.0f,  2.0f, 0.30f, 2.0f, false, 0.0f,  0.0f, false),
     };
     return presets;
 }
@@ -172,6 +184,9 @@ Theme Theme::derivedFrom (juce::Colour accent, bool light, const juce::String& n
     t[Role::meterLow]    = hsb (h, s * 0.7f, 0.75f);
     t[Role::meterMid]    = hsb (h + 0.08f, s * 0.5f, 1.0f);
     t[Role::meterHigh]   = t[Role::bad];
+    t.grit = light ? 0.12f : 0.5f;
+    t.chamfer = light ? 0.0f : 8.0f;
+    t.hud = ! light;
     return t;
 }
 

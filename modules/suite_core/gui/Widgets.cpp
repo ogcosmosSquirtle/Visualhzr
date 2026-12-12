@@ -137,6 +137,10 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
             p.startNewSubPath (px (0.68f), y); p.lineTo (px (0.68f), r.getBottom());
             p.startNewSubPath (x, py (0.66f)); p.lineTo (px (0.68f), py (0.66f));
             break;
+        case Icon::plus:
+            p.startNewSubPath (r.getCentreX(), y); p.lineTo (r.getCentreX(), r.getBottom());
+            p.startNewSubPath (x, r.getCentreY()); p.lineTo (r.getRight(), r.getCentreY());
+            break;
         case Icon::target:
             p.addEllipse (r);
             p.addEllipse (r.reduced (w * 0.25f));

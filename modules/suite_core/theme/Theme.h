@@ -53,6 +53,9 @@ struct Theme
     float persistence  = 0.55f;  // 0..1   phosphor afterglow of the X-Y display
     float cornerRadius = 6.0f;   // px     roundness of panels
     bool  scanlines    = false;  //        CRT scanline overlay on displays
+    float grit         = 0.0f;   // 0..1   grain, scratches and dust ("used future" look)
+    float chamfer      = 0.0f;   // px     cut corners instead of rounded ones (0 = rounded)
+    bool  hud          = false;  //        HUD corner brackets and tick marks
 
     juce::Colour  operator[] (Role r) const noexcept  { return colours[(size_t) r]; }
     juce::Colour& operator[] (Role r) noexcept        { return colours[(size_t) r]; }
