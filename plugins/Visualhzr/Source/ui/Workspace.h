@@ -3,6 +3,7 @@
 #include "Views.h"
 #include "MeterBlocks.h"
 #include "RecordControl.h"
+#include "WindowGroup.h"
 
 namespace visualhzr
 {
@@ -153,30 +154,43 @@ private:
 /** A panel pulled out of the plugin window: its own window, anywhere on screen
     (also other monitors).  Owned by the processor, so it stays open with the
     plugin window closed.  Closing it puts the panel back on the current page. */
-class FloatingPanel : public juce::DocumentWindow,
+class FloatingPanel : public juce::Component,
                       private suite::ThemeListener
 {
 public:
     FloatingPanel (VisualhzrProcessor&, const PanelSpec&, juce::Rectangle<int> screenBounds, bool onTop);
     ~FloatingPanel() override;
 
-    void closeButtonPressed() override;
-    void moved() override;
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
+    void moved() override;
+    void mouseEnter (const juce::MouseEvent&) override  { updateHover(); }
+    void mouseExit (const juce::MouseEvent&) override   { updateHover(); }
+    void mouseMove (const juce::MouseEvent&) override   { updateHover(); }
+
+    /** Close = the panel goes back into the plugin window (nothing is lost). */
+    void dockBack();
+    void setPinned (bool onTop);
 
     PanelSpec spec;
 
 private:
+    class Chrome;
     void themeChanged() override;
     void onFrame();
+    void updateHover();
+    void rebuildContent();
 
     VisualhzrProcessor& proc;
     suite::SuiteLookAndFeel lnf;
     PanelContent content;
     RecordControl rec { proc };             // always visible: record from a tiny corner window
+    std::unique_ptr<Chrome> chrome;
     std::unique_ptr<juce::VBlankAttachment> vblank;
     uint32_t frameIndex = 0;
     double lastDrawnMs = 0.0;
+    bool hot = false, liquidWasMoving = false;
 };
 
 } // namespace visualhzr

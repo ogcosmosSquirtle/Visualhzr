@@ -15,7 +15,8 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] Redimensionar a janela (canto inferior direito) para o mínimo e para ecrã inteiro.
 - [ ] Percorrer as 6 páginas (teclas 1–6), freeze (F), tema (T), definições (G), guia (H).
 - [ ] **Painéis**: arrastar pela borda de cima, redimensionar pelas bordas/canto, duplo clique para maximizar, **+** para adicionar, **x** para remover. Mudar de página e voltar: a disposição mantém-se. Fechar e reabrir o projeto: idem.
-- [ ] **Destacar**: botão com a seta num painel → abre janela própria. Movê-la para outro monitor, redimensionar, fechar (volta à página). Fechar a janela do plugin com janelas destacadas abertas: continuam a funcionar.
+- [ ] **Grupos**: aproximar duas janelas destacadas → gotas a atraírem-se, fusão ao tocar; arrastar uma move o grupo; Shift+arrastar move só uma. Fechar e reabrir o projeto: o grupo mantém-se.
+- [ ] **Destacar**: botão com a seta num painel → abre janela própria (sem moldura). Movê-la para outro monitor, redimensionar, fechar (volta à página). Fechar a janela do plugin com janelas destacadas abertas: continuam a funcionar.
 - [ ] Clicar em cada bloco de medição (abre o ecrã certo) e duplo clique (reset).
 - [ ] Botão direito em cada ecrã: experimentar as opções.
 - [ ] **Gravar o projeto, fechar e reabrir** → mesmo ecrã, mesmo alvo, mesmo tamanho de janela; a mini bar volta a abrir se estava aberta.

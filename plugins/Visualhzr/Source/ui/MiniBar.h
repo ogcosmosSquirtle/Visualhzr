@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../PluginProcessor.h"
+#include "WindowGroup.h"
 
 namespace visualhzr
 {
@@ -34,7 +35,7 @@ private:
 
     VisualhzrProcessor& proc;
     suite::SuiteLookAndFeel lnf;
-    juce::ComponentDragger dragger;
+    WindowGroupDrag groupDrag;
     juce::VBlankAttachment vblank;
     uint32_t frameIndex = 0;
     bool overClose = false, wasStandby = false;

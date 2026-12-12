@@ -6,6 +6,7 @@
 #include "dsp/VisualAnalyzer.h"
 #include "audio/SystemAudioCapture.h"
 #include "audio/ClipRecorder.h"
+#include "ui/Liquid.h"
 
 namespace visualhzr
 {
@@ -64,6 +65,7 @@ public:
     MeterEngine engine;
     suite::StereoRing ring;
     ClipRecorder recorder;          // REC: what Visualhzr hears -> WAV clip (drag into the DAW)
+    LiquidField liquid;             // "water drops" between floating windows that join
 
     /** Starts or stops a recording; `owner` is the control that shows the resulting clip. */
     void toggleRecording (const void* owner);
@@ -85,6 +87,14 @@ public:
     void saveFloating();
     void restoreFloating();
     int  getNumFloating() const noexcept       { return (int) floating.size(); }
+    /** Every floating window of this instance (detached panels + mini bar): they snap and group. */
+    std::vector<juce::Component*> getFloatingWindows() const
+    {
+        std::vector<juce::Component*> v;
+        for (auto& f : floating) v.push_back (f.get());
+        if (miniBar != nullptr) v.push_back (miniBar.get());
+        return v;
+    }
 
     //==========================================================================
     enum class Source { daw = 0, system = 1, input = 2 };

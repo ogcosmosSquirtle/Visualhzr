@@ -44,6 +44,8 @@ target_sources(Visualhzr PRIVATE
     Source/ui/MiniBar.cpp
     Source/ui/Workspace.cpp
     Source/ui/RecordControl.cpp
+    Source/ui/WindowGroup.cpp
+    Source/ui/Liquid.cpp
     Source/audio/ClipRecorder.cpp)
 
 # "what you hear" capture: WASAPI loopback on Windows, stub elsewhere (for now)

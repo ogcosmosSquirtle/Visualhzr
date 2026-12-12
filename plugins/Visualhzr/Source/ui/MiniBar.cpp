@@ -37,7 +37,9 @@ MiniBar::~MiniBar()
 
 void MiniBar::onFrame()
 {
-    const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby();
+    proc.liquid.update (proc.getFloatingWindows());
+    const bool liquidMoving = proc.liquid.isAnimating (this);
+    const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby() && ! liquidMoving;
     const auto now = juce::Time::getMillisecondCounterHiRes();
     const auto interval = standby ? 92.0 : (proc.settings.getInt (id::fps) <= 30 ? 30.0 : 14.0);
     ++frameIndex;
@@ -186,6 +188,8 @@ void MiniBar::paint (juce::Graphics& g)
         g.fillRect (getLocalBounds().toFloat().removeFromBottom (2.0f));
     }
 
+    proc.liquid.paint (g, *this, t);
+
     // close
     auto ca = closeArea();
     suite::drawIcon (g, suite::Icon::close, ca.reduced (6.0f), overClose ? t[Role::label] : t[Role::labelDim], 1.4f);
@@ -202,24 +206,31 @@ void MiniBar::mouseDown (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu()) { showMenu(); return; }
     if (! closeArea().contains (e.position))
-        dragger.startDraggingComponent (this, e);
+        groupDrag.begin (*this, proc.getFloatingWindows(), e.getScreenPosition(), e.mods.isShiftDown());
 }
 
 void MiniBar::mouseDrag (const juce::MouseEvent& e)
 {
-    if (! e.mods.isPopupMenu() && ! closeArea().contains (e.mouseDownPosition))
-        dragger.dragComponent (this, e, nullptr);
+    if (! e.mods.isPopupMenu() && groupDrag.isActive())
+        groupDrag.drag (e.getScreenPosition());   // snaps to floating monitors and screen edges, moves its group
 }
 
 void MiniBar::mouseUp (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu()) return;
+    const bool wasDragging = groupDrag.isActive();
+    groupDrag.end();
     if (closeArea().contains (e.position) && e.mouseWasClicked())
     {
         juce::MessageManager::callAsync ([wp = juce::WeakReference<VisualhzrProcessor> (&proc)] { if (auto* p = wp.get()) p->setMiniBarVisible (false); });
         return;
     }
-    snapToEdges();
+    if (wasDragging)
+    {
+        proc.settings.set (id::miniX, getX());
+        proc.settings.set (id::miniY, getY());
+        proc.saveFloating();
+    }
 }
 
 void MiniBar::snapToEdges()

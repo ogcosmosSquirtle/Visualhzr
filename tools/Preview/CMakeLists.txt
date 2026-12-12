@@ -16,6 +16,8 @@ target_sources(VisualhzrPreview PRIVATE
     ${VHZ_SRC}/ui/MiniBar.cpp
     ${VHZ_SRC}/ui/Workspace.cpp
     ${VHZ_SRC}/ui/RecordControl.cpp
+    ${VHZ_SRC}/ui/WindowGroup.cpp
+    ${VHZ_SRC}/ui/Liquid.cpp
     ${VHZ_SRC}/audio/ClipRecorder.cpp
     ${VHZ_SRC}/audio/SystemAudioCapture_stub.cpp)
 target_include_directories(VisualhzrPreview PRIVATE ${VHZ_SRC})

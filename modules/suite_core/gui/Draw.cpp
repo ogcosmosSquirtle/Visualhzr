@@ -501,6 +501,81 @@ void towers (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t)
     }
 }
 
+void cockpit (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t)
+{
+    const auto c = t[Role::beam];
+    const auto cx = r.getCentreX(), cy = r.getCentreY();
+    const auto step = r.getHeight() / 9.0f;
+    g.setFont (mono (11.0f, true));
+
+    // pitch ladder: solid above the horizon, dashed below, numbers at both ends
+    for (int k = -4; k <= 4; ++k)
+    {
+        const auto y = cy - (float) k * step;
+        const auto halfW = k == 0 ? r.getWidth() * 0.42f : r.getWidth() * 0.12f;
+        const auto gap = r.getWidth() * 0.05f;
+        g.setColour (c.withAlpha (k == 0 ? 0.20f : 0.14f));
+        if (k >= 0)
+        {
+            g.fillRect (cx - gap - halfW, y, halfW, 1.5f);
+            g.fillRect (cx + gap, y, halfW, 1.5f);
+        }
+        else
+            for (float x = 0.0f; x < halfW; x += 10.0f)
+            {
+                g.fillRect (cx - gap - halfW + x, y, 6.0f, 1.5f);
+                g.fillRect (cx + gap + x, y, 6.0f, 1.5f);
+            }
+        if (k != 0)
+        {
+            const auto tick = k > 0 ? 8.0f : -8.0f;
+            g.fillRect (cx - gap - halfW, juce::jmin (y, y + tick), 1.5f, std::abs (tick));
+            g.fillRect (cx + gap + halfW - 1.5f, juce::jmin (y, y + tick), 1.5f, std::abs (tick));
+            const auto txt = juce::String (std::abs (k) * 5);
+            g.drawText (txt, juce::Rectangle<float> (cx - gap - halfW - 30.0f, y - 7.0f, 26.0f, 14.0f), juce::Justification::centredRight);
+            g.drawText (txt, juce::Rectangle<float> (cx + gap + halfW + 4.0f, y - 7.0f, 26.0f, 14.0f), juce::Justification::centredLeft);
+        }
+    }
+
+    // flight path marker
+    g.setColour (c.withAlpha (0.28f));
+    g.drawEllipse (juce::Rectangle<float> (16.0f, 16.0f).withCentre ({ cx, cy - step * 0.5f }), 1.6f);
+    g.fillRect (cx - 24.0f, cy - step * 0.5f - 0.75f, 16.0f, 1.5f);
+    g.fillRect (cx + 8.0f, cy - step * 0.5f - 0.75f, 16.0f, 1.5f);
+    g.fillRect (cx - 0.75f, cy - step * 0.5f - 16.0f, 1.5f, 8.0f);
+
+    // heading tape along the top
+    const auto tapeY = r.getY() + 18.0f;
+    g.setColour (c.withAlpha (0.16f));
+    for (int i = -12; i <= 12; ++i)
+    {
+        const auto x = cx + (float) i * r.getWidth() / 26.0f;
+        const auto major = (i % 3 == 0);
+        g.fillRect (x, tapeY, 1.2f, major ? 10.0f : 5.0f);
+        if (major)
+        {
+            const auto hdg = ((i / 3) * 10 + 360) % 360;
+            g.drawText (juce::String (hdg).paddedLeft ('0', 3), juce::Rectangle<float> (x - 16.0f, tapeY + 11.0f, 32.0f, 12.0f), juce::Justification::centred);
+        }
+    }
+    g.fillRect (cx - 0.75f, tapeY - 6.0f, 1.5f, 5.0f);
+
+    // panel screws in the corners + a hazard band along the bottom edge
+    auto screw = [&] (float x, float y)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.fillEllipse (x - 5.0f, y - 5.0f, 10.0f, 10.0f);
+        g.setColour (t[Role::labelDim].withAlpha (0.6f));
+        g.drawEllipse (x - 5.0f, y - 5.0f, 10.0f, 10.0f, 1.0f);
+        g.drawLine (x - 3.0f, y + 2.0f, x + 3.0f, y - 2.0f, 1.2f);
+    };
+    screw (r.getX() + 12.0f, r.getY() + 12.0f);
+    screw (r.getRight() - 12.0f, r.getY() + 12.0f);
+    screw (r.getX() + 12.0f, r.getBottom() - 12.0f);
+    screw (r.getRight() - 12.0f, r.getBottom() - 12.0f);
+    hazard (g, r.withTop (r.getBottom() - 6.0f).reduced (30.0f, 0.0f), t[Role::accent].withAlpha (0.22f), 8.0f);
+}
+
 void dolphin (juce::Graphics& g, juce::Rectangle<float> area, double seconds, juce::Colour c, const Theme& t)
 {
     // one leap every 5 s from left to right, arcing out of a "water line"

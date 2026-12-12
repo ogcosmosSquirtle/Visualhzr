@@ -557,6 +557,8 @@ void Workspace::paint (juce::Graphics& g)
         suite::draw::chassis (bg, getLocalBounds().toFloat(), t);
         if (t.backdrop == 1)
             suite::draw::towers (bg, getLocalBounds().toFloat(), t);
+        else if (t.backdrop == 3)
+            suite::draw::cockpit (bg, getLocalBounds().toFloat(), t);
         else if (t.backdrop == 0 && t.hud)
         {
             // faint HUD crosses: a technical grid that also helps aligning panels
@@ -822,26 +824,211 @@ int Workspace::findPageWith (ViewType v) const
 }
 
 //==============================================================================
-//  FLOATING PANEL
+//  FLOATING PANEL — borderless, magnetic, groupable
+//==============================================================================
+class FloatingPanel::Chrome : public juce::Component,
+                              public juce::SettableTooltipClient
+{
+public:
+    explicit Chrome (FloatingPanel& f) : owner (f) {}
+
+    static constexpr int headerH = 20, edge = 6, btn = 20;
+    enum { zClose = 100, zPin = 101 };
+
+    int zoneAt (juce::Point<int> p) const
+    {
+        const auto w = getWidth(), h = getHeight();
+        if (p.y < headerH)
+        {
+            if (p.x >= w - btn) return zClose;
+            if (p.x >= w - 2 * btn) return zPin;
+        }
+        int z = 0;
+        if (p.x < edge) z |= 1;
+        if (p.x >= w - edge) z |= 2;
+        if (p.y < 3) z |= 4;
+        if (p.y >= h - edge) z |= 8;
+        if (p.x >= w - 14 && p.y >= h - 14) z = 2 | 8;
+        if (z == 0 && p.y < headerH) z = 16;    // move
+        return z;
+    }
+
+    bool hitTest (int x, int y) override
+    {
+        if (! owner.hot && ! active) return false;
+        return zoneAt ({ x, y }) != 0;
+    }
+
+    bool grouped() const
+    {
+        return WindowGroupDrag::groupOf (owner, owner.proc.getFloatingWindows()).size() > 1;
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        if (! (owner.hot || active)) return;
+        const auto& t = owner.theme();
+        auto r = getLocalBounds().toFloat();
+
+        auto header = r.removeFromTop ((float) headerH);
+        g.setColour (t[Role::chassis].withAlpha (0.92f));
+        g.fillRect (header);
+        g.setColour (t[Role::accent].withAlpha (0.85f));
+        g.fillRect (header.getX(), header.getBottom() - 1.0f, header.getWidth(), 1.0f);
+
+        auto hdr = header.reduced (6.0f, 0.0f);
+        g.setColour (t[Role::labelDim]);
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 2; ++j)
+                g.fillRect (hdr.getX() + (float) j * 4.0f, hdr.getCentreY() - 4.0f + (float) i * 4.0f, 2.0f, 2.0f);
+        hdr.removeFromLeft (12.0f);
+
+        auto closeR = header.removeFromRight ((float) btn);
+        auto pinR   = header.removeFromRight ((float) btn);
+        suite::drawIcon (g, suite::Icon::close, closeR.reduced (4.0f), hover == zClose ? t[Role::accent] : t[Role::labelDim], 1.4f);
+        const bool pinned = owner.isAlwaysOnTop();
+        suite::drawIcon (g, suite::Icon::pin, pinR.reduced (4.0f), pinned ? t[Role::accent] : (hover == zPin ? t[Role::label] : t[Role::labelDim]), 1.3f);
+
+        const auto label = owner.spec.name() + (grouped() ? "  // group (shift+drag: only this)" : "  // drag");
+        suite::draw::label (g, label, hdr.withTrimmedRight ((float) btn * 2.0f), t[Role::label], 8.5f, juce::Justification::centredLeft);
+
+        g.setColour (t[Role::accent].withAlpha (0.8f));
+        const auto br = getLocalBounds().toFloat().getBottomRight();
+        for (int i = 1; i <= 3; ++i)
+            g.drawLine (br.x - 3.0f - (float) i * 3.5f, br.y - 3.0f, br.x - 3.0f, br.y - 3.0f - (float) i * 3.5f, 1.2f);
+
+        g.setColour (t[Role::accent].withAlpha (active ? 0.9f : 0.45f));
+        g.drawRect (getLocalBounds().toFloat(), 1.0f);
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const auto z = zoneAt (e.getPosition());
+        if (z != hover) { hover = z; repaint(); }
+        using MC = juce::MouseCursor;
+        auto mc = MC::NormalCursor;
+        if (z == 16) mc = MC::DraggingHandCursor;
+        else if (z >= 100) mc = MC::PointingHandCursor;
+        else if (z == (2 | 8)) mc = MC::BottomRightCornerResizeCursor;
+        else if (z & 3) mc = MC::LeftRightResizeCursor;
+        else if (z & 12) mc = MC::UpDownResizeCursor;
+        setMouseCursor (mc);
+        setTooltip (z == zPin ? "Always on top" : z == zClose ? "Put back into the plugin window"
+                  : z == 16 ? "Drag: move (with its group). Shift+drag: move only this window. Edges snap to other windows."
+                            : juce::String());
+        owner.updateHover();
+    }
+
+    void mouseExit (const juce::MouseEvent&) override   { hover = 0; repaint(); owner.updateHover(); }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        zone = zoneAt (e.getPosition());
+        if (zone >= 100) return;
+        active = true;
+        startBounds = owner.getBounds();
+        startMouse = e.getScreenPosition();
+        if (zone == 16)
+            group.begin (owner, owner.proc.getFloatingWindows(), startMouse, e.mods.isShiftDown());
+        for (auto* w : owner.proc.getFloatingWindows()) if (w != nullptr) w->repaint();
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! active) return;
+        if (zone == 16) { group.drag (e.getScreenPosition()); return; }
+
+        const auto d = e.getScreenPosition() - startMouse;
+        auto r = startBounds;
+        if (zone & 1) r.setLeft (startBounds.getX() + d.x);
+        if (zone & 2) r.setRight (startBounds.getRight() + d.x);
+        if (zone & 4) r.setTop (startBounds.getY() + d.y);
+        if (zone & 8) r.setBottom (startBounds.getBottom() + d.y);
+        r = WindowGroupDrag::snapResize (r, zone, owner, owner.proc.getFloatingWindows());
+        const auto minSize = minSizeFor (owner.spec.kind);
+        if (r.getWidth() >= minSize.x && r.getHeight() >= minSize.y)
+            owner.setBounds (r);
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (active)
+        {
+            active = false;
+            group.end();
+            owner.proc.saveFloating();
+            for (auto* w : owner.proc.getFloatingWindows()) if (w != nullptr) w->repaint();
+            repaint();
+            return;
+        }
+        if (! e.mouseWasClicked()) return;
+        if (zone == zClose) owner.dockBack();
+        if (zone == zPin)   owner.setPinned (! owner.isAlwaysOnTop());
+    }
+
+    bool active = false;
+
+private:
+    FloatingPanel& owner;
+    WindowGroupDrag group;
+    int zone = 0, hover = 0;
+    juce::Rectangle<int> startBounds;
+    juce::Point<int> startMouse;
+};
+
 //==============================================================================
 FloatingPanel::FloatingPanel (VisualhzrProcessor& p, const PanelSpec& s, juce::Rectangle<int> screenBounds, bool onTop)
-    : juce::DocumentWindow ("Visualhzr  //  " + s.name(), juce::Colours::black, juce::DocumentWindow::closeButton, true),
-      spec (s), proc (p)
+    : spec (s), proc (p)
 {
     setLookAndFeel (&lnf);
-    setUsingNativeTitleBar (true);
-    setResizable (true, false);
-    const auto minSize = minSizeFor (spec.kind);
-    setResizeLimits (minSize.x, minSize.y, 4000, 3000);
+    setOpaque (true);
+    setName ("Visualhzr  //  " + spec.name());
 
+    chrome = std::make_unique<Chrome> (*this);
+    rebuildContent();
+    if (spec.kind != PanelKind::block)
+    {
+        addAndMakeVisible (rec);
+        rec.onSizeChanged = [this] { resized(); };
+    }
+    addAndMakeVisible (*chrome);
+    addMouseListener (this, true);
+
+    const auto minSize = minSizeFor (spec.kind);
+    setBounds (screenBounds.withSize (juce::jmax (minSize.x, screenBounds.getWidth()), juce::jmax (minSize.y, screenBounds.getHeight())));
+
+    // borderless: no title bar, no frame, only the display itself
+    int styleFlags = juce::ComponentPeer::windowHasDropShadow;
+   #if JUCE_WINDOWS
+    styleFlags |= juce::ComponentPeer::windowIsTemporary;    // no taskbar button for every little monitor
+   #endif
+    addToDesktop (styleFlags);
+    setAlwaysOnTop (onTop);
+    setVisible (true);
+    vblank = std::make_unique<juce::VBlankAttachment> (this, [this] { onFrame(); });
+}
+
+FloatingPanel::~FloatingPanel()
+{
+    vblank.reset();
+    removeMouseListener (this);
+    setLookAndFeel (nullptr);
+}
+
+void FloatingPanel::rebuildContent()
+{
+    if (content.component != nullptr) removeChildComponent (content.component.get());
     content = createPanelContent (spec, proc);
+    addAndMakeVisible (*content.component);
+    content.component->toBack();
+
     if (auto* d = content.display)
     {
         d->extendMenu = [this] (juce::PopupMenu& m)
         {
             m.addSeparator();
-            m.addItem ("Always on top", true, isAlwaysOnTop(), [this] { setAlwaysOnTop (! isAlwaysOnTop()); proc.saveFloating(); });
-            m.addItem ("Put back into the plugin window", [this] { closeButtonPressed(); });
+            m.addItem ("Always on top", true, isAlwaysOnTop(), [this] { setPinned (! isAlwaysOnTop()); });
+            m.addItem ("Put back into the plugin window", [this] { dockBack(); });
         };
         d->onSwitch = [this] (ViewType v)
         {
@@ -851,68 +1038,97 @@ FloatingPanel::FloatingPanel (VisualhzrProcessor& p, const PanelSpec& s, juce::R
                 if (sp == nullptr) return;
                 sp->spec.type = (int) v;
                 sp->setName ("Visualhzr  //  " + sp->spec.name());
-                sp->content = createPanelContent (sp->spec, sp->proc);
-                sp->setContentNonOwned (sp->content.component.get(), false);
+                sp->rebuildContent();
+                sp->resized();
                 sp->proc.saveFloating();
             });
         };
     }
-    setContentNonOwned (content.component.get(), false);
-    setBackgroundColour (theme()[Role::chassis]);
-    if (spec.kind != PanelKind::block)
+    else if (auto* l = dynamic_cast<LevelsPanel*> (content.component.get()))
     {
-        addAndMakeVisible (rec);
-        rec.onSizeChanged = [this] { resized(); };
+        l->onContextMenu = [this]
+        {
+            juce::PopupMenu m;
+            m.addItem ("Always on top", true, isAlwaysOnTop(), [this] { setPinned (! isAlwaysOnTop()); });
+            m.addItem ("Put back into the plugin window", [this] { dockBack(); });
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+        };
     }
-
-    setBounds (screenBounds.withSize (juce::jmax (minSize.x, screenBounds.getWidth()), juce::jmax (minSize.y, screenBounds.getHeight())));
-    setAlwaysOnTop (onTop);
-    setVisible (true);
-    vblank = std::make_unique<juce::VBlankAttachment> (this, [this] { onFrame(); });
+    else if (auto* b = dynamic_cast<MeterBlock*> (content.component.get()))
+    {
+        b->onContextMenu = [this]
+        {
+            juce::PopupMenu m;
+            m.addItem ("Always on top", true, isAlwaysOnTop(), [this] { setPinned (! isAlwaysOnTop()); });
+            m.addItem ("Put back into the plugin window", [this] { dockBack(); });
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+        };
+    }
 }
 
-FloatingPanel::~FloatingPanel()
+void FloatingPanel::paint (juce::Graphics& g)
 {
-    vblank.reset();
-    clearContentComponent();
-    setLookAndFeel (nullptr);
+    g.fillAll (theme()[Role::chassis]);
 }
 
 void FloatingPanel::themeChanged()
 {
-    setBackgroundColour (theme()[Role::chassis]);
     repaint();
+}
+
+void FloatingPanel::paintOverChildren (juce::Graphics& g)
+{
+    proc.liquid.paint (g, *this, theme());   // drops reaching / merging with neighbouring windows
+}
+
+void FloatingPanel::updateHover()
+{
+    const bool h = isMouseOver (true) || (chrome != nullptr && chrome->active);
+    if (h != hot)
+    {
+        hot = h;
+        if (chrome) chrome->repaint();
+    }
 }
 
 void FloatingPanel::onFrame()
 {
-    const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby();
+    proc.liquid.update (proc.getFloatingWindows());
+    const bool liquidMoving = proc.liquid.isAnimating (this);
+    const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby() && ! liquidMoving;
     const auto now = juce::Time::getMillisecondCounterHiRes();
     if (now - lastDrawnMs < (standby ? 90.0 : 12.0)) return;
+    if (liquidMoving || liquidWasMoving) repaint();   // keep the drop animation smooth (and clear it when done)
+    liquidWasMoving = liquidMoving;
     lastDrawnMs = now;
     ++frameIndex;
     proc.analyzer.tick();
     if (content.frame) content.frame (frameIndex % 2 == 0);
 }
 
-void FloatingPanel::closeButtonPressed()
+void FloatingPanel::dockBack()
 {
     juce::Component::SafePointer<FloatingPanel> sp (this);
     auto* p = &proc;
     juce::MessageManager::callAsync ([sp, p] { if (sp != nullptr) p->dockPanel (sp.getComponent()); });
 }
 
-void FloatingPanel::moved()    { DocumentWindow::moved();   proc.saveFloating(); }
+void FloatingPanel::setPinned (bool onTop)
+{
+    setAlwaysOnTop (onTop);
+    proc.saveFloating();
+    if (chrome) chrome->repaint();
+}
+
+void FloatingPanel::moved()   { proc.saveFloating(); }
+
 void FloatingPanel::resized()
 {
-    DocumentWindow::resized();
-    if (auto* c = getContentComponent())
-    {
-        const auto cb = c->getBounds();
-        const auto w = rec.getPreferredWidth();
-        rec.setBounds (cb.getRight() - w - 8, cb.getY() + 6, w, 24);
-        rec.toFront (false);
-    }
+    const auto b = getLocalBounds();
+    if (content.component != nullptr) content.component->setBounds (b);
+    const auto w = rec.getPreferredWidth();
+    rec.setBounds (b.getRight() - w - 8, Chrome::headerH + 4, w, 24);
+    if (chrome) chrome->setBounds (b);
     proc.saveFloating();
 }
 

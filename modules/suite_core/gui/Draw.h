@@ -77,6 +77,9 @@ void graticule (juce::Graphics& g, juce::Rectangle<float> plot, const Theme& t, 
 /** Background of floating light towers (late-90s console boot screen style). */
 void towers (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t);
 
+/** Fighter-cockpit head-up display behind the panels: pitch ladder, heading tape, flight path marker. */
+void cockpit (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t);
+
 /** A leaping dolphin silhouette (car-stereo display style); t in seconds. */
 void dolphin (juce::Graphics& g, juce::Rectangle<float> area, double seconds, juce::Colour c, const Theme& t);
 

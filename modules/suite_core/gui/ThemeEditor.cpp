@@ -180,7 +180,7 @@ public:
         surface.setTooltip ("Material of the body and panels");
         surface.onChange = [this] { pushStyle(); };
         addAndMakeVisible (surface);
-        background.addItemList ({ "HUD grid", "Light towers", "Clean" }, 1);
+        background.addItemList ({ "HUD grid", "Light towers", "Clean", "Cockpit HUD" }, 1);
         background.setTooltip ("What is drawn behind the panels");
         background.onChange = [this] { pushStyle(); };
         addAndMakeVisible (background);

@@ -59,7 +59,7 @@ struct Theme
     int   face         = 0;      //        surface: 0 plain, 1 brushed metal, 2 glossy plastic, 3 frosted glass
     bool  segment      = false;  //        big numbers as 7-segment LCD / VFD digits
     bool  graticule    = false;  //        oscilloscope graticule (divisions + minor ticks) on scopes
-    int   backdrop     = 0;      //        workspace background: 0 HUD grid, 1 light towers, 2 clean
+    int   backdrop     = 0;      //        workspace background: 0 HUD grid, 1 light towers, 2 clean, 3 cockpit HUD
     int   mascot       = 0;      //        standby animation: 0 none, 1 dolphin
 
     enum Face { plainFace = 0, brushedFace, glossyFace, frostedFace };
