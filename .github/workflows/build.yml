@@ -152,7 +152,7 @@ jobs:
         shell: bash
         run: |
           curl -sSfL -o pv.zip "https://github.com/Tracktion/pluginval/releases/latest/download/${{ matrix.pluginval }}"
-          unzip -q pv.zip
+          if [ "$RUNNER_OS" == "Windows" ]; then 7z x -y pv.zip > /dev/null; else unzip -q pv.zip; fi   # no unzip on Windows runners
           VST3="${{ steps.out.outputs.art }}/VST3/Luma.vst3"
           if [ "$RUNNER_OS" == "Linux" ]; then
             xvfb-run -a ./${{ matrix.pv_bin }} --strictness-level 10 --validate-in-process --output-dir pv-logs --validate "$VST3"
