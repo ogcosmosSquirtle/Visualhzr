@@ -200,9 +200,9 @@ const std::vector<Theme>& Theme::factoryPresets()
       };
       // every theme has its own Art monitor
       const std::pair<const char*, int> arts[] = {
-          { "Grime", scene::machine }, { "Rust", scene::machine }, { "Lab Cream", scene::skyline }, { "Carbon", scene::skyline },
-          { "Phosphor", scene::lissajous }, { "Amber", scene::lissajous }, { "Arctic", scene::aurora }, { "Dusk", scene::tunnel },
-          { "Oscilloscope", scene::lissajous }, { "Tower Boot", scene::towers }, { "Signal", scene::skyline } };
+          { "Grime", scene::alley }, { "Rust", scene::machine }, { "Lab Cream", scene::skyline }, { "Carbon", scene::sphere },
+          { "Phosphor", scene::terminal }, { "Amber", scene::radar }, { "Arctic", scene::aurora }, { "Dusk", scene::tunnel },
+          { "Oscilloscope", scene::lissajous }, { "Tower Boot", scene::towers }, { "Signal", scene::testcard } };
       for (auto& t : list)
           for (auto& [name, kind] : arts)
               if (t.name == name) t.art = kind;

@@ -19,12 +19,13 @@ namespace suite::scene
 {
 
 enum Kind { none = 0, hyperdrive, comic, farm, fighter, dolphin, towers, aurora, lissajous, machine, skyline, tunnel,
-            highway, fractal, numKinds };
+            highway, fractal, alley, sphere, testcard, terminal, radar, numKinds };
 
 inline juce::StringArray names()   { return { "None", "Hyperdrive (3D terrain)", "Comic villain", "Boi Burro (ox + donkey)",
                                               "Fighter jet (cockpit flight)", "Dolphin (car-stereo sea)", "Light towers (3D)",
                                               "Aurora (frozen lake)", "Vector scope (CRT + knobs)", "Reactor core", "Isometric spectrum", "Neon tunnel",
-                                              "Highway (night drive)", "Fractals" }; }
+                                              "Highway (night drive)", "Fractals", "Neon alley (rain)", "Spectral sphere",
+                                              "Test card", "Terminal (green screen)", "Radar (amber PPI)" }; }
 
 /** Fast motion: this scene should be painted at the full frame rate (60 fps), not 30. */
 inline bool wantsFullRate (int kind)   { return kind == highway; }
@@ -33,7 +34,7 @@ inline bool wantsFullRate (int kind)   { return kind == highway; }
 inline bool needsSpectrum (int kind)
 {
     return kind == hyperdrive || kind == fighter || kind == dolphin || kind == towers || kind == aurora || kind == skyline || kind == tunnel
-        || kind == highway || kind == fractal;
+        || kind == highway || kind == fractal || kind == alley || kind == sphere || kind == testcard || kind == terminal || kind == radar;
 }
 
 /** What the music is doing right now (all 0..1). */
@@ -82,6 +83,14 @@ struct State
     struct Spark { float x = 0, y = 0, vx = 0, vy = 0; double start = 0; };
     std::vector<Spark> sparks;
     std::vector<float> towerH;               // light towers: current heights
+    float towerLift = 1.5f;                  // light towers: how high the camera rides
+    float alleyZ = 0.0f;                     // neon alley: walked distance
+    juce::Image noise;                       // test card: snow
+    juce::StringArray termLines;             // terminal: the log
+    float termAcc = 0.0f, termBpm = 0.0f;
+    double termLastBeat = 0.0;
+    int termCount = 0;
+    float sweep = 0.0f;                      // radar: the beam's bearing
 
     // highway
     struct Car { float x = 0, z = 0, v = 0, brake = 0; int lane = 0, seed = 0; };

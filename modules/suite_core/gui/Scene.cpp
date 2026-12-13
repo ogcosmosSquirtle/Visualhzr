@@ -326,6 +326,7 @@ namespace
         float fillByHeight = 0.035f;    // how much the mountains' faces light up with their height...
         float fillMax = 0.22f;          // ...up to this much of `hot`
         float lineAlpha = 1.0f;
+        float focalPx = 0.0f;           // lens (px); 0 = 0.55 x the width (a wide, low window wants less)
     };
 
     void drawTerrain (juce::Graphics& g, Rectangle<float> r, const Input& in, State& st, const TerrainLook& L, bool bg)
@@ -334,7 +335,7 @@ namespace
         const float spacing = 1.0f, z0 = 1.2f;
         const int numRows = L.numRows;
         const float horizonY = r.getY() + r.getHeight() * L.horizon;
-        const float f = r.getWidth() * 0.55f;
+        const float f = L.focalPx > 0.0f ? L.focalPx : r.getWidth() * 0.55f;
         const float fillBottom = r.getBottom() + 4.0f + L.extend;
         auto project = [&] (float x, float y, float z) { return Point<float> (r.getCentreX() + x / z * f, horizonY + (L.camH - y) / z * f); };
 
@@ -622,8 +623,13 @@ namespace
                 L.hot = hud.interpolatedWith (amber, 0.15f);
                 L.pulse = juce::Colours::white.interpolatedWith (hud, 0.3f);
                 L.ground = scr.interpolatedWith (juce::Colours::black, 0.3f).interpolatedWith (hud, 0.05f);
-                L.fillByHeight = 0.12f; L.fillMax = 0.62f;
-                L.heightScale = 2.1f;
+                // night vision: the faces stay dark, the ridges glow - the relief is drawn by its lines
+                L.fillByHeight = 0.05f; L.fillMax = 0.24f;
+                L.heightScale = r.getWidth() > r.getHeight() * 2.2f ? 1.5f : 2.1f;
+                // a wide, low window: a longer lens would only show a slice of a few giant slopes;
+                // this one shows the whole relief, ridges and valleys
+                if (r.getWidth() > r.getHeight() * 2.2f)
+                    L.focalPx = juce::jmin (r.getWidth() * 0.55f, r.getHeight() * 1.9f);
             }
             L.haze = hud.withMultipliedBrightness (0.5f);
             L.camH = 5.0f; L.horizon = horizon; L.halfWidth = 24.0f; L.speed = 1.7f; L.valley = 0.16f;
@@ -2224,10 +2230,19 @@ namespace
         {
             // a wide, low window: in among the towers, a narrow slice of a big field - they rise past the
             // frame, close and dramatic; the slice is aimed at mid-height, so quiet (short) towers stay whole
+            // the camera rides with the towers: low among them in silence, rising with the sound to keep
+            // their tops in the frame
+            float sum = 0.0f, top = 0.0f;
+            for (auto h : st.towerH) { sum += h; top = juce::jmax (top, h); }
+            const float avg = sum / (float) juce::jmax ((size_t) 1, st.towerH.size());
+            const float follow = 0.45f * avg + 0.35f * top;                       // where the eye wants to look
+            st.towerLift = smooth (st.towerLift, follow, st.dt, follow > st.towerLift ? 350.0f : 900.0f);
             const float R = 13.0f, a = st.spin;
-            cam.eye = { R * std::sin (a), 5.0f, -R * std::cos (a) };
+            const float eyeY = 1.6f + 0.75f * st.towerLift;
+            const float aimY = 0.6f + 0.85f * st.towerLift;
+            cam.eye = { R * std::sin (a), eyeY, -R * std::cos (a) };
             cam.yaw = std::atan2 (-cam.eye.x, -cam.eye.z);
-            cam.pitch = std::atan ((5.0f - 2.2f) / (R - 4.0f));
+            cam.pitch = std::atan ((eyeY - aimY) / (R - 4.0f));
             cam.focal = 0.95f;
             cam.horizon = 0.5f;
         }
@@ -4092,6 +4107,600 @@ namespace
         }
     }
 
+    //==========================================================================
+    //  14  NEON ALLEY (Grime): walking down a rainy back street at night; the
+    //  neon signs on the walls pulse with the spectrum, their light smears on
+    //  the wet ground, rain thickens with the level, steam from the drains, a
+    //  flying car crossing overhead on the big hits
+    //==========================================================================
+    void paintAlley (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
+    {
+        const float W = r.getWidth(), H = r.getHeight();
+        const auto vp = Point<float> (r.getCentreX(), r.getY() + H * 0.46f);
+        const float f = juce::jmin (W, H * 1.6f) * 0.55f;
+        const float eyeY = 1.7f;
+        auto P = [&] (float x, float y, float z) { return Point<float> (vp.x + x * f / z, vp.y - (y - eyeY) * f / z); };
+        const auto smog = t[Role::screen].interpolatedWith (Colour (0xff1a1020), 0.5f);
+        auto fogged = [&] (Colour c, float z) { return c.interpolatedWith (smog, juce::jlimit (0.0f, 0.85f, z / 70.0f)); };
+
+        if (skyNeedsUpdate (st, r))
+            st.sky = gradientImage (st, r.toNearestInt(), Colour (0xff07060c), smog.brighter (0.25f), 0.46f);
+        g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
+        // the street and the far glow of the city at its end
+        g.setColour (Colour (0xff0b0a0f));
+        g.fillRect (r.withTop (vp.y));
+        {
+            const float gr = H * 0.35f;
+            g.setGradientFill (juce::ColourGradient (t[Role::accent].withAlpha (0.18f + 0.2f * in.level), vp, t[Role::accent].withAlpha (0.0f), vp.translated (gr, 0.0f), true));
+            g.fillEllipse (Rectangle<float> (gr * 2.0f, gr * 1.2f).withCentre (vp));
+        }
+
+        st.alleyZ += st.dt * (1.2f + 3.0f * in.level);
+        const float seg = 6.0f, zNear = 1.2f, zFar = 70.0f;
+        const float offset = std::fmod (st.alleyZ, seg);
+        const int firstIdx = (int) std::floor (st.alleyZ / seg);
+        const Colour neon[] = { t[Role::accent], t[Role::beam], t[Role::beamAlt], t[Role::warn] };
+        struct Glow { Point<float> p; float size; Colour c; float z; };
+        std::vector<Glow> glows;
+
+        // walls, far to near, both sides
+        for (int k = (int) (zFar / seg); k >= 0; --k)
+        {
+            const float z0 = (float) k * seg - offset + zNear, z1 = z0 + seg;
+            if (z1 <= zNear) continue;
+            const int id = firstIdx + k;
+            for (int side = -1; side <= 1; side += 2)
+            {
+                const int sid = id * 2 + (side > 0 ? 1 : 0);
+                const float x = (float) side * 4.0f;
+                const float height = 7.0f + 14.0f * hash (sid * 3 + 1);
+                const float za = juce::jmax (zNear, z0), zb = z1 - 0.3f;
+                Path wall;
+                wall.startNewSubPath (P (x, 0.0f, za)); wall.lineTo (P (x, height, za));
+                wall.lineTo (P (x, height, zb)); wall.lineTo (P (x, 0.0f, zb)); wall.closeSubPath();
+                g.setColour (fogged (Colour (0xff16141c).brighter (0.15f * hash (sid)), za));
+                g.fillPath (wall);
+                // lit windows
+                for (int wy = 0; wy < 4; ++wy)
+                    for (int wz = 0; wz < 2; ++wz)
+                    {
+                        if (hash (sid * 31 + wy * 7 + wz) < 0.55f) continue;
+                        const float y0 = 5.0f + (float) wy * 3.0f, zz = za + 1.0f + (float) wz * 2.4f;
+                        if (y0 + 1.4f > height || zz + 1.2f > zb) continue;
+                        Path win;
+                        win.startNewSubPath (P (x, y0, zz)); win.lineTo (P (x, y0 + 1.4f, zz));
+                        win.lineTo (P (x, y0 + 1.4f, zz + 1.2f)); win.lineTo (P (x, y0, zz + 1.2f)); win.closeSubPath();
+                        g.setColour (fogged (Colour (0xffd8b070).withAlpha (0.55f), zz));
+                        g.fillPath (win);
+                    }
+                // a neon sign on most buildings: it pulses with "its" band
+                if (hash (sid * 17 + 5) > 0.3f)
+                {
+                    const auto col = neon[(size_t) (sid & 3)];
+                    const int band = juce::jlimit (0, 23, (int) (hash (sid * 13) * 24.0f));
+                    const bool flicker = hash ((int) (in.seconds * 12.0) + sid) > 0.97f;
+                    const float on = flicker ? 0.15f : 0.35f + 0.65f * in.bands[(size_t) band];
+                    const float y0 = 2.4f + 1.6f * hash (sid + 3), y1 = y0 + 1.3f + 1.2f * hash (sid + 9);
+                    const float s0 = za + 0.6f, s1 = s0 + 2.4f + 2.6f * hash (sid + 21);
+                    if (s1 < zb)
+                    {
+                        Path sign;
+                        sign.startNewSubPath (P (x * 0.98f, y0, s0)); sign.lineTo (P (x * 0.98f, y1, s0));
+                        sign.lineTo (P (x * 0.98f, y1, s1)); sign.lineTo (P (x * 0.98f, y0, s1)); sign.closeSubPath();
+                        const float zc = (s0 + s1) * 0.5f;
+                        g.setColour (fogged (col.withAlpha (0.35f * on), zc));
+                        g.fillPath (sign);
+                        g.setColour (fogged (col, zc).withAlpha (0.3f * on));
+                        g.strokePath (sign, juce::PathStrokeType (juce::jmax (2.0f, 6.0f * f / zc / 60.0f)));
+                        g.setColour (fogged (juce::Colours::white.interpolatedWith (col, 0.4f), zc).withAlpha (on));
+                        g.strokePath (sign, juce::PathStrokeType (juce::jmax (0.8f, 1.6f * f / zc / 60.0f)));
+                        // "letters": a few bars inside
+                        for (int li = 0; li < 4; ++li)
+                        {
+                            const float lz = s0 + (s1 - s0) * (0.15f + 0.2f * (float) li);
+                            g.drawLine ({ P (x * 0.98f, y0 + 0.25f, lz), P (x * 0.98f, y1 - 0.25f, lz) }, juce::jmax (0.8f, 1.2f * f / zc / 60.0f));
+                        }
+                        glows.push_back ({ P (x, (y0 + y1) * 0.5f, zc), (y1 - y0) * f / zc, col.withAlpha (on), zc });
+                    }
+                }
+            }
+            // cables across the street
+            if (hash (id * 5) > 0.5f && z0 > zNear)
+            {
+                Path cable;
+                const auto a = P (-4.0f, 9.0f, z0), b = P (4.0f, 9.5f, z0);
+                cable.startNewSubPath (a);
+                cable.quadraticTo ((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f + 1.2f * f / z0, b.x, b.y);
+                g.setColour (fogged (Colour (0xff050508), z0));
+                g.strokePath (cable, juce::PathStrokeType (juce::jmax (0.8f, 0.06f * f / z0)));
+            }
+        }
+        // glows of the signs + their smear on the wet street
+        for (auto& gl : glows)
+        {
+            const float R = gl.size * 2.6f;
+            g.setGradientFill (juce::ColourGradient (gl.c.withMultipliedAlpha (0.45f), gl.p, gl.c.withAlpha (0.0f), gl.p.translated (R, 0.0f), true));
+            g.fillEllipse (Rectangle<float> (R * 2.0f, R * 2.0f).withCentre (gl.p));
+            const float mirrorY = vp.y + (vp.y - gl.p.y) * 0.9f;
+            const auto refl = Rectangle<float> (gl.size * 0.8f, (vp.y - gl.p.y) * 1.6f + 4.0f).withCentre ({ gl.p.x * 0.7f + vp.x * 0.3f, mirrorY });
+            g.setGradientFill (juce::ColourGradient (gl.c.withMultipliedAlpha (0.3f), refl.getCentreX(), refl.getY(), gl.c.withAlpha (0.0f), refl.getCentreX(), refl.getBottom(), false));
+            g.fillRect (refl);
+        }
+        // steam from the drains
+        for (int i = 0; i < 4; ++i)
+        {
+            const float z = 4.0f + 8.0f * (float) i - std::fmod (st.alleyZ, 8.0f);
+            if (z < zNear + 0.5f) continue;
+            const auto base = P ((i % 2 == 0 ? -1.5f : 1.8f), 0.0f, z);
+            for (int k = 0; k < 4; ++k)
+            {
+                const float ph = std::fmod ((float) in.seconds * 0.3f + (float) k * 0.25f + (float) i * 0.37f, 1.0f);
+                const float sz = (0.6f + 1.6f * ph) * f / z;
+                g.setColour (juce::Colours::white.withAlpha (0.05f * (1.0f - ph)));
+                g.fillEllipse (Rectangle<float> (sz * 1.4f, sz).withCentre (base.translated (std::sin (ph * 4.0f + (float) i) * sz * 0.3f, -ph * 2.2f * f / z)));
+            }
+        }
+        // a flying car across the sky on the big hits
+        if (in.beat > 0.95f && st.farmBeat <= 0.95f && in.level > 0.5f && in.seconds - st.lastFlight > 5.0) st.lastFlight = in.seconds;
+        st.farmBeat = in.beat;
+        if (in.seconds - st.lastFlight < 1.6)
+        {
+            const float u = (float) (in.seconds - st.lastFlight) / 1.6f;
+            const auto p = Point<float> (r.getX() - W * 0.1f + u * W * 1.2f, r.getY() + H * 0.14f + std::sin (u * pi) * H * 0.03f);
+            g.setColour (Colour (0xff0c0c12));
+            g.fillRoundedRectangle (Rectangle<float> (W * 0.05f, H * 0.018f).withCentre (p), 3.0f);
+            g.setColour (Colour (0xffff3a2a));
+            g.fillEllipse (Rectangle<float> (4.0f, 4.0f).withCentre (p.translated (-W * 0.026f, 0.0f)));
+            g.setColour (Colour (0x60ff3a2a));
+            g.drawLine (p.x - W * 0.026f, p.y, p.x - W * 0.12f, p.y, 2.0f);
+            g.setColour (Colour (0xffeaf4ff));
+            g.fillEllipse (Rectangle<float> (4.0f, 4.0f).withCentre (p.translated (W * 0.026f, 0.0f)));
+        }
+        // rain: thicker with the level
+        const int drops = bg ? 80 : 140 + (int) (220.0f * in.level);
+        for (int i = 0; i < drops; ++i)
+        {
+            const float speed = 0.9f + 0.6f * hash (i * 3);
+            const float ph = std::fmod ((float) in.seconds * speed + hash (i), 1.0f);
+            const float x = r.getX() + W * hash (i * 7 + 1) - ph * W * 0.06f;
+            const float y = r.getY() + ph * H * 1.1f - H * 0.05f;
+            const float len = H * (0.025f + 0.025f * hash (i + 5));
+            g.setColour (Colour (0xffc8d4ff).withAlpha (0.12f + 0.12f * hash (i + 2)));
+            g.drawLine (x, y, x - len * 0.25f, y - len, 1.0f);
+        }
+        // splashes on the street on the beats
+        if (in.beat > 0.3f)
+            for (int i = 0; i < 18; ++i)
+            {
+                const auto p = Point<float> (r.getX() + W * hash (i * 9 + (int) (in.seconds * 3.0)), vp.y + (r.getBottom() - vp.y) * (0.2f + 0.8f * hash (i * 5 + 1)));
+                g.setColour (juce::Colours::white.withAlpha (0.25f * in.beat));
+                g.drawEllipse (Rectangle<float> (8.0f * in.beat + 2.0f, 2.0f).withCentre (p), 0.8f);
+            }
+        juce::ignoreUnused (zFar);
+    }
+
+    //==========================================================================
+    //  15  SPECTRAL SPHERE (Carbon): a globe of points, each latitude carried
+    //  by a band of the spectrum (bass at the south pole, highs at the north),
+    //  turning slowly, breathing on the beats
+    //==========================================================================
+    void paintSphere (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
+    {
+        const auto base = t[Role::screen];
+        if (skyNeedsUpdate (st, r))
+        {
+            st.sky = gradientImage (st, r.toNearestInt(), base.brighter (0.05f), base.darker (0.3f), 1.0f);
+            // carbon weave, faint
+            juce::Graphics sg (st.sky);
+            sg.setColour (juce::Colours::white.withAlpha (0.025f));
+            for (int x = -st.sky.getHeight(); x < st.sky.getWidth(); x += 6)
+                sg.drawLine ((float) x, (float) st.sky.getHeight(), (float) (x + st.sky.getHeight()), 0.0f, 1.0f);
+        }
+        g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
+
+        st.spin += st.dt * (0.15f + 0.4f * in.level);
+        const auto c = r.getCentre();
+        const float R = juce::jmin (r.getWidth(), r.getHeight()) * 0.36f * (1.0f + 0.08f * in.beat);
+        const int n = bg ? 420 : 720;
+        const float golden = pi * (3.0f - std::sqrt (5.0f));
+        const float tilt = 0.35f + 0.1f * std::sin ((float) in.seconds * 0.2f);
+        struct Pt { Point<float> p; float z, lvl; };
+        std::vector<Pt> pts;
+        pts.reserve ((size_t) n);
+        for (int i = 0; i < n; ++i)
+        {
+            const float y = 1.0f - 2.0f * ((float) i + 0.5f) / (float) n;        // +1 north .. -1 south
+            const float rad = std::sqrt (juce::jmax (0.0f, 1.0f - y * y));
+            const float a = golden * (float) i;
+            const int band = juce::jlimit (0, 23, (int) ((1.0f - (y + 1.0f) * 0.5f) * 23.99f));
+            const float lvl = in.bands[(size_t) (23 - band)];
+            const float push = 1.0f + 0.45f * lvl;
+            r3d::V3 v { std::cos (a) * rad * push, y * push, std::sin (a) * rad * push };
+            v = v.rotatedY (st.spin).rotatedX (tilt);
+            const float persp = 1.0f / (1.0f + v.z * 0.25f);
+            pts.push_back ({ { c.x + v.x * R * persp, c.y - v.y * R * persp }, v.z, lvl });
+        }
+        std::sort (pts.begin(), pts.end(), [] (const Pt& a, const Pt& b) { return a.z > b.z; });
+        const auto c0 = t[Role::meterLow], c1 = t[Role::meterMid], c2 = t[Role::meterHigh];
+        for (auto& p : pts)
+        {
+            const float front = juce::jlimit (0.0f, 1.0f, 0.5f - p.z * 0.5f);   // 1 = facing us
+            const auto col = (p.lvl < 0.5f ? c0.interpolatedWith (c1, p.lvl * 2.0f) : c1.interpolatedWith (c2, (p.lvl - 0.5f) * 2.0f));
+            const float sz = (2.0f + 3.6f * p.lvl) * (0.55f + 0.65f * front) * juce::jmax (1.0f, R / 140.0f);
+            const auto lit = col.interpolatedWith (juce::Colours::white, 0.25f * front);
+            g.setColour (lit.withAlpha (0.3f + 0.7f * front));
+            g.fillEllipse (Rectangle<float> (sz, sz).withCentre (p.p));
+        }
+        // equator and a thin orbit ring
+        g.setColour (t[Role::label].withAlpha (0.12f));
+        g.drawEllipse (Rectangle<float> (R * 2.0f, R * 2.0f * std::sin (tilt) + 1.0f).withCentre (c), 1.0f);
+        g.setColour (t[Role::accent].withAlpha (0.25f + 0.5f * in.beat));
+        g.drawEllipse (Rectangle<float> (R * 3.0f, R * 3.0f * std::sin (tilt) * 0.6f + 1.0f).withCentre (c), 1.0f);
+        if (bg) return;
+        g.setColour (t[Role::labelDim]);
+        g.setFont (labelFont (juce::jmax (8.0f, r.getHeight() * 0.028f)));
+        g.drawText ("SPECTRAL SPHERE  /  BASS S - HIGHS N", r.reduced (10.0f, 8.0f).removeFromTop (14.0f), juce::Justification::centredLeft, false);
+    }
+
+    //==========================================================================
+    //  16  TEST CARD (Signal): a broadcast test card that is also a meter - the
+    //  colour bars rise and fall with the spectrum, the beats tear the picture
+    //  sideways like a lost sync, silence turns it into snow and NO SIGNAL
+    //==========================================================================
+    void paintTestCard (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
+    {
+        const float W = r.getWidth(), H = r.getHeight();
+        g.setColour (Colour (0xff101010));
+        g.fillRect (r);
+        // the picture is drawn in horizontal strips; on a beat some strips slip sideways
+        const int strips = 24;
+        const float sh = H / (float) strips;
+        const Colour bars[] = { Colour (0xffc0c0c0), Colour (0xffc0c000), Colour (0xff00c0c0), Colour (0xff00c000),
+                                Colour (0xffc000c0), Colour (0xffc00000), Colour (0xff0000c0) };
+        const float bw = W / 7.0f;
+        const float tear = in.beat * in.beat;
+        for (int s = 0; s < strips; ++s)
+        {
+            const float y0 = r.getY() + (float) s * sh;
+            const float jitter = (hash (s * 7 + (int) (in.seconds * 20.0)) - 0.5f) * W * 0.12f * tear
+                               + std::sin ((float) in.seconds * 40.0f + (float) s) * 2.0f * in.high;
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (Rectangle<float> (r.getX(), y0, W, sh + 1.0f).toNearestInt());
+            g.addTransform (juce::AffineTransform::translation (jitter, 0.0f));
+            const float u = (float) s / (float) strips;
+            if (u < 0.66f)
+            {
+                // the 7 bars: each a column of the spectrum - lit up to its level
+                for (int b = 0; b < 7; ++b)
+                {
+                    const float lvl = juce::jlimit (0.0f, 1.0f, 0.25f * (in.bands[(size_t) (b * 3)] + in.bands[(size_t) (b * 3 + 1)] + in.bands[(size_t) (b * 3 + 2)]) * 1.5f + (in.silent ? 0.0f : 0.1f));
+                    const float litFrom = 0.66f * (1.0f - lvl);       // the bar fills from its foot
+                    const bool lit = u >= litFrom;
+                    g.setColour (lit ? bars[b] : bars[b].withMultipliedBrightness (0.22f));
+                    g.fillRect (r.getX() + (float) b * bw, y0, bw + 1.0f, sh + 1.0f);
+                    for (int wrap = -1; wrap <= 1; wrap += 2)              // wrapped copy for the slip
+                    {
+                        g.setColour (lit ? bars[b] : bars[b].withMultipliedBrightness (0.22f));
+                        g.fillRect (r.getX() + (float) b * bw + (float) wrap * W, y0, bw + 1.0f, sh + 1.0f);
+                    }
+                }
+            }
+            else if (u < 0.75f)
+            {
+                // the reversed castellations
+                const Colour rev[] = { Colour (0xff0000c0), Colour (0xff131313), Colour (0xffc000c0), Colour (0xff131313),
+                                       Colour (0xff00c0c0), Colour (0xff131313), Colour (0xffc0c0c0) };
+                for (int b = 0; b < 7; ++b) { g.setColour (rev[b]); g.fillRect (r.getX() + (float) b * bw, y0, bw + 1.0f, sh + 1.0f); }
+            }
+            else
+            {
+                // the bottom: the waveform as a white trace on black, plus the grey steps
+                g.setColour (Colour (0xff050505));
+                g.fillRect (r.getX(), y0, W, sh + 1.0f);
+                for (int k = 0; k < 6; ++k)
+                {
+                    g.setColour (Colour::greyLevel ((float) k / 5.0f * 0.85f));
+                    g.fillRect (r.getX() + W * 0.62f + (float) k * W * 0.063f, y0, W * 0.063f + 1.0f, sh + 1.0f);
+                }
+            }
+        }
+        // the waveform monitor in the black band
+        {
+            Path wave;
+            const auto band = Rectangle<float> (r.getX() + W * 0.03f, r.getY() + H * 0.77f, W * 0.56f, H * 0.2f);
+            for (size_t k = 0; k < in.wave.size(); ++k)
+            {
+                const float x = band.getX() + band.getWidth() * (float) k / (float) (in.wave.size() - 1);
+                const float y = band.getCentreY() - in.wave[k] * band.getHeight() * 0.45f;
+                if (k == 0) wave.startNewSubPath (x, y); else wave.lineTo (x, y);
+            }
+            g.setColour (juce::Colours::white.withAlpha (0.9f));
+            g.strokePath (wave, juce::PathStrokeType (1.4f));
+        }
+        // the circle and the cross of the test card
+        {
+            const auto c = Point<float> (r.getCentreX(), r.getY() + H * 0.4f);
+            const float R = H * 0.33f;
+            g.setColour (juce::Colours::white.withAlpha (0.85f));
+            g.drawEllipse (Rectangle<float> (R * 2.0f, R * 2.0f).withCentre (c), 2.0f);
+            g.drawLine (c.x - R, c.y, c.x + R, c.y, 1.0f);
+            g.drawLine (c.x, c.y - R, c.x, c.y + R, 1.0f);
+            const auto box = Rectangle<float> (R * 1.1f, R * 0.32f).withCentre (c);
+            g.setColour (Colour (0xff101010));
+            g.fillRect (box);
+            g.setColour (juce::Colours::white);
+            g.drawRect (box, 1.0f);
+            g.setFont (titleFont (box.getHeight() * 0.62f));
+            g.drawText ("VISUALHZR", box, juce::Justification::centred, false);
+        }
+        // scanlines + snow; silence: snow and NO SIGNAL
+        if (in.silent || in.level < 0.05f)
+        {
+            const int nw = 96, nh = juce::jmax (8, (int) (96.0f * H / juce::jmax (1.0f, W)));
+            if (! st.noise.isValid() || st.noise.getWidth() != nw || st.noise.getHeight() != nh)
+                st.noise = juce::Image (juce::Image::ARGB, nw, nh, true, juce::SoftwareImageType());
+            {
+                juce::Image::BitmapData bd (st.noise, juce::Image::BitmapData::writeOnly);
+                for (int y = 0; y < nh; ++y)
+                    for (int x = 0; x < nw; ++x)
+                    {
+                        const auto v = (juce::uint8) st.rng.nextInt (256);
+                        bd.setPixelColour (x, y, Colour (v, v, v, (juce::uint8) 235));
+                    }
+            }
+            juce::Graphics::ScopedSaveState ss (g);
+            g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
+            g.drawImage (st.noise, r);
+            const auto box = Rectangle<float> (juce::jmin (W * 0.5f, 240.0f), H * 0.14f).withCentre (r.getCentre());
+            g.setColour (Colour (0xcc000000));
+            g.fillRect (box);
+            g.setColour (t[Role::accent]);
+            g.setFont (labelFont (box.getHeight() * 0.42f));
+            g.drawText ("NO SIGNAL", box, juce::Justification::centred, false);
+        }
+        g.setColour (Colour (0x22000000));
+        for (float y = r.getY(); y < r.getBottom(); y += 3.0f) g.fillRect (r.getX(), y, W, 1.0f);
+        juce::ignoreUnused (bg);
+    }
+
+    //==========================================================================
+    //  17  TERMINAL (Phosphor): a green-screen terminal printing what it hears -
+    //  hex dumps of the bands, beat events with the tempo, the level as block
+    //  bars - with an ASCII spectrum on the right and a blinking cursor
+    //==========================================================================
+    void paintTerminal (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
+    {
+        const auto phos = t[Role::beam];
+        g.setColour (t[Role::screen].darker (0.4f));
+        g.fillRect (r);
+        const float fs = juce::jlimit (8.0f, 15.0f, r.getHeight() / 22.0f);
+        const auto font = mono (fs);
+        const float lineH = fs * 1.25f;
+        const float charW = textWidth (font, "M");
+
+        // tempo from the beat intervals
+        const bool hit = in.beat > 0.95f && st.hwBeat <= 0.95f;
+        st.hwBeat = in.beat;
+        if (hit && ! in.silent)
+        {
+            const double gap = in.seconds - st.termLastBeat;
+            if (gap > 0.25 && gap < 1.6) st.termBpm = smooth (st.termBpm <= 0.0f ? (float) (60.0 / gap) : st.termBpm, (float) (60.0 / gap), 1.0f, 3000.0f);
+            st.termLastBeat = in.seconds;
+        }
+        // new lines: faster when it is loud; a beat prints an event
+        st.termAcc += st.dt * (in.silent ? 0.6f : 3.0f + 14.0f * in.level);
+        auto hex2 = [] (int v) { return juce::String::toHexString (juce::jlimit (0, 255, v)).paddedLeft ('0', 2).toUpperCase(); };
+        auto addLine = [&] (const juce::String& l)
+        {
+            st.termLines.add (l);
+            while (st.termLines.size() > 60) st.termLines.remove (0);
+        };
+        if (hit && ! in.silent)
+            addLine ("[BEAT] kick @ " + juce::String (in.seconds - std::floor (in.seconds / 1000.0) * 1000.0, 2) + "s   tempo ~"
+                     + (st.termBpm > 0.0f ? juce::String (juce::roundToInt (st.termBpm)) : juce::String ("---")) + " BPM");
+        if (in.clip) addLine ("!! CLIP  -- signal over 0 dBFS --");
+        while (st.termAcc >= 1.0f)
+        {
+            st.termAcc -= 1.0f;
+            ++st.termCount;
+            if (in.silent) { addLine ("... waiting for signal"); continue; }
+            switch (st.termCount % 4)
+            {
+                case 0:
+                {
+                    juce::String l = juce::String::toHexString (st.termCount * 16).paddedLeft ('0', 4).toUpperCase() + ": ";
+                    for (int b = 0; b < 12; ++b) l << hex2 ((int) (in.bands[(size_t) (b * 2)] * 255.0f)) << " ";
+                    addLine (l);
+                    break;
+                }
+                case 1:
+                {
+                    juce::String bar;
+                    const int nBar = juce::roundToInt (in.level * 24.0f);
+                    for (int k = 0; k < 24; ++k) bar << (k < nBar ? juce::String (juce::CharPointer_UTF8 ("\xe2\x96\x88")) : juce::String ("."));
+                    addLine ("lvl " + bar + "  " + juce::String (juce::roundToInt (in.level * 100.0f)) + "%");
+                    break;
+                }
+                case 2:
+                    addLine ("lo " + juce::String (in.low, 2) + "  mid " + juce::String (in.mid, 2) + "  hi " + juce::String (in.high, 2)
+                             + "  bal " + juce::String (in.balance, 2));
+                    break;
+                default:
+                    addLine ("> analyze --band " + juce::String (st.termCount % 24).paddedLeft ('0', 2) + "  ok  "
+                             + juce::String (juce::roundToInt (in.bands[(size_t) (st.termCount % 24)] * 100.0f)) + "%");
+                    break;
+            }
+        }
+
+        const auto screen = r.reduced (r.getWidth() * 0.03f, r.getHeight() * 0.04f);
+        auto textArea = screen;
+        auto ascii = bg ? Rectangle<float>() : textArea.removeFromRight (juce::jmin (screen.getWidth() * 0.32f, charW * 26.0f));
+        g.setFont (font);
+        // the log, newest at the bottom above the prompt
+        const int rows = juce::jmax (1, (int) (textArea.getHeight() / lineH) - 1);
+        const int firstLine = juce::jmax (0, st.termLines.size() - rows);
+        for (int i = firstLine, row = 0; i < st.termLines.size(); ++i, ++row)
+        {
+            const auto& l = st.termLines[i];
+            const bool event = l.startsWith ("[BEAT]") || l.startsWith ("!!");
+            const auto pos = Rectangle<float> (textArea.getX(), textArea.getY() + (float) row * lineH, textArea.getWidth(), lineH);
+            g.setColour (phos.withAlpha (0.25f));
+            g.drawText (l, pos.translated (0.6f, 0.0f), juce::Justification::centredLeft, false);     // phosphor bloom
+            g.setColour ((event ? (l.startsWith ("!!") ? t[Role::bad] : juce::Colours::white.interpolatedWith (phos, 0.3f)) : phos).withAlpha (0.9f));
+            g.drawText (l, pos, juce::Justification::centredLeft, false);
+        }
+        // the prompt with the blinking cursor
+        {
+            const auto pos = Rectangle<float> (textArea.getX(), textArea.getY() + (float) rows * lineH, textArea.getWidth(), lineH);
+            const juce::String prompt = "visualhzr@phosphor:~$ ";
+            g.setColour (phos);
+            g.drawText (prompt, pos, juce::Justification::centredLeft, false);
+            if (std::fmod ((float) in.seconds, 1.0f) < 0.55f)
+                g.fillRect (pos.getX() + textWidth (font, prompt), pos.getY() + 2.0f, charW, lineH - 4.0f);
+        }
+        // the ASCII spectrum: columns of characters
+        if (! ascii.isEmpty())
+        {
+            g.setColour (phos.withAlpha (0.35f));
+            g.drawRect (ascii.reduced (2.0f), 1.0f);
+            const int colsN = juce::jmax (4, (int) ((ascii.getWidth() - 8.0f) / charW));
+            const int rowsN = juce::jmax (4, (int) ((ascii.getHeight() - 8.0f) / lineH));
+            for (int c = 0; c < colsN; ++c)
+            {
+                const int b = juce::jlimit (0, 23, c * 24 / colsN);
+                const int hgt = juce::roundToInt (in.bands[(size_t) b] * (float) rowsN);
+                for (int row = 0; row < hgt; ++row)
+                {
+                    const float x = ascii.getX() + 4.0f + (float) c * charW;
+                    const float y = ascii.getBottom() - 4.0f - (float) (row + 1) * lineH;
+                    const char* ch = row == hgt - 1 ? "=" : (row > rowsN * 2 / 3 ? "#" : "|");
+                    g.setColour (phos.withAlpha (row > rowsN * 2 / 3 ? 1.0f : 0.75f));
+                    g.drawText (ch, Rectangle<float> (x, y, charW, lineH), juce::Justification::centred, false);
+                }
+            }
+        }
+        // CRT: scanlines and a vignette
+        g.setColour (Colour (0x30000000));
+        for (float y = r.getY(); y < r.getBottom(); y += 3.0f) g.fillRect (r.getX(), y, r.getWidth(), 1.0f);
+        g.setGradientFill (juce::ColourGradient (Colour (0x00000000), r.getCentre(), Colour (0x90000000), r.getTopLeft(), true));
+        g.fillRect (r);
+    }
+
+    //==========================================================================
+    //  18  RADAR (Amber): an amber PPI scope - the sweep turns, the spectrum's
+    //  peaks come up as contacts on their bearings (low on the right, high on
+    //  the left), they fade like real phosphor; the big hits are tracked targets
+    //==========================================================================
+    void paintRadar (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
+    {
+        const auto amber = t[Role::beam];
+        g.setColour (t[Role::screen].darker (0.5f));
+        g.fillRect (r);
+        const auto c = r.getCentre();
+        const float R = juce::jmin (r.getWidth(), r.getHeight()) * 0.46f;
+
+        // rings, bearing ticks and numbers
+        g.setColour (amber.withAlpha (0.25f));
+        for (int k = 1; k <= 4; ++k) g.drawEllipse (Rectangle<float> (R * 0.5f * (float) k, R * 0.5f * (float) k).withCentre (c), 1.0f);
+        g.drawLine (c.x - R, c.y, c.x + R, c.y, 0.8f);
+        g.drawLine (c.x, c.y - R, c.x, c.y + R, 0.8f);
+        g.setFont (mono (juce::jmax (7.5f, R * 0.06f)));
+        for (int deg = 0; deg < 360; deg += 10)
+        {
+            const float a = (float) deg / 180.0f * pi;
+            const auto d = Point<float> (std::sin (a), -std::cos (a));
+            g.setColour (amber.withAlpha (deg % 30 == 0 ? 0.6f : 0.3f));
+            g.drawLine ({ c + d * (R * (deg % 30 == 0 ? 0.93f : 0.96f)), c + d * R }, 1.0f);
+            if (deg % 30 == 0 && ! bg)
+                g.drawText (juce::String (deg).paddedLeft ('0', 3), Rectangle<float> (R * 0.2f, R * 0.08f).withCentre (c + d * (R * 1.06f)), juce::Justification::centred, false);
+        }
+
+        // the sweep: about one turn every 3 s, faster with the music
+        const float prev = st.sweep;
+        st.sweep = std::fmod (st.sweep + st.dt * (1.8f + 2.5f * in.level), 2.0f * pi);
+        // the afterglow wedge behind the beam
+        for (int k = 0; k < 14; ++k)
+        {
+            const float a1 = st.sweep - (float) k * 0.05f, a0 = a1 - 0.05f;
+            Path wedge;
+            wedge.startNewSubPath (c);
+            wedge.addCentredArc (c.x, c.y, R, R, 0.0f, a0, a1, false);
+            wedge.closeSubPath();
+            g.setColour (amber.withAlpha (0.16f * (1.0f - (float) k / 14.0f)));
+            g.fillPath (wedge);
+        }
+        g.setColour (amber);
+        g.drawLine ({ c, c + Point<float> (std::sin (st.sweep), -std::cos (st.sweep)) * R }, 1.6f);
+
+        // contacts: as the beam passes a band's bearing, its level paints a blip (range = level)
+        auto crossed = [&] (float a)
+        {
+            float d0 = std::fmod (a - prev + 4.0f * pi, 2.0f * pi), d1 = std::fmod (st.sweep - prev + 4.0f * pi, 2.0f * pi);
+            return d0 <= d1;
+        };
+        if (! in.silent)
+            for (int b = 0; b < 24; ++b)
+            {
+                const float a = (float) b / 24.0f * 2.0f * pi + 0.13f;
+                if (! crossed (a)) continue;
+                const float lvl = in.bands[(size_t) b];
+                if (lvl < 0.15f) continue;
+                State::Note blip;                   // x = bearing, y = range, drift = strength, kind = target?
+                blip.x = a + (st.rng.nextFloat() - 0.5f) * 0.08f;
+                blip.y = 0.15f + 0.8f * (1.0f - lvl) + (st.rng.nextFloat() - 0.5f) * 0.05f;
+                blip.drift = lvl;
+                blip.start = in.seconds;
+                blip.kind = (in.beat > 0.6f && lvl > 0.6f) ? 1 : 0;
+                st.notes.push_back (blip);
+            }
+        // ground clutter near the centre with the bass
+        for (int i = 0; i < (int) (30.0f * in.low); ++i)
+        {
+            const float a = st.rng.nextFloat() * 2.0f * pi, rr = R * 0.18f * std::sqrt (st.rng.nextFloat());
+            g.setColour (amber.withAlpha (0.25f));
+            g.fillRect (c.x + std::sin (a) * rr, c.y - std::cos (a) * rr, 1.5f, 1.5f);
+        }
+        const float persist = (2.0f * pi) / (1.8f + 2.5f * in.level);           // one turn
+        for (auto& b : st.notes)
+        {
+            const float age = (float) (in.seconds - b.start) / persist;
+            if (age > 1.0f) continue;
+            const auto p = c + Point<float> (std::sin (b.x), -std::cos (b.x)) * (R * b.y);
+            const float a = (1.0f - age) * (0.5f + 0.5f * b.drift);
+            const float sz = 2.0f + 4.0f * b.drift;
+            g.setColour (amber.withAlpha (0.3f * a));
+            g.fillEllipse (Rectangle<float> (sz * 2.5f, sz * 2.5f).withCentre (p));
+            g.setColour (amber.interpolatedWith (juce::Colours::white, 0.3f).withAlpha (a));
+            g.fillEllipse (Rectangle<float> (sz, sz).withCentre (p));
+            if (b.kind == 1 && ! bg)
+            {
+                g.setColour (amber.withAlpha (a));
+                g.drawRect (Rectangle<float> (sz * 4.0f, sz * 4.0f).withCentre (p), 1.0f);
+                g.setFont (mono (juce::jmax (7.0f, R * 0.05f)));
+                g.drawText ("TGT " + juce::String ((int) (b.x / (2.0f * pi) * 24.0f) % 24).paddedLeft ('0', 2),
+                            Rectangle<float> (R * 0.3f, R * 0.07f).withPosition (p.translated (sz * 2.2f, -sz * 2.2f)), juce::Justification::centredLeft, false);
+            }
+        }
+        st.notes.erase (std::remove_if (st.notes.begin(), st.notes.end(), [&] (const State::Note& b) { return (float) (in.seconds - b.start) > persist; }), st.notes.end());
+
+        if (bg) return;
+        g.setColour (amber.withAlpha (0.8f));
+        g.setFont (mono (juce::jmax (8.0f, r.getHeight() * 0.03f)));
+        auto info = r.reduced (10.0f, 8.0f);
+        g.drawText ("RANGE  40 NM", info, juce::Justification::topLeft, false);
+        g.drawText ("SWEEP " + juce::String ((1.8f + 2.5f * in.level) * 60.0f / (2.0f * pi), 1) + " RPM", info, juce::Justification::topRight, false);
+        g.drawText ("CONTACTS " + juce::String ((int) st.notes.size()), info, juce::Justification::bottomLeft, false);
+        if (in.clip && std::fmod ((float) in.seconds * 4.0f, 1.0f) < 0.5f)
+        {
+            g.setColour (t[Role::bad]);
+            g.drawText ("WARNING  OVERLOAD", info, juce::Justification::bottomRight, false);
+        }
+        // CRT scanlines
+        g.setColour (Colour (0x28000000));
+        for (float y = r.getY(); y < r.getBottom(); y += 3.0f) g.fillRect (r.getX(), y, r.getWidth(), 1.0f);
+    }
+
+
 } // namespace
 
 //==============================================================================
@@ -4119,6 +4728,11 @@ void paint (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, cons
             if (! asBackground && characters) paintCockpit (g, area, t, in, st);
             break;
         case fractal:    paintFractal (g, area, t, in, st, asBackground); break;
+        case alley:      paintAlley (g, area, t, in, st, asBackground); break;
+        case sphere:     paintSphere (g, area, t, in, st, asBackground); break;
+        case testcard:   paintTestCard (g, area, t, in, st, asBackground); break;
+        case terminal:   paintTerminal (g, area, t, in, st, asBackground); break;
+        case radar:      paintRadar (g, area, t, in, st, asBackground); break;
         case hyperdrive:
         default:         paintHyperdrive (g, area, t, in, st, asBackground, characters); break;
     }
