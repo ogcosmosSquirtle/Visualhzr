@@ -19,13 +19,14 @@ namespace suite::scene
 {
 
 enum Kind { none = 0, hyperdrive, comic, farm, fighter, dolphin, towers, aurora, lissajous, machine, skyline, tunnel,
-            highway, fractal, alley, sphere, testcard, terminal, radar, numKinds };
+            highway, fractal, alley, sphere, testcard, terminal, radar, thermal, broadcast, numKinds };
 
 inline juce::StringArray names()   { return { "None", "Hyperdrive (3D terrain)", "Comic villain", "Boi Burro (ox + donkey)",
                                               "Fighter jet (cockpit flight)", "Dolphin (car-stereo sea)", "Light towers (3D)",
                                               "Aurora (frozen lake)", "Vector scope (CRT + knobs)", "Reactor core", "Isometric spectrum", "Neon tunnel",
                                               "Highway (night drive)", "Fractals", "Neon alley (rain)", "Spectral sphere",
-                                              "Test card", "Terminal (green screen)", "Radar (amber PPI)" }; }
+                                              "Test card", "Terminal (green screen)", "Radar (amber PPI)", "Thermal drone",
+                                              "Broadcast scopes" }; }
 
 /** Fast motion: this scene should be painted at the full frame rate (60 fps), not 30. */
 inline bool wantsFullRate (int kind)   { return kind == highway; }
@@ -34,7 +35,8 @@ inline bool wantsFullRate (int kind)   { return kind == highway; }
 inline bool needsSpectrum (int kind)
 {
     return kind == hyperdrive || kind == fighter || kind == dolphin || kind == towers || kind == aurora || kind == skyline || kind == tunnel
-        || kind == highway || kind == fractal || kind == alley || kind == sphere || kind == testcard || kind == terminal || kind == radar;
+        || kind == highway || kind == fractal || kind == alley || kind == sphere || kind == testcard || kind == terminal || kind == radar
+        || kind == thermal || kind == broadcast;
 }
 
 /** What the music is doing right now (all 0..1). */
