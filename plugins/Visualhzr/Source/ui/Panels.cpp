@@ -71,9 +71,9 @@ void TopBar::paint (juce::Graphics& g)
 
     logo.removeFromLeft (8.0f);
     // "VISUAL" in the text colour, "HZR" in the accent: the name reads as two parts
-    // The Silent Rider sits high in its box: nudge it down a little to centre it on the plate
+    // Kenjiro Matcha sits a little high in its box: nudge it down to centre it on the plate
     const auto logoFont = suite::titleFont (15.5f);
-    const auto word = logo.translated (0.0f, 2.0f);
+    const auto word = logo.translated (0.0f, 1.0f);
     suite::draw::glitchText (g, "VISUAL", word, t[Role::label], logoFont, juce::Justification::centredLeft, t.grit);
     suite::draw::glitchText (g, "HZR", word.withTrimmedLeft (suite::textWidth (logoFont, "VISUAL")), t[Role::accent], logoFont,
                              juce::Justification::centredLeft, t.grit);

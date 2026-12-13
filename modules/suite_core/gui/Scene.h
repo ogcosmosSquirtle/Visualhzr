@@ -19,14 +19,14 @@ namespace suite::scene
 {
 
 enum Kind { none = 0, hyperdrive, comic, farm, fighter, dolphin, towers, aurora, lissajous, machine, skyline, tunnel,
-            highway, fractal, alley, sphere, testcard, terminal, radar, thermal, broadcast, numKinds };
+            highway, fractal, alley, sphere, testcard, terminal, radar, thermal, broadcast, opart, numKinds };
 
 inline juce::StringArray names()   { return { "None", "Hyperdrive (3D terrain)", "Comic villain", "Boi Burro (ox + donkey)",
                                               "Fighter jet (cockpit flight)", "Dolphin (car-stereo sea)", "Light towers (3D)",
                                               "Aurora (frozen lake)", "Vector scope (CRT + knobs)", "Reactor core", "Isometric spectrum", "Neon tunnel",
                                               "Highway (night drive)", "Fractals", "Neon alley (rain)", "Spectral sphere",
                                               "Test card", "Terminal (green screen)", "Radar (amber PPI)", "Thermal drone",
-                                              "Broadcast scopes" }; }
+                                              "Broadcast scopes", "Op art (black & white)" }; }
 
 /** Fast motion: this scene should be painted at the full frame rate (60 fps), not 30. */
 inline bool wantsFullRate (int kind)   { return kind == highway; }
@@ -36,7 +36,7 @@ inline bool needsSpectrum (int kind)
 {
     return kind == hyperdrive || kind == fighter || kind == dolphin || kind == towers || kind == aurora || kind == skyline || kind == tunnel
         || kind == highway || kind == fractal || kind == alley || kind == sphere || kind == testcard || kind == terminal || kind == radar
-        || kind == thermal || kind == broadcast;
+        || kind == thermal || kind == broadcast || kind == opart;
 }
 
 /** What the music is doing right now (all 0..1). */
@@ -86,6 +86,15 @@ struct State
     std::vector<Spark> sparks;
     std::vector<float> towerH;               // light towers: current heights
     float towerLift = 1.5f;                  // light towers: how high the camera rides
+    std::array<juce::Point<float>, 4> flareAt {};          // thermal: rooftop flares (world positions)
+    std::array<double, 4> flareT { -10.0, -10.0, -10.0, -10.0 };
+    int flareNext = 0;
+    double heliT = -100.0;                                  // thermal: the helicopter's last pass
+    float heliSide = 1.0f;
+    float opPhase = 0.0f, opSpin = 0.0f, opBulge = 0.3f, opDir = 1.0f;   // op art
+    float doseNeedle = 0.0f;               // reactor: the dosimeter's needle (1 = 3.6 R/h, end of scale)
+    juce::Image towerGlow;                 // towers: cached floor glow
+    juce::Colour towerGlowC;
     float alleyZ = 0.0f;                     // neon alley: walked distance
     juce::Image noise;                       // test card: snow
     juce::StringArray termLines;             // terminal: the log

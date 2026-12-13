@@ -497,6 +497,7 @@ void ArtDisplay::layoutChanged()
 {
     endRoam();
     state = {};
+    quality = 0; costMs = 0.0f; calmFrames = 0;     // a new size: measure again from full quality
 }
 
 void ArtDisplay::frame()
@@ -507,7 +508,8 @@ void ArtDisplay::frame()
     const auto now = juce::Time::getMillisecondCounterHiRes();
     // paced on the screen's frames: every frame for fast scenes, every 2nd (~30 fps) otherwise, ~10 fps in standby
     // (thresholds between frame lengths, so the rhythm stays even: no 33/50 ms judder)
-    const double minGap = an.isStandby() ? 90.0 : (suite::scene::wantsFullRate (kind) ? 8.0 : 25.0);
+    double minGap = an.isStandby() ? 90.0 : (suite::scene::wantsFullRate (kind) ? 8.0 : 25.0);
+    if (quality >= 3) minGap = juce::jmax (minGap, 40.0);          // overloaded: ~20 fps
     if (now - lastPaintMs < minGap) return;
     lastPaintMs = now;
     updateRoam();
@@ -549,11 +551,52 @@ void ArtDisplay::endRoam (bool repaintOthers)
     if (repaintOthers) repaintRoamArea (proc, roam.dirty());
 }
 
+void ArtDisplay::adapt (float ms, bool fast)
+{
+    // budget per frame: the scene must leave time for the meters and the host
+    const float budget = fast ? 6.0f : 9.0f;
+    costMs += (ms - costMs) * 0.15f;
+    if (costMs > budget && quality < 3)
+    {
+        ++quality;
+        costMs = budget * 0.6f;      // give the new setting a few frames to show its real cost
+        calmFrames = 0;
+    }
+    else if (quality > 0 && costMs < budget * 0.3f)
+    {
+        if (++calmFrames > 90) { --quality; calmFrames = 0; costMs = budget * 0.5f; }
+    }
+    else calmFrames = 0;
+}
+
 void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto& t = theme();
+    const int kind = t.artKind();
     state.softwareImages = suite::draw::inTransparentWindow (*this);
-    suite::scene::paint (g, r, t, an.scene, state, t.artKind(), false);
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    const float k = quality == 0 ? 1.0f : (quality == 1 ? 0.75f : 0.5f);
+    if (k >= 1.0f)
+    {
+        buffer = {};
+        suite::scene::paint (g, r, t, an.scene, state, kind, false);
+    }
+    else
+    {
+        // reduced internal resolution, scaled up to the screen
+        const int iw = juce::jmax (1, juce::roundToInt (r.getWidth() * k)), ih = juce::jmax (1, juce::roundToInt (r.getHeight() * k));
+        if (! buffer.isValid() || buffer.getWidth() != iw || buffer.getHeight() != ih)
+            buffer = state.softwareImages ? juce::Image (juce::Image::RGB, iw, ih, false, juce::SoftwareImageType())
+                                          : juce::Image (juce::Image::RGB, iw, ih, false);
+        {
+            juce::Graphics bg (buffer);
+            bg.addTransform (juce::AffineTransform::translation (-r.getX(), -r.getY()).scaled ((float) iw / r.getWidth(), (float) ih / r.getHeight()));
+            suite::scene::paint (bg, r, t, an.scene, state, kind, false);
+        }
+        g.drawImage (buffer, r);
+    }
+    if (! an.isStandby())
+        adapt ((float) (juce::Time::getMillisecondCounterHiRes() - t0), suite::scene::wantsFullRate (kind));
 }
 
 } // namespace visualhzr

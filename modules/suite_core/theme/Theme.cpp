@@ -202,7 +202,7 @@ const std::vector<Theme>& Theme::factoryPresets()
       const std::pair<const char*, int> arts[] = {
           { "Grime", scene::thermal }, { "Rust", scene::machine }, { "Lab Cream", scene::skyline }, { "Carbon", scene::sphere },
           { "Phosphor", scene::terminal }, { "Amber", scene::radar }, { "Arctic", scene::aurora }, { "Dusk", scene::tunnel },
-          { "Oscilloscope", scene::lissajous }, { "Tower Boot", scene::towers }, { "Signal", scene::broadcast } };
+          { "Oscilloscope", scene::lissajous }, { "Tower Boot", scene::towers }, { "Signal", scene::opart } };
       for (auto& t : list)
           for (auto& [name, kind] : arts)
               if (t.name == name) t.art = kind;

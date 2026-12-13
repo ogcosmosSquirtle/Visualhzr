@@ -169,6 +169,7 @@ public:
 
         juce::Desktop::setMousePosition ({ 4000, 4000 });   // no hover/tooltips in screenshots
         juce::SharedResourcePointer<suite::ThemeManager> tm;
+        juce::SharedResourcePointer<suite::Fonts> fontsKeepAlive;   // as the plugin does
         tm->getSuiteSettings().setValue ("guideSeen2", true);
         if (auto name = arg ("--theme"); name.isNotEmpty())
             for (auto& t : tm->getAllThemes())
@@ -188,7 +189,8 @@ public:
             suite::scene::Input in;
             const auto dir = juce::File (arg ("--bench-out"));
             double ms = 0.0; int n = 0;
-            for (int i = 0; i < 30 * 24; ++i)
+            const int numFrames = arg ("--frames", "720").getIntValue();
+            for (int i = 0; i < numFrames; ++i)
             {
                 in.seconds = 10.0 + i / 30.0;
                 const float song = i < 60 ? 0.0f : 0.5f + 0.4f * std::sin ((float) i / 90.0f);
@@ -404,14 +406,38 @@ public:
         window->setVisible (true);
         // a virtual X server may never send a refresh signal: drive the frames ourselves
         // ...and paint offscreen (a headless X server may not flush repaints), so animations advance like on screen
-        frameDriver = std::make_unique<FrameDriver> ([this]
+        const bool benchUi = args.contains ("--bench-ui");
+        frameDriver = std::make_unique<FrameDriver> ([this, benchUi]
         {
             if (auto* e = dynamic_cast<visualhzr::VisualhzrEditor*> (editor.get()))
             {
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
                 e->driveFrame();
-                if ((++drivenFrames & 1) == 0) juce::ignoreUnused (e->createComponentSnapshot (e->getLocalBounds(), true, 1.0f));
+                if (benchUi)
+                {
+                    // like the real app: paint only what the frame invalidated
+                    if (auto* peer = e->getPeer()) peer->performAnyPendingRepaintsNow();
+                }
+                else if ((++drivenFrames & 1) == 0) juce::ignoreUnused (e->createComponentSnapshot (e->getLocalBounds(), true, 1.0f));
+                if (benchUi && juce::Time::getMillisecondCounterHiRes() > benchStart)
+                {
+                    benchMs += juce::Time::getMillisecondCounterHiRes() - t0;
+                    ++benchFrames;
+                }
             }
         });
+        if (benchUi)
+        {
+            // whole interface (every panel + the background) per frame, after a 2 s warm-up
+            benchStart = juce::Time::getMillisecondCounterHiRes() + 2000.0;
+            const auto secs = juce::jmax (1.0, arg ("--bench-ui").getDoubleValue());
+            juce::Timer::callAfterDelay (2000 + (int) (secs * 1000.0), [this]
+            {
+                std::printf ("UI %s: %.2f ms/frame over %d frames\n", juce::SharedResourcePointer<suite::ThemeManager>()->current().name.toRawUTF8(), benchMs / juce::jmax (1, benchFrames), benchFrames);
+                std::fflush (stdout);
+                quit();
+            });
+        }
 
         if (args.contains ("--minibar")) proc->setMiniBarVisible (true);
 
@@ -460,6 +486,9 @@ public:
             });
         }
     }
+
+    double benchStart = 1.0e300, benchMs = 0.0;
+    int benchFrames = 0;
 
     void shutdown() override
     {

@@ -634,7 +634,7 @@ namespace
             }
             L.haze = hud.withMultipliedBrightness (0.5f);
             L.camH = 5.0f; L.horizon = horizon; L.halfWidth = 24.0f; L.speed = 1.7f; L.valley = 0.16f;
-            L.numRows = 30; L.glowRows = 4;
+            L.numRows = 24; L.glowRows = 2;
             L.extend = ext;
             drawTerrain (g, r, in, st, L, bg);
 
@@ -682,7 +682,7 @@ namespace
             // the world is drawn upright into a layer, then the layer is rotated once:
             // much cheaper than rotating every shape
             // (at 2/3 resolution: the night-vision picture is soft anyway, the HUD on top stays sharp)
-            constexpr float k = 0.66f;
+            constexpr float k = 0.5f;
             const auto layerArea = r.expanded (ext).toNearestInt();
             const int lw = juce::jmax (1, juce::roundToInt ((float) layerArea.getWidth() * k)), lh = juce::jmax (1, juce::roundToInt ((float) layerArea.getHeight() * k));
             if (st.layer.getWidth() != lw || st.layer.getHeight() != lh)
@@ -1444,15 +1444,19 @@ namespace
         if (! bg)
         {
             const auto caption = in.silent ? juce::String ("LATER THAT NIGHT...") : juce::String ("MEANWHILE, IN THE MIX...");
-            const auto f = comicFont (juce::jlimit (12.0f, 22.0f, r.getHeight() * 0.075f));
-            const auto w = juce::jmin (r.getWidth() * 0.6f, suite::textWidth (f, caption) + 16.0f);
-            auto box = Rectangle<float> (w, f.getHeight() + 10.0f).withPosition (r.getX() + 8.0f, r.getY() + 22.0f);
+            // sized by the short side; a narrow window gets the caption on two or three lines, never cut
+            const auto f = comicFont (juce::jlimit (11.0f, 22.0f, juce::jmin (r.getHeight() * 0.075f, r.getWidth() * 0.085f)));
+            const float maxW = juce::jmax (40.0f, (r.getWidth() > r.getHeight() ? r.getWidth() * 0.6f : r.getWidth() - 16.0f));
+            const float textW = suite::textWidth (f, caption);
+            const int lines = juce::jlimit (1, 3, (int) std::ceil (textW / juce::jmax (1.0f, maxW - 14.0f)));
+            const float w = lines == 1 ? textW + 16.0f : maxW;
+            auto box = Rectangle<float> (w, f.getHeight() * (float) lines * 1.05f + 10.0f).withPosition (r.getX() + 8.0f, r.getY() + 22.0f);
             g.setColour (yellow);
             g.fillRect (box);
             g.setColour (ink);
             g.drawRect (box, 2.0f);
             g.setFont (f);
-            g.drawText (caption, box.reduced (6.0f, 0.0f), juce::Justification::centredLeft, true);
+            g.drawFittedText (caption, box.reduced (6.0f, 4.0f).toNearestInt(), juce::Justification::centredLeft, lines, 0.9f);
             // panel border
             g.drawRect (r.reduced (2.0f), 3.0f);
         }
@@ -1865,10 +1869,11 @@ namespace
         FarmLayout L;
         L.groundY = r.getY() + r.getHeight() * 0.88f;
         const bool tall = r.getHeight() > r.getWidth() * 1.2f;       // a tall window: the animals fill the width
-        L.s = juce::jmin (r.getHeight() / 270.0f, r.getWidth() / (bg ? 900.0f : (tall ? 300.0f : 520.0f)));
+        L.s = juce::jmin (r.getHeight() / 270.0f, r.getWidth() / (bg ? 900.0f : (tall ? 350.0f : 520.0f)));
         L.treeX = r.getX() + r.getWidth() * 0.12f;
-        L.donkeyAt = { r.getX() + r.getWidth() * (bg ? 0.36f : 0.32f), L.groundY + 2.0f };
-        L.oxAt     = { r.getX() + r.getWidth() * (bg ? 0.66f : 0.72f), L.groundY + 4.0f };
+        // a tall window: closer together, so the ox (the bigger one, on the right) is not cut by the edge
+        L.donkeyAt = { r.getX() + r.getWidth() * (bg ? 0.36f : (tall ? 0.28f : 0.32f)), L.groundY + 2.0f };
+        L.oxAt     = { r.getX() + r.getWidth() * (bg ? 0.66f : (tall ? 0.64f : 0.72f)), L.groundY + 4.0f };
         return L;
     }
 
@@ -2214,8 +2219,11 @@ namespace
         // along the top of the screen): a long row of towers across the whole width - a 3D spectrum city.
         const float aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight());
         const bool strip = aspect > 2.2f;
-        const int nx = strip ? 8 : 6, nz = nx;
+        const bool tall = aspect < 0.8f;
+        const int nx = strip ? 8 : (tall ? 4 : 6), nz = nx;
         const float spacing = strip ? 2.9f : 2.2f;
+        // a tall window: fewer, chunkier towers, stretched up into the height of the window
+        const float heightScale = tall ? juce::jlimit (1.0f, 4.5f, 0.75f / juce::jmax (0.1f, aspect)) : 1.0f;
         if ((int) st.towerH.size() != nx * nz) st.towerH.assign ((size_t) (nx * nz), 1.0f);
 
         r3d::Camera cam;
@@ -2227,9 +2235,18 @@ namespace
             cam.yaw = std::atan2 (-cam.eye.x, -cam.eye.z);
             cam.pitch = 0.38f;               // looking down at the whole field
             cam.focal = 1.25f * juce::jmin (1.0f, r.getHeight() * 1.5f / juce::jmax (1.0f, r.getWidth()));
-            if (r.getHeight() > r.getWidth())           // a tall window: the lens follows the height instead
-                cam.focal = 1.25f * 0.62f * r.getHeight() / juce::jmax (1.0f, r.getWidth());
             cam.horizon = 0.42f;
+            if (tall)
+            {
+                // a tall window: framed by its width (the whole field stays in), the camera low and
+                // looking up a little, so the towers rise into the height of the window with the music
+                const float R2 = 11.0f;
+                cam.eye = { R2 * std::sin (a), 1.6f, -R2 * std::cos (a) };
+                cam.yaw = std::atan2 (-cam.eye.x, -cam.eye.z);
+                cam.pitch = -0.12f;
+                cam.focal = 1.9f;
+                cam.horizon = 0.84f;
+            }
         }
         else
         {
@@ -2265,8 +2282,8 @@ namespace
                 const float target = 1.0f + 2.2f * hash (i * 7 + j) + 7.0f * in.bands[(size_t) b] * (1.0f - 0.3f * dist);
                 auto& h = st.towerH[(size_t) (i * nz + j)];
                 h = smooth (h, target, st.dt, target > h ? 60.0f : 300.0f);
-                const float height = h;
-                const float w = 0.55f;
+                const float height = h * heightScale;
+                const float w = tall ? 0.7f : 0.55f;
                 const r3d::V3 p0 { cx - w, 0, cz - w }, p1 { cx + w, 0, cz - w }, p2 { cx + w, 0, cz + w }, p3 { cx - w, 0, cz + w };
                 const r3d::V3 q0 { cx - w, height, cz - w }, q1 { cx + w, height, cz - w }, q2 { cx + w, height, cz + w }, q3 { cx - w, height, cz + w };
                 const auto side = colFor (dist, 0.38f), top = juce::Colours::white.interpolatedWith (glowC, 0.35f).withAlpha (0.85f);
@@ -2278,10 +2295,21 @@ namespace
                 if (toEye.x < 0.0f) { tris.push_back ({ p3, p0, q0, side }); tris.push_back ({ p3, q0, q3, side }); }   // -x face
                 tris.push_back ({ q0, q1, q2, top });  tris.push_back ({ q0, q2, q3, top });
             }
-        // floor glow
-        g.setGradientFill (juce::ColourGradient (glowC.withAlpha (0.18f), r.getCentreX(), r.getY() + r.getHeight() * 0.62f,
-                                                 glowC.withAlpha (0.0f), r.getX(), r.getBottom(), true));
-        g.fillRect (r);
+        // floor glow (a radial gradient over the whole view: cached, it only changes with the size or colour)
+        {
+            const auto sz = r.getSmallestIntegerContainer().withZeroOrigin();
+            if (! st.towerGlow.isValid() || st.towerGlow.getBounds() != sz || st.towerGlowC != glowC)
+            {
+                st.towerGlow = newImage (st, juce::Image::ARGB, sz, true);
+                st.towerGlowC = glowC;
+                juce::Graphics gg (st.towerGlow);
+                const auto lr = sz.toFloat();
+                gg.setGradientFill (juce::ColourGradient (glowC.withAlpha (0.18f), lr.getCentreX(), lr.getHeight() * 0.62f,
+                                                          glowC.withAlpha (0.0f), 0.0f, lr.getBottom(), true));
+                gg.fillAll();
+            }
+            g.drawImageAt (st.towerGlow, (int) r.getX(), (int) r.getY());
+        }
         r3d::Light light;
         light.direction = { 0.3f, 1.0f, -0.5f };
         light.ambient = 0.7f;
@@ -2453,7 +2481,7 @@ namespace
             {
                 const float x = r.getX() + W * hash (i * 13 + 5);
                 if (x > r.getX() + W * 0.62f && x < r.getX() + W * 0.78f) continue;       // room for the cabin
-                const float h = H * (0.05f + 0.07f * hash (i * 7));
+                const float h = juce::jmin (H, W * 1.1f) * (0.05f + 0.07f * hash (i * 7));   // a tall window: sized by the width
                 const float y = shoreY + 2.0f;
                 pines.addTriangle (x - h * 0.28f, y, x + h * 0.28f, y, x, y - h);
                 pines.addTriangle (x - h * 0.22f, y - h * 0.35f, x + h * 0.22f, y - h * 0.35f, x, y - h * 1.15f);
@@ -2461,8 +2489,8 @@ namespace
             g.setColour (Colour (0xff04101c));
             g.fillPath (pines);
 
-            const float cw = H * 0.12f, ch = cw * 0.6f;
-            const auto cab = Rectangle<float> (cw, ch).withPosition (r.getX() + W * 0.68f, shoreY - ch + 2.0f);
+            const float cw = juce::jmin (H * 0.12f, W * 0.24f), ch = cw * 0.6f;
+            const auto cab = Rectangle<float> (cw, ch).withPosition (juce::jmin (r.getX() + W * 0.68f, r.getRight() - cw * 1.25f), shoreY - ch + 2.0f);
             g.setColour (Colour (0xff1a1410));
             g.fillRect (cab);
             Path roof;
@@ -2854,6 +2882,8 @@ namespace
         }
     }
 
+    void dosimeter (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, float unit, float sh);
+
     void paintReactor (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         const auto hot = t[Role::accent], beam = t[Role::beam], alt = t[Role::beamAlt];
@@ -3051,7 +3081,8 @@ namespace
 
         if (bg) return;
         // hazard stripes top and bottom, crawling with the music; the containment readout
-        const float sh = juce::jmax (6.0f, r.getHeight() * 0.045f);
+        // stripe height from the short side: a tall window must not get giant stripes
+        const float sh = juce::jlimit (6.0f, 18.0f, unit * 0.045f);
         st.tunnelZ += st.dt * (10.0f + 60.0f * in.level);
         const auto yellow = t[Role::warn];
         hazardStripes (g, r.withHeight (sh), yellow, dark.darker (0.6f), st.tunnelZ);
@@ -3116,6 +3147,106 @@ namespace
             g.setFont (sans (juce::jmax (7.0f, gr * 0.28f)));
             g.drawText ("PSI", Rectangle<float> (gr, gr * 0.4f).withCentre (gc.translated (0.0f, gr * 0.45f)), juce::Justification::centred, false);
         }
+        dosimeter (g, r, t, in, st, unit, sh);
+    }
+
+    /** The radiation trefoil, centred on c, outer radius R. */
+    Path trefoil (Point<float> c, float R)
+    {
+        Path p;
+        p.addEllipse (Rectangle<float> (R * 0.36f, R * 0.36f).withCentre (c));
+        for (int k = 0; k < 3; ++k)
+        {
+            const float a0 = -pi * 0.5f + (float) k * pi * 2.0f / 3.0f - pi / 6.0f;   // blades up, lower right, lower left
+            Path blade;
+            blade.addPieSegment (Rectangle<float> (R * 2.0f, R * 2.0f).withCentre (c), a0 + pi * 0.5f, a0 + pi * 0.5f + pi / 3.0f, 0.3f);
+            p.addPath (blade);
+        }
+        return p;
+    }
+
+    /** Bottom right of the reactor: a field dosimeter.  Loud music pins its needle at the end of the
+        scale, 3.6 R/h ("not great, not terrible"); a clip sends it off the chart: 15 000 R/h. */
+    void dosimeter (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, float unit, float sh)
+    {
+        const float w = juce::jlimit (92.0f, 150.0f, unit * 0.30f), h = w * 0.66f;
+        if (r.getWidth() < w * 2.4f && r.getHeight() < h * 4.0f) return;        // no room beside the core
+        const auto box = Rectangle<float> (w, h).withPosition (r.getRight() - w - 8.0f, r.getBottom() - sh - h - 8.0f);
+
+        if (in.clip) st.lastClip = in.seconds;
+        const bool crisis = in.seconds - st.lastClip < 3.0;
+        const bool blink = std::fmod (in.seconds * 5.0, 1.0) < 0.55;
+        st.doseNeedle = smooth (st.doseNeedle, crisis ? 1.25f : juce::jlimit (0.0f, 1.0f, in.level * 1.3f), st.dt, crisis ? 40.0f : 180.0f);
+        const float reading = 3.6f * juce::jmin (1.0f, st.doseNeedle);
+        const bool pinned = ! crisis && reading > 3.55f;
+
+        // the case: olive drab, a darker bezel, stencilled name
+        const auto olive = Colour (0xff4d5a3b), oliveDark = Colour (0xff2c3423);
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.fillRoundedRectangle (box.translated (2.0f, 3.0f), 5.0f);
+        g.setColour (olive);
+        g.fillRoundedRectangle (box, 5.0f);
+        g.setColour (oliveDark);
+        g.drawRoundedRectangle (box.reduced (0.5f), 5.0f, 1.5f);
+        auto in2 = box.reduced (w * 0.06f, h * 0.07f);
+        g.setColour (Colour (0xffd9d4b8).withAlpha (0.8f));
+        g.setFont (mono (juce::jmax (7.0f, w * 0.07f), true));
+        g.drawText (juce::CharPointer_UTF8 ("\xd0\x94\xd0\x9f-5\xd0\x92  DOSIMETER"), in2.removeFromTop (h * 0.13f), juce::Justification::centredLeft, false);
+
+        // analogue scale 0 .. 3.6 in a cream window
+        auto dial = in2.removeFromTop (in2.getHeight() * 0.56f);
+        g.setColour (Colour (0xffe9e1c4));
+        g.fillRoundedRectangle (dial, 3.0f);
+        const auto pc = Point<float> (dial.getCentreX(), dial.getBottom() - 2.0f);
+        const float rad = juce::jmin (dial.getWidth() * 0.46f, dial.getHeight() * 0.9f);
+        const float a0 = -pi * 0.38f, a1 = pi * 0.38f;
+        g.setColour (Colour (0xffb3261e));
+        {
+            Path red;
+            red.addCentredArc (pc.x, pc.y, rad * 0.86f, rad * 0.86f, 0.0f, a0 + (a1 - a0) * 0.8f, a1, true);
+            g.strokePath (red, juce::PathStrokeType (rad * 0.08f));
+        }
+        g.setColour (Colour (0xff22201a));
+        for (int i = 0; i <= 12; ++i)
+        {
+            const float a = a0 + (a1 - a0) * (float) i / 12.0f;
+            const auto dir = Point<float> (std::sin (a), -std::cos (a));
+            const float l = (i % 3 == 0) ? 0.16f : 0.08f;
+            g.drawLine ({ pc + dir * (rad * (0.95f - l)), pc + dir * (rad * 0.95f) }, i % 3 == 0 ? 1.2f : 0.8f);
+        }
+        {
+            // the needle; past the end of the scale (and shaking) when the reactor is gone
+            const float shake = crisis ? std::sin ((float) in.seconds * 70.0f) * 0.05f : 0.0f;
+            const float a = a0 + (a1 - a0) * juce::jmin (1.18f, st.doseNeedle) + shake;
+            g.setColour (Colour (0xff15130f));
+            g.drawLine ({ pc, pc + Point<float> (std::sin (a), -std::cos (a)) * (rad * 0.92f) }, 1.4f);
+            g.fillEllipse (Rectangle<float> (rad * 0.12f, rad * 0.12f).withCentre (pc));
+        }
+
+        // digital readout with the trefoil
+        auto lcd = in2.reduced (0.0f, in2.getHeight() * 0.08f);
+        g.setColour (Colour (0xff141811));
+        g.fillRoundedRectangle (lcd, 2.0f);
+        const auto tre = lcd.removeFromLeft (lcd.getHeight()).reduced (lcd.getHeight() * 0.14f);
+        const auto hazard = crisis ? (blink ? t[Role::bad] : t[Role::bad].darker (0.6f)) : Colour (0xffe8c547).withAlpha (pinned ? 1.0f : 0.55f);
+        g.setColour (hazard);
+        g.fillPath (trefoil (tre.getCentre(), tre.getWidth() * 0.5f));
+        g.setFont (mono (juce::jmax (8.0f, lcd.getHeight() * 0.62f), true));
+        g.setColour (crisis ? (blink ? t[Role::bad] : t[Role::bad].withAlpha (0.35f)) : Colour (0xffb8f08a));
+        g.drawFittedText (crisis ? juce::String ("15 000 R/h") : juce::String (reading, 1) + " R/h", lcd.toNearestInt().reduced (3, 0),
+                          juce::Justification::centredRight, 1, 0.6f);
+
+        // the verdict, under the case
+        if (pinned || crisis)
+        {
+            const auto cap = Rectangle<float> (box.getX() - w * 0.4f, box.getY() - h * 0.24f, w * 1.4f, h * 0.2f);
+            g.setFont (mono (juce::jmax (7.5f, h * 0.13f), true));
+            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            g.fillRect (cap.withSizeKeepingCentre (juce::jmin (cap.getWidth(), textWidth (g.getCurrentFont(), crisis ? "IT'S NOT 3.6. IT'S 15 000." : "NOT GREAT, NOT TERRIBLE.") + 10.0f), cap.getHeight()).withRightX (box.getRight()));
+            g.setColour (crisis ? t[Role::bad] : Colour (0xffd9d4b8));
+            g.drawFittedText (crisis ? "IT'S NOT 3.6. IT'S 15 000." : "NOT GREAT, NOT TERRIBLE.", cap.toNearestInt().withRightX ((int) box.getRight()).reduced (4, 0),
+                              juce::Justification::centredRight, 1, 0.6f);
+        }
     }
 
     //==========================================================================
@@ -3133,8 +3264,9 @@ namespace
         // a wide, low strip gets a flatter view with fewer rows, so the blocks stay big
         const float aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight());
         const bool strip = aspect > 2.2f;
+        const bool tallIso = aspect < 0.8f;          // a tall window: time runs up the screen
         constexpr int bands = 24;
-        const int depth = strip ? 10 : 18;
+        const int depth = strip ? 10 : (tallIso ? juce::jlimit (14, 36, (int) (r.getHeight() / 28.0f)) : 18);
         if ((int) st.rows.size() != depth)
         {
             st.rows.assign ((size_t) depth, {});
@@ -3159,7 +3291,17 @@ namespace
         const float cellH = cellW * slope;
         const auto origin = Point<float> (r.getCentreX() - (float) (bands - depth) * cellW * 0.5f,
                                           r.getBottom() - r.getHeight() * 0.05f - (float) (bands + depth) * cellH);
-        auto iso = [&] (float i, float j, float hgt) { return Point<float> (origin.x + (i - j) * cellW, origin.y + (i + j) * cellH - hgt); };
+        // a tall window: an oblique view instead, bands across, the rows stacked up the height
+        // (newest at the bottom), each row a little to the left of the one in front of it
+        const float tCellW = r.getWidth() * 0.9f / ((float) bands + (float) depth * 0.3f);
+        const float tMaxH = r.getHeight() * 0.1f;
+        const float tRowH = (r.getHeight() * 0.9f - tMaxH) / (float) depth;
+        const auto tOrigin = Point<float> (r.getX() + r.getWidth() * 0.05f, r.getY() + r.getHeight() * 0.05f + tMaxH);
+        auto iso = [&] (float i, float j, float hgt)
+        {
+            if (tallIso) return Point<float> (tOrigin.x + i * tCellW + j * tCellW * 0.3f, tOrigin.y + j * tRowH - hgt * (tMaxH / maxH));
+            return Point<float> (origin.x + (i - j) * cellW, origin.y + (i + j) * cellH - hgt);
+        };
 
         const auto c0 = t[Role::meterLow], c1 = t[Role::meterMid], c2 = t[Role::meterHigh];
         auto heat = [&] (float v) { return v < 0.5f ? c0.interpolatedWith (c1, v * 2.0f) : c1.interpolatedWith (c2, (v - 0.5f) * 2.0f); };
@@ -3790,10 +3932,12 @@ namespace
         g.strokePath (frame, juce::PathStrokeType (1.0f));
 
         // rear-view mirror: the road behind, with a car's headlights following us
-        const auto mirror = Rectangle<float> (W * 0.2f, H * 0.075f).withCentre ({ X + W * 0.56f, Y + H * 0.1f });
+        // sizes from a landscape reference height, so a tall window gets a normal mirror and dice
+        const float Hs = juce::jmin (H, W * 0.75f);
+        const auto mirror = Rectangle<float> (W * 0.2f, Hs * 0.075f).withCentre ({ X + W * 0.56f, Y + H * 0.05f + Hs * 0.05f });
         g.setColour (trim);
-        g.fillRect (Rectangle<float> (W * 0.012f, H * 0.06f).withCentre ({ mirror.getCentreX(), Y + H * 0.05f }));
-        g.fillRoundedRectangle (mirror.expanded (3.0f), H * 0.03f);
+        g.fillRect (Rectangle<float> (W * 0.012f, mirror.getY() - Y).withPosition (mirror.getCentreX() - W * 0.006f, Y));
+        g.fillRoundedRectangle (mirror.expanded (3.0f), Hs * 0.03f);
         {
             juce::Graphics::ScopedSaveState s (g);
             g.reduceClipRegion (mirror.toNearestInt());
@@ -3810,12 +3954,12 @@ namespace
             }
         }
         g.setColour (trimHi);
-        g.drawRoundedRectangle (mirror.expanded (3.0f), H * 0.03f, 1.2f);
+        g.drawRoundedRectangle (mirror.expanded (3.0f), Hs * 0.03f, 1.2f);
 
         // fuzzy dice hanging from the mirror
         {
             const auto pivot = Point<float> (mirror.getCentreX() - mirror.getWidth() * 0.3f, mirror.getBottom() + 3.0f);
-            const float len = H * 0.12f, d = H * 0.045f;
+            const float len = Hs * 0.12f, d = Hs * 0.045f;
             for (int i = 0; i < 2; ++i)
             {
                 const float a = st.dice * (1.0f + 0.25f * (float) i) + (i == 0 ? -0.08f : 0.1f);
@@ -4838,10 +4982,19 @@ namespace
         const auto c = r.getCentre();
         const float camX = st.alleyZ * 0.6f, camY = st.alleyZ;
 
+        const auto toScreen = juce::AffineTransform::translation (-camX, -camY).rotated (st.spin).scaled (zoom).translated (c.x, c.y);
+        // a strong beat sets a rooftop flaring (anchored to the city, so it drifts away with it)
+        const bool newBeat = in.beat > 0.95f && st.hwBeat <= 0.95f && ! in.silent;
+        if (newBeat)
+        {
+            const auto at = (c + Point<float> ((st.rng.nextFloat() - 0.5f) * unit * 0.8f, (st.rng.nextFloat() - 0.5f) * unit * 0.6f)).transformedBy (toScreen.inverted());
+            st.flareAt[(size_t) st.flareNext] = at;
+            st.flareT[(size_t) st.flareNext] = in.seconds;
+            st.flareNext = (st.flareNext + 1) % (int) st.flareAt.size();
+        }
         {
         juce::Graphics::ScopedSaveState ss (g);
         g.reduceClipRegion (r.toNearestInt());
-        const auto toScreen = juce::AffineTransform::translation (-camX, -camY).rotated (st.spin).scaled (zoom).translated (c.x, c.y);
         g.addTransform (toScreen);
         const float span = juce::jmax (r.getWidth(), r.getHeight()) / zoom * 0.8f + pitch * 2.0f;
         const int i0 = (int) std::floor ((camX - span) / pitch), i1 = (int) std::ceil ((camX + span) / pitch);
@@ -4888,6 +5041,52 @@ namespace
                 g.fillRoundedRectangle (car.withHeight (3.0f).translated (0.0f, k % 2 == 0 ? 4.0f : 0.0f), 1.0f);   // the hot engine
             }
         juce::ignoreUnused (lanes);
+        // the flares: a white-hot core and a heat ring spreading over the roofs
+        for (size_t k = 0; k < st.flareAt.size(); ++k)
+        {
+            const float age = (float) (in.seconds - st.flareT[k]);
+            if (age < 0.0f || age > 2.2f) continue;
+            const float a = 1.0f - age / 2.2f;
+            const auto p = st.flareAt[k];
+            const float rr = 8.0f + age * 46.0f;
+            g.setColour (ironbow (0.6f + 0.4f * a).withAlpha (0.55f * a));
+            g.drawEllipse (Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (p), 2.0f + 5.0f * a);
+            const float core = 6.0f + 16.0f * a;
+            g.setColour (ironbow (0.75f).withAlpha (0.7f * a));
+            g.fillEllipse (Rectangle<float> (core * 2.0f, core * 2.0f).withCentre (p));
+            g.setColour (ironbow (1.0f).withAlpha (a));
+            g.fillEllipse (Rectangle<float> (core, core).withCentre (p));
+        }
+        }
+
+        // a helicopter crosses now and then: hot engine, the rotor a white-hot blur
+        if (! in.silent && in.seconds - st.heliT > 16.0 && in.level > 0.3f) { st.heliT = in.seconds; st.heliSide = st.rng.nextBool() ? 1.0f : -1.0f; }
+        {
+            const float ph = (float) (in.seconds - st.heliT) / 7.0f;
+            if (ph >= 0.0f && ph <= 1.0f)
+            {
+                const float hs = unit * 0.18f;
+                const float x = st.heliSide > 0.0f ? r.getX() - hs + (r.getWidth() + hs * 2.0f) * ph : r.getRight() + hs - (r.getWidth() + hs * 2.0f) * ph;
+                const auto p = Point<float> (x, r.getY() + r.getHeight() * (0.3f + 0.15f * std::sin (ph * 3.0f)));
+                juce::Graphics::ScopedSaveState hs2 (g);
+                g.reduceClipRegion (r.toNearestInt());
+                g.addTransform (juce::AffineTransform::scale (st.heliSide, 1.0f, p.x, p.y));
+                g.setColour (ironbow (0.62f));
+                g.fillEllipse (Rectangle<float> (hs * 0.9f, hs * 0.42f).withCentre (p));                      // body
+                g.drawLine (p.x - hs * 0.4f, p.y, p.x - hs * 1.15f, p.y - hs * 0.06f, hs * 0.1f);             // tail boom
+                g.setColour (ironbow (0.97f));
+                g.fillEllipse (Rectangle<float> (hs * 0.3f, hs * 0.2f).withCentre (p.translated (-hs * 0.1f, -hs * 0.05f)));   // engine
+                g.setColour (ironbow (0.9f).withAlpha (0.18f));
+                g.fillEllipse (Rectangle<float> (hs * 1.7f, hs * 1.7f).withCentre (p));                         // rotor disc
+                const float ra = (float) in.seconds * 31.0f;
+                g.setColour (ironbow (0.95f).withAlpha (0.8f));
+                for (int k = 0; k < 2; ++k)
+                {
+                    const float a = ra + (float) k * pi * 0.5f;
+                    const auto d = Point<float> (std::cos (a), std::sin (a)) * hs * 0.85f;
+                    g.drawLine ({ p - d, p + d }, 1.6f);
+                }
+            }
         }
 
         // grain + scanlines
@@ -4922,16 +5121,25 @@ namespace
                 g.drawLine (corner.x, corner.y, corner.x - (float) qx * rl, corner.y, 1.2f);
                 g.drawLine (corner.x, corner.y, corner.x, corner.y - (float) qy * rl, 1.2f);
             }
-        if (in.beat > 0.95f && st.hwBeat <= 0.95f && ! in.silent) { st.lastFlight = in.seconds; st.wordPos = c + Point<float> ((st.rng.nextFloat() - 0.5f) * unit * 0.4f, (st.rng.nextFloat() - 0.5f) * unit * 0.3f); }
+        // on a strong beat: lock on to the newest flare, follow it as the city drifts, lase it
+        if (newBeat) st.lastFlight = in.seconds;
         st.hwBeat = in.beat;
-        if (in.seconds - st.lastFlight < 1.2)
+        if (in.seconds - st.lastFlight < 1.8)
         {
-            const float a = 1.0f - (float) (in.seconds - st.lastFlight) / 1.2f;
-            const float box = unit * (0.05f + 0.04f * a);
-            g.setColour (t[Role::accent].withAlpha (a));
-            g.drawRect (Rectangle<float> (box * 2.0f, box * 2.0f).withCentre (st.wordPos), 1.5f);
+            const float a = 1.0f - (float) (in.seconds - st.lastFlight) / 1.8f;
+            const auto target = st.flareAt[(size_t) ((st.flareNext + (int) st.flareAt.size() - 1) % (int) st.flareAt.size())].transformedBy (toScreen);
+            const float box = unit * (0.05f + 0.03f * a);
+            g.setColour (t[Role::accent].withAlpha (juce::jmin (1.0f, a * 1.5f)));
+            const auto tb = Rectangle<float> (box * 2.0f, box * 2.0f).withCentre (target);
+            g.drawRect (tb, 1.5f);
+            g.drawLine (tb.getCentreX(), tb.getY() - 4.0f, tb.getCentreX(), tb.getY() + box * 0.5f, 1.2f);
+            g.drawLine (tb.getCentreX(), tb.getBottom() + 4.0f, tb.getCentreX(), tb.getBottom() - box * 0.5f, 1.2f);
+            const float dash[] = { 4.0f, 3.0f };
+            g.drawDashedLine ({ c, target }, dash, 2, 1.0f);           // the laser from the reticle
             g.setFont (mono (juce::jmax (7.0f, unit * 0.035f)));
-            g.drawText ("TRACK " + juce::String ((int) (st.lastFlight * 10.0) % 100).paddedLeft ('0', 2), Rectangle<float> (unit * 0.3f, unit * 0.05f).withPosition (st.wordPos.translated (box + 3.0f, -box)), juce::Justification::centredLeft, false);
+            const int range = 800 + (int) (target.getDistanceFrom (c) / unit * 1400.0f);
+            g.drawText ("TRACK " + juce::String ((int) (st.lastFlight * 10.0) % 100).paddedLeft ('0', 2) + "  LASE " + juce::String (range) + "M",
+                        Rectangle<float> (unit * 0.6f, unit * 0.05f).withPosition (tb.getRight() + 3.0f, tb.getY() - unit * 0.05f), juce::Justification::centredLeft, false);
         }
         g.setColour (hudC);
         g.setFont (mono (juce::jmax (7.5f, unit * 0.035f)));
@@ -4946,6 +5154,114 @@ namespace
             g.fillEllipse (Rectangle<float> (6.0f, 6.0f).withCentre ({ r.getCentreX() - 22.0f, r.getY() + 13.0f }));
             g.setColour (hudC);
             g.drawText ("REC", Rectangle<float> (40.0f, 12.0f).withCentre ({ r.getCentreX() + 2.0f, r.getY() + 13.0f }), juce::Justification::centred, false);
+        }
+    }
+
+    //==========================================================================
+    //  OP ART (Signal): black and white stripes bent by a lens that swells
+    //  with the bass, rippling with the waveform; inside the lens a turning
+    //  sunburst.  High contrast, no colour but one accent ring on the beat.
+    //==========================================================================
+    void paintOpArt (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
+    {
+        auto ink = t[Role::label], paper = t[Role::screen];
+        if (std::abs (ink.getPerceivedBrightness() - paper.getPerceivedBrightness()) < 0.5f)
+        {
+            ink = juce::Colours::white;
+            paper = juce::Colours::black;
+        }
+        const float W = r.getWidth(), H = r.getHeight(), S = juce::jmin (W, H);
+        g.setColour (paper);
+        g.fillRect (r);
+
+        // motion: slow drift in silence, livelier with the music
+        st.opPhase += st.dt * (0.4f + 2.2f * in.level);
+        st.opSpin += st.dt * (0.15f + 1.2f * in.mid) * (st.opDir < 0.0f ? -1.0f : 1.0f);
+        if (in.beat > 0.95f && ! in.silent && hash ((int) (in.seconds * 3.0)) > 0.8f) st.opDir = -st.opDir;   // now and then, reverse
+        st.opBulge = smooth (st.opBulge, in.silent ? 0.3f : 0.45f + 1.4f * in.low, st.dt, 120.0f);
+        const float ts = (float) in.seconds;
+        const Point<float> lens { r.getCentreX() + W * 0.18f * std::sin (ts * 0.23f), r.getCentreY() + H * 0.16f * std::sin (ts * 0.31f + 1.0f) };
+        const float R = S * (0.34f + 0.06f * in.beat);
+
+        // the stripes: boundaries bent away from the lens centre (a magnifier), rippling with the wave
+        const int N = juce::jlimit (16, 60, (int) (H / 10.0f));
+        const int M = juce::jlimit (24, 72, (int) (W / 10.0f));
+        const float band = H / (float) N;
+        auto yAt = [&] (int k, float x)
+        {
+            const float base = r.getY() + band * (float) k;
+            const float dx = x - lens.x, dy = base - lens.y;
+            const float f = std::exp (-(dx * dx + dy * dy) / (R * R * 1.6f));
+            const int wi = juce::jlimit (0, 63, (int) ((x - r.getX()) / W * 63.0f));
+            const float ripple = std::sin ((x - r.getX()) / W * 9.0f + st.opPhase + (float) k * 0.35f) * band * 0.22f
+                               + in.wave[(size_t) wi] * band * 0.5f * in.mid;
+            return base + dy * f * st.opBulge + ripple;
+        };
+        {
+            Path stripes;
+            for (int k = 0; k < N; k += 2)
+            {
+                for (int i = 0; i <= M; ++i)
+                {
+                    const float x = r.getX() + W * (float) i / (float) M;
+                    if (i == 0) stripes.startNewSubPath (x, yAt (k, x)); else stripes.lineTo (x, yAt (k, x));
+                }
+                for (int i = M; i >= 0; --i)
+                {
+                    const float x = r.getX() + W * (float) i / (float) M;
+                    stripes.lineTo (x, yAt (k + 1, x));
+                }
+                stripes.closeSubPath();
+            }
+            juce::Graphics::ScopedSaveState s (g);
+            g.reduceClipRegion (r.toNearestInt());
+            g.setColour (ink);
+            g.fillPath (stripes);
+        }
+        if (bg) return;
+
+        // the lens: a turning sunburst, its wedges as many as the bands are loud
+        const float lr = R * 0.62f;
+        {
+            juce::Graphics::ScopedSaveState s (g);
+            Path disc;
+            disc.addEllipse (Rectangle<float> (lr * 2.0f, lr * 2.0f).withCentre (lens));
+            g.reduceClipRegion (disc);
+            g.setColour (paper);
+            g.fillPath (disc);
+            const int wedges = 24 + 2 * (int) (8.0f * in.high);
+            Path burst;
+            for (int k = 0; k < wedges; k += 2)
+            {
+                const float a0 = st.opSpin + juce::MathConstants<float>::twoPi * (float) k / (float) wedges;
+                const float a1 = st.opSpin + juce::MathConstants<float>::twoPi * (float) (k + 1) / (float) wedges;
+                burst.startNewSubPath (lens);
+                burst.lineTo (lens + Point<float> (std::cos (a0), std::sin (a0)) * lr * 1.1f);
+                burst.lineTo (lens + Point<float> (std::cos (a1), std::sin (a1)) * lr * 1.1f);
+                burst.closeSubPath();
+            }
+            g.setColour (ink);
+            g.fillPath (burst);
+            // a paper core with three ink rings, like a target
+            for (int k = 0; k < 4; ++k)
+            {
+                const float rr = lr * (0.34f - 0.08f * (float) k) * (1.0f + 0.15f * in.beat);
+                g.setColour ((k % 2) == 0 ? paper : ink);
+                g.fillEllipse (Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (lens));
+            }
+        }
+        // the only colour: a ring of the accent on the beat
+        if (in.beat > 0.05f && ! in.silent)
+        {
+            g.setColour (t[Role::accent].withAlpha (juce::jmin (1.0f, in.beat)));
+            const float rr = lr * (1.0f + 0.5f * (1.0f - in.beat));
+            g.drawEllipse (Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (lens), juce::jmax (2.0f, S * 0.012f));
+        }
+        if (in.clip)
+        {
+            // clipping: the picture inverts for a moment
+            g.setColour (ink.withAlpha (0.85f));
+            g.fillRect (r);
         }
     }
 
@@ -5103,6 +5419,7 @@ void paint (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, cons
         case radar:      paintRadar (g, area, t, in, st, asBackground); break;
         case thermal:    paintThermal (g, area, t, in, st, asBackground); break;
         case broadcast:  paintBroadcast (g, area, t, in, st, asBackground); break;
+        case opart:      paintOpArt (g, area, t, in, st, asBackground); break;
         case hyperdrive:
         default:         paintHyperdrive (g, area, t, in, st, asBackground, characters); break;
     }

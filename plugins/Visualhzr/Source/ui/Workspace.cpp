@@ -656,7 +656,30 @@ void Workspace::paint (juce::Graphics& g)
         bool pageHasArt = false;
         for (auto* f : frames)
             if (f->spec.kind == PanelKind::display && f->spec.type == (int) ViewType::art) pageHasArt = true;
-        suite::scene::paint (g, getLocalBounds().toFloat(), t, proc.analyzer.scene, sceneState, t.scene, true, ! pageHasArt);
+        // rendered into a reduced-resolution picture only when the animation advances (frame()),
+        // then scaled up: a full-window scene costs a quarter of the pixels, and repaints caused by
+        // anything else (panels moving, hover) just reuse the picture
+        pageHasArtMonitor = pageHasArt;
+        const float k = pageHasArt ? 0.5f : 0.7f;       // characters (text, faces) keep more detail
+        const int iw = juce::jmax (1, juce::roundToInt ((float) getWidth() * k)),
+                  ih = juce::jmax (1, juce::roundToInt ((float) getHeight() * k));
+        if (! sceneImage.isValid() || sceneImage.getWidth() != iw || sceneImage.getHeight() != ih)
+        {
+            sceneImage = juce::Image (juce::Image::RGB, iw, ih, false);
+            sceneDirty = true;
+        }
+        if (sceneDirty)
+        {
+            sceneDirty = false;
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            {
+                juce::Graphics sg (sceneImage);
+                sg.addTransform (juce::AffineTransform::scale ((float) iw / (float) getWidth(), (float) ih / (float) getHeight()));
+                suite::scene::paint (sg, getLocalBounds().toFloat(), t, proc.analyzer.scene, sceneState, t.scene, true, ! pageHasArt);
+            }
+            sceneCostMs += ((float) (juce::Time::getMillisecondCounterHiRes() - t0) - sceneCostMs) * 0.2f;
+        }
+        g.drawImage (sceneImage, getLocalBounds().toFloat());
         g.setColour (t[Role::chassis].withAlpha (0.18f));     // a veil: the panels stay in front
         g.fillRect (getLocalBounds());
     }
@@ -693,7 +716,12 @@ void Workspace::frame (bool fullRate)
     // animate the background at ~24 fps (10 fps in standby), repainting only the gaps between panels;
     // a page packed with panels (little background showing) keeps a still picture: no CPU for nothing
     const auto now = juce::Time::getMillisecondCounterHiRes();
-    if (now - lastSceneMs < (proc.analyzer.isStandby() ? 100.0 : 41.0)) return;
+    // ~24 fps; heavy scenes on a slow machine, or a page whose Art monitor already shows the scene, go slower
+    double interval = proc.analyzer.isStandby() ? 100.0 : 41.0;
+    if (pageHasArtMonitor) interval = juce::jmax (interval, 55.0);
+    if (sceneCostMs > 6.0f)  interval = juce::jmax (interval, 66.0);
+    if (sceneCostMs > 12.0f) interval = juce::jmax (interval, 100.0);
+    if (now - lastSceneMs < interval) return;
     lastSceneMs = now;
     juce::RectangleList<int> gaps (getLocalBounds());
     for (auto* f : frames)
@@ -702,6 +730,7 @@ void Workspace::frame (bool fullRate)
     for (auto& r : gaps) visible += (int64_t) r.getWidth() * r.getHeight();
     if ((double) visible < 0.1 * (double) getWidth() * (double) getHeight()) return;
     if (suite::scene::needsSpectrum (theme().scene)) proc.analyzer.requestSpectrum();
+    sceneDirty = true;
     for (auto& r : gaps) repaint (r);
 }
 

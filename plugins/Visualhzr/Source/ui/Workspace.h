@@ -154,6 +154,10 @@ private:
     juce::Image backdrop;
     bool built = false;
     suite::scene::State sceneState;          // the theme's living scene behind the panels
+    juce::Image sceneImage;                  // that scene, rendered at reduced resolution
+    bool sceneDirty = true;                  // re-render it on the next paint (set by frame())
+    float sceneCostMs = 0.0f;                // smoothed render cost: heavy scenes animate slower
+    bool pageHasArtMonitor = false;          // the Art monitor shows the scene up front: the background can idle along
     double lastSceneMs = 0.0;
     bool sceneActive() const;
     std::vector<juce::Line<float>> guides;      // snapping guides while dragging

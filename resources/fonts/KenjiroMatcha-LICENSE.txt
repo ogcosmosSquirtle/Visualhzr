@@ -1,0 +1,10 @@
+Kenjiro Matcha - Copyright (c) 2026 by Khurasan (Khurasan Studio). All rights reserved.
+
+From the font's own "More Info.txt":
+  "This product 100% free for personal use & commercial use"
+
+Licence page named inside the font: https://khurasanstudio.com/license/
+Contact named inside the font: khurasantype@gmail.com / hi@khurasanstudio.com
+
+Before selling the plugin, re-read the licence page above to confirm that embedding the
+font in software is covered (the font is embedded in the binary, not distributed as a file).

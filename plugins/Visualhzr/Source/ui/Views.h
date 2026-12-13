@@ -218,6 +218,14 @@ private:
     void endRoam (bool repaintOthers = true);
     suite::scene::State state;
     double lastPaintMs = 0.0;
+
+    // performance guard: the scene's real paint cost is measured; on a slow machine (or a huge
+    // window) it is rendered at a lower internal resolution and frame rate until it fits its budget
+    juce::Image buffer;
+    float costMs = 0.0f;         // smoothed paint cost
+    int quality = 0;             // 0 full resolution, 1 = 3/4, 2 = 1/2, 3 = 1/2 at a lower frame rate
+    int calmFrames = 0;          // frames well under budget (to step the quality back up)
+    void adapt (float ms, bool fast);
 };
 
 } // namespace visualhzr

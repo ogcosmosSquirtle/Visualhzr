@@ -92,18 +92,32 @@ inline void drawTriangles (juce::Graphics& g, const Camera& cam, const std::vect
     }
 
     std::sort (items.begin(), items.end(), [] (const Item& a, const Item& b) { return a.depth > b.depth; });
+    juce::Path p, e;
     for (const auto& it : items)
     {
-        juce::Path p;
-        p.addTriangle (it.p[0], it.p[1], it.p[2]);
+        // each triangle grown by ~0.35 px around its centre hides the seams between neighbours
+        // (as a same-colour hairline would, without the cost of stroking every triangle)
+        const auto c = (it.p[0] + it.p[1] + it.p[2]) / 3.0f;
+        juce::Point<float> q[3];
+        for (int k = 0; k < 3; ++k)
+        {
+            const auto d = it.p[k] - c;
+            const float len = std::sqrt (d.x * d.x + d.y * d.y);
+            q[k] = len > 0.01f ? it.p[k] + d * (0.35f / len) : it.p[k];
+        }
+        p.clear();
+        p.addTriangle (q[0], q[1], q[2]);
         g.setColour (it.c);
         g.fillPath (p);
-        // a hairline in the same colour hides the seams between neighbours
-        g.strokePath (p, juce::PathStrokeType (0.6f));
         if (edgeWidth > 0.0f)
         {
+            // the three edges as thin quads, filled once (no stroker, no joints)
+            e.clear();
+            e.addLineSegment ({ it.p[0], it.p[1] }, edgeWidth);
+            e.addLineSegment ({ it.p[1], it.p[2] }, edgeWidth);
+            e.addLineSegment ({ it.p[2], it.p[0] }, edgeWidth);
             g.setColour (edge);
-            g.strokePath (p, juce::PathStrokeType (edgeWidth));
+            g.fillPath (e);
         }
     }
 }
