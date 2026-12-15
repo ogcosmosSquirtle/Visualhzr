@@ -1,0 +1,15 @@
+Planet Kosmos - copyright (c) 1996 Mads Rydahl, The Planet (http://www.planet.dk/). All rights reserved.
+The original readme.txt and .INF are kept next to the font (PlanetKosmos-readme.txt, PlanetKosmos.inf),
+as the readme asks for every file of the archive to travel with the font.
+
+What the readme says, in short:
+  * free for NON-COMMERCIAL use;
+  * commercial use ("CD-ware"): mail the designer a CD of something you like (music you made, a
+    product, ...); that buys a personal, non-transferable, everlasting commercial licence for the typeface;
+  * credit: the designer's name and a link to http://www.planet.dk/ next to the font.
+
+The font file itself is flagged "restricted licence embedding" (OS/2 fsType = 1): embedding it in a
+product needs the owner's permission.
+
+Before selling the plugin: get the CD-ware licence AND ask for permission to embed the font (or ship
+the wordmark as outlines/artwork instead of the font file).

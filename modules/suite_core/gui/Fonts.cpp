@@ -8,7 +8,7 @@ Fonts::Fonts()
     regular = juce::Typeface::createSystemTypefaceFor (SuiteAssets::JetBrainsMonoRegular_ttf, (size_t) SuiteAssets::JetBrainsMonoRegular_ttfSize);
     bold    = juce::Typeface::createSystemTypefaceFor (SuiteAssets::JetBrainsMonoBold_ttf,    (size_t) SuiteAssets::JetBrainsMonoBold_ttfSize);
     comic   = juce::Typeface::createSystemTypefaceFor (SuiteAssets::BangersRegular_ttf,       (size_t) SuiteAssets::BangersRegular_ttfSize);
-    title   = juce::Typeface::createSystemTypefaceFor (SuiteAssets::KenjiroMatcha_ttf,        (size_t) SuiteAssets::KenjiroMatcha_ttfSize);
+    title   = juce::Typeface::createSystemTypefaceFor (SuiteAssets::PlanetKosmos_ttf,         (size_t) SuiteAssets::PlanetKosmos_ttfSize);
 }
 
 // Cheap: the look-and-feel keeps one SharedResourcePointer alive for the lifetime of

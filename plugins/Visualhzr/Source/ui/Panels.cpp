@@ -44,7 +44,7 @@ void TopBar::paint (juce::Graphics& g)
     g.fillRect (r.removeFromBottom (1.0f));
 
     // logo: a beam glyph + wordmark, on a subtle plate so busy theme backgrounds never get in the way
-    const auto logoFontForPlate = suite::titleFont (15.5f);
+    const auto logoFontForPlate = suite::titleFont (17.5f);
     {
         const auto h = r.getHeight() - 16.0f;
         auto plate = juce::Rectangle<float> (h + 8.0f + suite::textWidth (logoFontForPlate, "VISUALHZR") + 14.0f, h + 6.0f)
@@ -70,12 +70,12 @@ void TopBar::paint (juce::Graphics& g)
     suite::draw::beam (g, beam, t[Role::beam], small);
 
     logo.removeFromLeft (8.0f);
-    // "VISUAL" in the text colour, "HZR" in the accent: the name reads as two parts
-    // Kenjiro Matcha sits a little high in its box: nudge it down to centre it on the plate
-    const auto logoFont = suite::titleFont (15.5f);
+    // "VISUAL" in the text colour, "HZR" in the brand colour (never orange): the name reads as two parts
+    // the wordmark font sits a little high in its box: nudge it down to centre it on the plate
+    const auto logoFont = suite::titleFont (17.5f);
     const auto word = logo.translated (0.0f, 1.0f);
     suite::draw::glitchText (g, "VISUAL", word, t[Role::label], logoFont, juce::Justification::centredLeft, t.grit);
-    suite::draw::glitchText (g, "HZR", word.withTrimmedLeft (suite::textWidth (logoFont, "VISUAL")), t[Role::accent], logoFont,
+    suite::draw::glitchText (g, "HZR", word.withTrimmedLeft (suite::textWidth (logoFont, "VISUAL")), suite::draw::brandColour (t), logoFont,
                              juce::Justification::centredLeft, t.grit);
 
     // signal LED
@@ -503,7 +503,7 @@ void HelpOverlay::paint (juce::Graphics& g)
         auto titleRow = r.removeFromTop (22.0f);
         const auto f = suite::labelFont (14.0f, true);
         suite::draw::label (g, "Visual", titleRow, t[Role::label], 14.0f);
-        suite::draw::label (g, "hzr", titleRow.withTrimmedLeft (suite::textWidth (f, "VISUAL")), t[Role::accent], 14.0f);
+        suite::draw::label (g, "hzr", titleRow.withTrimmedLeft (suite::textWidth (f, "VISUAL")), suite::draw::brandColour (t), 14.0f);
         suite::draw::label (g, "  -  quick guide", titleRow.withTrimmedLeft (suite::textWidth (f, "VISUALHZR")), t[Role::label], 14.0f);
     }
     r.removeFromTop (8.0f);

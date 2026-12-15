@@ -107,6 +107,11 @@ const std::vector<juce::Point<float>>& dolphinDotPoints();
 void dolphinDissolve (juce::Graphics& g, juce::Rectangle<float> area, const juce::AffineTransform& pose, float progress,
                       const float* wave, int waveSize, juce::Colour c, const Theme& t);
 
+/** The colour of the second half of the wordmark ("HZR"): the theme's accent, unless it is an
+    orange/amber (white + orange on black reads like a well-known adult site's logo); then the
+    beam, the second beam or the "OK" colour, whichever is a saturated non-orange; else cyan. */
+juce::Colour brandColour (const Theme& t);
+
 /** Waiting screen while a plugin of the suite opens: the wordmark (second part in the accent
     colour), the maker's line centred underneath, and a beam that draws itself (seconds since shown). */
 void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, double seconds,

@@ -3254,6 +3254,97 @@ namespace
     //  seconds of the spectrum as a field of 3D blocks, clean and graphic,
     //  the newest row in front, older rows marching back and fading
     //==========================================================================
+    /** The isometric spectrum in a tall window: the bands stacked from the bass (bottom) to the
+        highs (top), each a 3D block growing to the right with its level; the last moments stand
+        behind, stepping up and to the right, fading into the paper. */
+    void paintIsoTall (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
+    {
+        const auto paper = t[Role::screen], ink = t[Role::label];
+        constexpr int bands = 24, depth = 7;
+        if ((int) st.rows.size() != depth)
+        {
+            st.rows.assign ((size_t) depth, {});
+            for (auto& row : st.rows) row.fill (0.0f);
+        }
+        st.scroll += st.dt * 9.0f;
+        while (st.scroll >= 1.0f)
+        {
+            st.scroll -= 1.0f;
+            st.rows.erase (st.rows.begin());
+            st.rows.push_back (st.rows.back());
+        }
+        for (int b = 0; b < bands; ++b)
+            st.rows.back()[(size_t) b] = in.silent ? st.rows.back()[(size_t) b] * 0.9f : in.bands[(size_t) b];
+
+        const float W = r.getWidth(), H = r.getHeight();
+        const float top = r.getY() + H * 0.07f, bottom = r.getBottom() - H * 0.04f;
+        const float rowH = (bottom - top) / ((float) bands + (float) depth * 0.45f);
+        const float dY = rowH * 0.45f, dX = W * 0.028f;
+        const float x0 = r.getX() + W * 0.15f;
+        const float len = r.getRight() - W * 0.04f - x0 - dX * (float) depth;
+        auto P = [&] (float x, float b, float d) { return Point<float> (x0 + x * len + d * dX, bottom - b * rowH - d * dY); };
+
+        const auto c0 = t[Role::meterLow], c1 = t[Role::meterMid], c2 = t[Role::meterHigh];
+        auto heat = [&] (float v) { return v < 0.5f ? c0.interpolatedWith (c1, v * 2.0f) : c1.interpolatedWith (c2, (v - 0.5f) * 2.0f); };
+
+        // the back wall: faint level lines
+        {
+            Path grid;
+            for (int k = 0; k <= 4; ++k)
+            {
+                const float x = (float) k * 0.25f;
+                grid.startNewSubPath (P (x, 0.0f, 0.0f));
+                grid.lineTo (P (x, (float) bands, 0.0f));
+            }
+            g.setColour (ink.withAlpha (0.1f));
+            g.strokePath (grid, juce::PathStrokeType (0.8f));
+        }
+
+        const float gap = 0.2f;
+        auto quad = [] (Point<float> a, Point<float> b, Point<float> c, Point<float> d) { Path p; p.addQuadrilateral (a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y); return p; };
+        for (int j = 0; j < depth; ++j)                      // oldest (at the back) first
+        {
+            const auto& row = st.rows[(size_t) j];
+            const float age = 1.0f - (float) j / (float) (depth - 1);
+            const float d0 = (float) (depth - 1 - j) + st.scroll, d1 = d0 + 0.75f;
+            for (int b = 0; b < bands; ++b)                  // bass first: each band covers the top of the one below
+            {
+                const float v = juce::jlimit (0.0f, 1.0f, row[(size_t) b]);
+                const float x1 = juce::jmax (0.015f, v);
+                const float b0 = (float) b + gap * 0.5f, b1 = (float) b + 1.0f - gap * 0.5f;
+                const auto col = heat (v).interpolatedWith (paper, 0.7f * age);
+                g.setColour (col.darker (0.4f));
+                g.fillPath (quad (P (x1, b0, d0), P (x1, b0, d1), P (x1, b1, d1), P (x1, b1, d0)));        // end cap
+                g.setColour (col.brighter (0.2f));
+                g.fillPath (quad (P (0, b1, d0), P (x1, b1, d0), P (x1, b1, d1), P (0, b1, d1)));          // top
+                g.setColour (col);
+                g.fillPath (quad (P (0, b0, d0), P (x1, b0, d0), P (x1, b1, d0), P (0, b1, d0)));          // front
+            }
+        }
+        // the newest spectrum as a clean line along the tips, flashing on the beat
+        {
+            const auto& row = st.rows.back();
+            Path tips;
+            for (int b = 0; b < bands; ++b)
+            {
+                const auto p = P (juce::jmax (0.015f, juce::jlimit (0.0f, 1.0f, row[(size_t) b])), (float) b + 0.5f, st.scroll);
+                if (b == 0) tips.startNewSubPath (p); else tips.lineTo (p);
+            }
+            g.setColour (t[Role::accent].withAlpha (0.45f + 0.55f * in.beat));
+            g.strokePath (tips, juce::PathStrokeType (1.2f + 1.8f * in.beat, juce::PathStrokeType::curved));
+        }
+        if (bg) return;
+        g.setColour (ink.withAlpha (0.7f));
+        g.setFont (labelFont (juce::jlimit (7.0f, 10.0f, W * 0.05f)));
+        const char* marks[] = { "40", "160", "630", "2.5k", "10k" };
+        for (int k = 0; k < 5; ++k)
+        {
+            const auto p = P (0.0f, (float) k * 5.75f + 0.5f, 0.0f);
+            g.drawText (marks[k], Rectangle<float> (x0 - r.getX() - 4.0f, 12.0f).withPosition (r.getX() + 2.0f, p.y - 6.0f), juce::Justification::centredRight, false);
+        }
+        g.drawText ("SPECTRUM", r.reduced (8.0f, 6.0f).removeFromTop (14.0f), juce::Justification::centredLeft, false);
+    }
+
     void paintIsoSpectrum (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         const auto paper = t[Role::screen], ink = t[Role::label];
@@ -3264,9 +3355,9 @@ namespace
         // a wide, low strip gets a flatter view with fewer rows, so the blocks stay big
         const float aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight());
         const bool strip = aspect > 2.2f;
-        const bool tallIso = aspect < 0.8f;          // a tall window: time runs up the screen
+        if (aspect < 0.8f) { paintIsoTall (g, r, t, in, st, bg); return; }    // a tall window: its own layout
         constexpr int bands = 24;
-        const int depth = strip ? 10 : (tallIso ? juce::jlimit (14, 36, (int) (r.getHeight() / 28.0f)) : 18);
+        const int depth = strip ? 10 : 18;
         if ((int) st.rows.size() != depth)
         {
             st.rows.assign ((size_t) depth, {});
@@ -3291,17 +3382,7 @@ namespace
         const float cellH = cellW * slope;
         const auto origin = Point<float> (r.getCentreX() - (float) (bands - depth) * cellW * 0.5f,
                                           r.getBottom() - r.getHeight() * 0.05f - (float) (bands + depth) * cellH);
-        // a tall window: an oblique view instead, bands across, the rows stacked up the height
-        // (newest at the bottom), each row a little to the left of the one in front of it
-        const float tCellW = r.getWidth() * 0.9f / ((float) bands + (float) depth * 0.3f);
-        const float tMaxH = r.getHeight() * 0.1f;
-        const float tRowH = (r.getHeight() * 0.9f - tMaxH) / (float) depth;
-        const auto tOrigin = Point<float> (r.getX() + r.getWidth() * 0.05f, r.getY() + r.getHeight() * 0.05f + tMaxH);
-        auto iso = [&] (float i, float j, float hgt)
-        {
-            if (tallIso) return Point<float> (tOrigin.x + i * tCellW + j * tCellW * 0.3f, tOrigin.y + j * tRowH - hgt * (tMaxH / maxH));
-            return Point<float> (origin.x + (i - j) * cellW, origin.y + (i + j) * cellH - hgt);
-        };
+        auto iso = [&] (float i, float j, float hgt) { return Point<float> (origin.x + (i - j) * cellW, origin.y + (i + j) * cellH - hgt); };
 
         const auto c0 = t[Role::meterLow], c1 = t[Role::meterMid], c2 = t[Role::meterHigh];
         auto heat = [&] (float v) { return v < 0.5f ? c0.interpolatedWith (c1, v * 2.0f) : c1.interpolatedWith (c2, (v - 0.5f) * 2.0f); };

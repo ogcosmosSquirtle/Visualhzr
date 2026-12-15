@@ -896,6 +896,19 @@ void dolphinDissolve (juce::Graphics& g, juce::Rectangle<float> area, const juce
     }
 }
 
+juce::Colour brandColour (const Theme& t)
+{
+    auto usable = [] (juce::Colour c)
+    {
+        const float h = c.getHue(), sat = c.getSaturation(), v = c.getBrightness();
+        const bool orange = h > 0.012f && h < 0.145f && sat > 0.4f;
+        return ! orange && sat > 0.3f && v > 0.35f;
+    };
+    for (auto r : { Role::accent, Role::beam, Role::beamAlt, Role::good })
+        if (usable (t[r])) return t[r];
+    return juce::Colour (0xff2ee6ff);
+}
+
 void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, double seconds,
              const juce::String& name1, const juce::String& name2, const juce::String& byline, const juce::String& footnote)
 {
@@ -916,7 +929,7 @@ void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, dou
     const auto c = area.getCentre();
     const auto line = juce::Rectangle<float> (total + 4.0f, size * 1.3f).withCentre (c.translated (0.0f, -size * 0.25f));
     glitchText (g, name1, line, t[Role::label], font, juce::Justification::centredLeft, t.grit * 0.6f);
-    glitchText (g, name2, line.withTrimmedLeft (w1), t[Role::accent], font, juce::Justification::centredLeft, t.grit * 0.6f);
+    glitchText (g, name2, line.withTrimmedLeft (w1), brandColour (t), font, juce::Justification::centredLeft, t.grit * 0.6f);
 
     // "by hyzer", smaller, centred under the name
     const auto small = titleFont (juce::jmax (11.0f, size * 0.34f)).withExtraKerningFactor (0.12f);

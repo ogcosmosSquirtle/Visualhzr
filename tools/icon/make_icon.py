@@ -9,11 +9,12 @@ import os
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-FONT = os.path.join(ROOT, "resources", "fonts", "KenjiroMatcha.ttf")
+FONT = os.path.join(ROOT, "resources", "fonts", "PlanetKosmos.ttf")
 OUT = os.path.join(ROOT, "resources", "icon")
 
-ORANGE = (255, 95, 31, 255)
-LIME = (214, 255, 64, 255)
+# no orange: white + orange on black reads like a well-known adult site's logo
+BRAND = (200, 255, 46, 255)      # acid lime
+LINE = (46, 230, 255, 255)       # cyan
 S = 1024
 
 
@@ -51,11 +52,11 @@ def wordmark(img):
     x = (S - w) / 2
     y = S * 0.47 - (t + b) / 2
     glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).text((x, y), "HZR", font=font, fill=(255, 95, 31, 150))
+    ImageDraw.Draw(glow).text((x, y), "HZR", font=font, fill=(200, 255, 46, 120))
     img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(22)))
-    d.text((x, y), "HZR", font=font, fill=ORANGE)
+    d.text((x, y), "HZR", font=font, fill=BRAND)
     uy = y + b + 70
-    d.rounded_rectangle((S * 0.22, uy, S * 0.78, uy + 26), radius=13, fill=LIME)
+    d.rounded_rectangle((S * 0.22, uy, S * 0.78, uy + 26), radius=13, fill=LINE)
 
 
 def main():

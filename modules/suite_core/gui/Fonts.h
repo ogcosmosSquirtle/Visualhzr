@@ -16,7 +16,7 @@ juce::Font mono (float height, bool bold = false);
 /** Small uppercase "engraved" label font with wide tracking. */
 juce::Font labelFont (float height, bool bold = true);
 
-/** The product wordmark (Kenjiro Matcha, Khurasan Studio - see resources/fonts/KenjiroMatcha-LICENSE.txt). */
+/** The product wordmark (Planet Kosmos, Mads Rydahl / The Planet - see resources/fonts/PlanetKosmos-LICENSE-NOTES.txt). */
 juce::Font titleFont (float height);
 
 /** Comic-book lettering (Bangers, SIL OFL 1.1): captions, sound effects, speech bubbles. */
