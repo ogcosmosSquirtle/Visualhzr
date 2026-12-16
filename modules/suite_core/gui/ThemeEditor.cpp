@@ -33,6 +33,48 @@ namespace
 }
 
 //==============================================================================
+namespace detail
+{
+    /** Small pictures of each theme's Art scene for the preset cards, made once and kept while
+        any card is alive (shared): rendered by the CPU with a few frames of simulated music. */
+    struct ThemeThumbCache
+    {
+        std::map<juce::String, juce::Image> images;
+
+        juce::Image get (const Theme& t, int w, int h)
+        {
+            juce::String key = t.name + "|" + juce::String (w) + "x" + juce::String (h) + "|" + juce::String (t.artKind());
+            for (auto c : t.colours) key << "|" << juce::String::toHexString ((int) c.getARGB());
+            if (auto it = images.find (key); it != images.end()) return it->second;
+
+            // drawn on a big canvas, then reduced: a miniature of the real Art (labels stay small)
+            const float up = juce::jmax (1.0f, 360.0f / (float) juce::jmax (1, w));
+            const int bw = juce::roundToInt ((float) w * up), bh = juce::roundToInt ((float) h * up);
+            juce::Image img (juce::Image::RGB, juce::jmax (1, bw), juce::jmax (1, bh), true, juce::SoftwareImageType());
+            scene::State st;
+            st.softwareImages = true;
+            scene::Input in;
+            in.silent = false;
+            in.level = 0.65f; in.low = 0.75f; in.mid = 0.5f; in.high = 0.45f;
+            for (size_t b = 0; b < in.bands.size(); ++b) in.bands[b] = 0.78f - 0.45f * (float) b / 24.0f + 0.15f * std::sin ((float) b * 1.3f);
+            for (size_t k = 0; k < in.wave.size(); ++k) in.wave[k] = 0.7f * std::sin ((float) k * 0.4f);
+            for (size_t k = 0; k < in.left.size(); ++k) { in.left[k] = 0.7f * std::sin ((float) k * 0.15f); in.right[k] = 0.6f * std::sin ((float) k * 0.1f + 0.6f); }
+            in.vuL = -6.0f; in.vuR = -7.0f;
+            const auto area = img.getBounds().toFloat();
+            for (int f = 0; f < 24; ++f)          // let the scene settle (smoothing, things in motion)
+            {
+                in.seconds = 12.0 + f / 30.0;
+                in.beat = (f % 12 == 0) ? 1.0f : in.beat * 0.8f;
+                juce::Graphics g (img);
+                scene::paint (g, area, t, in, st, t.artKind(), false, true);
+            }
+            auto small = img.rescaled (juce::jmax (1, w), juce::jmax (1, h), juce::Graphics::highResamplingQuality);
+            images[key] = small;
+            return small;
+        }
+    };
+}
+
 class ThemeEditor::PresetCard : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -60,17 +102,16 @@ public:
         auto scr = r.reduced (6.0f, 6.0f).withTrimmedBottom (6.0f);
         g.setColour (p[Role::screen]);
         g.fillRoundedRectangle (scr, 3.0f);
-
-        juce::Path wave;
-        for (int i = 0; i <= 40; ++i)
         {
-            const auto fx = (float) i / 40.0f;
-            const auto y = scr.getCentreY() + std::sin (fx * 9.0f) * std::exp (-fx * 1.3f) * scr.getHeight() * 0.34f;
-            const auto x = scr.getX() + 3.0f + fx * (scr.getWidth() - 6.0f);
-            if (i == 0) wave.startNewSubPath (x, y); else wave.lineTo (x, y);
+            // a picture of the theme: its own Art scene
+            const float k = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+            const auto img = thumbs->get (p, juce::roundToInt (scr.getWidth() * k), juce::roundToInt (scr.getHeight() * k));
+            juce::Graphics::ScopedSaveState ss (g);
+            juce::Path clip;
+            clip.addRoundedRectangle (scr, 3.0f);
+            g.reduceClipRegion (clip);
+            g.drawImage (img, scr);
         }
-        Theme mini = p; mini.beamWidth = 1.2f;
-        draw::beam (g, wave, p[Role::beam], mini);
 
         // tiny meter strip with the meter gradient + accent dot
         auto strip = r.removeFromBottom (5.0f).reduced (6.0f, 1.0f);
@@ -104,6 +145,7 @@ public:
 private:
     const Theme& theme() const { return manager->current(); }
     juce::SharedResourcePointer<ThemeManager> manager;
+    juce::SharedResourcePointer<detail::ThemeThumbCache> thumbs;
     Theme preview;
     bool isUser = false, hover = false;
 };
