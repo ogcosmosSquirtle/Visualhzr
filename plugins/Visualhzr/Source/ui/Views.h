@@ -26,7 +26,7 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseEnter (const juce::MouseEvent&) override   { hovering = true;  repaint(); }
-    void mouseExit (const juce::MouseEvent&) override    { hovering = false; mousePos.reset(); repaint(); }
+    void mouseExit (const juce::MouseEvent&) override    { hovering = false; hintVisible = false; mousePos.reset(); repaint(); }
     void mouseMove (const juce::MouseEvent& e) override  { mousePos = e.position; }
 
     std::function<void (ViewType)> onSwitch;               // "show another display here"
@@ -40,7 +40,13 @@ protected:
     virtual void layoutChanged() {}
     void themeChanged() override   { backdrop = {}; layoutChanged(); repaint(); }
 
-    void drawHint (juce::Graphics&, juce::Rectangle<float> area, const juce::String& text);
+    /** A read-out box next to the mouse.  `lines` are shown on one line when they fit, else one
+        per line, the font shrinking if it must; the box always stays whole inside this display. */
+    void drawHint (juce::Graphics&, juce::Rectangle<float> area, const juce::StringArray& lines);
+    void drawHint (juce::Graphics& g, juce::Rectangle<float> area, const juce::String& text)   { drawHint (g, area, juce::StringArray (text)); }
+    /** No "right-click for options" tooltip on top of a read-out. */
+    juce::String getTooltip() override   { return hintVisible ? juce::String() : juce::SettableTooltipClient::getTooltip(); }
+    bool hintVisible = false;
     void addToggle (juce::PopupMenu&, const juce::String& name, const juce::Identifier& key);
     void addChoice (juce::PopupMenu&, const juce::String& name, const juce::Identifier& key, const juce::StringArray& labels, const juce::Array<juce::var>& values);
 

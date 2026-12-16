@@ -43,6 +43,7 @@ void Display::rebuildBackdrop()
 
 void Display::paint (juce::Graphics& g)
 {
+    hintVisible = false;              // set again by drawHint if a read-out is shown this frame
     const auto& t = theme();
     const auto bounds = getLocalBounds().toFloat();
     // detached (transparent) windows draw the bezel live: cached images went missing there on Windows
@@ -112,24 +113,47 @@ void Display::paint (juce::Graphics& g)
         suite::draw::label (g, "frozen", titleArea, t[Role::accent], 9.0f, juce::Justification::centredRight);
 }
 
-void Display::drawHint (juce::Graphics& g, juce::Rectangle<float> area, const juce::String& text)
+void Display::drawHint (juce::Graphics& g, juce::Rectangle<float> area, const juce::StringArray& lines)
 {
+    juce::ignoreUnused (area);
     const auto& t = theme();
-    const auto f = suite::mono (11.0f);
-    const auto w = suite::textWidth (f, text) + 14.0f;
-    auto r = juce::Rectangle<float> (w, 20.0f);
-    auto pos = mousePos.value_or (area.getCentre());
-    r.setPosition (pos.x + 12.0f, pos.y - 28.0f);
-    if (r.getRight() > area.getRight()) r.setX (pos.x - w - 12.0f);
-    if (r.getY() < area.getY()) r.setY (pos.y + 12.0f);
+    // as much of the display as this paint may draw on (the screen glass, if it is clipped to it)
+    const auto bounds = getLocalBounds().toFloat().getIntersection (g.getClipBounds().toFloat()).reduced (3.0f);
+    const auto oneLine = lines.joinIntoString ("  ");
 
-    g.setColour (t[Role::screen].withAlpha (0.92f));
+    // one line if it fits, else one per line; then the font shrinks if it still must
+    float size = 11.0f;
+    juce::StringArray rows { oneLine };
+    auto widest = [&] (const juce::StringArray& rs, float sz)
+    {
+        float w = 0.0f;
+        for (auto& r : rs) w = juce::jmax (w, suite::textWidth (suite::mono (sz), r));
+        return w + 14.0f;
+    };
+    if (widest (rows, size) > bounds.getWidth() && lines.size() > 1) rows = lines;
+    while (size > 7.5f && widest (rows, size) > bounds.getWidth()) size -= 0.5f;
+
+    const auto f = suite::mono (size);
+    const float w = juce::jmin (bounds.getWidth(), widest (rows, size));
+    const float lineH = size + 5.0f;
+    const float h = lineH * (float) rows.size() + 4.0f;
+    auto r = juce::Rectangle<float> (w, h);
+    const auto pos = mousePos.value_or (bounds.getCentre());
+    r.setPosition (pos.x + 12.0f, pos.y - h - 8.0f);                       // above right of the cursor
+    if (r.getRight() > bounds.getRight()) r.setX (pos.x - w - 12.0f);     // or above left
+    if (r.getY() < bounds.getY()) r.setY (pos.y + 14.0f);                 // or below
+    r = r.constrainedWithin (bounds);                                       // and never cut
+
+    g.setColour (t[Role::screen].withAlpha (0.94f));
     g.fillRoundedRectangle (r, 4.0f);
     g.setColour (t[Role::accent].withAlpha (0.6f));
     g.drawRoundedRectangle (r, 4.0f, 1.0f);
     g.setColour (t[Role::screenText]);
     g.setFont (f);
-    g.drawText (text, r, juce::Justification::centred);
+    auto row = r.reduced (0.0f, 2.0f);
+    for (auto& text : rows)
+        g.drawText (text, row.removeFromTop (lineH), juce::Justification::centred, false);
+    hintVisible = true;
 }
 
 void Display::addToggle (juce::PopupMenu& m, const juce::String& name, const juce::Identifier& key)
@@ -636,8 +660,9 @@ void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         g.fillEllipse (juce::Rectangle<float> (6, 6).withCentre ({ x, yForDb (shownDb, plot) }));
 
         const auto ftxt = f >= 1000.0f ? juce::String (f / 1000.0f, 3) + " kHz" : juce::String (f, f < 100.0f ? 1 : 0) + " Hz";
-        drawHint (g, plot, (onTone ? "PEAK  " : "") + ftxt + "  " + noteName + (cents >= 0 ? " +" : " ") + juce::String (cents) + "c  "
-                           + juce::String (db, 1) + " dBFS");
+        // the musical note only where MIDI names one (C-1 .. G9, i.e. up to ~12.5 kHz)
+        const auto noteText = (note >= 0 && note <= 127) ? "  " + noteName + (cents >= 0 ? " +" : " ") + juce::String (cents) + "c" : juce::String();
+        drawHint (g, plot, juce::StringArray ((onTone ? "PEAK  " : "") + ftxt + noteText, juce::String (db, 1) + " dBFS"));
     }
 }
 

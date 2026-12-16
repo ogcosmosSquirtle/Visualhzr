@@ -459,6 +459,14 @@ public:
             proc->detachPanel (spec (visualhzr::ViewType::vu),       { x0 + 740 - m, y0 - m, 320 + 2 * m, juce::jmin (h, 220) + 2 * m });
         }
 
+        if (auto mp = arg ("--mouse"); mp.isNotEmpty())
+        {
+            // put the (virtual) mouse somewhere: the components under it get real mouse-move events
+            const juce::Point<float> p (mp.upToFirstOccurrenceOf (",", false, true).getFloatValue(), mp.fromFirstOccurrenceOf (",", false, true).getFloatValue());
+            juce::Timer::callAfterDelay (1200, [p] { juce::Desktop::getInstance().getMainMouseSource().setScreenPosition (p); });
+            juce::Timer::callAfterDelay (1500, [p] { juce::Desktop::getInstance().getMainMouseSource().setScreenPosition (p + juce::Point<float> (1.0f, 0.0f)); });
+        }
+
         if (args.contains ("--insert-test"))
         {
             // a fourth window dropped on the seam of the group (Spectrum | Art), then the group
