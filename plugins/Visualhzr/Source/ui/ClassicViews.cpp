@@ -573,28 +573,24 @@ void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto& t = theme();
     const int kind = t.artKind();
-    state.softwareImages = suite::draw::inTransparentWindow (*this);
+    // The scene is always drawn by the CPU into an ordinary image, then shown in one go.  Drawing it
+    // straight into a GPU (Direct2D) window only records commands: the real cost then lands later,
+    // unmeasured, and GPU images re-used in the same frame can stall.  This way the cost is the one
+    // measured below, the same on every system, and the quality guard can act on it.
+    state.softwareImages = true;
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
-    const float k = quality == 0 ? 1.0f : (quality == 1 ? 0.75f : 0.5f);
-    if (k >= 1.0f)
+    const float physical = juce::jlimit (1.0f, 3.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const float k = physical * (quality == 0 ? 1.0f : (quality == 1 ? 0.75f : 0.5f));
+    const int iw = juce::jlimit (1, 2560, juce::roundToInt (r.getWidth() * k));
+    const int ih = juce::jlimit (1, 1600, juce::roundToInt (r.getHeight() * k));
+    if (! buffer.isValid() || buffer.getWidth() != iw || buffer.getHeight() != ih)
+        buffer = juce::Image (juce::Image::RGB, iw, ih, false, juce::SoftwareImageType());
     {
-        buffer = {};
-        suite::scene::paint (g, r, t, an.scene, state, kind, false);
+        juce::Graphics bg (buffer);
+        bg.addTransform (juce::AffineTransform::translation (-r.getX(), -r.getY()).scaled ((float) iw / r.getWidth(), (float) ih / r.getHeight()));
+        suite::scene::paint (bg, r, t, an.scene, state, kind, false);
     }
-    else
-    {
-        // reduced internal resolution, scaled up to the screen
-        const int iw = juce::jmax (1, juce::roundToInt (r.getWidth() * k)), ih = juce::jmax (1, juce::roundToInt (r.getHeight() * k));
-        if (! buffer.isValid() || buffer.getWidth() != iw || buffer.getHeight() != ih)
-            buffer = state.softwareImages ? juce::Image (juce::Image::RGB, iw, ih, false, juce::SoftwareImageType())
-                                          : juce::Image (juce::Image::RGB, iw, ih, false);
-        {
-            juce::Graphics bg (buffer);
-            bg.addTransform (juce::AffineTransform::translation (-r.getX(), -r.getY()).scaled ((float) iw / r.getWidth(), (float) ih / r.getHeight()));
-            suite::scene::paint (bg, r, t, an.scene, state, kind, false);
-        }
-        g.drawImage (buffer, r);
-    }
+    g.drawImage (buffer, r);
     if (! an.isStandby())
         adapt ((float) (juce::Time::getMillisecondCounterHiRes() - t0), suite::scene::wantsFullRate (kind));
 }

@@ -665,9 +665,11 @@ void Workspace::paint (juce::Graphics& g)
                   ih = juce::jmax (1, juce::roundToInt ((float) getHeight() * k));
         if (! sceneImage.isValid() || sceneImage.getWidth() != iw || sceneImage.getHeight() != ih)
         {
-            sceneImage = juce::Image (juce::Image::RGB, iw, ih, false);
+            // drawn by the CPU (see ArtDisplay::paintScreen): predictable, measured, no GPU stalls
+            sceneImage = juce::Image (juce::Image::RGB, iw, ih, false, juce::SoftwareImageType());
             sceneDirty = true;
         }
+        sceneState.softwareImages = true;
         if (sceneDirty)
         {
             sceneDirty = false;
