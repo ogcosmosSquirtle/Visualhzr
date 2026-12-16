@@ -9,6 +9,8 @@ target_sources(VisualhzrPreview PRIVATE
     ${VHZ_SRC}/PluginProcessor.cpp
     ${VHZ_SRC}/dsp/MeterEngine.cpp
     ${VHZ_SRC}/dsp/VisualAnalyzer.cpp
+    ${VHZ_SRC}/dsp/TempoKey.cpp
+    ${VHZ_SRC}/dsp/TempoKeyAnalyzer.cpp
     ${VHZ_SRC}/ui/PluginEditor.cpp
     ${VHZ_SRC}/ui/Views.cpp
     ${VHZ_SRC}/ui/ClassicViews.cpp

@@ -459,6 +459,19 @@ public:
             proc->detachPanel (spec (visualhzr::ViewType::vu),       { x0 + 740 - m, y0 - m, 320 + 2 * m, juce::jmin (h, 220) + 2 * m });
         }
 
+        if (auto fv = arg ("--float-view"); fv.isNotEmpty())
+        {
+            // one display in a floating window (by number, as in viewNames())
+            visualhzr::PanelSpec ps;
+            ps.kind = visualhzr::PanelKind::display;
+            ps.type = fv.getIntValue();
+            ps.rel = { 0.0f, 0.0f, 0.5f, 0.5f };
+            const int m = visualhzr::FloatingPanel::margin;
+            const auto sz = arg ("--float-size", "520x260");
+            proc->detachPanel (ps.toVar(), { 60 - m, 60 - m, sz.upToFirstOccurrenceOf ("x", false, true).getIntValue() + 2 * m,
+                                             sz.fromFirstOccurrenceOf ("x", false, true).getIntValue() + 2 * m });
+        }
+
         if (auto mp = arg ("--mouse"); mp.isNotEmpty())
         {
             // put the (virtual) mouse somewhere: the components under it get real mouse-move events
@@ -532,6 +545,10 @@ public:
                 save (editor->createComponentSnapshot (editor->getLocalBounds(), true, scale), shot);
                 if (auto* mb = proc->getMiniBar())
                     save (mb->createComponentSnapshot (mb->getLocalBounds(), true, scale), shot.replace (".png", "-minibar.png"));
+                int fi = 0;
+                for (auto* w : proc->getFloatingWindows())
+                    if (w != proc->getMiniBar())
+                        save (w->createComponentSnapshot (w->getLocalBounds(), true, scale), shot.replace (".png", "-float" + juce::String (fi++) + ".png"));
                 quit();
             });
         }

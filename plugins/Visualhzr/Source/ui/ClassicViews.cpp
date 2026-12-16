@@ -596,4 +596,161 @@ void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         adapt ((float) (juce::Time::getMillisecondCounterHiRes() - t0), suite::scene::wantsFullRate (kind));
 }
 
+//==============================================================================
+//  BPM & KEY
+//==============================================================================
+void TempoKeyDisplay::setOn (bool on)
+{
+    settings.set (id::tempoOn, on);
+    if (! on) analyzer.reset();          // off: the thread stops, nothing runs in the background
+    repaint();
+}
+
+void TempoKeyDisplay::frame()
+{
+    // the analysis only exists while this panel is switched on
+    if (isOn() && analyzer == nullptr) analyzer = std::make_unique<TempoKeyAnalyzer> (proc);
+    if (! isOn() && analyzer != nullptr) analyzer.reset();
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (now - lastPaintMs < 33.0) return;            // ~30 fps is plenty (the beat light)
+    lastPaintMs = now;
+    if (analyzer != nullptr) shown = analyzer->latest();
+    repaint();
+}
+
+void TempoKeyDisplay::fillMenu (juce::PopupMenu& m)
+{
+    m.addItem ("Analyse tempo and key (only while this panel is on)", true, isOn(), [this] { setOn (! isOn()); });
+    m.addItem ("Start over (a new song)  - double-click", isOn(), false, [this] { if (analyzer) analyzer->restart(); shown = {}; });
+}
+
+void TempoKeyDisplay::mouseUp (const juce::MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu() && e.mouseWasClicked() && switchArea.contains (e.position))
+        setOn (! isOn());
+}
+
+void TempoKeyDisplay::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (! switchArea.contains (e.position) && analyzer != nullptr) { analyzer->restart(); shown = {}; }
+}
+
+void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
+{
+    const auto& t = theme();
+    const auto text = t[Role::screenText], dim = t[Role::screenText].withAlpha (0.5f);
+    const auto beamC = t[Role::beam], accent = t[Role::accent];
+    auto area = r.reduced (10.0f, 8.0f);
+
+    // the on/off switch, top right (the display's title is top left); the status line under them
+    auto titleRow = area.removeFromTop (16.0f);
+    switchArea = titleRow.removeFromRight (64.0f);
+    auto top = area.removeFromTop (13.0f);
+    g.setColour (isOn() ? accent.withAlpha (0.85f) : dim.withAlpha (0.25f));
+    g.fillRoundedRectangle (switchArea, 8.0f);
+    g.setColour (isOn() ? t[Role::screen] : text);
+    g.setFont (suite::labelFont (9.0f, true));
+    g.drawText (isOn() ? "ON" : "OFF", switchArea, juce::Justification::centred);
+
+    const auto res = shown;
+    juce::String status;
+    if (! isOn())                                  status = "ANALYSIS OFF  -  click ON to start (it runs only while this is on)";
+    else if (res.secondsHeard < 4.0f)              status = "LISTENING...  " + juce::String (juce::roundToInt (res.secondsHeard)) + " s of sound";
+    else if (an.isStandby())                       status = "PAUSED  -  silence (keeps the last reading)";
+    else                                           status = "LIVE  -  " + juce::String (juce::roundToInt (res.secondsHeard)) + " s analysed  -  double-click: new song";
+    g.setColour (dim);
+    g.setFont (suite::labelFont (8.5f, true));
+    g.drawFittedText (status, top.toNearestInt(), juce::Justification::centredLeft, 1, 0.7f);
+    area.removeFromTop (6.0f);
+
+    const bool wide = area.getWidth() > area.getHeight() * 1.3f;
+    auto bpmArea = wide ? area.removeFromLeft (area.getWidth() * 0.45f) : area.removeFromTop (area.getHeight() * 0.45f);
+    auto keyArea = area.reduced (wide ? 8.0f : 0.0f, wide ? 0.0f : 4.0f);
+    if (! wide) keyArea.removeFromTop (4.0f);
+
+    auto confBar = [&] (juce::Rectangle<float> b, float c, const juce::String& label)
+    {
+        g.setColour (dim.withAlpha (0.2f));
+        g.fillRoundedRectangle (b.withTrimmedLeft (64.0f), 2.0f);
+        g.setColour (c >= 0.5f ? t[Role::good] : (c >= 0.25f ? t[Role::warn] : t[Role::bad]));
+        g.fillRoundedRectangle (b.withTrimmedLeft (64.0f).withWidth ((b.getWidth() - 64.0f) * juce::jlimit (0.0f, 1.0f, c)), 2.0f);
+        g.setColour (dim);
+        g.setFont (suite::labelFont (8.0f, true));
+        g.drawText (label, b.withWidth (62.0f), juce::Justification::centredLeft);
+    };
+
+    // ---- tempo
+    {
+        auto b = bpmArea;
+        const bool has = res.bpm > 0.0f && isOn();
+        const bool unsure = has && res.confidence < 0.25f;
+        // the beat light, on the estimated beats
+        auto light = b.removeFromLeft (juce::jmin (26.0f, b.getHeight() * 0.3f)).withSizeKeepingCentre (14.0f, 14.0f).translated (0.0f, -b.getHeight() * 0.12f);
+        float glow = 0.0f;
+        if (has && ! an.isStandby())
+        {
+            const double period = 60.0 / res.bpm;
+            const double ph = std::fmod (juce::Time::getMillisecondCounterHiRes() / 1000.0 - res.lastBeatSeconds, period) / period;
+            glow = (float) std::exp (-(ph < 0 ? ph + 1.0 : ph) * 7.0);
+        }
+        g.setColour (accent.withAlpha (0.15f + 0.85f * glow));
+        g.fillEllipse (light);
+        auto big = b.removeFromTop (b.getHeight() * 0.62f);
+        const float size = juce::jlimit (16.0f, 64.0f, juce::jmin (big.getHeight() * 0.85f, big.getWidth() * 0.28f));
+        g.setFont (suite::mono (size, true));
+        g.setColour (has ? (unsure ? dim : beamC) : dim.withAlpha (0.4f));
+        g.drawFittedText (has ? juce::String (res.bpm, 1) : "---.-", big.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+        auto line = b.removeFromTop (14.0f);
+        g.setFont (suite::labelFont (9.0f, true));
+        g.setColour (text);
+        g.drawText ("BPM" + juce::String (has && res.altBpm > 0.0f ? "   or " + juce::String (res.altBpm, 1) + " (half/double)" : ""), line, juce::Justification::centredLeft);
+        b.removeFromTop (4.0f);
+        if (has) confBar (b.removeFromTop (8.0f), res.confidence, unsure ? "UNSURE" : "CONFIDENCE");
+    }
+
+    // ---- key
+    {
+        auto b = keyArea;
+        const bool has = res.key >= 0 && isOn();
+        const bool unsure = has && res.keyConfidence < 0.25f;
+        auto big = b.removeFromTop (b.getHeight() * 0.36f);
+        const float size = juce::jlimit (14.0f, 44.0f, juce::jmin (big.getHeight() * 0.8f, big.getWidth() * 0.16f));
+        g.setFont (suite::mono (size, true));
+        g.setColour (has ? (unsure ? dim : beamC) : dim.withAlpha (0.4f));
+        g.drawFittedText (has ? TempoKeyCore::keyName (res.key, res.minor) : "--", big.toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
+        auto line = b.removeFromTop (14.0f);
+        g.setFont (suite::labelFont (9.0f, true));
+        g.setColour (text);
+        const int rel = has ? (res.minor ? (res.key + 3) % 12 : (res.key + 9) % 12) : -1;
+        g.drawText (has ? "KEY   CAMELOT " + TempoKeyCore::camelot (res.key, res.minor) + "   relative " + TempoKeyCore::keyName (rel, ! res.minor) : "KEY",
+                    line, juce::Justification::centredLeft);
+        b.removeFromTop (4.0f);
+        if (has) confBar (b.removeFromTop (8.0f), res.keyConfidence, unsure ? "UNSURE" : "CONFIDENCE");
+        b.removeFromTop (6.0f);
+
+        // the 12 pitch classes heard, the notes of the key's scale lit
+        if (b.getHeight() > 24.0f)
+        {
+            static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+            static const int majorScale[] = { 0, 2, 4, 5, 7, 9, 11 }, minorScale[] = { 0, 2, 3, 5, 7, 8, 10 };
+            std::array<bool, 12> inScale {};
+            if (has) for (int d : (res.minor ? minorScale : majorScale)) inScale[(size_t) ((res.key + d) % 12)] = true;
+            auto labels = b.removeFromBottom (11.0f);
+            const float bw = b.getWidth() / 12.0f;
+            for (int i = 0; i < 12; ++i)
+            {
+                const auto col = b.withX (b.getX() + (float) i * bw).withWidth (bw).reduced (1.5f, 0.0f);
+                const float v = res.chroma[(size_t) i];
+                g.setColour (dim.withAlpha (0.12f));
+                g.fillRect (col);
+                g.setColour ((inScale[(size_t) i] ? beamC : dim).withAlpha (isOn() ? 0.9f : 0.3f));
+                g.fillRect (col.withTop (col.getBottom() - col.getHeight() * v));
+                g.setColour (i == res.key && has ? accent : (inScale[(size_t) i] ? text : dim));
+                g.setFont (suite::labelFont (7.5f, true));
+                g.drawText (names[i], labels.withX (labels.getX() + (float) i * bw).withWidth (bw), juce::Justification::centred);
+            }
+        }
+    }
+}
+
 } // namespace visualhzr

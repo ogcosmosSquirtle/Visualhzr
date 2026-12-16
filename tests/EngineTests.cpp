@@ -1,6 +1,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "../plugins/Visualhzr/Source/dsp/SpectrumMath.h"
 #include <dsp/MeterEngine.h>
+#include <dsp/TempoKey.h>
 #include <cstdio>
 
 using visualhzr::MeterEngine;
@@ -307,6 +308,102 @@ int main (int argc, char** argv)
             check (name, worstUnder, 0.0, 0.05);
             std::snprintf (name, sizeof (name), "true peak locked %.1f kHz: worst over-read (dB)", fs / 1000.0);
             check (name, worstOver, 0.0, 0.02);
+        }
+    }
+
+    // ---- Tempo + key (the BPM & Key panel): signals whose answer is known
+    {
+        std::printf ("\n");
+        auto feed = [] (visualhzr::TempoKeyCore& c, const std::vector<float>& x)
+        {
+            for (size_t i = 0; i < x.size(); i += 512)
+                c.process (x.data() + i, (int) std::min<size_t> (512, x.size() - i));
+        };
+        // a drum pattern: kick on every beat, snare on 2 and 4, closed hi-hat on the eighths
+        auto drums = [&] (double fs, double bpm, double secs)
+        {
+            std::vector<float> x ((size_t) (fs * secs));
+            juce::Random rnd (3);
+            const double beat = 60.0 / bpm;
+            for (size_t i = 0; i < x.size(); ++i)
+            {
+                const double t = (double) i / fs;
+                const auto b = (int) std::floor (t / beat);
+                const double tb = t - b * beat, th = std::fmod (t, beat * 0.5);
+                double v = 0.8 * std::sin (twoPi * (50.0 * tb + 3.0 * (1.0 - std::exp (-tb / 0.02)))) * std::exp (-tb / 0.09);
+                if (b % 2 == 1) v += (rnd.nextFloat() - 0.5f) * 0.6 * std::exp (-tb / 0.06) + 0.25 * std::sin (twoPi * 190.0 * tb) * std::exp (-tb / 0.05);
+                v += (rnd.nextFloat() - 0.5f) * 0.25 * std::exp (-th / 0.012);
+                x[i] = (float) v * 0.6f;
+            }
+            return x;
+        };
+        struct T { double bpm, fs; };
+        for (auto tc : { T { 128.0, 44100.0 }, T { 93.0, 48000.0 }, T { 100.5, 48000.0 }, T { 140.0, 44100.0 }, T { 174.0, 48000.0 }, T { 120.0, 96000.0 } })
+        {
+            visualhzr::TempoKeyCore c;
+            c.prepare (tc.fs);
+            feed (c, drums (tc.fs, tc.bpm, 16.0));
+            const auto r = c.estimate();
+            // the tempo, or an octave of it when the panel also shows the right one as the alternative
+            double got = r.bpm;
+            if (std::abs (got - tc.bpm) > 1.0 && std::abs (r.altBpm - tc.bpm) < 1.0) got = r.altBpm;
+            char name[96];
+            std::snprintf (name, sizeof (name), "tempo %.1f BPM drums @ %.1f kHz (shown %.1f / alt %.1f)", tc.bpm, tc.fs / 1000.0, r.bpm, r.altBpm);
+            check (name, got, tc.bpm, 0.3);
+        }
+
+        // no rhythm at all (steady noise): it must not claim a tempo with confidence
+        {
+            visualhzr::TempoKeyCore c;
+            c.prepare (48000.0);
+            std::vector<float> x ((size_t) (48000.0 * 16.0));
+            juce::Random rnd (11);
+            for (auto& v : x) v = (rnd.nextFloat() - 0.5f) * 0.3f;
+            feed (c, x);
+            check ("tempo: steady noise -> low confidence", c.estimate().confidence, 0.0, 0.3);
+        }
+
+        // chord progressions, each chord 2 s (a bass note + a triad, with a few harmonics)
+        auto chords = [&] (double fs, const std::vector<std::vector<int>>& prog, int repeats)
+        {
+            const double per = 2.0;
+            std::vector<float> x ((size_t) (fs * per * (double) prog.size() * repeats));
+            for (size_t i = 0; i < x.size(); ++i)
+            {
+                const double t = (double) i / fs;
+                const auto ci = (size_t) (t / per) % prog.size();
+                const double tc = std::fmod (t, per);
+                const double env = std::min (1.0, tc / 0.01) * std::exp (-tc / 1.5);
+                double v = 0.0;
+                for (size_t n = 0; n < prog[ci].size(); ++n)
+                {
+                    const int note = n == 0 ? prog[ci][0] - 12 : prog[ci][n];          // the first is also played as a bass
+                    const double f = 440.0 * std::pow (2.0, (note - 69) / 12.0);
+                    for (int h = 1; h <= 4; ++h) v += std::sin (twoPi * f * h * t) / (h * 1.5);
+                    if (n == 0) for (int h = 1; h <= 4; ++h) v += std::sin (twoPi * f * 2.0 * h * t) / (h * 2.0);
+                }
+                x[i] = (float) (0.08 * v * env);
+            }
+            return x;
+        };
+        struct K { const char* name; std::vector<std::vector<int>> prog; int key; bool minor; };
+        const K keys[] = {
+            { "C major  (C F G C)",  { { 60, 64, 67 }, { 65, 69, 72 }, { 67, 71, 74 }, { 60, 64, 67 } }, 0, false },
+            { "A minor  (Am Dm E Am)", { { 57, 60, 64 }, { 62, 65, 69 }, { 64, 68, 71 }, { 57, 60, 64 } }, 9, true },
+            { "F# major (F# B C# F#)", { { 66, 70, 73 }, { 71, 75, 78 }, { 73, 77, 80 }, { 66, 70, 73 } }, 6, false },
+            { "E minor  (Em Am B Em)", { { 64, 67, 71 }, { 57, 60, 64 }, { 59, 63, 66 }, { 64, 67, 71 } }, 4, true },
+        };
+        for (auto& k : keys)
+        {
+            visualhzr::TempoKeyCore c;
+            c.prepare (48000.0);
+            feed (c, chords (48000.0, k.prog, 3));
+            const auto r = c.estimate();
+            const bool ok = r.key == k.key && r.minor == k.minor;
+            char name[120];
+            std::snprintf (name, sizeof (name), "key %s -> %s (confidence %.2f)", k.name,
+                           visualhzr::TempoKeyCore::keyName (r.key, r.minor).toRawUTF8(), r.keyConfidence);
+            check (name, ok ? 1.0 : 0.0, 1.0, 0.0);
         }
     }
 

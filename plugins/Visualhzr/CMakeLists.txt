@@ -40,6 +40,8 @@ target_sources(Visualhzr PRIVATE
     Source/StandaloneApp.cpp
     Source/dsp/MeterEngine.cpp
     Source/dsp/VisualAnalyzer.cpp
+    Source/dsp/TempoKey.cpp
+    Source/dsp/TempoKeyAnalyzer.cpp
     Source/ui/PluginEditor.cpp
     Source/ui/Views.cpp
     Source/ui/ClassicViews.cpp

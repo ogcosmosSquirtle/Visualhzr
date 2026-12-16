@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../PluginProcessor.h"
+#include "../dsp/TempoKey.h"
 
 namespace visualhzr
 {
@@ -203,6 +204,30 @@ private:
     std::vector<juce::Point<float>> dots;         // recent samples (polar)
     float corrShown = 1.0f, balShown = 0.0f, widthShown = 0.0f;
     uint64_t lastFrame = 0;
+};
+
+/** BPM & Key: tempo and key of what is playing, with their confidence.  The analysis runs on its
+    own thread only while this panel exists and is switched on (click ON/OFF, or the menu). */
+class TempoKeyDisplay : public Display
+{
+public:
+    explicit TempoKeyDisplay (VisualhzrProcessor& p) : Display (p) {}
+    ~TempoKeyDisplay() override   { analyzer.reset(); }
+    ViewType type() const override { return ViewType::tempo; }
+    bool dimsInStandby() const override   { return false; }
+    void frame() override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+protected:
+    void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
+    void fillMenu (juce::PopupMenu&) override;
+private:
+    bool isOn() const   { return settings.getBool (id::tempoOn); }
+    void setOn (bool on);
+    std::unique_ptr<TempoKeyAnalyzer> analyzer;
+    TempoKeyCore::Result shown;
+    juce::Rectangle<float> switchArea;
+    double lastPaintMs = 0.0;
 };
 
 /** The theme's living scene (3D terrain, comic villain, ox and donkey...), reacting to the music. */
