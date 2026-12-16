@@ -53,7 +53,7 @@ static int analyseFiles (int argc, char** argv)
             sawSilent = sawSilent || e.out.silent.load();
         }
         const auto tp = suite::gainToDb (e.out.truePeakMax.load()), sp = suite::gainToDb (e.out.samplePeakMax.load());
-        std::printf ("%-60s M %6.1f  S %6.1f  Mmax %6.1f  I %6.1f  LRA %4.1f  TP %5.1f  SP %5.1f  PLR %4.1f  corr(end) %+.2f  corr(min) %+.2f  silentSeen %d\n",
+        std::printf ("%-60s M %6.1f  S %6.1f  Mmax %6.1f  I %6.1f  LRA %4.1f  TP %6.2f  SP %6.2f  PLR %4.1f  corr(end) %+.2f  corr(min) %+.2f  silentSeen %d\n",
                      f.getFileName().toRawUTF8(), e.out.momentary.load(), e.out.shortTerm.load(), e.out.momentaryMax.load(),
                      e.out.integrated.load(), e.out.lra.load(), tp, sp, tp - e.out.integrated.load(),
                      e.out.correlation.load(), minCorr, sawSilent ? 1 : 0);
@@ -117,7 +117,14 @@ int main (int argc, char** argv)
                 l = r = (float) std::sin (twoPi * 0.25 * (double) i + juce::MathConstants<double>::pi / 4.0);
             });
             check ("fs/4 sine 45deg: sample peak dBFS", suite::gainToDb (e.out.samplePeakMax.load()), -3.01, 0.05);
-            check ("fs/4 sine 45deg: true peak dBTP", suite::gainToDb (e.out.truePeakMax.load()), 0.0, 0.5);
+            // the abrupt start really overshoots a little between samples: measure the steady sine
+            e.requestTruePeakReset();
+            int64_t t0 = (int64_t) fs;
+            run (e, fs, 0.5, [&] (int64_t i, float& l, float& r)
+            {
+                l = r = (float) std::sin (twoPi * 0.25 * (double) (i + t0) + juce::MathConstants<double>::pi / 4.0);
+            });
+            check ("fs/4 sine 45deg: true peak dBTP", suite::gainToDb (e.out.truePeakMax.load()), 0.0, 0.02);
         }
 
         // true peak, 997 Hz at -6 dBFS: TP must equal sample peak (within 0.2)
@@ -233,6 +240,74 @@ int main (int argc, char** argv)
         });
         std::printf ("\n");
         check ("LRA 20s@-20 + 20s@-30", e.out.lra.load(), 10.0, 0.2);
+    }
+
+    // True peak against the exact answer: a pure sine's continuous peak IS its amplitude.
+    // Sweep frequency (up to 20 kHz) and phase at every common sample rate; report the worst error.
+    {
+        std::printf ("\n");
+        for (double fs : { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 })
+        {
+            double worstUnder = 0.0, worstOver = 0.0;
+            for (double f : { 100.0, 1000.0, 3000.0, 6000.0, 10000.0, 14000.0, 17000.0, 19000.0, 20000.0 })
+                for (int ph = 0; ph < 12; ++ph)
+                {
+                    auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
+                    const double phase = twoPi * (double) ph / 12.0 + 0.123;
+                    // a sine that starts abruptly really has inter-sample overshoot at its first samples
+                    // (a step): let it settle, then measure only the steady sine
+                    int64_t t = 0;
+                    auto gen = [&] (int64_t i, float& l, float& r)
+                    {
+                        l = r = 0.5f * (float) std::sin (twoPi * f * (double) (i + t) / fs + phase);
+                    };
+                    run (e, fs, 0.05, gen);
+                    t = (int64_t) (fs * 0.05);          // continue exactly where the first part stopped
+                    e.requestTruePeakReset();
+                    run (e, fs, 0.2, gen);
+                    const double err = suite::gainToDb (e.out.truePeakMax.load()) - suite::gainToDb (0.5f);
+                    worstUnder = std::min (worstUnder, err);
+                    worstOver = std::max (worstOver, err);
+                }
+            char name[96];
+            std::snprintf (name, sizeof (name), "true peak sweep %.1f kHz: worst under-read (dB)", fs / 1000.0);
+            check (name, worstUnder, 0.0, 0.05);
+            std::snprintf (name, sizeof (name), "true peak sweep %.1f kHz: worst over-read (dB)", fs / 1000.0);
+            check (name, worstOver, 0.0, 0.02);
+        }
+    }
+
+    // The hard case: frequencies locked to the sample grid (fs/3, fs/4, fs/6, fs/8), so every peak
+    // falls at the same place between two samples, for every such place
+    {
+        std::printf ("\n");
+        for (double fs : { 44100.0, 48000.0, 96000.0 })
+        {
+            double worstUnder = 0.0, worstOver = 0.0;
+            for (double div : { 3.0, 4.0, 6.0, 8.0 })
+                for (int k = 0; k < 8; ++k)
+                {
+                    const double f = fs / div, off = (double) k / 8.0;
+                    auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
+                    int64_t t = 0;
+                    auto gen = [&] (int64_t i, float& l, float& r)
+                    {
+                        l = r = 0.5f * (float) std::cos (twoPi * f * ((double) (i + t) - off) / fs);
+                    };
+                    run (e, fs, 0.05, gen);
+                    t = (int64_t) (fs * 0.05);
+                    e.requestTruePeakReset();
+                    run (e, fs, 0.1, gen);
+                    const double err = suite::gainToDb (e.out.truePeakMax.load()) - suite::gainToDb (0.5f);
+                    worstUnder = std::min (worstUnder, err);
+                    worstOver = std::max (worstOver, err);
+                }
+            char name[96];
+            std::snprintf (name, sizeof (name), "true peak locked %.1f kHz: worst under-read (dB)", fs / 1000.0);
+            check (name, worstUnder, 0.0, 0.05);
+            std::snprintf (name, sizeof (name), "true peak locked %.1f kHz: worst over-read (dB)", fs / 1000.0);
+            check (name, worstOver, 0.0, 0.02);
+        }
     }
 
     // CPU: how much of one core the always-on engine needs

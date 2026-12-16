@@ -10,7 +10,7 @@ Os valores abaixo foram medidos pelo próprio motor do Visualhzr (`VisualhzrTest
 | Ficheiro | O que deves ver |
 |---|---|
 | `01_sine-1k_-23dBFS` | Momentary, Short-term e Integrated = **-23.0 LUFS**. True peak -23.0. Correlação +1.00. É o teste de calibração da norma EBU. |
-| `02_intersample-peak` | **True peak ≈ -0.5 dBTP** (lê -0.6) enquanto o *sample peak* (barras L/R) fica em **-3.5 dBFS**. O alerta **True peak** tem de disparar (teto -1.0), embora nenhuma amostra passe -1. Loudness ≈ +2.9 LUFS (é um tom de 12 kHz, a ponderação K realça agudos). |
+| `02_intersample-peak` | **True peak ≈ -0.4 dBTP** (o tom estável está em -0.50; o arranque abrupto do ficheiro tem um sobrepico real de +0.1) enquanto o *sample peak* (barras L/R) fica em **-3.5 dBFS**. O alerta **True peak** tem de disparar (teto -1.0), embora nenhuma amostra passe -1. Loudness ≈ +2.9 LUFS (é um tom de 12 kHz, a ponderação K realça agudos). |
 | `03_anti-phase` | Correlação **-1.00**, bloco Correlation a vermelho, alerta **Phase** em menos de 0,5 s, X-Y com uma linha horizontal (eixo S), width 100 %. |
 | `04_left-only` | Alerta **Only left channel** (vermelho). X-Y: linha na diagonal **L**. Barra R vazia. Correlação **0.00** (indefinida com um canal mudo). I ≈ -15.9 LUFS. |
 | `05_silence-and-bursts` | Alterna 2 s de silêncio digital com 1 s de ruído rosa. Em silêncio: LED "standby" e ecrãs em repouso. No início de cada rajada os medidores reagem **imediatamente** (sem atraso visível). |

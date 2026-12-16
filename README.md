@@ -23,7 +23,7 @@ identidade visual própria.
 | **Gravar clips** | Botão **REC** discreto (cinzento claro, só aparece com o rato no canto do monitor) em cada monitor e na barra de topo: grava o que o Visualhzr está a ouvir (DAW, sons do sistema ou entrada) para WAV 24-bit em `Música/Visualhzr Recordings`. No fim aparece um **clip que se arrasta diretamente para uma pista do DAW**. Num grupo de janelas destacadas há **um só REC para o grupo** (na janela mais à direita) |
 | **Fonte de áudio** | DAW (a pista onde está), **Sons do sistema** (tudo o que o Windows reproduz, sem microfone) ou Entrada de áudio (Standalone). O Standalone **nunca** reproduz o som de entrada nas colunas |
 | **9 ecrãs** | Osciloscópio com trigger (a forma de onda fica parada) · X‑Y/goniómetro com rasto de fósforo · Espectro (hover mostra o tom mais próximo na frequência e no nível reais — interpolado entre bins e corrigido para a janela, em dBFS sem a inclinação de visualização, que está indicada no canto) · Espectrograma · Histórico de loudness vs alvo · Histórico de waveform com zonas de clip · **VU clássico** (ponteiros analógicos, balística de 300 ms, calibração AES17: um seno de −18 dBFS lê 0 VU com a referência −18; o mostrador segue o tema — madeira, papel de BD, metal… — ou marfim retroiluminado clássico) · **Stereometer** (nível polar: onde está a energia entre L, M, R e as zonas fora de fase; correlação, balanço, largura) · **Art** (a cena viva do tema) |
-| **6 blocos de medição** | Momentary · Short‑term · Integrated (EBU R128 com gating) · True peak (oversampling 4×) · Dinâmica (PLR + LRA) · Correlação/largura |
+| **6 blocos de medição** | Momentary · Short‑term · Integrated (EBU R128 com gating) · True peak (8 pontos por amostra + refinamento) · Dinâmica (PLR + LRA) · Correlação/largura |
 | **Níveis** | Barras L/R com peak + RMS + hold + LEDs de clip, e barra de loudness com o alvo marcado |
 | **Mini bar** | Faixa compacta, sempre por cima, que fica aberta mesmo com a janela do plugin fechada. Arrasta‑se e encaixa nos bordos do ecrã (estilo MiniMeters) |
 | **Estética** | Estilo "sujo futurista": grão, riscos, cantos cortados, molduras HUD, riscas de perigo nos alertas — tudo regulável no editor de temas (Grit, Cut corners, HUD marks) |
@@ -40,7 +40,7 @@ identidade visual própria.
 
 ### Sempre ligado, sempre pronto
 * O motor de medição corre **no thread de áudio, o tempo todo** — também com a janela fechada e com o plugin em *bypass*. Quando abres a janela, os valores já estão atualizados.
-* Custo: **≈0,23 % de um core** (medido: 60 s de áudio estéreo 48 kHz em 135 ms).
+* Custo: **≈0,55 % de um core** (medido: 60 s de áudio estéreo 48 kHz em ~325 ms; o true peak de alta precisão é a maior parte).
 * Interface: fundos, molduras e texturas renderizados uma vez e reutilizados; FFT só quando há um espectro visível; ritmo de frames por tempo (um ecrã de 144 Hz não custa 144 desenhos/s).
 * A análise visual (FFT, etc.) só corre quando há algo visível, e uma só vez por frame mesmo com a janela principal e a mini bar abertas.
 * **Guarda de desempenho nas cenas**: o monitor Art mede quanto custa cada frame; num PC mais lento (ou numa janela enorme) baixa sozinho a resolução interna (3/4, depois 1/2) e, se ainda for preciso, o ritmo, e volta a subir quando há folga. A cena atrás dos painéis é desenhada a resolução reduzida só quando avança (~24 fps), mais devagar se for pesada ou se o monitor Art já a mostrar.
@@ -62,7 +62,8 @@ compressão excessiva (PLR baixo) · desequilíbrio L/R. Um clique leva-te ao ec
 
 ### Precisão (verificado automaticamente — `tests/EngineTests.cpp`)
 Casos de teste ao estilo EBU Tech 3341/3342 a 44.1, 48 e 96 kHz: seno 1 kHz −23 dBFS → −23.0 LUFS (±0.05),
-gating absoluto/relativo, LRA 10.0 LU, true peak inter‑sample, correlação ±1, deteção de silêncio, entrada mono.
+gating absoluto/relativo, LRA 10.0 LU, true peak inter‑sample (erro ≤ 0,013 dB de 44,1 a 192 kHz), correlação ±1,
+deteção de silêncio, entrada mono. Comparado também com uma implementação independente (ver "Exatidão das medições").
 O VST3 passa o **pluginval no nível de rigor máximo (10)**, incluindo os testes do editor.
 
 ---
@@ -179,10 +180,11 @@ São ficheiros pequenos e partilháveis entre utilizadores.
 |---|---|---|
 | Loudness M / S / I | ITU-R BS.1770-4 (ponderação K para qualquer sample rate), blocos de 400 ms / 3 s, gating −70 LUFS e −10 LU (EBU R128) | seno 1 kHz −23 dBFS = −23,0 LUFS (±0,1) a 44,1 / 48 / 96 kHz; gating absoluto e relativo |
 | LRA | EBU Tech 3342 (blocos de 3 s, gate −70 / −20 LU, percentis 10–95 %) | 20 s a −20 + 20 s a −30 = 10,0 LU |
-| True peak | sobre-amostragem 4× (polifase, 48 taps), BS.1770-4 anexo 2 | seno fs/4 a 45° (−3,01 dBFS em amostras) = 0 dBTP |
+| True peak | BS.1770-4 anexo 2, mais preciso que o mínimo: grelha uniforme de 8 pontos por amostra a 44,1/48 kHz (4 a 88,2/96, 2 acima), sinc com janela Kaiser plano até ~20 kHz, e cada máximo refinado por uma parábola | seno fs/4 a 45° = 0,00 dBTP; varrimento 0,1–20 kHz a 44,1–192 kHz e frequências presas à grelha (fs/3, fs/4, fs/6, fs/8, em todas as posições entre amostras): erro ≤ 0,013 dB, nunca lê a mais |
 | Sample peak / RMS | pico de amostra; RMS verdadeiro (300 ms) — um seno lê o pico −3,01 dB | — |
 | VU | retificação + integrador crítico (99 % em 300 ms, IEC 60268-17), calibração AES17 | seno −18 dBFS = 0,0 VU (ref. −18) |
 | PLR | true peak máximo − integrated (EBU R128 s1) | — |
+| Comparação independente | os 8 sinais de teste + 3 ficheiros "musicais" (ruído rosa com dinâmica, estéreo, rajadas agudas) a 44,1 / 48 / 96 kHz medidos também com `pyloudnorm` (BS.1770-4) e um true peak exato por interpolação em frequência | M, S, Mmax, I e LRA iguais à referência dentro de 0,1 LU; true peak dentro de 0,06 dB do valor exato (0,13 dB num ruído sintético com energia até 24 kHz, acima da banda que a norma pede) |
 | Correlação / largura / balanço | correlação de Pearson L/R (300 ms); largura = energia S / (M + S); balanço = energia R/L em dB | mono = +1, fase invertida = −1, ruído não correlacionado ≈ 0, só L = −1 de balanço |
 | Espectro | FFT com janela Hann, um seno de 0 dBFS lê 0 dB; leitura do rato interpolada e corrigida (±0,1 dB, ±0,2 Hz); a curva tem uma inclinação de visualização (+4,5 dB/oit. em 1 kHz, regulável) | tons entre bins a 61 Hz, 1 kHz, 1002,9 Hz e 12,3 kHz |
 | Osciloscópio / X-Y | com ganho automático o ecrã indica o nível real do topo / do círculo em dBFS | — |

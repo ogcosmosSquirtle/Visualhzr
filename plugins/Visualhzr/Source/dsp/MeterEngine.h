@@ -108,15 +108,21 @@ private:
         void reset() noexcept { z1 = z2 = 0; }
     };
 
+    /** BS.1770-4 Annex 2 style true-peak meter, done more precisely than the minimum:
+        the signal is interpolated on a uniform grid of `os` points per sample (8 at 44.1/48 kHz,
+        4 at 88.2/96 kHz, 2 above) by a Kaiser-windowed sinc that is flat to ~20 kHz, and every
+        local maximum of the grid is refined with a parabola (the peak between grid points).
+        Measured against a 64x reference: within a few hundredths of a dB, never over-reading. */
     struct TruePeakDetector
     {
         void prepare (int oversampling, const std::vector<float>& coeffs, int tapsPerPhase);
-        float process (float x) noexcept;   // returns max |interpolated| for this input sample
+        float process (float x) noexcept;   // largest |true peak| found at this step
         void reset() noexcept;
 
         int os = 1, taps = 1, pos = 0;
-        const std::vector<float>* h = nullptr;
+        const std::vector<float>* h = nullptr;    // h[q * taps + j]: point q/os after the centre sample, tap j (0 = newest)
         std::array<float, 64> hist {};      // 2 * taps (mirrored for contiguous reads)
+        float g1 = 0.0f, g2 = 0.0f;         // the last two grid points, in time order
     };
 
     static constexpr int histBins = 1000;   // 0.1 LU from -70 LUFS to +30 LUFS

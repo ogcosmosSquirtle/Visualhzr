@@ -47,31 +47,35 @@ void MeterEngine::prepare (double sampleRate, int numInputChannels)
 
     subBlockLen = juce::jmax (1, (int) std::round (fs * 0.1));
 
-    // --- true-peak interpolator: windowed-sinc polyphase FIR
-    const int os = fs < 192000.0 ? 4 : 2;
-    const int taps = 12;
+    // --- true-peak interpolator: Kaiser-windowed sinc on a uniform grid (see TruePeakDetector)
+    const int os = fs < 80000.0 ? 8 : (fs < 160000.0 ? 4 : 2);
+    const int taps = 24;
     tpCoeffs.assign ((size_t) (os * taps), 0.0f);
-    if (os > 1)
     {
-        const int N = os * taps;
-        const double centre = (N - 1) * 0.5;
-        for (int n = 0; n < N; ++n)
+        const double beta = 7.0, half = taps * 0.5;
+        auto besselI0 = [] (double x)
         {
-            const double x = ((double) n - centre) / (double) os;
-            const double sinc = std::abs (x) < 1.0e-9 ? 1.0 : std::sin (juce::MathConstants<double>::pi * x) / (juce::MathConstants<double>::pi * x);
-            // Kaiser-like window via Blackman-Harris (good stop-band, compact)
-            const double w = 0.35875 - 0.48829 * std::cos (2.0 * juce::MathConstants<double>::pi * (n + 0.5) / N)
-                                     + 0.14128 * std::cos (4.0 * juce::MathConstants<double>::pi * (n + 0.5) / N)
-                                     - 0.01168 * std::cos (6.0 * juce::MathConstants<double>::pi * (n + 0.5) / N);
-            tpCoeffs[(size_t) n] = (float) (sinc * w);
-        }
-        // normalise every phase to unity DC gain
-        for (int p = 0; p < os; ++p)
+            double sum = 1.0, term = 1.0;
+            for (int k = 1; k < 40; ++k) { term *= (x * 0.5 / k) * (x * 0.5 / k); sum += term; }
+            return sum;
+        };
+        const double i0b = besselI0 (beta);
+        for (int q = 1; q < os; ++q)
         {
-            double sum = 0;
-            for (int k = 0; k < taps; ++k) sum += tpCoeffs[(size_t) (p + k * os)];
-            if (std::abs (sum) > 1.0e-9)
-                for (int k = 0; k < taps; ++k) tpCoeffs[(size_t) (p + k * os)] = (float) (tpCoeffs[(size_t) (p + k * os)] / sum);
+            // the point q/os of a sample after the centre sample s[n - taps/2]; tap j holds s[n - j]
+            double sum = 0.0;
+            std::vector<double> c ((size_t) taps);
+            for (int j = 0; j < taps; ++j)
+            {
+                const double u = (double) j - half + (double) q / (double) os;
+                const double sinc = std::abs (u) < 1.0e-12 ? 1.0 : std::sin (juce::MathConstants<double>::pi * u) / (juce::MathConstants<double>::pi * u);
+                const double r = u / half;
+                const double w = std::abs (r) < 1.0 ? besselI0 (beta * std::sqrt (1.0 - r * r)) / i0b : 0.0;
+                c[(size_t) j] = sinc * w;
+                sum += c[(size_t) j];
+            }
+            for (int j = 0; j < taps; ++j)
+                tpCoeffs[(size_t) (q * taps + j)] = (float) (c[(size_t) j] / sum);     // unity gain at DC
         }
     }
     tpL.prepare (os, tpCoeffs, taps);
@@ -103,12 +107,12 @@ void MeterEngine::TruePeakDetector::reset() noexcept
 {
     hist.fill (0.0f);
     pos = 0;
+    g1 = g2 = 0.0f;
 }
 
 float MeterEngine::TruePeakDetector::process (float x) noexcept
 {
-    auto peak = std::abs (x);
-    if (os <= 1 || h == nullptr) return peak;
+    if (os <= 1 || h == nullptr) return std::abs (x);
 
     // mirrored history: hist[pos] and hist[pos + taps] both hold the newest sample
     pos = (pos == 0 ? taps : pos) - 1;
@@ -117,12 +121,41 @@ float MeterEngine::TruePeakDetector::process (float x) noexcept
     const float* xs = hist.data() + pos;     // xs[0] newest ... xs[taps-1] oldest
     const float* c = h->data();
 
-    for (int p = 1; p < os; ++p)             // phase 0 ≈ the sample itself
+    float peak = 0.0f;
+    // the grid points arrive in time order; whenever the middle one of the last three is a local
+    // maximum, the parabola through the three gives the peak between grid points
+    auto push = [&] (float g) noexcept
     {
-        float acc = 0.0f;
-        for (int k = 0; k < taps; ++k)
-            acc += c[p + k * os] * xs[k];
-        peak = juce::jmax (peak, std::abs (acc));
+        const float a = std::abs (g1), b = std::abs (g2), d = std::abs (g);
+        if (b > 0.0f && b >= a && b >= d)
+        {
+            const float sgn = g2 >= 0.0f ? 1.0f : -1.0f;
+            const float y0 = sgn * g1, y1 = sgn * g2, y2 = sgn * g;
+            const float den = y0 - 2.0f * y1 + y2;
+            float v = y1;
+            if (den < 0.0f && y0 > 0.0f && y2 > 0.0f)
+                v = y1 - (y0 - y2) * (y0 - y2) / (8.0f * den);
+            peak = juce::jmax (peak, v);
+        }
+        peak = juce::jmax (peak, d);
+        g1 = g2;
+        g2 = g;
+    };
+
+    push (xs[taps / 2]);                     // the centre sample itself
+    for (int q = 1; q < os; ++q)             // then the points between it and the next sample
+    {
+        const float* cq = c + q * taps;
+        // four independent partial sums: lets the compiler use SIMD / pipelining (taps is a multiple of 4)
+        float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+        for (int k = 0; k < taps; k += 4)
+        {
+            a0 += cq[k]     * xs[k];
+            a1 += cq[k + 1] * xs[k + 1];
+            a2 += cq[k + 2] * xs[k + 2];
+            a3 += cq[k + 3] * xs[k + 3];
+        }
+        push ((a0 + a1) + (a2 + a3));
     }
     return peak;
 }
