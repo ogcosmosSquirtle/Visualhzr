@@ -1,4 +1,5 @@
 #include "WindowGroup.h"
+#include <optional>
 
 namespace visualhzr
 {
@@ -35,6 +36,53 @@ juce::Rectangle<int> WindowGroupDrag::keepOnScreen (juce::Rectangle<int> windowB
 {
     const auto body = windowBounds.reduced (margin);
     return windowBounds + insideOffset (body, screenAreaFor (body));
+}
+
+juce::Rectangle<int> WindowGroupDrag::screenArea (juce::Rectangle<int> r)   { return screenAreaFor (r); }
+
+void WindowGroupDrag::keepGroupsOnScreen (const std::vector<juce::Component*>& all)
+{
+    std::vector<juce::Component*> done;
+    for (auto* w : all)
+    {
+        if (w == nullptr || std::find (done.begin(), done.end(), w) != done.end()) continue;
+        const auto group = groupOf (*w, all);
+        done.insert (done.end(), group.begin(), group.end());
+
+        juce::Rectangle<int> u;
+        for (auto* c : group) u = u.isEmpty() ? bodyOf (*c) : u.getUnion (bodyOf (*c));
+        if (u.isEmpty()) continue;
+        // the screen under the group's centre (or the nearest one)
+        auto& displays = juce::Desktop::getInstance().getDisplays();
+        const auto* d = displays.getDisplayForPoint (u.getCentre().toFloat());
+        if (d == nullptr) d = displays.getDisplayForRect (u);
+        if (d == nullptr) d = displays.getPrimaryDisplay();
+        if (d == nullptr) continue;
+        const auto area = d->userBounds.toNearestInt();
+        if (area.contains (u)) continue;
+
+        if (u.getWidth() > area.getWidth() || u.getHeight() > area.getHeight())
+        {
+            // bigger than the screen: shrink the whole arrangement around its top-left corner
+            const double k = juce::jmin ((double) area.getWidth() / u.getWidth(), (double) area.getHeight() / u.getHeight());
+            for (auto* c : group)
+            {
+                const auto b = bodyOf (*c);
+                const bool fixed = (bool) c->getProperties().getWithDefault ("vhzFixedSize", false);
+                const int x = u.getX() + juce::roundToInt ((b.getX() - u.getX()) * k);
+                const int y = u.getY() + juce::roundToInt ((b.getY() - u.getY()) * k);
+                const int wdt = fixed ? b.getWidth()  : juce::jmax (60, juce::roundToInt (b.getWidth() * k));
+                const int hgt = fixed ? b.getHeight() : juce::jmax (40, juce::roundToInt (b.getHeight() * k));
+                c->setBounds (juce::Rectangle<int> (x, y, wdt, hgt).expanded (marginOf (*c)));
+            }
+            u = {};
+            for (auto* c : group) u = u.isEmpty() ? bodyOf (*c) : u.getUnion (bodyOf (*c));
+        }
+        const auto off = insideOffset (u, area);
+        if (! off.isOrigin())
+            for (auto* c : group)
+                c->setBounds (c->getBounds() + off);
+    }
 }
 
 static bool touching (juce::Rectangle<int> a, juce::Rectangle<int> b)
@@ -78,9 +126,128 @@ void WindowGroupDrag::begin (juce::Component& dragged, const std::vector<juce::C
     const auto group = solo ? std::vector<juce::Component*> { &dragged } : groupOf (dragged, all);
     for (auto* c : group)
         members.push_back ({ c, c->getScreenBounds() });
+    others.clear();
+    shifted.clear();
+    inserting = false;
     for (auto* c : all)
         if (c != nullptr && std::find (group.begin(), group.end(), c) == group.end())
+        {
             targets.push_back (bodyOf (*c));
+            others.push_back ({ c, c->getScreenBounds() });
+        }
+}
+
+void WindowGroupDrag::undoInsert()
+{
+    for (auto* c : shifted)
+        for (auto& [o, start] : others)
+            if (o == c) c->setBounds (start);
+    shifted.clear();
+    inserting = false;
+}
+
+bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
+{
+    // the bodies as they were when the drag started (previews move them)
+    std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> bodies;
+    for (auto& [c, start] : others)
+        bodies.push_back ({ c, start.reduced (marginOf (*c)) });
+
+    struct Seam { bool vertical; int pos; juce::Rectangle<int> a; int dist; };
+    std::optional<Seam> best;
+    const auto dc = D.getCentre();
+    for (auto& [ca, a] : bodies)
+        for (auto& [cb, b] : bodies)
+        {
+            if (ca == cb) continue;
+            // side by side: a | b, sharing a good part of their height, D's centre on the seam
+            if (std::abs (a.getRight() - b.getX()) <= 2)
+            {
+                const int top = juce::jmax (a.getY(), b.getY()), bot = juce::jmin (a.getBottom(), b.getBottom());
+                if (bot - top > 30 && dc.y > top && dc.y < bot && std::abs (dc.x - b.getX()) < D.getWidth() * 2 / 5)
+                {
+                    const int dist = std::abs (dc.x - b.getX());
+                    if (! best || dist < best->dist) best = Seam { true, b.getX(), a, dist };
+                }
+            }
+            // stacked: a above b
+            if (std::abs (a.getBottom() - b.getY()) <= 2)
+            {
+                const int l = juce::jmax (a.getX(), b.getX()), r = juce::jmin (a.getRight(), b.getRight());
+                if (r - l > 30 && dc.x > l && dc.x < r && std::abs (dc.y - b.getY()) < D.getHeight() * 2 / 5)
+                {
+                    const int dist = std::abs (dc.y - b.getY());
+                    if (! best || dist < best->dist) best = Seam { false, b.getY(), a, dist };
+                }
+            }
+        }
+    if (! best) return false;
+
+    // the group the seam belongs to (by the start positions)
+    std::vector<size_t> grp;
+    {
+        std::vector<size_t> queue;
+        for (size_t i = 0; i < bodies.size(); ++i)
+            if (bodies[i].second == best->a) { grp.push_back (i); queue.push_back (i); }
+        while (! queue.empty())
+        {
+            const auto i = queue.back(); queue.pop_back();
+            for (size_t j = 0; j < bodies.size(); ++j)
+                if (std::find (grp.begin(), grp.end(), j) == grp.end() && touching (bodies[i].second, bodies[j].second))
+                { grp.push_back (j); queue.push_back (j); }
+        }
+    }
+    // split the group at the seam; a window straddling the seam means there is no clean slot
+    std::vector<size_t> after, before;
+    for (auto i : grp)
+    {
+        const auto& b = bodies[i].second;
+        const int lo = best->vertical ? b.getX() : b.getY(), hi = best->vertical ? b.getRight() : b.getBottom();
+        if (lo >= best->pos - 2) after.push_back (i);
+        else if (hi <= best->pos + 2) before.push_back (i);
+        else return false;
+    }
+    const int gap = best->vertical ? D.getWidth() : D.getHeight();
+    const auto area = screenAreaFor (best->a);
+    auto unionOf = [&] (const std::vector<size_t>& v, juce::Point<int> off)
+    {
+        juce::Rectangle<int> u;
+        for (auto i : v) { const auto b = bodies[i].second + off; u = u.isEmpty() ? b : u.getUnion (b); }
+        return u;
+    };
+    const auto push = best->vertical ? juce::Point<int> (gap, 0) : juce::Point<int> (0, gap);
+    std::vector<size_t> moving;
+    juce::Point<int> off;
+    juce::Rectangle<int> slot;
+    if (area.isEmpty() || area.contains (unionOf (after, push)))
+    {
+        moving = after; off = push;
+        slot = best->vertical ? juce::Rectangle<int> (best->pos, best->a.getY(), D.getWidth(), D.getHeight())
+                              : juce::Rectangle<int> (best->a.getX(), best->pos, D.getWidth(), D.getHeight());
+    }
+    else if (area.contains (unionOf (before, -push)))
+    {
+        moving = before; off = -push;
+        // the left (upper) side moved away by the gap: the slot is just before the old seam
+        slot = best->vertical ? juce::Rectangle<int> (best->pos - gap, best->a.getY(), D.getWidth(), D.getHeight())
+                              : juce::Rectangle<int> (best->a.getX(), best->pos - gap, D.getWidth(), D.getHeight());
+    }
+    else return false;
+    if (! area.isEmpty() && ! area.contains (slot)) return false;
+
+    // preview: the windows move apart, the dragged one sits in the slot
+    undoInsert();
+    for (auto i : moving)
+    {
+        auto* c = bodies[i].first;
+        for (auto& [o, start] : others)
+            if (o == c) c->setBounds (start + off);
+        shifted.push_back (c);
+    }
+    auto* pc = members.front().first;
+    pc->setBounds (slot.expanded (marginOf (*pc)));
+    inserting = true;
+    return true;
 }
 
 juce::Point<int> WindowGroupDrag::snapOffset (juce::Rectangle<int> r, const std::vector<juce::Rectangle<int>>& others)
@@ -121,6 +288,13 @@ void WindowGroupDrag::drag (juce::Point<int> mouse)
     if (primary == nullptr || members.empty()) return;
     const auto delta = mouse - startMouse;
     const auto primaryBody = members.front().second.reduced (marginOf (*members.front().first)) + delta;
+
+    // a single window over the seam of two glued ones: make room and slot it in
+    if (snapping && members.size() == 1)
+    {
+        if (tryInsert (primaryBody)) return;
+        if (inserting) undoInsert();
+    }
     auto move = delta + (snapping ? snapOffset (primaryBody, targets) : juce::Point<int>());
 
     // the whole group stays on the screen the dragged window is on
@@ -143,6 +317,9 @@ void WindowGroupDrag::end()
     primary = nullptr;
     members.clear();
     targets.clear();
+    others.clear();
+    shifted.clear();
+    inserting = false;
 }
 
 juce::Rectangle<int> WindowGroupDrag::snapResize (juce::Rectangle<int> r, int edges, juce::Component& self,
@@ -249,14 +426,16 @@ std::vector<juce::Component*> GroupResize::outsiders (const std::vector<juce::Co
     return v;
 }
 
-void GroupResize::apply (juce::Rectangle<int> newBounds)
+bool GroupResize::apply (juce::Rectangle<int> newBounds)
 {
-    if (primary == nullptr) return;
+    if (primary == nullptr) return true;
     const auto nb = newBounds.reduced (marginOf (*primary));
     const int dl = nb.getX() - startBody.getX(), dr = nb.getRight() - startBody.getRight();
     const int dt = nb.getY() - startBody.getY(), db = nb.getBottom() - startBody.getBottom();
     const auto& S = startBody;
 
+    const auto area = screenAreaFor (startBody);
+    std::vector<std::pair<Member*, juce::Rectangle<int>>> plan;
     for (auto& m : members)
     {
         const auto b = m.body;
@@ -277,8 +456,14 @@ void GroupResize::apply (juce::Rectangle<int> newBounds)
         else if (b.getBottom() <= S.getY() + 2)  { t += dt; bot += dt; }
 
         if (r - l < 60 || bot - t < 40) continue;          // never squash a neighbour to nothing
-        m.c->setBounds (juce::Rectangle<int>::leftTopRightBottom (l, t, r, bot).expanded (m.margin));
+        const auto nb2 = juce::Rectangle<int>::leftTopRightBottom (l, t, r, bot);
+        if (! area.isEmpty() && ! area.contains (nb2)) return false;     // would leave the screen: refuse
+        plan.push_back ({ &m, nb2 });
     }
+    if (! area.isEmpty() && ! area.contains (nb)) return false;
+    for (auto& [m, b] : plan)
+        m->c->setBounds (b.expanded (m->margin));
+    return true;
 }
 
 } // namespace visualhzr

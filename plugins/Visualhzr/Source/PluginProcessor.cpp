@@ -478,6 +478,8 @@ void VisualhzrProcessor::restoreFloating()
         if (! screens.intersects (b)) b.setPosition (screens.getCentre() - juce::Point<int> (b.getWidth() / 2, b.getHeight() / 2));
         floating.push_back (std::make_unique<FloatingPanel> (*this, PanelSpec::fromVar (v), b, (bool) v.getProperty ("top", true)));
     }
+    // a screen may have gone since they were saved: every group back inside one
+    WindowGroupDrag::keepGroupsOnScreen (getFloatingWindows());
 }
 
 juce::AudioProcessorEditor* VisualhzrProcessor::createEditor()

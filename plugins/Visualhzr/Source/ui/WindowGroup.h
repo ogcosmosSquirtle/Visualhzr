@@ -49,17 +49,31 @@ public:
     /** Window bounds moved (not resized) so that the body stays inside the screen it is on. */
     static juce::Rectangle<int> keepOnScreen (juce::Rectangle<int> windowBounds, int margin);
 
+    /** Every group of windows entirely inside one screen (the one under its centre): moved in,
+        and shrunk if it is bigger than the screen.  Nothing may ever end up out of reach. */
+    static void keepGroupsOnScreen (const std::vector<juce::Component*>& all);
+
+    /** The usable area of the screen a rectangle is on (the primary screen if none). */
+    static juce::Rectangle<int> screenArea (juce::Rectangle<int> r);
+
     static constexpr int snapDistance = 14;
 
     /** Windows that must keep their size when a group is resized (the mini bar). */
     static void setFixedSize (juce::Component& c)   { c.getProperties().set ("vhzFixedSize", true); }
 
 private:
+    /** Dropping a single window on the seam between two glued windows: the windows on one side
+        move apart to make room, and it slots in (top-aligned).  Returns true if it is inserting. */
+    bool tryInsert (juce::Rectangle<int> draggedBody);
+    void undoInsert();
+
     juce::Component* primary = nullptr;
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> members;   // moved together (start bounds)
-    std::vector<juce::Rectangle<int>> targets;                                // everything else
+    std::vector<juce::Rectangle<int>> targets;                                // everything else (bodies)
+    std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> others;    // everything else (start bounds)
+    std::vector<juce::Component*> shifted;                                    // moved aside to make room
     juce::Point<int> startMouse;
-    bool snapping = true;
+    bool snapping = true, inserting = false;
 };
 
 //==============================================================================
@@ -74,7 +88,9 @@ class GroupResize
 {
 public:
     void begin (juce::Component& w, const std::vector<juce::Component*>& all);
-    void apply (juce::Rectangle<int> newBoundsOfDragged);
+    /** Moves the group for the dragged window's new bounds.  Returns false (and changes nothing)
+        if that would push any window of the group off the screen: the caller keeps the old size. */
+    bool apply (juce::Rectangle<int> newBoundsOfDragged);
     void end()                                       { members.clear(); primary = nullptr; }
     bool isActive() const noexcept                   { return primary != nullptr; }
 

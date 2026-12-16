@@ -459,6 +459,48 @@ public:
             proc->detachPanel (spec (visualhzr::ViewType::vu),       { x0 + 740 - m, y0 - m, 320 + 2 * m, juce::jmin (h, 220) + 2 * m });
         }
 
+        if (args.contains ("--insert-test"))
+        {
+            // a fourth window dropped on the seam of the group (Spectrum | Art), then the group
+            // pushed off the screen: prints the bounds so the behaviour can be checked
+            juce::Timer::callAfterDelay (1500, [this]
+            {
+                const int m = visualhzr::FloatingPanel::margin;
+                visualhzr::PanelSpec ps;
+                ps.kind = visualhzr::PanelKind::display;
+                ps.type = (int) visualhzr::ViewType::scope;
+                ps.rel = { 0.0f, 0.0f, 0.5f, 0.5f };
+                proc->detachPanel (ps.toVar(), { 200 - m, 80 - m, 200 + 2 * m, 160 + 2 * m });
+                auto print = [this] (const char* what)
+                {
+                    std::printf ("%s\n", what);
+                    for (auto* w : proc->getFloatingWindows())
+                    {
+                        const auto b = visualhzr::WindowGroupDrag::bodyOf (*w);
+                        std::printf ("  %-12s x %5d  y %5d  w %4d  h %4d   right %5d\n", w->getName().toRawUTF8(), b.getX(), b.getY(), b.getWidth(), b.getHeight(), b.getRight());
+                    }
+                };
+                print ("before:");
+                auto all = proc->getFloatingWindows();
+                auto* newcomer = all[3];
+                visualhzr::WindowGroupDrag g;
+                const auto start = visualhzr::WindowGroupDrag::bodyOf (*newcomer).getCentre();
+                g.begin (*newcomer, all, start, false, false);
+                g.drag ({ 120 + 300, 420 + 100 });            // its centre onto the Spectrum | Art seam
+                g.end();
+                visualhzr::WindowGroupDrag::keepGroupsOnScreen (all);
+                print ("after dropping it on the seam:");
+                for (auto* w : all) if (w != newcomer) w->setBounds (w->getBounds().translated (900, 0));
+                newcomer->setBounds (newcomer->getBounds().translated (900, 0));
+                visualhzr::WindowGroupDrag::keepGroupsOnScreen (all);
+                const auto area = visualhzr::WindowGroupDrag::screenArea (visualhzr::WindowGroupDrag::bodyOf (*all[0]));
+                std::printf ("screen area x %d..%d  y %d..%d\n", area.getX(), area.getRight(), area.getY(), area.getBottom());
+                print ("after pushing the group 900 px to the right (off screen):");
+                std::fflush (stdout);
+                quit();
+            });
+        }
+
         if (auto secs = arg ("--record"); secs.isNotEmpty())
         {
             juce::Timer::callAfterDelay (1000, [this] { proc->toggleRecording (nullptr); });

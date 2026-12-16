@@ -1103,8 +1103,9 @@ public:
         const auto minSize = minSizeFor (owner.spec.kind) + juce::Point<int> (2 * FloatingPanel::margin, 2 * FloatingPanel::margin);
         if (r.getWidth() >= minSize.x && r.getHeight() >= minSize.y)
         {
+            // the group must stay on screen: a size that would push a neighbour off it is refused
+            if (groupResize.isActive() && ! groupResize.apply (r)) return;
             owner.setBounds (r);
-            if (groupResize.isActive()) groupResize.apply (r);
         }
     }
 
@@ -1115,6 +1116,7 @@ public:
             active = false;
             group.end();
             groupResize.end();
+            WindowGroupDrag::keepGroupsOnScreen (owner.proc.getFloatingWindows());   // nothing ever out of reach
             owner.proc.saveFloating();
             for (auto* w : owner.proc.getFloatingWindows()) if (w != nullptr) w->repaint();
             repaint();
@@ -1322,6 +1324,16 @@ void FloatingPanel::onFrame()
     if ((++recCheck & 15) == 0) updateRecLeader();
     if ((recCheck & 31) == 7) syncPinWithGroup();
     if ((recCheck & 127) == 64 && isAlwaysOnTop()) ghost::keepOnTop (*this);     // every ~2 s
+    // about once a second (one window does it for all): every group back inside a screen if
+    // anything pushed it out (a monitor unplugged, the OS moving windows...), never mid-drag
+    if ((recCheck & 63) == 32)
+    {
+        const auto all = proc.getFloatingWindows();
+        const bool busy = juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown()
+                       || juce::Desktop::getInstance().getAnimator().isAnimating();
+        if (! busy && ! all.empty() && all.front() == this)
+            WindowGroupDrag::keepGroupsOnScreen (all);
+    }
     proc.liquid.update (proc.getLiquidWindows());
     const bool liquidMoving = proc.liquid.isAnimating (this);
     const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby() && ! liquidMoving;

@@ -223,6 +223,7 @@ void MiniBar::mouseUp (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu()) return;
     const bool wasDragging = groupDrag.isActive();
     groupDrag.end();
+    if (wasDragging) WindowGroupDrag::keepGroupsOnScreen (proc.getFloatingWindows());   // nothing ever out of reach
     if (closeArea().contains (e.position) && e.mouseWasClicked())
     {
         juce::MessageManager::callAsync ([wp = juce::WeakReference<VisualhzrProcessor> (&proc)] { if (auto* p = wp.get()) p->setMiniBarVisible (false); });
