@@ -795,7 +795,9 @@ namespace
         // car-stereo spectrum: 16 dot bars along the top, with falling peak dots
         {
             const int bars = 16;
-            const auto top = r.withHeight (r.getHeight() * (tall ? 0.5f : 0.28f)).reduced (r.getWidth() * 0.06f, pitch * 2.0f);
+            // a tall window: the bars stand lower, just above the sea, instead of hanging from the top
+            const auto top = (tall ? r.withTrimmedTop (r.getHeight() * 0.3f).withHeight (r.getHeight() * 0.4f)
+                                   : r.withHeight (r.getHeight() * 0.28f)).reduced (r.getWidth() * 0.06f, pitch * 2.0f);
             const float bw = top.getWidth() / (float) bars;
             const int rowsN = juce::jmax (4, (int) (top.getHeight() / pitch));
             for (int b = 0; b < bars; ++b)
@@ -1700,6 +1702,13 @@ namespace
         juce::Graphics g (st.hills);
         r3d::Camera cam;
         cam.view = size.withZeroOrigin().toFloat();
+        if (size.getHeight() > size.getWidth())
+        {
+            // a tall window: the same landscape view, wider than the window and cropped to its middle
+            // (framed by the width alone, the few big triangles looked like shards)
+            const float wv = (float) size.getHeight() * 1.3f;
+            cam.view = { ((float) size.getWidth() - wv) * 0.5f, 0.0f, wv, (float) size.getHeight() };
+        }
         cam.eye = { 0.0f, 3.2f, 0.0f };
         cam.pitch = -0.1f;
         cam.focal = 1.25f;
@@ -1913,6 +1922,52 @@ namespace
             for (size_t k = 0; k < d[(size_t) st.chatDialog].size(); ++k)
                 add (d[(size_t) st.chatDialog][k].first, d[(size_t) st.chatDialog][k].second, st.chatStart + 1.6 * (double) k, 2.0);
         return out;
+    }
+
+    /** The close-up (tall window) extras: two butterflies whose wings beat with the highs, wandering
+        around the heads, and dandelion seeds lifted by the beats. */
+    void closeUpExtras (juce::Graphics& g, Rectangle<float> r, const Input& in, State& st, float night)
+    {
+        const float W = r.getWidth(), H = r.getHeight();
+        if (night < 0.7f)
+            for (int i = 0; i < 2; ++i)
+            {
+                const float ts = (float) in.seconds * (0.35f + 0.1f * (float) i) + (float) i * 2.1f;
+                const auto p = Point<float> (r.getX() + W * (0.5f + 0.38f * std::sin (ts * 1.3f) * std::cos (ts * 0.4f)),
+                                             r.getY() + H * (0.25f + 0.5f * (float) i + 0.08f * std::sin (ts * 2.1f)));
+                const float flap = std::abs (std::sin ((float) in.seconds * (9.0f + 25.0f * in.high) + (float) i));
+                const float sz = W * 0.035f;
+                const auto wing = i == 0 ? Colour (0xfff2b632) : Colour (0xff8fc7f0);
+                g.setColour (wing.withAlpha (1.0f - night));
+                for (float side : { -1.0f, 1.0f })
+                {
+                    g.fillEllipse (Rectangle<float> (sz * flap + 1.0f, sz * 1.2f).withCentre (p.translated (side * sz * 0.55f * flap, -sz * 0.2f)));
+                    g.fillEllipse (Rectangle<float> (sz * 0.7f * flap + 1.0f, sz * 0.8f).withCentre (p.translated (side * sz * 0.45f * flap, sz * 0.5f)));
+                }
+                g.setColour (Colour (0xff2b1a10).withAlpha (1.0f - night));
+                g.fillRoundedRectangle (p.x - 0.8f, p.y - sz * 0.6f, 1.6f, sz * 1.3f, 0.8f);
+            }
+        // dandelion seeds: a puff on each beat, drifting up and away
+        if (in.beat > 0.95f && ! in.silent && st.seeds.size() < 40)
+            for (int k = 0; k < 4; ++k)
+                st.seeds.push_back ({ r.getX() + W * st.rng.nextFloat(), r.getBottom() - H * 0.05f * st.rng.nextFloat(),
+                                      (st.rng.nextFloat() - 0.5f) * 20.0f, -(25.0f + 30.0f * st.rng.nextFloat()), 0.0f });
+        for (auto& sd : st.seeds)
+        {
+            sd.age += st.dt;
+            sd.x += (sd.vx + std::sin (sd.age * 2.0f + sd.y * 0.05f) * 12.0f) * st.dt;
+            sd.y += sd.vy * st.dt;
+            const float a = juce::jlimit (0.0f, 1.0f, 1.0f - sd.age / 7.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.8f * a));
+            const float sz = W * 0.012f;
+            for (int k = 0; k < 6; ++k)
+            {
+                const float ang = (float) k / 6.0f * pi * 2.0f;
+                g.drawLine (sd.x, sd.y, sd.x + std::cos (ang) * sz, sd.y + std::sin (ang) * sz - sz * 0.4f, 0.7f);
+            }
+            g.drawLine (sd.x, sd.y, sd.x, sd.y + sz * 1.6f, 0.7f);
+        }
+        st.seeds.erase (std::remove_if (st.seeds.begin(), st.seeds.end(), [] (const State::Seed& sd) { return sd.age > 7.0f; }), st.seeds.end());
     }
 
     void paintFarm (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg, bool characters)
@@ -2132,17 +2187,56 @@ namespace
         }
 
         // donkey (left, facing right) and ox (right, facing left towards the donkey)
-        const Point<float> donkeyAt = L.donkeyAt, oxAt = L.oxAt;
         const bool donkeyHere = characters && ! st.donkeyAway, oxHere = characters && ! st.oxAway;
+        // a tall Art window: the two heads up front, the donkey higher (peeping over a grassy bank, its
+        // body leaving the frame on the left), the ox lower and closer (its body off to the right)
+        const bool closeUp = ! bg && characters && r.getHeight() > r.getWidth() * 1.3f;
+        const float sD = closeUp ? r.getWidth() / 150.0f : s * 0.92f;          // donkey scale
+        const float sO = closeUp ? r.getWidth() / 118.0f : s;                  // ox scale
+        const Point<float> donkeyHead = closeUp ? Point<float> (r.getX() + r.getWidth() * 0.4f, r.getY() + r.getHeight() * 0.4f) : Point<float>();
+        const Point<float> oxHead     = closeUp ? Point<float> (r.getX() + r.getWidth() * 0.56f, r.getY() + r.getHeight() * 0.7f) : Point<float>();
+        const Point<float> donkeyAt = closeUp ? donkeyHead - Point<float> (64.0f, -112.0f) * sD : L.donkeyAt;
+        const Point<float> oxAt     = closeUp ? oxHead - Point<float> (-100.0f, -100.0f) * sO : L.oxAt;
+        auto grassBank = [&] (float topY, float bulge, float seed)
+        {
+            // a rounded bank of meadow, with a fringe of grass blades along its edge
+            Path bank;
+            bank.startNewSubPath (r.getX() - 4.0f, r.getBottom() + 4.0f);
+            bank.lineTo (r.getX() - 4.0f, topY + bulge);
+            bank.cubicTo (r.getX() + r.getWidth() * 0.3f, topY - bulge * 0.4f, r.getX() + r.getWidth() * 0.7f, topY - bulge * 0.2f, r.getRight() + 4.0f, topY + bulge * 0.8f);
+            bank.lineTo (r.getRight() + 4.0f, r.getBottom() + 4.0f);
+            bank.closeSubPath();
+            g.setColour (Colour (0xff7b8c3c).interpolatedWith (Colour (0xff1a2230), 0.5f * night));
+            g.fillPath (bank);
+            Path blades;
+            const float sway = std::sin ((float) in.seconds * 2.5f + seed) * 2.0f + in.level * 6.0f;
+            for (int i = 0; i < (int) (r.getWidth() / 6.0f); ++i)
+            {
+                const float u = (float) i / juce::jmax (1.0f, r.getWidth() / 6.0f);
+                const float x = r.getX() + u * r.getWidth() + hash (i + (int) seed * 31) * 4.0f;
+                const float y = topY + bulge * (1.0f - 4.0f * u * (1.0f - u)) * 0.8f + 2.0f;
+                const float h = 7.0f + 9.0f * hash (i * 3 + (int) seed);
+                blades.startNewSubPath (x, y + 3.0f);
+                blades.quadraticTo (x + sway * 0.4f, y - h * 0.5f, x + sway, y - h);
+            }
+            g.setColour (Colour (0xff5f7030).interpolatedWith (Colour (0xff141a24), 0.5f * night));
+            g.strokePath (blades, juce::PathStrokeType (1.6f));
+        };
         if (donkeyHere)
         {
             DonkeyPose dp; dp.ear = st.ear; dp.jaw = st.donkeyJaw; dp.tail = st.tail; dp.sleeping = sleeping;
-            drawDonkey (g, juce::AffineTransform::scale (s * 0.92f).translated (donkeyAt), dp);
+            drawDonkey (g, juce::AffineTransform::scale (sD).translated (donkeyAt), dp);
         }
+        if (closeUp) grassBank (donkeyHead.y + 62.0f * sD, 18.0f, 1.0f);      // hides the donkey below its chest
         if (oxHere)
         {
             OxPose op; op.nod = st.nod; op.tail = std::sin ((float) in.seconds * 1.6f) * 0.7f; op.sleeping = sleeping;
-            drawOx (g, juce::AffineTransform::scale (-s, s).translated (oxAt), op);
+            drawOx (g, juce::AffineTransform::scale (-sO, sO).translated (oxAt), op);
+        }
+        if (closeUp)
+        {
+            grassBank (oxHead.y + 70.0f * sO, 14.0f, 2.0f);                 // and the ox below its chest
+            closeUpExtras (g, r, in, st, night);
         }
 
 
@@ -2166,8 +2260,8 @@ namespace
                 {
                     const float ph = std::fmod ((float) in.seconds * 0.5f + (float) i / 3.0f, 1.0f);
                     std::vector<Point<float>> heads;
-                    if (donkeyHere) heads.push_back (donkeyAt.translated (60.0f * s, -130.0f * s));
-                    if (oxHere)     heads.push_back (oxAt.translated (-100.0f * s, -120.0f * s));
+                    if (donkeyHere) heads.push_back (closeUp ? donkeyHead.translated (0.0f, -20.0f * sD) : donkeyAt.translated (60.0f * s, -130.0f * s));
+                    if (oxHere)     heads.push_back (closeUp ? oxHead.translated (0.0f, -20.0f * sO) : oxAt.translated (-100.0f * s, -120.0f * s));
                     for (auto head : heads)
                     {
                         g.setColour (juce::Colours::white.withAlpha ((1.0f - ph) * night));
@@ -2194,8 +2288,10 @@ namespace
                     f = f.withHeight (juce::jmax (10.0f, f.getHeight() * (r.getWidth() - 8.0f - pad) / (w - pad)));
                     w = juce::jmin (r.getWidth() - 8.0f, suite::textWidth (f, line.text) + pad);
                 }
-                const auto anchor = line.ox ? oxAt.translated (-90.0f * s, -205.0f * s) : donkeyAt.translated (30.0f * s, -175.0f * s);
-                const auto mouth  = line.ox ? oxAt.translated (-100.0f * s, -100.0f * s) : donkeyAt.translated (64.0f * s, -112.0f * s);
+                const auto anchor = closeUp ? (line.ox ? oxHead.translated (-r.getWidth() * 0.12f, -48.0f * sO) : donkeyHead.translated (r.getWidth() * 0.12f, -60.0f * sD))
+                                            : (line.ox ? oxAt.translated (-90.0f * s, -205.0f * s) : donkeyAt.translated (30.0f * s, -175.0f * s));
+                const auto mouth  = closeUp ? (line.ox ? oxHead : donkeyHead)
+                                            : (line.ox ? oxAt.translated (-100.0f * s, -100.0f * s) : donkeyAt.translated (64.0f * s, -112.0f * s));
                 auto box = Rectangle<float> (w, juce::jmax (f.getHeight() + 8.0f, 22.0f * s)).withCentre (anchor);
                 box = box.withX (juce::jlimit (r.getX() + 4.0f, juce::jmax (r.getX() + 4.0f, r.getRight() - w - 4.0f), box.getX()))
                          .withY (juce::jmax (r.getY() + 4.0f, box.getY()));
@@ -2213,6 +2309,16 @@ namespace
         if (skyNeedsUpdate (st, r))
             st.sky = gradientImage (st, r.toNearestInt(), deep, deep.interpolatedWith (glowC, 0.18f), 1.0f);
         g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
+        // a starry sky, twinkling (denser towards the top)
+        for (int i = 0; i < 150; ++i)
+        {
+            const float y = r.getY() + r.getHeight() * 0.75f * hash (i * 7 + 2) * hash (i * 7 + 3);
+            const float x = r.getX() + r.getWidth() * hash (i * 7 + 1);
+            const float tw = 0.55f + 0.45f * std::sin ((float) in.seconds * (1.3f + hash (i) * 2.0f) + (float) i);
+            const float sz = 0.8f + 1.3f * hash (i * 7 + 4);
+            g.setColour (juce::Colours::white.interpolatedWith (glowC, 0.3f * hash (i + 1)).withAlpha ((0.25f + 0.6f * hash (i * 3)) * tw));
+            g.fillRect (x, y, sz, sz);
+        }
 
         st.spin += st.dt * (0.07f + 0.15f * in.level);
         // A square-ish window: a 6 x 6 field seen from an orbiting camera.  A wide, low strip (a monitor
@@ -2220,10 +2326,10 @@ namespace
         const float aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight());
         const bool strip = aspect > 2.2f;
         const bool tall = aspect < 0.8f;
-        const int nx = strip ? 8 : (tall ? 4 : 6), nz = nx;
+        const int nx = strip ? 8 : 6, nz = nx;
         const float spacing = strip ? 2.9f : 2.2f;
-        // a tall window: fewer, chunkier towers, stretched up into the height of the window
-        const float heightScale = tall ? juce::jlimit (1.0f, 4.5f, 0.75f / juce::jmax (0.1f, aspect)) : 1.0f;
+        // a tall window: the towers a little taller (not stretched to fit: the camera flies among them)
+        const float heightScale = tall ? juce::jlimit (1.0f, 1.7f, 0.42f / juce::jmax (0.1f, aspect)) : 1.0f;
         if ((int) st.towerH.size() != nx * nz) st.towerH.assign ((size_t) (nx * nz), 1.0f);
 
         r3d::Camera cam;
@@ -2238,14 +2344,16 @@ namespace
             cam.horizon = 0.42f;
             if (tall)
             {
-                // a tall window: framed by its width (the whole field stays in), the camera low and
-                // looking up a little, so the towers rise into the height of the window with the music
-                const float R2 = 11.0f;
-                cam.eye = { R2 * std::sin (a), 1.6f, -R2 * std::cos (a) };
-                cam.yaw = std::atan2 (-cam.eye.x, -cam.eye.z);
-                cam.pitch = -0.12f;
-                cam.focal = 1.9f;
-                cam.horizon = 0.84f;
+                // a tall window: close in, hovering and orbiting among the towers - weaving in and out
+                // between them, rising and sinking slowly - a view of a few at a time, not the whole field
+                const float ts = (float) in.seconds;
+                const float R2 = 10.0f + 1.6f * std::sin (a * 0.7f + 0.6f);          // skimming the edge of the field
+                const float eyeY = 3.6f + 1.6f * std::sin (ts * 0.21f);
+                cam.eye = { R2 * std::sin (a), eyeY, -R2 * std::cos (a) };
+                cam.yaw = std::atan2 (-cam.eye.x, -cam.eye.z) + 0.18f * std::sin (ts * 0.13f);   // looking around a little
+                cam.pitch = 0.04f + 0.05f * std::sin (ts * 0.21f);
+                cam.focal = 1.75f;
+                cam.horizon = 0.7f;
             }
         }
         else
@@ -2315,6 +2423,39 @@ namespace
         light.ambient = 0.7f;
         r3d::drawTriangles (g, cam, tris, light, glowC.withAlpha (0.25f), 0.6f);
 
+        // a light fog lying among the feet of the towers, drifting slowly
+        {
+            const auto sz = r.getSmallestIntegerContainer().withZeroOrigin();
+            if (! st.towerFog.isValid() || st.towerFog.getBounds() != sz || st.towerFogC != glowC)
+            {
+                st.towerFog = newImage (st, juce::Image::ARGB, sz, true);
+                st.towerFogC = glowC;
+                juce::Graphics fg (st.towerFog);
+                const auto fr = sz.toFloat();
+                const auto mist = juce::Colours::white.interpolatedWith (glowC, 0.5f);
+                fg.setGradientFill (juce::ColourGradient (mist.withAlpha (0.0f), 0.0f, fr.getHeight() * 0.45f,
+                                                          mist.withAlpha (0.2f), 0.0f, fr.getBottom(), false));
+                fg.fillAll();
+            }
+            g.drawImageAt (st.towerFog, (int) r.getX(), (int) r.getY());
+            // drifting banks: wide, flat and soft-edged (a radial fade), whatever the window's shape
+            const auto mist = juce::Colours::white.interpolatedWith (glowC, 0.5f);
+            const float unit = juce::jmin (r.getWidth(), r.getHeight());
+            for (int i = 0; i < 5; ++i)
+            {
+                const float drift = std::fmod ((float) in.seconds * (0.008f + 0.006f * hash (i)) + hash (i * 13), 1.6f) - 0.3f;
+                const float cx = r.getX() + r.getWidth() * drift;
+                const float cy = r.getY() + r.getHeight() * (0.58f + 0.34f * hash (i * 5));
+                const float w = juce::jmax (r.getWidth() * 1.1f, unit * 1.6f), h = unit * (0.12f + 0.08f * hash (i * 9));
+                const auto a = mist.withAlpha (0.06f + 0.04f * in.low);
+                juce::ColourGradient fade (a, cx, cy, a.withAlpha (0.0f), cx, cy - h * 0.5f, true);
+                juce::Graphics::ScopedSaveState ss (g);
+                g.setGradientFill (fade);
+                g.addTransform (juce::AffineTransform::scale (w / h, 1.0f, cx, cy));     // the round fade stretched flat
+                g.fillEllipse (cx - h * 0.5f, cy - h * 0.5f, h, h);
+            }
+        }
+
         // motes of light drifting up
         for (int i = 0; i < 50; ++i)
         {
@@ -2333,6 +2474,125 @@ namespace
     //  mirrors them; pines on the shore, a cabin with a warm window and smoke,
     //  snow drifting down, a shooting star on the big hits
     //==========================================================================
+    /** On the frozen lake: a fisherman on his bucket by a hole in the ice (the rod bobs on the beats,
+        a fish jumps out on a clip) and a polar bear walking slowly across. */
+    void arcticLife (juce::Graphics& g, Rectangle<float> r, float shoreY, const Input& in, State& st)
+    {
+        const float W = r.getWidth(), H = r.getHeight();
+        const float lakeH = r.getBottom() - shoreY;
+        if (lakeH < 30.0f) return;
+        const float u = juce::jmin (W / 140.0f, H / 300.0f);          // size unit
+        const auto ink = Colour (0xff0b1220);
+
+        // --- the polar bear, further away, walking right to left (it stops in the silence)
+        {
+            const float ub = u * 0.85f;
+            const float span = W + 80.0f * ub;
+            st.bearX += st.dt * (in.silent ? 0.0f : W / 55.0f);
+            const float x = r.getRight() + 40.0f * ub - std::fmod (st.bearX, span);
+            const auto B = Point<float> (x, shoreY + lakeH * 0.3f);
+            const float walk = in.silent ? 0.0f : (float) in.seconds * 5.0f;
+            const float bob = std::sin (walk * 2.0f) * 0.5f * ub;
+            const auto fur = Colour (0xffeaf0f3), furShade = Colour (0xffc3cfd8);
+            g.setColour (juce::Colours::black.withAlpha (0.18f));
+            g.fillEllipse (B.x - 18.0f * ub, B.y - 1.5f * ub, 40.0f * ub, 4.0f * ub);               // shadow on the ice
+            for (int i = 0; i < 4; ++i)                                                               // legs
+            {
+                const float lx = B.x + (i < 2 ? -4.0f : 14.0f) * ub + (i % 2 == 0 ? 0.0f : 3.0f * ub);
+                const float swing = std::sin (walk + (float) i * pi * (i < 2 ? 1.0f : 1.0f) + (i >= 2 ? pi * 0.5f : 0.0f)) * 2.0f * ub;
+                g.setColour (i % 2 == 0 ? furShade : fur);
+                g.fillRoundedRectangle (lx + swing - 2.0f * ub, B.y - 9.5f * ub, 4.2f * ub, 9.5f * ub, 1.5f * ub);
+            }
+            g.setColour (fur);
+            g.fillEllipse (B.x - 8.0f * ub, B.y - 19.0f * ub + bob, 32.0f * ub, 15.0f * ub);         // body
+            g.setColour (furShade.withAlpha (0.6f));
+            g.fillEllipse (B.x - 5.0f * ub, B.y - 11.0f * ub + bob, 26.0f * ub, 6.0f * ub);          // belly shade
+            Path neck;
+            neck.startNewSubPath (B.x - 4.0f * ub, B.y - 18.0f * ub + bob);
+            neck.quadraticTo (B.x - 10.0f * ub, B.y - 17.0f * ub, B.x - 14.0f * ub, B.y - 14.0f * ub + bob);
+            neck.lineTo (B.x - 12.0f * ub, B.y - 9.0f * ub + bob);
+            neck.lineTo (B.x - 3.0f * ub, B.y - 9.0f * ub + bob);
+            neck.closeSubPath();
+            g.setColour (fur);
+            g.fillPath (neck);
+            const auto head = Point<float> (B.x - 15.0f * ub, B.y - 13.5f * ub + bob);
+            g.fillEllipse (Rectangle<float> (11.0f * ub, 8.0f * ub).withCentre (head));
+            g.fillEllipse (Rectangle<float> (7.0f * ub, 4.5f * ub).withCentre (head.translated (-5.0f * ub, 1.2f * ub)));   // snout
+            g.fillEllipse (Rectangle<float> (3.0f * ub, 3.0f * ub).withCentre (head.translated (2.5f * ub, -4.0f * ub)));   // ear
+            g.setColour (ink);
+            g.fillEllipse (Rectangle<float> (2.2f * ub, 1.8f * ub).withCentre (head.translated (-8.2f * ub, 0.6f * ub)));   // nose
+            g.fillEllipse (Rectangle<float> (1.3f * ub, 1.3f * ub).withCentre (head.translated (-2.5f * ub, -1.5f * ub)));  // eye
+        }
+
+        // --- the ice fisherman on his bucket, facing his hole
+        {
+            const auto F = Point<float> (r.getX() + W * 0.64f, shoreY + lakeH * 0.66f);     // where he sits
+            const auto hole = F.translated (-27.0f * u, 1.0f * u);
+            if (in.beat > 0.95f && ! in.silent) st.fishBite = 1.0f;
+            st.fishBite = juce::jmax (0.0f, st.fishBite - st.dt * 2.2f);
+            if (in.clip) st.fishJump = (float) in.seconds;
+
+            g.setColour (juce::Colours::black.withAlpha (0.2f));
+            g.fillEllipse (F.x - 12.0f * u, F.y - 1.0f * u, 18.0f * u, 3.5f * u);
+            g.setColour (Colour (0xff02060c));
+            g.fillEllipse (Rectangle<float> (18.0f * u, 6.0f * u).withCentre (hole));                 // the hole
+            g.setColour (Colour (0xffa8cbe6).withAlpha (0.7f));
+            g.drawEllipse (Rectangle<float> (18.0f * u, 6.0f * u).withCentre (hole), 1.2f * u);
+            if (st.fishBite > 0.0f)                                                                   // a ripple on the bite
+            {
+                const float k = 1.0f - st.fishBite;
+                g.setColour (Colour (0xffcfe6f7).withAlpha (0.6f * st.fishBite));
+                g.drawEllipse (Rectangle<float> ((8.0f + 10.0f * k) * u, (2.5f + 3.0f * k) * u).withCentre (hole), 1.0f);
+            }
+            g.setColour (Colour (0xff3a4452));
+            g.fillRoundedRectangle (F.x - 5.0f * u, F.y - 9.0f * u, 10.0f * u, 9.0f * u, 1.0f * u);   // bucket
+            g.setColour (Colour (0xff57637a));
+            g.drawLine (F.x - 5.0f * u, F.y - 8.0f * u, F.x + 5.0f * u, F.y - 8.0f * u, 1.0f * u);
+            // legs, knees forward
+            Path legs;
+            legs.startNewSubPath (F.x - 1.0f * u, F.y - 10.0f * u);
+            legs.lineTo (F.x - 9.0f * u, F.y - 10.5f * u);
+            legs.lineTo (F.x - 10.0f * u, F.y - 0.5f * u);
+            g.setColour (Colour (0xff1c2430));
+            g.strokePath (legs, juce::PathStrokeType (3.2f * u, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            // parka and hood
+            const auto parka = Colour (0xffc8452c);
+            g.setColour (parka);
+            g.fillRoundedRectangle (F.x - 6.5f * u, F.y - 23.0f * u, 11.0f * u, 14.0f * u, 3.5f * u);
+            const auto hd = Point<float> (F.x - 2.5f * u, F.y - 26.5f * u);
+            g.fillEllipse (Rectangle<float> (9.5f * u, 9.5f * u).withCentre (hd));
+            g.setColour (Colour (0xff2a1d18));
+            g.fillEllipse (Rectangle<float> (5.0f * u, 5.5f * u).withCentre (hd.translated (-1.5f * u, 0.5f * u)));   // face in the hood
+            g.setColour (juce::Colours::white.withAlpha (0.85f));
+            g.drawEllipse (Rectangle<float> (6.5f * u, 7.0f * u).withCentre (hd.translated (-1.5f * u, 0.5f * u)), 1.3f * u);   // fur rim
+            // arm and rod: the tip dips on the bite
+            const auto hands = F.translated (-8.0f * u, -16.0f * u);
+            const auto tip = F.translated (-26.0f * u, -31.0f * u + 7.0f * u * st.fishBite);
+            g.setColour (parka.darker (0.3f));
+            g.drawLine ({ F.translated (-3.0f * u, -19.0f * u), hands }, 2.6f * u);
+            Path rod;
+            rod.startNewSubPath (hands);
+            rod.quadraticTo (hands.x - 9.0f * u, hands.y - 12.0f * u, tip.x, tip.y);
+            g.setColour (Colour (0xff1e1e1e));
+            g.strokePath (rod, juce::PathStrokeType (1.1f * u));
+            g.setColour (juce::Colours::white.withAlpha (0.45f));
+            g.drawLine ({ tip, hole.translated (0.0f, -0.5f * u) }, 0.7f);
+            // a clip: a fish leaps out of the hole and dives back
+            const float fj = (float) (in.seconds - st.fishJump) / 0.9f;
+            if (fj >= 0.0f && fj <= 1.0f)
+            {
+                const auto p = hole.translated (-6.0f * u + 12.0f * u * fj, -std::sin (fj * pi) * 22.0f * u);
+                juce::Graphics::ScopedSaveState fs (g);
+                g.addTransform (juce::AffineTransform::rotation (-0.9f + 1.8f * fj, p.x, p.y));
+                Path fish;
+                fish.addEllipse (p.x - 4.0f * u, p.y - 1.6f * u, 8.0f * u, 3.2f * u);
+                fish.addTriangle (p.x + 3.5f * u, p.y, p.x + 6.5f * u, p.y - 2.2f * u, p.x + 6.5f * u, p.y + 2.2f * u);
+                g.setColour (Colour (0xffa9c7d6));
+                g.fillPath (fish);
+            }
+        }
+    }
+
     void paintAurora (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         if (skyNeedsUpdate (st, r))
@@ -2463,6 +2723,17 @@ namespace
                 g.setColour (foot.interpolatedWith (mid, (float) k * 0.4f).withAlpha (0.12f + 0.1f * energy[k]));
                 g.strokePath (refl, juce::PathStrokeType (3.0f));
             }
+            // the ice gets paler and snowier towards us (it is a frozen lake, not dark water)
+            g.setGradientFill (juce::ColourGradient (Colour (0x00dbe8f5), 0.0f, shoreY + lake.getHeight() * 0.15f,
+                                                     Colour (0x55dbe8f5), 0.0f, lake.getBottom(), false));
+            g.fillRect (lake);
+            for (int i = 0; i < 6; ++i)
+            {
+                const float dw = W * (0.25f + 0.3f * hash (i * 4 + 1)), dh = lake.getHeight() * (0.05f + 0.05f * hash (i * 4 + 2));
+                const float dx = r.getX() + W * hash (i * 4 + 3) - dw * 0.5f, dy = shoreY + lake.getHeight() * (0.35f + 0.6f * hash (i * 4));
+                g.setColour (Colour (0xffeef5fb).withAlpha (0.07f));
+                g.fillEllipse (dx, dy, dw, dh);
+            }
             // ice cracks and shine
             for (int i = 0; i < 7; ++i)
             {
@@ -2515,6 +2786,8 @@ namespace
                 g.fillEllipse (Rectangle<float> (cw * (0.12f + 0.25f * ph), cw * (0.1f + 0.2f * ph)).withCentre (p));
             }
         }
+
+        arcticLife (g, r, shoreY, in, st);
 
         // snow, a little thicker when it is loud
         const int flakes = 40 + (int) (60.0f * in.level);
@@ -4066,7 +4339,19 @@ namespace
         }
 
         // a tall window: the dashboard keeps its landscape proportions, along the bottom
-        paintDashboard (g, H > W * 0.8f ? r.withTop (r.getBottom() - W * 0.62f) : r, t, in, st);
+        if (H > W * 0.8f)
+        {
+            // a tall window: the dashboard keeps its landscape shape, drawn wider than the window and
+            // centred on the instrument cluster and the wheel (the radio side is cropped), so the gauges
+            // stay big enough to read
+            const float Wv = W / juce::jlimit (0.34f, 0.6f, 0.34f + (W / H - 0.2f) * 0.6f), Hv = Wv * 0.62f;
+            const auto virt = Rectangle<float> (X + W * 0.5f - Wv * 0.34f, r.getBottom() - Hv, Wv, Hv);   // the cluster centred
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (r.toNearestInt());
+            paintDashboard (g, virt, t, in, st);
+        }
+        else
+            paintDashboard (g, r, t, in, st);
     }
 
     void paintDashboard (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st)

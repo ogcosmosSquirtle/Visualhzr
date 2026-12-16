@@ -92,9 +92,14 @@ struct State
     double heliT = -100.0;                                  // thermal: the helicopter's last pass
     float heliSide = 1.0f;
     float opPhase = 0.0f, opSpin = 0.0f, opBulge = 0.3f, opDir = 1.0f;   // op art
+    float bearX = 0.0f, fishBite = 0.0f, fishJump = -10.0f;   // arctic: the polar bear, the fisherman
+    struct Seed { float x, y, vx, vy, age; };
+    std::vector<Seed> seeds;                                  // farm close-up: dandelion seeds
     float doseNeedle = 0.0f;               // reactor: the dosimeter's needle (1 = 3.6 R/h, end of scale)
     juce::Image towerGlow;                 // towers: cached floor glow
     juce::Colour towerGlowC;
+    juce::Image towerFog;                  // towers: cached ground fog
+    juce::Colour towerFogC;
     float alleyZ = 0.0f;                     // neon alley: walked distance
     juce::Image noise;                       // test card: snow
     juce::StringArray termLines;             // terminal: the log

@@ -528,6 +528,7 @@ void ArtDisplay::updateRoam()
 {
     auto& roam = proc.roam;
     if (roam.owner != nullptr && roam.owner != this) return;     // another Art monitor is home
+    if (getHeight() > getWidth() * 1.3f) { endRoam(); return; }  // a tall window shows the close-up: they stay home
 
     auto* fp = findParentComponentOfClass<FloatingPanel>();
     std::vector<suite::scene::Roam::Window> others;
