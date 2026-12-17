@@ -175,6 +175,13 @@ public:
             for (auto& t : tm->getAllThemes())
                 if (t.name.equalsIgnoreCase (name)) tm->setCurrent (t);
 
+        if (auto h = arg ("--hud"); h.isNotEmpty())
+        {
+            auto th = tm->current();
+            th.hud = h.getIntValue() != 0;
+            tm->setCurrent (th);
+        }
+
         if (args.contains ("--bench-anim"))
         {
             // one theme's Art scene over time with a synthetic song (frames every 2 s)

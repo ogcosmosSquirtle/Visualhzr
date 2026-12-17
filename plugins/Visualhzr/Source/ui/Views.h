@@ -256,9 +256,11 @@ private:
     // performance guard: the scene's real paint cost is measured; on a slow machine (or a huge
     // window) it is rendered at a lower internal resolution and frame rate until it fits its budget
     juce::Image buffer;
-    float costMs = 0.0f;         // smoothed paint cost
+    std::array<float, 31> recentMs {};   // the last paint costs (a median ignores one-off spikes)
+    int recentCount = 0, warmup = 0;
+    float costMs = 0.0f;         // the median of the recent paint costs
     int quality = 0;             // 0 full resolution, 1 = 3/4, 2 = 1/2, 3 = 1/2 at a lower frame rate
-    int calmFrames = 0;          // frames well under budget (to step the quality back up)
+    int calmFrames = 0;          // frames in which full quality would fit (to step the quality back up)
     void adapt (float ms, bool fast);
 };
 

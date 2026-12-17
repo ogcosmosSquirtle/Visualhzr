@@ -2921,7 +2921,9 @@ namespace
             g.setColour (panel);
             g.fillRect (r);
             const bool side = r.getWidth() > r.getHeight() * 1.25f;
-            if (side) { knobs = area.removeFromRight (juce::jmin (r.getWidth() * 0.3f, r.getHeight() * 0.75f)); crt = area.reduced (6.0f); }
+            const bool strip = r.getWidth() > r.getHeight() * 3.0f;    // a wide, low window: the knobs in one row
+            if (strip)     { knobs = area.removeFromRight (juce::jmin (r.getWidth() * 0.4f, r.getHeight() * 3.6f)); crt = area.reduced (6.0f); }
+            else if (side) { knobs = area.removeFromRight (juce::jmin (r.getWidth() * 0.3f, r.getHeight() * 0.75f)); crt = area.reduced (6.0f); }
             else      { knobs = area.removeFromBottom (r.getHeight() * 0.28f); crt = area.reduced (6.0f); }
             // the CRT bezel
             g.setColour (edge.darker (0.4f));
@@ -3024,7 +3026,15 @@ namespace
         if (bg || knobs.isEmpty()) return;
 
         // the front panel: knobs turning with the music, lamps, connectors
-        const float kr = juce::jmin (knobs.getWidth() * 0.11f, knobs.getHeight() * 0.11f, 22.0f);
+        // the grid follows the panel's shape: one row of six (a wide strip), 3 x 2, or 2 x 3 (a column)
+        const float panelAspect = knobs.getWidth() / juce::jmax (1.0f, knobs.getHeight());
+        const int colsN = panelAspect > 2.2f ? 6 : (panelAspect > 1.1f ? 3 : 2);
+        const int rowsN = 6 / colsN;
+        const bool side = colsN == 2;                       // the column layout has room for the lamps
+        const auto inner = knobs.reduced (8.0f, 10.0f);
+        auto knobArea = inner.withTrimmedBottom (side ? inner.getHeight() * 0.18f : 0.0f);
+        const float cellW = knobArea.getWidth() / (float) colsN, cellH = knobArea.getHeight() / (float) rowsN;
+        const float kr = juce::jmin (cellW * 0.28f, cellH * 0.26f, 22.0f);
         st.knobs[0] = smooth (st.knobs[0], 0.3f + 0.6f * in.level, st.dt, 200.0f);   // intensity
         st.knobs[1] = smooth (st.knobs[1], 0.2f + 0.7f * in.high, st.dt, 160.0f);    // focus
         st.knobs[2] = smooth (st.knobs[2], 0.15f + 0.8f * in.low, st.dt, 120.0f);    // volts / div
@@ -3032,10 +3042,6 @@ namespace
         st.knobs[4] = smooth (st.knobs[4], 0.5f + 0.4f * in.balance, st.dt, 300.0f); // position
         st.knobs[5] = smooth (st.knobs[5], 0.2f + 0.7f * in.beat, st.dt, 80.0f);     // trigger level
         const char* names[] = { "INTENSITY", "FOCUS", "VOLTS/DIV", "TIME/DIV", "POSITION", "LEVEL" };
-        const auto inner = knobs.reduced (8.0f, 10.0f);
-        const bool side = knobs.getHeight() > knobs.getWidth() * 0.6f;
-        const int colsN = side ? 2 : 6, rowsN = side ? 3 : 1;
-        auto knobArea = inner.withTrimmedBottom (side ? inner.getHeight() * 0.18f : 0.0f);
         for (int i = 0; i < 6; ++i)
         {
             const int cx = i % colsN, cy = i / colsN;
@@ -5220,7 +5226,8 @@ namespace
             }
         }
 
-        const auto screen = r.reduced (r.getWidth() * 0.03f, r.getHeight() * 0.04f);
+        // below the monitor's own title chip ("09 // ART", top left)
+        const auto screen = r.reduced (r.getWidth() * 0.03f, r.getHeight() * 0.04f).withTrimmedTop (bg ? 0.0f : 14.0f);
         auto textArea = screen;
         auto ascii = bg ? Rectangle<float>() : textArea.removeFromRight (juce::jmin (screen.getWidth() * 0.32f, charW * 26.0f));
         g.setFont (font);
@@ -5374,7 +5381,7 @@ namespace
         if (bg) return;
         g.setColour (amber.withAlpha (0.8f));
         g.setFont (mono (juce::jmax (8.0f, r.getHeight() * 0.03f)));
-        auto info = r.reduced (10.0f, 8.0f);
+        auto info = r.reduced (10.0f, 8.0f).withTrimmedTop (16.0f);       // below the monitor's title chip
         const auto sweepTxt = "SWEEP " + juce::String ((1.8f + 2.5f * in.level) * 60.0f / (2.0f * pi), 1) + " RPM";
         g.drawText ("RANGE  40 NM", info, juce::Justification::topLeft, false);
         if (r.getWidth() > 260.0f) g.drawText (sweepTxt, info, juce::Justification::topRight, false);

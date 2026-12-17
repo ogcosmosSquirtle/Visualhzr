@@ -498,6 +498,7 @@ void ArtDisplay::layoutChanged()
     endRoam();
     state = {};
     quality = 0; costMs = 0.0f; calmFrames = 0;     // a new size: measure again from full quality
+    recentCount = 0; warmup = 0;
 }
 
 void ArtDisplay::frame()
@@ -556,18 +557,33 @@ void ArtDisplay::adapt (float ms, bool fast)
 {
     // budget per frame: the scene must leave time for the meters and the host
     const float budget = fast ? 6.0f : 9.0f;
-    costMs += (ms - costMs) * 0.15f;
+    // the first frames after a start or a resize carry one-off costs (fonts, caches): ignore them
+    if (warmup < 20) { ++warmup; return; }
+    recentMs[(size_t) (recentCount++ % (int) recentMs.size())] = ms;
+    if (recentCount < 9) return;
+    std::array<float, 31> sorted = recentMs;
+    const int n = juce::jmin (recentCount, (int) recentMs.size());
+    std::nth_element (sorted.begin(), sorted.begin() + n / 2, sorted.begin() + n);
+    costMs = sorted[(size_t) (n / 2)];                  // the typical cost, not a spike
+
+    auto pixels = [] (int q) { const float k = q == 0 ? 1.0f : (q == 1 ? 0.75f : 0.5f); return k * k; };
     if (costMs > budget && quality < 3)
     {
-        ++quality;
-        costMs = budget * 0.6f;      // give the new setting a few frames to show its real cost
+        ++quality;                                      // too slow: fewer pixels (then fewer frames)
+        recentCount = 0;
         calmFrames = 0;
     }
-    else if (quality > 0 && costMs < budget * 0.3f)
+    else if (quality > 0)
     {
-        if (++calmFrames > 90) { --quality; calmFrames = 0; costMs = budget * 0.5f; }
+        // what the next better quality would cost (the cost follows the number of pixels)
+        const int better = quality == 3 ? 2 : quality - 1;
+        const float predicted = quality == 3 ? costMs : costMs * pixels (better) / pixels (quality);
+        if (predicted < budget * 0.75f)
+        {
+            if (++calmFrames > 45) { quality = better; recentCount = 0; calmFrames = 0; }
+        }
+        else calmFrames = 0;
     }
-    else calmFrames = 0;
 }
 
 void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
