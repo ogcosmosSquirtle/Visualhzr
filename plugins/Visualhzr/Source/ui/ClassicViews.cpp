@@ -500,6 +500,7 @@ void ArtDisplay::layoutChanged()
     state = {};
     quality = 0; costMs = 0.0f; calmFrames = 0;     // a new size: measure again from full quality
     recentCount = 0; warmup = 0;
+    probing = false; probeEveryMs = 20000.0; lastQualityChangeMs = juce::Time::getMillisecondCounterHiRes();
 }
 
 void ArtDisplay::frame()
@@ -568,11 +569,14 @@ void ArtDisplay::adapt (float ms, bool fast)
     costMs = sorted[(size_t) (n / 2)];                  // the typical cost, not a spike
 
     auto pixels = [] (int q) { const float k = q == 0 ? 1.0f : (q == 1 ? 0.75f : 0.5f); return k * k; };
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    auto setQuality = [&] (int q) { quality = q; recentCount = 0; calmFrames = 0; lastQualityChangeMs = now; };
     if (costMs > budget && quality < 3)
     {
-        ++quality;                                      // too slow: fewer pixels (then fewer frames)
-        recentCount = 0;
-        calmFrames = 0;
+        // too slow: fewer pixels (then fewer frames); a failed try of a better quality waits longer next time
+        probeEveryMs = probing ? juce::jmin (probeEveryMs * 2.0, 320000.0) : probeEveryMs;
+        probing = false;
+        setQuality (quality + 1);
     }
     else if (quality > 0)
     {
@@ -581,9 +585,18 @@ void ArtDisplay::adapt (float ms, bool fast)
         const float predicted = quality == 3 ? costMs : costMs * pixels (better) / pixels (quality);
         if (predicted < budget * 0.75f)
         {
-            if (++calmFrames > 45) { quality = better; recentCount = 0; calmFrames = 0; }
+            if (++calmFrames > 45) { probing = false; setQuality (better); }
         }
-        else calmFrames = 0;
+        else
+        {
+            calmFrames = 0;
+            if (now - lastQualityChangeMs > probeEveryMs) { probing = true; setQuality (better); }    // try it anyway
+        }
+    }
+    else if (probing && recentCount >= 30)
+    {
+        probing = false;                                // the try held up: back to the short wait
+        probeEveryMs = 20000.0;
     }
 }
 
@@ -605,8 +618,12 @@ void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         buffer = juce::Image (juce::Image::RGB, iw, ih, false, juce::SoftwareImageType());
     {
         juce::Graphics bg (buffer);
-        bg.addTransform (juce::AffineTransform::translation (-r.getX(), -r.getY()).scaled ((float) iw / r.getWidth(), (float) ih / r.getHeight()));
+        const auto xf = juce::AffineTransform::translation (-r.getX(), -r.getY()).scaled ((float) iw / r.getWidth(), (float) ih / r.getHeight());
+        bg.addTransform (xf);
+        state.target = &buffer;
+        state.targetXf = xf;
         suite::scene::paint (bg, r, t, an.scene, state, kind, false);
+        state.target = nullptr;
     }
     g.setOpacity (1.0f);             // images take the alpha of the current colour: never a faint one
     g.drawImage (buffer, r);

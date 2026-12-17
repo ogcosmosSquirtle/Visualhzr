@@ -82,8 +82,12 @@ void VisualAnalyzer::tick()
 void VisualAnalyzer::updateScene (float dt)
 {
     auto& s = scene;
+    // the animation clock counts from the first frame of this process, not from when the computer booted:
+    // the system counter can be days or weeks old (Windows' fast start-up does not reset it), and the
+    // scenes' float phases then lost precision until the motion stepped visibly
+    static const double epochMs = juce::Time::getMillisecondCounterHiRes();
     const auto nowMs = juce::Time::getMillisecondCounterHiRes();
-    s.seconds = nowMs / 1000.0;
+    s.seconds = (nowMs - epochMs) / 1000.0;
     s.silent = isStandby();
 
     // the samples of this frame: low band (< 150 Hz), high band (> 3 kHz), the rest is "mid"

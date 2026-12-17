@@ -132,7 +132,7 @@ void MeterBlock::paint (juce::Graphics& g)
     int severity = 0;
     const bool alert = proc.analyzer.isAlertActiveForBlock ((int) kind, severity);
     const auto alertCol = severity >= 2 ? t[Role::bad] : (severity == 1 ? t[Role::warn] : t[Role::accent]);
-    pulse = alert ? 0.5f + 0.5f * std::sin ((float) juce::Time::getMillisecondCounter() * 0.008f) : 0.0f;
+    pulse = alert ? 0.5f + 0.5f * std::sin (suite::draw::animClock (juce::Time::getMillisecondCounterHiRes() / 1000.0) * 8.0f) : 0.0f;
 
     cardCache.draw (g, r, t, *this);
     if (alert || hover)

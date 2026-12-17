@@ -643,6 +643,8 @@ public:
         int kind = 0, w = 1, h = 1;
         float k = 0.5f;
         bool characters = false;
+        juce::Colour veil;             // laid over the picture here, so the panels stay in front
+        int pw = 1, ph = 1;            // the finished picture's size: the workspace in physical pixels
     };
 
     SceneRenderer() : juce::Thread ("Visualhzr scene")   { startThread (juce::Thread::Priority::low); }
@@ -693,12 +695,27 @@ private:
                 // the scenes' cached pictures (skies, walls, glows) are smooth: in this scaled layer they are
                 // resampled without filtering, at half the cost (a backdrop behind the panels shows no difference)
                 g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
+                state.target = &work;
+                state.targetXf = juce::AffineTransform::scale ((float) iw / (float) j.w, (float) ih / (float) j.h);
                 suite::scene::paint (g, { 0.0f, 0.0f, (float) j.w, (float) j.h }, j.theme, j.in, state, j.kind, true, j.characters);
+                state.target = nullptr;
             }
-            auto done = work.createCopy();            // the UI shows this copy while the next one is drawn
+            // the finished picture at the workspace's own size, veil included: the UI then only copies the
+            // pixels that show (scaling it up and veiling it on the UI thread cost ~15 ms a frame there).
+            // Two pictures take turns; one the UI still holds is never drawn into, and none is allocated
+            // per frame (a new 3 MB picture 24 times a second, for hours, only churned memory)
+            if (! back.isValid() || back.getWidth() != j.pw || back.getHeight() != j.ph || back.getReferenceCount() > 1)
+                back = juce::Image (juce::Image::RGB, juce::jmax (1, j.pw), juce::jmax (1, j.ph), false, juce::SoftwareImageType());
+            {
+                juce::Graphics fg (back);
+                fg.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+                fg.drawImage (work, back.getBounds().toFloat());
+                fg.setColour (j.veil);
+                fg.fillAll();
+            }
             {
                 const juce::ScopedLock sl (lock);
-                front = done;
+                std::swap (front, back);
             }
             const auto ms = (float) (juce::Time::getMillisecondCounterHiRes() - t0);
             costMs.store (costMs.load() + (ms - costMs.load()) * 0.2f);
@@ -710,7 +727,7 @@ private:
     juce::CriticalSection lock;
     Job job;
     bool hasJob = false;
-    juce::Image work, front;
+    juce::Image work, front, back;
     suite::scene::State state;
     std::atomic<bool> fresh { false }, working { false }, resetRequested { false };
     std::atomic<float> costMs { 0.0f };
@@ -740,19 +757,24 @@ void Workspace::paint (juce::Graphics& g)
                 }
         }
     }
-    g.drawImageAt (backdrop, 0, 0);
-
+    // the latest picture of the theme's scene (drawn, scaled and veiled on its own thread), only where it
+    // shows: JUCE clips away the opaque panels.  It covers the backdrop, which is then not drawn at all
+    juce::Image sceneImg;
     if (sceneActive() && sceneRenderer != nullptr)
+        sceneImg = sceneRenderer->latest();
+    if (sceneImg.isValid() && sceneImg.getWidth() == scenePhysical.getWidth() && sceneImg.getHeight() == scenePhysical.getHeight())
     {
-        // the latest picture of the theme's scene (drawn on its own thread), only where it shows:
-        // JUCE clips away the opaque panels
-        const auto img = sceneRenderer->latest();
-        if (img.isValid())
+        // made at the screen's own pixel size: drawn over the workspace, it maps 1:1 onto the pixels
+        g.setOpacity (1.0f);
+        g.drawImage (sceneImg, getLocalBounds().toFloat());
+    }
+    else
+    {
+        g.drawImageAt (backdrop, 0, 0);
+        if (sceneImg.isValid())                                         // a resize: the last picture, stretched
         {
             g.setOpacity (1.0f);
-            g.drawImage (img, getLocalBounds().toFloat());
-            g.setColour (theme()[Role::chassis].withAlpha (0.18f));     // a veil: the panels stay in front
-            g.fillRect (getLocalBounds());
+            g.drawImage (sceneImg, getLocalBounds().toFloat());
         }
     }
 
@@ -816,6 +838,11 @@ void Workspace::frame (bool fullRate)
     j.w = getWidth(); j.h = getHeight();
     j.k = pageHasArt ? 0.5f : 0.7f;              // characters (faces, words) keep more detail
     j.characters = ! pageHasArt;                // they live in the Art monitor when the page has one
+    j.veil = theme()[Role::chassis].withAlpha (0.18f);
+    const float phys = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+    j.pw = juce::roundToInt ((float) getWidth() * phys);
+    j.ph = juce::roundToInt ((float) getHeight() * phys);
+    scenePhysical = { j.pw, j.ph };
     sceneRenderer->post (std::move (j));
 }
 

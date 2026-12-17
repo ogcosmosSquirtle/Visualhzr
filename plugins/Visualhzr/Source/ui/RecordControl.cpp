@@ -145,7 +145,7 @@ void RecordControl::paintHiddenMarker (juce::Graphics& g, float alpha)
     const auto c = recArea().getCentre();
     if (proc.recorder.isRecording())
     {
-        const auto pulse = 0.55f + 0.45f * std::sin ((float) juce::Time::getMillisecondCounter() * 0.006f);
+        const auto pulse = 0.55f + 0.45f * std::sin (suite::draw::animClock (juce::Time::getMillisecondCounterHiRes() / 1000.0) * 6.0f);
         auto dot = juce::Rectangle<float> (7.0f, 7.0f).withCentre (c);
         g.setColour (shade.withMultipliedAlpha (alpha));
         g.fillEllipse (dot.expanded (1.5f));
@@ -187,7 +187,7 @@ void RecordControl::paintControl (juce::Graphics& g)
         g.fillRoundedRectangle (txt.translated (0.0f, 0.8f), 3.0f);
         g.setColour (face);
         g.fillRoundedRectangle (txt, 3.0f);
-        const auto pulse = 0.45f + 0.55f * std::sin ((float) juce::Time::getMillisecondCounter() * 0.008f);
+        const auto pulse = 0.45f + 0.55f * std::sin (suite::draw::animClock (juce::Time::getMillisecondCounterHiRes() / 1000.0) * 8.0f);
         g.setColour (ink.withAlpha (pulse));
         g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ txt.getX() + 9.0f, txt.getCentreY() }));
         g.setFont (suite::mono (11.0f, true));

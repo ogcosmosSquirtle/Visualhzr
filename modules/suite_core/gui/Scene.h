@@ -68,6 +68,7 @@ struct State
 
     // hyperdrive
     std::vector<std::array<float, 33>> rows;
+    std::vector<std::array<float, 33>> rowsShown;  // iso spectrum: the heights on screen, easing to `rows`
     float scroll = 0.0f;
     std::array<float, 4> pulses { -1.0f, -1.0f, -1.0f, -1.0f };   // beat waves rushing towards the viewer (z)
     float lastBeat = 0.0f;
@@ -75,11 +76,13 @@ struct State
     // fighter jet
     float roll = 0.0f, pitch = 0.0f;
     juce::Image layer;                // the world drawn upright, rotated as a whole
+    juce::Image layer2;               // ...rotated, at half the target's pixels (then doubled into the target)
     double lastClip = -10.0;
 
     // new scenes
     std::vector<juce::Path> trails;                 // vector scope afterglow
     float morph = 0.0f;                             // vector scope: shape morph
+    float wireSpeed = 0.35f, wireSize = 0.32f, wireWobble = 0.0f, wireGlow = 0.0f;   // vector scope: eased motion
     std::array<float, 6> knobs {};                  // vector scope: the front panel knobs
     float spin = 0.0f, tunnelZ = 0.0f, gear = 0.0f, piston = 0.0f, gauge = 0.0f;
     struct Spark { float x = 0, y = 0, vx = 0, vy = 0; double start = 0; };
@@ -120,6 +123,15 @@ struct State
     std::vector<Car> cars;
     float travelled = 0.0f, speed = 20.0f, camX = 1.8f, steer = 0.0f, lean = 0.0f, rpm = 1.0f, spawnAcc = 0.0f;
     float dice = 0.0f, diceV = 0.0f, lastCamX = 1.8f, hwBeat = 0.0f, needleL = 0.0f, needleR = 0.0f;
+    juce::Image dashImg;                       // night drive: the dashboard's still parts, at the target's pixels
+    juce::Rectangle<float> dashFor;            // ...made for this area (target pixels or scene units)
+    juce::Colour dashC;
+    juce::Image scopeImg;                      // vector scope: the panel, tube, graticule and knob faces (opaque)
+    juce::Rectangle<float> scopeFor;
+    juce::Colour scopeC;
+    std::vector<uint8_t> darkMap;              // CRT scenes: scanlines x vignette as one darkening factor per pixel
+    juce::Rectangle<float> darkFor;
+    int darkKey = 0;
     int myLane = 2, carGear = 3, carSeed = 0;
     double lastLane = -10.0, shiftAt = -10.0;
     juce::Image skyline;
@@ -152,7 +164,7 @@ struct State
     bool comicWasSilent = true;
     double lastBoom = -10.0, lastBolt = -10.0;
     double intruderStart = -100.0, nextIntruder = 0.0;     // comic: the ox or the donkey peeking in (and getting lasered)
-    bool intruderOx = true;
+    bool intruderOx = true, intruderHeadOnly = false;      // which one, and whether only its head pops up from below
     juce::Image intruderImg;
     int word = -1;
     double wordStart = -10.0;
@@ -169,6 +181,7 @@ struct State
     std::vector<Bird> birds;          // perched in the cork oak, they take off on the big hits
     std::vector<Acorn> acorns;        // fall from the tree on the bass
     float millAngle = 0.0f, farmBeat = 0.0f;
+    float barnVane = 0.0f, barnLoft = 0.0f, barnBump = 0.0f;   // farm: the barn's weathervane, hen in the loft, squash on the beat
     double lastFlight = -10.0;
     bool oxAway = false, donkeyAway = false;   // out visiting other windows (see Roam): not drawn here
     double chatStart = -10.0, nextChat = 0.0;  // the two chatting now and then
@@ -177,6 +190,10 @@ struct State
 
     juce::Rectangle<int> cachedFor;
     bool softwareImages = false;      // set by the host when painting into a transparent window
+    // the picture this scene is being drawn into and how scene coordinates map onto its pixels (a scale and
+    // an offset), when the caller knows: a scene may then write pixels straight into it (a fast 2x upscale)
+    juce::Image* target = nullptr;
+    juce::AffineTransform targetXf;
 
     // pre-rendered skies (big gradients are expensive to fill every frame)
     juce::Image sky, skyNight;

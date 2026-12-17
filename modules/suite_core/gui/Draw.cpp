@@ -818,7 +818,7 @@ juce::AffineTransform dolphin (juce::Graphics& g, juce::Rectangle<float> area, d
     const auto ripple = [&] (float wx) { return std::exp (-std::pow ((wx - x) / (size * 0.9f), 2.0f)) * (leap > 0.02f && leap < 0.98f ? 0.0f : 3.0f); };
     for (float wx = area.getX() + 4.0f; wx < area.getRight() - 4.0f; wx += dot * 2.6f)
     {
-        const float wy = water + std::sin (wx * 0.05f + (float) seconds * 2.0f) * 1.2f - ripple (wx);
+        const float wy = water + std::sin (wx * 0.05f + animClock (seconds) * 2.0f) * 1.2f - ripple (wx);
         g.setColour (c.withAlpha (0.35f));
         g.fillRect (wx, wy, dot, dot);
     }
@@ -952,7 +952,7 @@ void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, dou
         const float u = (float) i / (float) steps;
         if (u > progress) break;
         const float env = std::sin (u * juce::MathConstants<float>::pi);
-        const float y = beamArea.getCentreY() - std::sin (u * 22.0f - (float) seconds * 6.0f) * beamArea.getHeight() * 0.45f * env;
+        const float y = beamArea.getCentreY() - std::sin (u * 22.0f - animClock (seconds) * 6.0f) * beamArea.getHeight() * 0.45f * env;
         const float x = beamArea.getX() + u * beamArea.getWidth();
         if (i == 0) wave.startNewSubPath (x, y); else wave.lineTo (x, y);
     }

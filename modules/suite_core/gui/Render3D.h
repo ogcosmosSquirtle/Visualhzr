@@ -93,6 +93,7 @@ inline void drawTriangles (juce::Graphics& g, const Camera& cam, const std::vect
 
     std::sort (items.begin(), items.end(), [] (const Item& a, const Item& b) { return a.depth > b.depth; });
     juce::Path p, e;
+    juce::Colour pathColour;
     for (const auto& it : items)
     {
         // each triangle grown by ~0.35 px around its centre hides the seams between neighbours
@@ -105,10 +106,16 @@ inline void drawTriangles (juce::Graphics& g, const Camera& cam, const std::vect
             const float len = std::sqrt (d.x * d.x + d.y * d.y);
             q[k] = len > 0.01f ? it.p[k] + d * (0.35f / len) : it.p[k];
         }
-        p.clear();
+        // consecutive triangles of one colour (the two halves of a face, which sort next to each other)
+        // are filled together: one fill instead of two, and no doubled overlap on see-through faces
+        if (! p.isEmpty() && it.c != pathColour)
+        {
+            g.setColour (pathColour);
+            g.fillPath (p);
+            p.clear();
+        }
         p.addTriangle (q[0], q[1], q[2]);
-        g.setColour (it.c);
-        g.fillPath (p);
+        pathColour = it.c;
         if (edgeWidth > 0.0f)
         {
             // the three edges as thin quads, filled once (no stroker, no joints); with edgesInOnePass
@@ -120,10 +127,18 @@ inline void drawTriangles (juce::Graphics& g, const Camera& cam, const std::vect
             e.addLineSegment ({ it.p[2], it.p[0] }, edgeWidth);
             if (! edgesInOnePass)
             {
+                g.setColour (pathColour);               // the face first, then its own edges over it
+                g.fillPath (p);
+                p.clear();
                 g.setColour (edge);
                 g.fillPath (e);
             }
         }
+    }
+    if (! p.isEmpty())
+    {
+        g.setColour (pathColour);
+        g.fillPath (p);
     }
     if (edgesInOnePass && ! e.isEmpty())
     {

@@ -194,6 +194,14 @@ public:
                              sz.fromFirstOccurrenceOf ("x", false, true).getIntValue(), true, juce::SoftwareImageType());
             suite::scene::State st;
             suite::scene::Input in;
+            if (auto who = arg ("--intruder"); who.isNotEmpty())
+            {
+                // the comic's rare visitor, forced in at frame 90 (ox, donkey, oxhead, donkeyhead)
+                st.intruderStart = 10.0 + 90.0 / 30.0;
+                st.nextIntruder = 1.0e9;
+                st.intruderOx = who.startsWith ("ox");
+                st.intruderHeadOnly = who.endsWith ("head");
+            }
             const auto dir = juce::File (arg ("--bench-out"));
             double ms = 0.0; int n = 0;
             const int numFrames = arg ("--frames", "720").getIntValue();
@@ -211,6 +219,7 @@ public:
                 in.vuR = song > 0.0f ? -14.0f + 16.0f * song * (0.7f + 0.3f * std::cos ((float) i * 0.11f)) : -40.0f;
                 juce::Graphics g (img);
                 const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                if (! args.contains ("--no-target")) { st.target = &img; st.targetXf = {}; }   // as the Art monitor does
                 suite::scene::paint (g, img.getBounds().toFloat(), t, in, st, t.artKind(), false);
                 ms += juce::Time::getMillisecondCounterHiRes() - t0; ++n;
                 if (args.contains ("--realtime")) juce::Thread::sleep (juce::jmax (0, 33 - (int) (juce::Time::getMillisecondCounterHiRes() - t0)));
@@ -470,7 +479,7 @@ public:
         window->setVisible (true);
         // a virtual X server may never send a refresh signal: drive the frames ourselves
         // ...and paint offscreen (a headless X server may not flush repaints), so animations advance like on screen
-        const bool benchUi = args.contains ("--bench-ui");
+        const bool benchUi = args.contains ("--bench-ui") || args.contains ("--soak");
         frameDriver = std::make_unique<FrameDriver> ([this, benchUi]
         {
             if (auto* e = dynamic_cast<visualhzr::VisualhzrEditor*> (editor.get()))
@@ -485,12 +494,51 @@ public:
                 else if ((++drivenFrames & 1) == 0) juce::ignoreUnused (e->createComponentSnapshot (e->getLocalBounds(), true, 1.0f));
                 if (benchUi && juce::Time::getMillisecondCounterHiRes() > benchStart)
                 {
-                    benchMs += juce::Time::getMillisecondCounterHiRes() - t0;
+                    const auto dt = juce::Time::getMillisecondCounterHiRes() - t0;
+                    benchMs += dt;
                     ++benchFrames;
+                    soakMs += dt; ++soakFrames; soakMax = juce::jmax (soakMax, dt);
                 }
             }
         });
-        if (benchUi)
+        if (args.contains ("--soak"))
+        {
+            // a long run: every --soak-every seconds, the interface's cost per frame (mean and worst) and the
+            // process's memory; with --soak-cycle the theme and page change every interval (round the list)
+            benchStart = juce::Time::getMillisecondCounterHiRes() + 2000.0;
+            const auto secs = juce::jmax (10.0, arg ("--soak").getDoubleValue());
+            const int every = juce::jmax (2, arg ("--soak-every", "30").getIntValue());
+            const bool cycle = args.contains ("--soak-cycle");
+            soakEnd = juce::Time::getMillisecondCounterHiRes() + 2000.0 + secs * 1000.0;
+            soakTimer = std::make_unique<LambdaTimer> ([this, cycle]
+            {
+                auto rssMb = []
+                {
+                    juce::File statm ("/proc/self/statm");
+                    const auto parts = juce::StringArray::fromTokens (statm.loadFileAsString(), false);
+                    return parts.size() > 1 ? parts[1].getLargeIntValue() * 4096.0 / (1024.0 * 1024.0) : 0.0;
+                };
+                juce::SharedResourcePointer<suite::ThemeManager> tm;
+                std::printf ("SOAK t=%5.0fs  %-14s page %d  ui %.2f ms/frame (worst %.1f)  frames %d  rss %.1f MB\n",
+                             (juce::Time::getMillisecondCounterHiRes() - soakEnd) / 1000.0 + soakTotal, tm->current().name.toRawUTF8(),
+                             proc->settings.getInt (visualhzr::id::page), soakMs / juce::jmax (1, soakFrames), soakMax, soakFrames, rssMb());
+                std::fflush (stdout);
+                soakMs = 0.0; soakFrames = 0; soakMax = 0.0;
+                if (cycle)
+                {
+                    static const char* names[] = { "Fighter Jet", "Hyperdrive", "Tower Boot", "Comic Villain", "Boi Burro", "Night Drive", "Rust", "Dolphin", "Lab Cream", "Oscilloscope" };
+                    ++soakStep;
+                    const auto want = juce::String (names[soakStep % 10]);
+                    for (auto& t : tm->getAllThemes())
+                        if (t.name.equalsIgnoreCase (want)) tm->setCurrent (t);
+                    proc->settings.set (visualhzr::id::page, (soakStep / 10) % 2 == 0 ? 5 : 0);
+                }
+                if (juce::Time::getMillisecondCounterHiRes() > soakEnd) quit();
+            });
+            soakTotal = secs;
+            soakTimer->startTimer (every * 1000);
+        }
+        else if (benchUi)
         {
             // whole interface (every panel + the background) per frame, after a 2 s warm-up
             benchStart = juce::Time::getMillisecondCounterHiRes() + 2000.0;
@@ -700,9 +748,19 @@ public:
 
     double benchStart = 1.0e300, benchMs = 0.0;
     int benchFrames = 0;
+    double soakMs = 0.0, soakMax = 0.0, soakEnd = 0.0, soakTotal = 0.0;
+    int soakFrames = 0, soakStep = 0;
+    struct LambdaTimer : juce::Timer
+    {
+        explicit LambdaTimer (std::function<void()> f) : fn (std::move (f)) {}
+        void timerCallback() override   { fn(); }
+        std::function<void()> fn;
+    };
+    std::unique_ptr<LambdaTimer> soakTimer;
 
     void shutdown() override
     {
+        soakTimer.reset();
         pump.reset();
         if (window) window->clearContentComponent();
         frameDriver.reset();

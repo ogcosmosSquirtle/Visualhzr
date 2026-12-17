@@ -19,6 +19,11 @@ private:
 namespace suite::draw
 {
 
+/** The animation clock as a float phase, wrapped every 4.5 hours: a float of a clock that keeps
+    counting loses precision (after a few days motion visibly steps).  The wrap is one jump in the
+    animations' phases every 4.5 hours, and differences of times are taken in double, not with this. */
+inline float animClock (double seconds)   { return (float) std::fmod (seconds, 16384.0); }
+
 /** True if `c` lives in a window with per-pixel transparency (the detached monitors).  On Windows
     those are drawn through a different Direct2D path that cannot show GPU images made elsewhere. */
 bool inTransparentWindow (const juce::Component& c);

@@ -159,6 +159,7 @@ private:
     class SceneRenderer;                     // draws the theme's living scene on its own thread
     std::unique_ptr<SceneRenderer> sceneRenderer;
     double lastSceneMs = 0.0;
+    juce::Rectangle<int> scenePhysical;        // the size the scene thread was last asked for (physical pixels)
     bool sceneActive() const;
     std::vector<juce::Line<float>> guides;      // snapping guides while dragging
     bool saving = false;

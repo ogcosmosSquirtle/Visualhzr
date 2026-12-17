@@ -46,6 +46,7 @@ namespace detail
             juce::String key = t.name + "|" + juce::String (w) + "x" + juce::String (h) + "|" + juce::String (t.artKind());
             for (auto c : t.colours) key << "|" << juce::String::toHexString ((int) c.getARGB());
             if (auto it = images.find (key); it != images.end()) return it->second;
+            if (images.size() > 96) images.clear();     // editing colours makes new keys: keep it bounded
 
             // drawn on a big canvas, then reduced: a miniature of the real Art (labels stay small)
             const float up = juce::jmax (1.0f, 360.0f / (float) juce::jmax (1, w));

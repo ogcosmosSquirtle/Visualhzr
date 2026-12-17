@@ -261,6 +261,10 @@ private:
     float costMs = 0.0f;         // the median of the recent paint costs
     int quality = 0;             // 0 full resolution, 1 = 3/4, 2 = 1/2, 3 = 1/2 at a lower frame rate
     int calmFrames = 0;          // frames in which full quality would fit (to step the quality back up)
+    // a lowered quality is tried one step better now and then (a spike - another app busy for a second -
+    // must not leave it lowered for the rest of the session); each failed try waits twice as long
+    double lastQualityChangeMs = 0.0, probeEveryMs = 20000.0;
+    bool probing = false;
     void adapt (float ms, bool fast);
 };
 
