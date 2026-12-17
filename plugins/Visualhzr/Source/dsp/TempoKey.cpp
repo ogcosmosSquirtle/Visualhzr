@@ -42,6 +42,8 @@ void TempoKeyCore::reset()
     fluxCount = fluxWrite = 0;
     chromaAcc.fill (0.0);
     chromaWeight = 0.0;
+    tuneRe = tuneIm = 0.0;
+    silentChroma = 0;
 }
 
 void TempoKeyCore::process (const float* mono, int n)
@@ -98,28 +100,108 @@ void TempoKeyCore::analyseChroma()
         energy += (double) x * x;
         chromaFrame[(size_t) i] = x * chromaWindow[(size_t) i];
     }
-    if (std::sqrt (energy / Nc) < 1.0e-3) return;                // silence teaches nothing about the key
+    if (std::sqrt (energy / Nc) < 1.0e-3)
+    {
+        // silence teaches nothing about the key (the last reading stays on show meanwhile)
+        ++silentChroma;
+        return;
+    }
+    if (silentChroma >= 10)
+    {
+        // sound after two seconds of silence: a new song, start the key afresh
+        chromaAcc.fill (0.0);
+        chromaWeight = 0.0;
+        tuneRe = tuneIm = 0.0;
+    }
+    silentChroma = 0;
     std::fill (chromaFrame.begin() + Nc, chromaFrame.end(), 0.0f);
     chromaFft->performFrequencyOnlyForwardTransform (chromaFrame.data(), true);
-
-    std::array<double, 12> c {};
     const float norm = 4.0f / (float) Nc;
-    const int k0 = juce::jmax (1, (int) std::floor (55.0 * Nc / fs)), k1 = juce::jmin (Nc / 2, (int) std::ceil (2000.0 * Nc / fs));
-    for (int k = k0; k <= k1; ++k)
+    const double binHz = fs / Nc;
+    auto X = [&] (int k) { return (double) chromaFrame[(size_t) k] * norm; };
+
+    // ---- tuning: where the spectral peaks (80 Hz - 2 kHz) sit against the 440 Hz grid, a circular
+    // mean weighted by their size, over about a minute
     {
-        const double f = (double) k * fs / Nc;
-        const double midi = 69.0 + 12.0 * std::log2 (f / 440.0);
-        const double nearest = std::round (midi);
-        const double d = midi - nearest;
-        const double w = std::cos (juce::MathConstants<double>::pi * d);   // full weight on a semitone, none half-way
-        const int pc = ((int) nearest % 12 + 12) % 12;
-        c[(size_t) pc] += w * w * std::log1p (1000.0 * chromaFrame[(size_t) k] * norm);
+        const int k0 = juce::jmax (2, (int) (80.0 / binHz)), k1 = juce::jmin (Nc / 2 - 2, (int) (2000.0 / binHz));
+        double mx = 0.0;
+        for (int k = k0; k <= k1; ++k) mx = juce::jmax (mx, X (k));
+        const double decay = std::exp (-0.2 / 60.0);
+        tuneRe *= decay; tuneIm *= decay;
+        for (int k = k0; k <= k1; ++k)
+        {
+            const double m = X (k);
+            if (m <= 0.02 * mx || m <= X (k - 1) || m < X (k + 1)) continue;
+            const double a = std::log (X (k - 1) + 1e-12), b = std::log (m + 1e-12), c = std::log (X (k + 1) + 1e-12);
+            const double den = a - 2.0 * b + c;
+            const double f = ((double) k + (den < 0.0 ? 0.5 * (a - c) / den : 0.0)) * binHz;
+            double dev = 12.0 * std::log2 (f / 440.0);
+            dev -= std::round (dev);
+            tuneRe += m * std::cos (juce::MathConstants<double>::twoPi * dev);
+            tuneIm += m * std::sin (juce::MathConstants<double>::twoPi * dev);
+        }
     }
+    const double tuning = std::abs (tuneRe) + std::abs (tuneIm) > 0.0 ? std::atan2 (tuneIm, tuneRe) / juce::MathConstants<double>::twoPi : 0.0;   // in semitones
+
+    // ---- the spectrum gathered into semitones, E1 (MIDI 28) to E7 (100), on the measured tuning
+    constexpr int m0 = 28, m1 = 100;
+    semis.assign ((size_t) (m1 - m0 + 1), 0.0);
+    {
+        const int k0 = juce::jmax (1, (int) std::floor (440.0 * std::pow (2.0, (m0 - 0.5 - 69.0 + tuning) / 12.0) / binHz));
+        const int k1 = juce::jmin (Nc / 2, (int) std::ceil (440.0 * std::pow (2.0, (m1 + 0.5 - 69.0 + tuning) / 12.0) / binHz));
+        for (int k = k0; k <= k1; ++k)
+        {
+            const double midi = 69.0 + 12.0 * std::log2 ((double) k * binHz / 440.0) - tuning;
+            const double nearest = std::round (midi);
+            if (nearest < m0 || nearest > m1) continue;
+            const double w = std::cos (juce::MathConstants<double>::pi * (midi - nearest));   // full weight on the note, none half-way
+            const double v = X (k);
+            semis[(size_t) ((int) nearest - m0)] += w * w * v * v;
+        }
+        for (auto& v : semis) v = std::sqrt (v);
+    }
+    // ---- the lowest octaves: below ~80 Hz a 0.34 s window cannot tell one semitone from the next
+    // (and that is where kick drums live), so E1..D#2 is left out - a bass note there still counts
+    // through its harmonics.  Up to C3, what spreads over many semitones at once (a kick's pitch
+    // sweep, a rumble) is taken away: only notes that stand out of their surroundings remain
+    {
+        const auto orig = semis;
+        constexpr int lowEnd = 48 - m0;                                  // C3
+        std::array<double, 13> win {};
+        for (int m = 0; m < lowEnd; ++m)
+        {
+            for (int j = -6; j <= 6; ++j)
+                win[(size_t) (j + 6)] = orig[(size_t) juce::jlimit (0, (int) orig.size() - 1, m + j)];
+            std::nth_element (win.begin(), win.begin() + 6, win.end());
+            semis[(size_t) m] = juce::jmax (0.0, orig[(size_t) m] - 1.5 * win[6]);
+        }
+        for (int m = 0; m < 40 - m0; ++m) semis[(size_t) m] = 0.0;      // below E2
+    }
+    // ---- each note claims its harmonics, from the lowest up: the 3rd harmonic of a note is not
+    // another note a fifth above (that tilted the keys towards their dominant)
+    {
+        static const int harm[] = { 12, 19, 24, 28, 31, 34, 36 };      // harmonics 2..8, in semitones
+        constexpr double alpha = 0.6;
+        for (size_t m = 0; m < semis.size(); ++m)
+        {
+            const double a = semis[m];
+            if (a <= 0.0) continue;
+            for (int h = 0; h < 7; ++h)
+            {
+                const size_t j = m + (size_t) harm[h];
+                if (j >= semis.size()) break;
+                semis[j] = juce::jmax (0.0, semis[j] - a * alpha * 2.0 / (double) (h + 2));
+            }
+        }
+    }
+    std::array<double, 12> c {};
+    for (size_t m = 0; m < semis.size(); ++m)
+        c[(size_t) (((int) m + m0) % 12)] += std::sqrt (semis[m]);
     double total = 0.0;
     for (auto v : c) total += v;
     if (total <= 0.0) return;
-    // ~25 s memory; every frame with sound counts the same, however loud
-    const double decay = std::exp (-0.2 / 25.0);
+    // ~45 s memory; every frame with sound counts the same, however loud
+    const double decay = std::exp (-0.2 / 45.0);
     for (size_t i = 0; i < 12; ++i) chromaAcc[i] = chromaAcc[i] * decay + c[i] / total;
     chromaWeight = chromaWeight * decay + 1.0;
 }
@@ -197,11 +279,12 @@ TempoKeyCore::Result TempoKeyCore::estimate() const
                 period = sumP / sumW;                      // each step refines where to look next
             }
             // music with dense drums at a fast tempo (drum'n'bass, 160-180) reads as its half too:
-            // when the pulse at double speed is strong and stays at or under 180 BPM, show the faster one
+            // when the pulse at double speed is strong and lands in that range, show the faster one
+            // (a 76 BPM ballad with eighth-note hats stays 76, with 152 as the alternative)
             {
                 double hDouble = 0.0;
                 const double pd = peakNear (period * 0.5, hDouble);
-                if (bpmFor (pd) <= 180.0 && hDouble >= 0.55 * acf[(size_t) best])
+                if (bpmFor (pd) >= 160.0 && bpmFor (pd) <= 180.0 && hDouble >= 0.55 * acf[(size_t) best])
                 {
                     res.altBpm = (float) bpmFor (period);
                     period = pd;
@@ -274,16 +357,25 @@ TempoKeyCore::Result TempoKeyCore::estimate() const
             }
             return sxx > 0.0 && syy > 0.0 ? sxy / std::sqrt (sxx * syy) : 0.0;
         };
-        double r1 = -2.0, r2 = -2.0;
-        for (int root = 0; root < 12; ++root)
-            for (int m = 0; m < 2; ++m)
-            {
-                const double r = pearson (m == 0 ? major : minor, root);
-                if (r > r1) { r2 = r1; r1 = r; res.key = root; res.minor = m == 1; }
-                else if (r > r2) r2 = r;
-            }
-        // confident when the best key fits well and clearly better than the runner-up
-        res.keyConfidence = (float) (juce::jlimit (0.0, 1.0, r1) * juce::jlimit (0.0, 1.0, (r1 - r2) / 0.12 + 0.25));
+        std::array<double, 24> r {};
+        int best = 0;
+        for (int k = 0; k < 24; ++k)
+        {
+            r[(size_t) k] = pearson (k < 12 ? major : minor, k % 12);
+            if (r[(size_t) k] > r[(size_t) best]) best = k;
+        }
+        res.key = best % 12;
+        res.minor = best >= 12;
+        // the relative major / minor has the very same notes: not a rival, but worth saying when close
+        const int rel = res.minor ? (res.key + 3) % 12 : 12 + (res.key + 9) % 12;
+        double r2 = -2.0;
+        for (int k = 0; k < 24; ++k)
+            if (k != best && k != rel) r2 = juce::jmax (r2, r[(size_t) k]);
+        const double r1 = r[(size_t) best];
+        res.relativeAsLikely = r1 - r[(size_t) rel] < 0.05;
+        // confident when the best key fits well and stands clear of every other (non-relative) key
+        res.keyConfidence = (float) (juce::jlimit (0.0, 1.0, (r1 - 0.45) / 0.4) * juce::jlimit (0.0, 1.0, 0.3 + (r1 - r2) / 0.15));
+        res.tuningCents = (float) (std::atan2 (tuneIm, tuneRe) / juce::MathConstants<double>::twoPi * 100.0);
     }
     return res;
 }

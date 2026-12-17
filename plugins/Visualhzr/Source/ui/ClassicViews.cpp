@@ -673,7 +673,14 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     if (! isOn())                                  status = "ANALYSIS OFF  -  click ON to start (it runs only while this is on)";
     else if (res.secondsHeard < 4.0f)              status = "LISTENING...  " + juce::String (juce::roundToInt (res.secondsHeard)) + " s of sound";
     else if (an.isStandby())                       status = "PAUSED  -  silence (keeps the last reading)";
-    else                                           status = "LIVE  -  " + juce::String (juce::roundToInt (res.secondsHeard)) + " s analysed  -  double-click: new song";
+    else
+    {
+        status = "LIVE  -  " + juce::String (juce::roundToInt (res.secondsHeard)) + " s analysed";
+        // the music's tuning, when it is not the usual A = 440 Hz (432 Hz, an old recording, a detuned synth...)
+        if (res.key >= 0 && std::abs (res.tuningCents) >= 8.0f)
+            status << "  -  tuned A = " << juce::String (440.0 * std::pow (2.0, res.tuningCents / 1200.0), 1) << " Hz";
+        status << "  -  double-click: new song";
+    }
     g.setColour (dim);
     g.setFont (suite::labelFont (8.5f, true));
     g.drawFittedText (status, top.toNearestInt(), juce::Justification::centredLeft, 1, 0.7f);
@@ -738,8 +745,11 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         g.setFont (suite::labelFont (9.0f, true));
         g.setColour (text);
         const int rel = has ? (res.minor ? (res.key + 3) % 12 : (res.key + 9) % 12) : -1;
-        g.drawText (has ? "KEY   CAMELOT " + TempoKeyCore::camelot (res.key, res.minor) + "   relative " + TempoKeyCore::keyName (rel, ! res.minor) : "KEY",
-                    line, juce::Justification::centredLeft);
+        // the relative major/minor has the same notes: when it fits about as well, say so
+        g.drawFittedText (has ? "KEY   CAMELOT " + TempoKeyCore::camelot (res.key, res.minor) + "   relative " + TempoKeyCore::keyName (rel, ! res.minor)
+                                    + (res.relativeAsLikely ? juce::String ("  (as likely)") : juce::String())
+                              : juce::String ("KEY"),
+                          line.toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
         b.removeFromTop (4.0f);
         if (has) confBar (b.removeFromTop (8.0f), res.keyConfidence, unsure ? "UNSURE" : "CONFIDENCE");
         b.removeFromTop (6.0f);

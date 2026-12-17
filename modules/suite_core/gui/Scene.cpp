@@ -1311,17 +1311,19 @@ namespace
         if (in.clip) st.lastBolt = in.seconds;
         float rage = juce::jlimit (0.0f, 1.0f, 1.0f - (float) (in.seconds - st.lastBolt) / 1.2f);
 
-        // now and then (not often) the ox or the donkey - never both - peeks in from a side, and the
-        // villain fires lasers from his eyes: the head gets charred and runs away
+        // a rare event, to be treasured: the ox or the donkey - never both - peeks in from a side, and
+        // the villain fires lasers from his eyes; the head gets charred and runs away.  The first visit
+        // comes after 4-7 minutes of music, then one every 8-15 minutes (only while something plays)
         const bool intruders = characters && ! bg;
         if (intruders)
         {
-            if (st.nextIntruder <= 0.0) st.nextIntruder = in.seconds + 25.0 + 15.0 * st.rng.nextFloat();
+            if (st.nextIntruder <= 0.0) st.nextIntruder = in.seconds + 240.0 + 180.0 * st.rng.nextFloat();
+            if (in.silent) st.nextIntruder += st.dt;                // the clock only runs with music
             if (! in.silent && in.seconds >= st.nextIntruder && in.seconds - st.intruderStart > 4.5)
             {
                 st.intruderStart = in.seconds;
-                st.intruderOx = ! st.intruderOx;
-                st.nextIntruder = in.seconds + 40.0 + 35.0 * st.rng.nextFloat();
+                st.intruderOx = st.rng.nextBool();
+                st.nextIntruder = in.seconds + 480.0 + 420.0 * st.rng.nextFloat();
             }
         }
         const float iT = (float) (in.seconds - st.intruderStart);
@@ -3661,6 +3663,79 @@ namespace
     //  seconds of the spectrum as a field of 3D blocks, clean and graphic,
     //  the newest row in front, older rows marching back and fading
     //==========================================================================
+    /** Lab Cream's data card: the energy of the lows, mids and highs, and where the loudest band is. */
+    template <typename Heat>
+    void labCreamCard (juce::Graphics& g, Rectangle<float> card, const Theme& t, const Input& in, Heat&& heat)
+    {
+        const auto ink = t[Role::screenText], paper = t[Role::screen];
+        g.setColour (paper.brighter (0.08f).withAlpha (0.9f));
+        g.fillRoundedRectangle (card, 4.0f);
+        g.setColour (ink.withAlpha (0.25f));
+        g.drawRoundedRectangle (card, 4.0f, 1.0f);
+        auto inner = card.reduced (juce::jmin (8.0f, card.getWidth() * 0.06f), juce::jmin (6.0f, card.getHeight() * 0.07f));
+        g.setFont (labelFont (juce::jlimit (7.0f, 10.0f, inner.getHeight() * 0.17f)));
+        // the loudest band, as a frequency (24 bands, log spaced: x4 every 5.75 bands from ~40 Hz)
+        int top = 0;
+        for (int b = 1; b < 24; ++b) if (in.bands[(size_t) b] > in.bands[(size_t) top]) top = b;
+        const float f = 40.0f * std::pow (4.0f, (float) top / 5.75f);
+        g.setColour (ink.withAlpha (0.75f));
+        g.drawText (in.silent ? juce::String ("PEAK BAND  --") : "PEAK BAND  ~" + (f >= 1000.0f ? juce::String (f / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (f)) + " Hz"),
+                    inner.removeFromTop (inner.getHeight() * 0.28f), juce::Justification::centredLeft, false);
+        const char* names[] = { "LOW", "MID", "HIGH" };
+        const float vals[] = { in.low, in.mid, in.high };
+        for (int i = 0; i < 3; ++i)
+        {
+            auto row = inner.removeFromTop (inner.getHeight() / (float) (3 - i));
+            g.setColour (ink.withAlpha (0.6f));
+            g.drawText (names[i], row.removeFromLeft (row.getWidth() * 0.24f), juce::Justification::centredLeft, false);
+            auto bar = row.reduced (0.0f, row.getHeight() * 0.28f);
+            g.setColour (ink.withAlpha (0.1f));
+            g.fillRect (bar);
+            g.setColour (heat (vals[i]));
+            g.fillRect (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, vals[i])));
+        }
+    }
+
+    /** Lab Cream's axis gizmo: FREQ, TIME and dB, turning slowly, the level axis breathing with the sound. */
+    template <typename Heat>
+    void labCreamGizmo (juce::Graphics& g, Point<float> c, float len, const Theme& t, const Input& in, State& st, Heat&& heat)
+    {
+        const auto ink = t[Role::screenText];
+        st.gizmo += st.dt * (0.25f + 0.5f * in.level);
+        const float a = st.gizmo;
+        auto proj = [&] (float x, float y, float z)          // a little isometric camera, turning about the vertical
+        {
+            const float xr = x * std::cos (a) - z * std::sin (a), zr = x * std::sin (a) + z * std::cos (a);
+            return c + Point<float> (xr, -y * 1.1f + zr * 0.45f) * len;
+        };
+        const Colour cols[] = { heat (0.15f), heat (0.55f), heat (0.95f) };
+        const char* labels[] = { "FREQ", "TIME", "dB" };
+        const Point<float> ends[] = { proj (1, 0, 0), proj (0, 0, 1), proj (0, 1, 0) };
+        g.setColour (ink.withAlpha (0.12f));
+        g.fillEllipse (Rectangle<float> (len * 2.6f, len * 1.0f).withCentre (c.translated (0.0f, len * 0.15f)));
+        g.setFont (labelFont (juce::jlimit (7.0f, 10.0f, len * 0.22f)));
+        for (int i = 0; i < 3; ++i)
+        {
+            const float grow = i == 2 ? 0.6f + 0.6f * in.level : 1.0f;
+            const auto e = c + (ends[i] - c) * grow;
+            g.setColour (cols[i]);
+            g.drawArrow ({ c, e }, juce::jmin (2.0f, len * 0.05f + 0.8f), juce::jmin (7.0f, len * 0.2f + 2.0f), juce::jmin (7.0f, len * 0.2f + 2.0f));
+            g.setColour (ink.withAlpha (0.8f));
+            g.drawText (labels[i], Rectangle<float> (40.0f, 12.0f).withCentre (c + (e - c) * 1.32f), juce::Justification::centred, false);
+        }
+        g.setColour (ink);
+        g.fillEllipse (Rectangle<float> (5.0f, 5.0f).withCentre (c));
+    }
+
+    /** Lab Cream's side panels, in the empty corners above the field (a squarish window). */
+    template <typename Heat>
+    void labCreamSides (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, Heat&& heat)
+    {
+        const float u = juce::jmin (r.getWidth(), r.getHeight());
+        labCreamCard (g, Rectangle<float> (u * 0.36f, u * 0.25f).withPosition (r.getX() + 12.0f, r.getY() + 28.0f), t, in, heat);
+        labCreamGizmo (g, { r.getRight() - u * 0.16f, r.getY() + u * 0.2f }, u * 0.1f, t, in, st, heat);
+    }
+
     /** The isometric spectrum in a tall window: the bands stacked from the bass (bottom) to the
         highs (top), each a 3D block growing to the right with its level; the last moments stand
         behind, stepping up and to the right, fading into the paper. */
@@ -3684,7 +3759,10 @@ namespace
             st.rows.back()[(size_t) b] = in.silent ? st.rows.back()[(size_t) b] * 0.9f : in.bands[(size_t) b];
 
         const float W = r.getWidth(), H = r.getHeight();
-        const float top = r.getY() + H * 0.07f, bottom = r.getBottom() - H * 0.04f;
+        // the data card and the gizmo sit at the top, above the field, when there is room
+        const bool header = ! bg && W > 150.0f && H > 340.0f;
+        const float headH = header ? juce::jmin (W * 0.5f, H * 0.2f) : 0.0f;
+        const float top = r.getY() + H * 0.07f + headH, bottom = r.getBottom() - H * 0.04f;
         const float rowH = (bottom - top) / ((float) bands + (float) depth * 0.45f);
         const float dY = rowH * 0.45f, dX = W * 0.028f;
         const float x0 = r.getX() + W * 0.15f;
@@ -3750,73 +3828,117 @@ namespace
             g.drawText (marks[k], Rectangle<float> (x0 - r.getX() - 4.0f, 12.0f).withPosition (r.getX() + 2.0f, p.y - 6.0f), juce::Justification::centredRight, false);
         }
         g.drawText ("SPECTRUM", r.reduced (8.0f, 6.0f).removeFromTop (14.0f), juce::Justification::centredLeft, false);
+        if (header)
+        {
+            auto head = Rectangle<float> (r.getX() + 8.0f, r.getY() + 24.0f, W - 16.0f, headH - 4.0f);
+            labCreamCard (g, head.removeFromLeft (head.getWidth() * 0.62f), t, in, heat);
+            const float gl = juce::jmin (head.getWidth() * 0.3f, head.getHeight() * 0.3f);
+            labCreamGizmo (g, head.getCentre().translated (0.0f, gl * 0.2f), gl, t, in, st, heat);
+        }
     }
 
-    /** Lab Cream's side panels, in the empty corners above the field: a data card (the energy of the
-        lows, mids and highs, and where the loudest band is) and an axis gizmo slowly turning. */
-    template <typename Heat>
-    void labCreamSides (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, Heat&& heat)
+    /** A very wide, low strip: the spectrum seen from the front, bars along the whole width, the last
+        moments stepping back behind them; the data card on the left and the gizmo on the right. */
+    void paintIsoWide (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
-        const auto ink = t[Role::screenText], paper = t[Role::screen];
-        const float u = juce::jmin (r.getWidth(), r.getHeight());
-        // ---- the data card, top left
+        const auto paper = t[Role::screen], ink = t[Role::screenText];
+        constexpr int bands = 24, depth = 6;
+        if ((int) st.rows.size() != depth)
         {
-            auto card = Rectangle<float> (u * 0.36f, u * 0.25f).withPosition (r.getX() + 12.0f, r.getY() + 28.0f);
-            g.setColour (paper.brighter (0.08f).withAlpha (0.9f));
-            g.fillRoundedRectangle (card, 4.0f);
-            g.setColour (ink.withAlpha (0.25f));
-            g.drawRoundedRectangle (card, 4.0f, 1.0f);
-            auto inner = card.reduced (8.0f, 6.0f);
-            g.setFont (labelFont (juce::jlimit (7.0f, 10.0f, u * 0.024f)));
-            // the loudest band, as a frequency (24 bands, log spaced: x4 every 5.75 bands from ~40 Hz)
-            int top = 0;
-            for (int b = 1; b < 24; ++b) if (in.bands[(size_t) b] > in.bands[(size_t) top]) top = b;
-            const float f = 40.0f * std::pow (4.0f, (float) top / 5.75f);
-            g.setColour (ink.withAlpha (0.75f));
-            g.drawText (in.silent ? juce::String ("PEAK BAND  --") : "PEAK BAND  ~" + (f >= 1000.0f ? juce::String (f / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (f)) + " Hz"),
-                        inner.removeFromTop (inner.getHeight() * 0.28f), juce::Justification::centredLeft, false);
-            const char* names[] = { "LOW", "MID", "HIGH" };
-            const float vals[] = { in.low, in.mid, in.high };
-            for (int i = 0; i < 3; ++i)
+            st.rows.assign ((size_t) depth, {});
+            for (auto& row : st.rows) row.fill (0.0f);
+        }
+        st.scroll += st.dt * 9.0f;
+        while (st.scroll >= 1.0f)
+        {
+            st.scroll -= 1.0f;
+            st.rows.erase (st.rows.begin());
+            st.rows.push_back (st.rows.back());
+        }
+        for (int b = 0; b < bands; ++b)
+            st.rows.back()[(size_t) b] = in.silent ? st.rows.back()[(size_t) b] * 0.9f : in.bands[(size_t) b];
+
+        const auto c0 = t[Role::meterLow], c1 = t[Role::meterMid], c2 = t[Role::meterHigh];
+        auto heat = [&] (float v) { return v < 0.5f ? c0.interpolatedWith (c1, v * 2.0f) : c1.interpolatedWith (c2, (v - 0.5f) * 2.0f); };
+
+        // the side panels take their share when the strip is long enough
+        auto field = r.reduced (8.0f, 0.0f);
+        const bool sides = ! bg && r.getWidth() > 480.0f && r.getHeight() > 70.0f;
+        Rectangle<float> cardArea, gizmoArea;
+        if (sides)
+        {
+            cardArea = field.removeFromLeft (juce::jmin (field.getWidth() * 0.2f, r.getHeight() * 1.9f)).reduced (0.0f, r.getHeight() * 0.16f);
+            field.removeFromLeft (10.0f);
+            gizmoArea = field.removeFromRight (juce::jmin (field.getWidth() * 0.13f, r.getHeight() * 1.1f));
+            field.removeFromRight (6.0f);
+        }
+        const float W = field.getWidth(), H = r.getHeight();
+        const float bottom = r.getBottom() - H * 0.14f, topY = r.getY() + H * 0.2f;
+        const float dX = W * 0.012f, dY = (bottom - topY) * 0.05f;
+        const float colW = (W - dX * (float) depth) / (float) bands;
+        const float hMax = (bottom - topY) - dY * (float) depth;
+        auto P = [&] (float b, float y, float d) { return Point<float> (field.getX() + b * colW + d * dX, bottom - y * hMax - d * dY); };
+        auto quad = [] (Point<float> a, Point<float> b, Point<float> c, Point<float> d) { Path p; p.addQuadrilateral (a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y); return p; };
+
+        // the floor line and faint level lines on the back wall
+        {
+            Path grid;
+            for (int k = 1; k <= 3; ++k)
             {
-                auto row = inner.removeFromTop (inner.getHeight() / (float) (3 - i));
-                g.setColour (ink.withAlpha (0.6f));
-                g.drawText (names[i], row.removeFromLeft (row.getWidth() * 0.24f), juce::Justification::centredLeft, false);
-                auto bar = row.reduced (0.0f, row.getHeight() * 0.28f);
-                g.setColour (ink.withAlpha (0.1f));
-                g.fillRect (bar);
-                g.setColour (heat (vals[i]));
-                g.fillRect (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, vals[i])));
+                grid.startNewSubPath (P (0.0f, (float) k * 0.25f, (float) depth));
+                grid.lineTo (P ((float) bands, (float) k * 0.25f, (float) depth));
+            }
+            g.setColour (ink.withAlpha (0.1f));
+            g.strokePath (grid, juce::PathStrokeType (0.8f));
+            g.setColour (ink.withAlpha (0.25f));
+            g.drawLine ({ P (0.0f, 0.0f, 0.0f), P ((float) bands, 0.0f, 0.0f) }, 1.0f);
+        }
+        const float gap = 0.18f;
+        for (int j = 0; j < depth; ++j)                      // oldest (at the back) first
+        {
+            const auto& row = st.rows[(size_t) j];
+            const float age = 1.0f - (float) j / (float) (depth - 1);
+            const float d0 = (float) (depth - 1 - j) + st.scroll, d1 = d0 + 0.7f;
+            for (int b = bands - 1; b >= 0; --b)             // right to left: each bar's side shows to the right
+            {
+                const float v = juce::jlimit (0.0f, 1.0f, row[(size_t) b]);
+                const float y1 = juce::jmax (0.012f, v);
+                const float b0 = (float) b + gap * 0.5f, b1 = (float) b + 1.0f - gap * 0.5f;
+                const auto col = heat (v).interpolatedWith (paper, 0.72f * age);
+                g.setColour (col.darker (0.45f));
+                g.fillPath (quad (P (b1, 0, d0), P (b1, 0, d1), P (b1, y1, d1), P (b1, y1, d0)));        // side
+                g.setColour (col.brighter (0.2f));
+                g.fillPath (quad (P (b0, y1, d0), P (b1, y1, d0), P (b1, y1, d1), P (b0, y1, d1)));      // top
+                g.setColour (col);
+                g.fillPath (quad (P (b0, 0, d0), P (b1, 0, d0), P (b1, y1, d0), P (b0, y1, d0)));        // front
             }
         }
-        // ---- the axis gizmo, top right: FREQ, TIME and dB, turning slowly
+        // the newest spectrum as a line along the tops, flashing on the beat
         {
-            st.gizmo += st.dt * (0.25f + 0.5f * in.level);
-            const auto c = Point<float> (r.getRight() - u * 0.16f, r.getY() + u * 0.2f);
-            const float len = u * 0.1f;
-            const float a = st.gizmo;
-            auto proj = [&] (float x, float y, float z)          // a little isometric camera, turning about the vertical
+            const auto& row = st.rows.back();
+            Path tips;
+            for (int b = 0; b < bands; ++b)
             {
-                const float xr = x * std::cos (a) - z * std::sin (a), zr = x * std::sin (a) + z * std::cos (a);
-                return c + Point<float> (xr, -y * 1.1f + zr * 0.45f) * len;
-            };
-            const Colour cols[] = { heat (0.15f), heat (0.55f), heat (0.95f) };
-            const char* labels[] = { "FREQ", "TIME", "dB" };
-            const Point<float> ends[] = { proj (1, 0, 0), proj (0, 0, 1), proj (0, 1, 0) };
-            g.setColour (ink.withAlpha (0.12f));
-            g.fillEllipse (Rectangle<float> (len * 2.6f, len * 1.0f).withCentre (c.translated (0.0f, len * 0.15f)));
-            g.setFont (labelFont (juce::jlimit (7.0f, 10.0f, u * 0.024f)));
-            for (int i = 0; i < 3; ++i)
-            {
-                const float grow = i == 2 ? 0.6f + 0.6f * in.level : 1.0f;       // the level axis breathes with the sound
-                const auto e = c + (ends[i] - c) * grow;
-                g.setColour (cols[i]);
-                g.drawArrow ({ c, e }, 2.0f, 7.0f, 7.0f);
-                g.setColour (ink.withAlpha (0.8f));
-                g.drawText (labels[i], Rectangle<float> (40.0f, 12.0f).withCentre (c + (e - c) * 1.32f), juce::Justification::centred, false);
+                const auto p = P ((float) b + 0.5f, juce::jmax (0.012f, juce::jlimit (0.0f, 1.0f, row[(size_t) b])), st.scroll);
+                if (b == 0) tips.startNewSubPath (p); else tips.lineTo (p);
             }
-            g.setColour (ink);
-            g.fillEllipse (Rectangle<float> (5.0f, 5.0f).withCentre (c));
+            g.setColour (t[Role::accent].withAlpha (0.45f + 0.55f * in.beat));
+            g.strokePath (tips, juce::PathStrokeType (1.2f + 1.8f * in.beat, juce::PathStrokeType::curved));
+        }
+        if (bg) return;
+        g.setColour (ink.withAlpha (0.7f));
+        g.setFont (labelFont (juce::jlimit (7.0f, 10.0f, H * 0.075f)));
+        const char* marks[] = { "40", "160", "630", "2.5k", "10k" };
+        for (int k = 0; k < 5; ++k)
+        {
+            const auto p = P ((float) k * 5.75f + 0.5f, 0.0f, 0.0f);
+            g.drawText (marks[k], Rectangle<float> (36.0f, 11.0f).withCentre (p.translated (0.0f, H * 0.07f)), juce::Justification::centred, false);
+        }
+        if (sides)
+        {
+            labCreamCard (g, cardArea, t, in, heat);
+            const float len = juce::jmin (gizmoArea.getWidth() * 0.32f, gizmoArea.getHeight() * 0.3f);
+            labCreamGizmo (g, gizmoArea.getCentre().translated (0.0f, len * 0.15f), len, t, in, st, heat);
         }
     }
 
@@ -3831,6 +3953,7 @@ namespace
         const float aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight());
         const bool strip = aspect > 2.2f;
         if (aspect < 0.8f) { paintIsoTall (g, r, t, in, st, bg); return; }    // a tall window: its own layout
+        if (aspect > 3.2f) { paintIsoWide (g, r, t, in, st, bg); return; }    // a long strip: seen from the front
         constexpr int bands = 24;
         const int depth = strip ? 10 : 18;
         if ((int) st.rows.size() != depth)
@@ -4539,7 +4662,9 @@ namespace
         // fuzzy dice hanging from the mirror
         {
             const auto pivot = Point<float> (mirror.getCentreX() - mirror.getWidth() * 0.3f, mirror.getBottom() + 3.0f);
-            const float len = Hs * 0.12f, d = Hs * 0.045f;
+            // in a tall window they hang lower and bigger, down into the view, instead of hiding at the top
+            const bool tallCab = H > W * 1.3f;
+            const float len = tallCab ? W * 0.34f : Hs * 0.12f, d = tallCab ? W * 0.1f : Hs * 0.045f;
             for (int i = 0; i < 2; ++i)
             {
                 const float a = st.dice * (1.0f + 0.25f * (float) i) + (i == 0 ? -0.08f : 0.1f);

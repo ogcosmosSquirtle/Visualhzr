@@ -18,8 +18,15 @@ class VisualhzrProcessor;
     peaks at 1-4 times the period (precision ~0.1 BPM).  When half or double the tempo is
     about as likely, that alternative is reported too instead of a false certainty.
 
-    Key: a 12-bin chromagram (55 Hz - 2 kHz, every 0.2 s, ~25 s memory) correlated with the
-    24 Krumhansl-Kessler key profiles (12 major, 12 minor).
+    Key, every 0.2 s: the tuning is measured first (the spectral peaks' offset from A = 440 Hz,
+    a running circular mean), then the spectrum is gathered into semitones from E1 to E7 on that
+    tuning (below E2 nothing can be told apart in a 0.34 s window and kick drums live there, so it
+    is left out; up to C3 only notes that stand out of their surroundings count, not a kick's sweep);
+    each note claims its own harmonics (from the lowest up), so the 3rd harmonic of a note
+    does not count as the note a fifth above (which tilted keys towards their dominant); the
+    pitch classes (~45 s memory, forgotten after 2 s of silence: a new song) are correlated with the
+    24 Krumhansl-Kessler key profiles.  A relative major/minor shares every note with its key, so it
+    is reported as such when it is almost as likely, instead of lowering the confidence.
 
     Both are estimates of what the music suggests, given with a confidence.
 */
@@ -38,6 +45,8 @@ public:
         int key = -1;                              // 0 = C ... 11 = B, -1 = none yet
         bool minor = false;
         float keyConfidence = 0.0f;
+        bool relativeAsLikely = false;             // the relative major/minor fits almost as well
+        float tuningCents = 0.0f;                  // the music's A against 440 Hz, in cents
         std::array<float, 12> chroma {};           // pitch-class energy, max = 1
         float secondsHeard = 0.0f;                 // audio with sound in it, analysed so far
     };
@@ -71,6 +80,9 @@ private:
     std::vector<float> chromaWindow, chromaFrame;
     std::array<double, 12> chromaAcc {};
     double chromaWeight = 0.0;
+    double tuneRe = 0.0, tuneIm = 0.0;             // circular mean of the peaks' offsets from the 440 grid
+    int silentChroma = 0;                          // chroma frames of silence in a row
+    std::vector<double> semis;                     // E1..E7, one per semitone
 };
 
 //==============================================================================

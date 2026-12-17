@@ -62,12 +62,55 @@ static int analyseFiles (int argc, char** argv)
     return 0;
 }
 
+/** VisualhzrTests --keyscan file.wav ... : tempo and key estimates every 5 s, as the BPM & Key panel would show. */
+static int keyScan (int argc, char** argv)
+{
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    for (int a = 2; a < argc; ++a)
+    {
+        juce::File f (juce::File::getCurrentWorkingDirectory().getChildFile (argv[a]));
+        std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (f));
+        if (reader == nullptr) { std::printf ("cannot read %s\n", argv[a]); continue; }
+        visualhzr::TempoKeyCore c;
+        c.prepare (reader->sampleRate);
+        juce::AudioBuffer<float> buf ((int) reader->numChannels, 4096);
+        std::vector<float> mono (4096);
+        std::printf ("%s\n", f.getFileNameWithoutExtension().toRawUTF8());
+        double nextReport = 5.0;
+        juce::String keys;
+        for (juce::int64 pos = 0; pos < reader->lengthInSamples; pos += 4096)
+        {
+            const int n = (int) std::min<juce::int64> (4096, reader->lengthInSamples - pos);
+            reader->read (&buf, 0, n, pos, true, true);
+            for (int i = 0; i < n; ++i)
+                mono[(size_t) i] = buf.getNumChannels() > 1 ? 0.5f * (buf.getSample (0, i) + buf.getSample (1, i)) : buf.getSample (0, i);
+            c.process (mono.data(), n);
+            if (c.streamSeconds() >= nextReport)
+            {
+                nextReport += 5.0;
+                const auto r = c.estimate();
+                keys << (r.key >= 0 ? visualhzr::TempoKeyCore::keyName (r.key, r.minor).replace (" major", "").replace (" minor", "m") : juce::String ("--"))
+                     << "(" << juce::String (r.keyConfidence, 2) << ") ";
+            }
+        }
+        const auto r = c.estimate();
+        std::printf ("  over time: %s\n  final: %s%s  conf %.2f  tuning %+.1f c   bpm %.1f (alt %.1f, conf %.2f)\n  chroma:",
+                     keys.toRawUTF8(), visualhzr::TempoKeyCore::keyName (r.key, r.minor).toRawUTF8(), r.relativeAsLikely ? " (or relative)" : "",
+                     r.keyConfidence, r.tuningCents, r.bpm, r.altBpm, r.confidence);
+        for (auto v : r.chroma) std::printf (" %.2f", v);
+        std::printf ("\n");
+    }
+    return 0;
+}
+
 int main (int argc, char** argv)
 {
     // unbuffered: if anything ever crashes, the log still shows how far it got
     std::setvbuf (stdout, nullptr, _IONBF, 0);
     // MeterEngine holds ~250 KB of history buffers: tests keep them on the heap
     // (Windows threads only have 1 MB of stack)
+    if (argc > 2 && juce::String (argv[1]) == "--keyscan") return keyScan (argc, argv);
     if (argc > 1) return analyseFiles (argc, argv);
 
     const double twoPi = juce::MathConstants<double>::twoPi;
@@ -404,6 +447,89 @@ int main (int argc, char** argv)
             std::snprintf (name, sizeof (name), "key %s -> %s (confidence %.2f)", k.name,
                            visualhzr::TempoKeyCore::keyName (r.key, r.minor).toRawUTF8(), r.keyConfidence);
             check (name, ok ? 1.0 : 0.0, 1.0, 0.0);
+        }
+    }
+
+    // key on song-like material: drums, a bass line, chords with many harmonics, a melody; including
+    // the cases that used to fail (a minor key read as its dominant, kick drums read as notes, a
+    // tuning far from 440 Hz)
+    {
+        const double fs = 48000.0, twoPi2 = juce::MathConstants<double>::twoPi;
+        juce::Random rnd (11);
+        struct Song { const char* name; int key; bool minor; std::vector<std::pair<int, int>> prog; double bpm, a4, drums; bool sub; };
+        // chords as (semitones above the key, quality: 0 major, 1 minor, 2 minor 7, 3 major 7)
+        const Song songs[] = {
+            { "C# minor, i iv V i, no drums",            1, true,  { { 0, 1 }, { 5, 1 }, { 7, 0 }, { 0, 1 } }, 100.0, 440.0, 0.0, false },
+            // (Gm7 Bb Ebmaj7 Bb would be no test: twice Bb, its pitches say Bb major as much as G minor)
+            { "G minor house, sub bass + heavy drums",   7, true,  { { 0, 2 }, { 8, 0 }, { 5, 1 }, { 0, 1 } }, 124.0, 440.0, 1.4, true  },
+            { "A minor hip-hop, loud kicks",             9, true,  { { 0, 2 }, { 0, 2 }, { 5, 2 }, { 7, 1 } },  90.0, 440.0, 1.6, false },
+            { "D major pop tuned to A = 432 Hz",         2, false, { { 0, 0 }, { 7, 0 }, { 9, 1 }, { 5, 0 } }, 118.0, 432.0, 1.0, false },
+            { "E major rock",                            4, false, { { 0, 0 }, { 5, 0 }, { 7, 0 }, { 5, 0 } }, 140.0, 440.0, 1.3, false },
+        };
+        for (auto& sg : songs)
+        {
+            const double secs = 40.0, beat = 60.0 / sg.bpm, bar = 4.0 * beat;
+            std::vector<float> x ((size_t) (fs * secs), 0.0f);
+            auto hz = [&] (int midi) { return sg.a4 * std::pow (2.0, (midi - 69) / 12.0); };
+            static const int scaleMaj[] = { 0, 2, 4, 5, 7, 9, 11 }, scaleMin[] = { 0, 2, 3, 5, 7, 8, 10 };
+            int deg = 3, lastHalf = -1;
+            for (size_t i = 0; i < x.size(); ++i)
+            {
+                const double t = (double) i / fs;
+                const int b = (int) (t / bar);
+                const double tb = t - b * bar;
+                const auto ch = sg.prog[(size_t) b % sg.prog.size()];
+                const int root = (sg.key + ch.first) % 12;
+                const int third = ch.second == 0 || ch.second == 3 ? 4 : 3;
+                std::vector<int> notes { 57 + (root - 57 + 120) % 12, 0, 0 };
+                notes[1] = notes[0] + third; notes[2] = notes[0] + 7;
+                if (ch.second == 2) notes.push_back (notes[0] + 10);
+                if (ch.second == 3) notes.push_back (notes[0] + 11);
+                double v = 0.0;
+                // pad: sawtooth-like, 8 partials, two voices slightly detuned
+                for (int n : notes)
+                    for (double det : { -0.004, 0.004 })
+                        for (int h = 1; h <= 8; ++h) v += 0.022 * std::sin (twoPi2 * hz (n) * (1.0 + det) * h * t) / h;
+                // bass on every beat, an octave up on the 4th
+                const int beatIx = (int) (tb / beat);
+                const double tq = tb - beatIx * beat;
+                const int bm = 36 + (root - 36 + 120) % 12 + (beatIx == 3 ? 12 : 0);
+                const double benv = std::exp (-tq / 0.35);
+                v += 0.2 * benv * (std::sin (twoPi2 * hz (bm) * t) + (sg.sub ? 0.0 : 0.3 * std::sin (twoPi2 * hz (bm) * 2.0 * t)));
+                // melody: a new scale note every half beat, chord tones half the time
+                const int half = (int) (t / (beat * 0.5));
+                if (half != lastHalf)
+                {
+                    lastHalf = half;
+                    deg = juce::jlimit (0, 13, deg + rnd.nextInt (5) - 2);
+                }
+                const int mel = 72 + sg.key + (sg.minor ? scaleMin : scaleMaj)[deg % 7] + 12 * (deg / 7) - 12;
+                const double tm = t - half * beat * 0.5;
+                const double menv = std::min (1.0, tm / 0.02) * std::exp (-tm / 0.5);
+                for (int h = 1; h <= 4; ++h) v += 0.05 * menv * std::sin (twoPi2 * hz (mel) * h * t) / h;
+                // drums: kick on the beats (a pitched sweep), snare on 2 and 4, hats on eighths
+                if (sg.drums > 0.0)
+                {
+                    const double fk = 50.0 + 90.0 * std::exp (-tq / 0.03);
+                    v += sg.drums * 0.5 * std::sin (twoPi2 * fk * tq) * std::exp (-tq / 0.18);
+                    if (beatIx == 1 || beatIx == 3) v += sg.drums * 0.3 * (rnd.nextFloat() - 0.5) * 2.0 * std::exp (-tq / 0.08);
+                    const double th = std::fmod (tb, beat * 0.5);
+                    v += sg.drums * 0.15 * (rnd.nextFloat() - 0.5) * 2.0 * std::exp (-th / 0.03);
+                }
+                x[i] = (float) std::tanh (v * 1.6) * 0.7f;
+            }
+            visualhzr::TempoKeyCore c;
+            c.prepare (fs);
+            for (size_t i = 0; i < x.size(); i += 512)
+                c.process (x.data() + i, (int) std::min<size_t> (512, x.size() - i));
+            const auto r = c.estimate();
+            const bool ok = r.key == sg.key && r.minor == sg.minor;
+            char name[160];
+            std::snprintf (name, sizeof (name), "key, song-like: %s -> %s (confidence %.2f, tuning %+.0f cents)", sg.name,
+                           visualhzr::TempoKeyCore::keyName (r.key, r.minor).toRawUTF8(), r.keyConfidence, r.tuningCents);
+            check (name, ok ? 1.0 : 0.0, 1.0, 0.0);
+            if (std::abs (sg.a4 - 440.0) > 0.5)
+                check ("  tuning measured (cents)", r.tuningCents, 1200.0 * std::log2 (sg.a4 / 440.0), 3.0);
         }
     }
 
