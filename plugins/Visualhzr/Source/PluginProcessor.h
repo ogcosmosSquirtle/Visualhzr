@@ -88,6 +88,20 @@ public:
     void dockPanel (juce::Component* floatingWindow);   // back into the current page
     void saveFloating();
     void restoreFloating();
+
+    /** One click: every detached window lined up, as one group, along an edge of the screen they
+        are on (a row along the top or bottom, a column down a side), in the order they are in now. */
+    enum class Edge { top, bottom, left, right };
+    void arrangeFloating (Edge);
+
+    /** Window sets: the detached windows (which displays, where, how grouped) saved under a name in
+        the suite's settings (every project, the standalone too) and brought back in one click.
+        Loading a set replaces the windows open now; those are kept as the set "(previous windows)". */
+    juce::StringArray getWindowSetNames() const;
+    void saveWindowSet (const juce::String& name);
+    void loadWindowSet (const juce::String& name);
+    void deleteWindowSet (const juce::String& name);
+    static constexpr const char* previousWindowsSet = "(previous windows)";
     int  getNumFloating() const noexcept       { return (int) floating.size(); }
     /** Every floating window of this instance (detached panels + mini bar): they snap and group. */
     std::vector<juce::Component*> getFloatingWindows() const
@@ -144,6 +158,8 @@ private:
     std::unique_ptr<juce::Component> miniBar;
     std::vector<std::unique_ptr<juce::Component>> floating;
     bool restoringFloating = false;
+    juce::var floatingAsVar() const;              // the detached windows, as saved
+    void createFloating (const juce::var& list);  // opens windows from such a list
 
     std::atomic<int> activeSource { (int) Source::daw };
     std::atomic_flag engineBusy = ATOMIC_FLAG_INIT;     // two producers (host / capture) never write at once

@@ -14,7 +14,7 @@ TopBar::TopBar (VisualhzrProcessor& p) : rec (p), proc (p)
     tabs.setShowShortcuts (false);
     tabs.setShortItems ({ "Ovw", "Mst", "Ster", "Spec", "All", "Free" });
     addAndMakeVisible (tabs);
-    for (auto* b : { &addButton, &pageButton, &freezeButton, &miniButton, &themeButton, &settingsButton, &helpButton })
+    for (auto* b : { &addButton, &pageButton, &freezeButton, &windowsButton, &miniButton, &themeButton, &settingsButton, &helpButton })
         addAndMakeVisible (b);
 }
 
@@ -23,7 +23,7 @@ void TopBar::resized()
     auto r = getLocalBounds().reduced (8, 6);
     r.removeFromLeft (166);                     // logo
     const int b = r.getHeight();
-    for (auto* btn : { &helpButton, &settingsButton, &themeButton, &miniButton, &freezeButton, &pageButton, &addButton })
+    for (auto* btn : { &helpButton, &settingsButton, &themeButton, &miniButton, &windowsButton, &freezeButton, &pageButton, &addButton })
     {
         btn->setBounds (r.removeFromRight (b));
         r.removeFromRight (2);

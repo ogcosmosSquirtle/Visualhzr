@@ -201,6 +201,7 @@ void VUDisplay::paintMeter (juce::Graphics& g, juce::Rectangle<float> face, floa
         const float scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
         if (! img.isValid() || img.getWidth() != juce::roundToInt (face.getWidth() * scale) || img.getHeight() != juce::roundToInt (face.getHeight() * scale))
             img = renderFace (face, label);
+        g.setOpacity (1.0f);
         g.drawImage (img, face);
     }
 
@@ -607,6 +608,7 @@ void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         bg.addTransform (juce::AffineTransform::translation (-r.getX(), -r.getY()).scaled ((float) iw / r.getWidth(), (float) ih / r.getHeight()));
         suite::scene::paint (bg, r, t, an.scene, state, kind, false);
     }
+    g.setOpacity (1.0f);             // images take the alpha of the current colour: never a faint one
     g.drawImage (buffer, r);
     if (! an.isStandby())
         adapt ((float) (juce::Time::getMillisecondCounterHiRes() - t0), suite::scene::wantsFullRate (kind));

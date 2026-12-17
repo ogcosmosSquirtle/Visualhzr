@@ -168,6 +168,10 @@ private:
 /** A panel pulled out of the plugin window: its own window, anywhere on screen
     (also other monitors).  Owned by the processor, so it stays open with the
     plugin window closed.  Closing it puts the panel back on the current page. */
+/** The detached windows' menu (top bar and every window's header): line them all up along an edge
+    of the screen in one click, and save / load / delete window sets. */
+void showDetachedWindowsMenu (VisualhzrProcessor&, juce::Component* target);
+
 class FloatingPanel : public juce::Component,
                       private suite::ThemeListener
 {

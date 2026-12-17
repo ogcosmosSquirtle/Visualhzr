@@ -144,6 +144,12 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
             p.startNewSubPath (px (0.48f), py (0.1f)); p.lineTo (px (0.52f), y - 1.0f);
             p.startNewSubPath (px (0.5f), py (0.9f)); p.lineTo (px (0.46f), r.getBottom() + 1.0f);
             break;
+        case Icon::windows:
+            // a screen with three little windows lined up along its top edge
+            p.addRoundedRectangle (r, 2.0f);
+            for (int i = 0; i < 3; ++i)
+                p.addRectangle (px (0.1f + 0.28f * (float) i), py (0.12f), w * 0.24f, h * 0.24f);
+            break;
         case Icon::plus:
             p.startNewSubPath (r.getCentreX(), y); p.lineTo (r.getCentreX(), r.getBottom());
             p.startNewSubPath (x, r.getCentreY()); p.lineTo (r.getRight(), r.getCentreY());

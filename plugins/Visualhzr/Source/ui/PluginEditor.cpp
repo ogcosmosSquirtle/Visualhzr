@@ -25,6 +25,7 @@ VisualhzrEditor::VisualhzrEditor (VisualhzrProcessor& p)
     topBar.pageButton.onClick     = [this] { workspace.showPageMenu (&topBar.pageButton); };
     topBar.freezeButton.onClick   = [this] { proc.analyzer.frozen = topBar.freezeButton.getToggleState(); };
     topBar.miniButton.onClick     = [this] { proc.setMiniBarVisible (topBar.miniButton.getToggleState()); };
+    topBar.windowsButton.onClick  = [this] { showDetachedWindowsMenu (proc, &topBar.windowsButton); };
     topBar.themeButton.onClick    = [this] { setOverlay (overlay == Overlay::theme ? Overlay::none : Overlay::theme); };
     topBar.settingsButton.onClick = [this] { setOverlay (overlay == Overlay::settings ? Overlay::none : Overlay::settings); };
     topBar.helpButton.onClick     = [this] { setOverlay (overlay == Overlay::help ? Overlay::none : Overlay::help); };
@@ -307,6 +308,7 @@ bool VisualhzrEditor::keyPressed (const juce::KeyPress& k)
         case 'f': proc.analyzer.frozen = ! proc.analyzer.frozen; topBar.freezeButton.setToggleState (proc.analyzer.frozen, juce::dontSendNotification); return true;
         case 'r': proc.engine.requestReset(); return true;
         case 'm': proc.setMiniBarVisible (! proc.isMiniBarVisible()); return true;
+        case 'w': showDetachedWindowsMenu (proc, &topBar.windowsButton); return true;
         case 't': setOverlay (overlay == Overlay::theme ? Overlay::none : Overlay::theme); return true;
         case 'g': setOverlay (overlay == Overlay::settings ? Overlay::none : Overlay::settings); return true;
         case 'd': settings.set (id::diag, ! settings.getBool (id::diag)); repaint(); return true;

@@ -746,6 +746,7 @@ void Workspace::paint (juce::Graphics& g)
         const auto img = sceneRenderer->latest();
         if (img.isValid())
         {
+            g.setOpacity (1.0f);
             g.drawImage (img, getLocalBounds().toFloat());
             g.setColour (theme()[Role::chassis].withAlpha (0.18f));     // a veil: the panels stay in front
             g.fillRect (getLocalBounds());
@@ -1123,6 +1124,56 @@ int Workspace::findPageWith (ViewType v) const
 //==============================================================================
 //  FLOATING PANEL — borderless, magnetic, groupable
 //==============================================================================
+void showDetachedWindowsMenu (VisualhzrProcessor& proc, juce::Component* target)
+{
+    using Edge = VisualhzrProcessor::Edge;
+    const int n = proc.getNumFloating();
+    auto* p = &proc;
+    // actions run after the menu has closed (loading a set closes the window this menu came from)
+    auto later = [p] (std::function<void (VisualhzrProcessor&)> f)
+    {
+        return [p, f, alive = juce::WeakReference<VisualhzrProcessor> (p)]
+        {
+            juce::MessageManager::callAsync ([p, f, alive] { if (alive != nullptr) f (*p); });
+        };
+    };
+    juce::PopupMenu m;
+    m.addSectionHeader ("Detached windows (" + juce::String (n) + ")  -  line them all up:");
+    m.addItem ("Along the top of the screen (one row)",    n > 0, false, later ([] (VisualhzrProcessor& q) { q.arrangeFloating (Edge::top); }));
+    m.addItem ("Along the bottom (one row)",               n > 0, false, later ([] (VisualhzrProcessor& q) { q.arrangeFloating (Edge::bottom); }));
+    m.addItem ("Down the left side (one column)",          n > 0, false, later ([] (VisualhzrProcessor& q) { q.arrangeFloating (Edge::left); }));
+    m.addItem ("Down the right side (one column)",         n > 0, false, later ([] (VisualhzrProcessor& q) { q.arrangeFloating (Edge::right); }));
+    m.addSeparator();
+    m.addSectionHeader ("Window sets  -  load one (the windows open now are kept as \"" + juce::String (VisualhzrProcessor::previousWindowsSet) + "\")");
+    const auto names = proc.getWindowSetNames();
+    if (names.isEmpty())
+        m.addItem ("(none yet: open the windows you like, then save them as a set)", false, false, [] {});
+    for (auto& name : names)
+        m.addItem (name, later ([name] (VisualhzrProcessor& q) { q.loadWindowSet (name); }));
+    m.addItem ("Save these windows as a set...", n > 0, false, later ([] (VisualhzrProcessor& q)
+    {
+        auto* aw = new juce::AlertWindow ("Save window set", "A name for the " + juce::String (q.getNumFloating()) + " detached windows as they are now"
+                                          " (which displays, where, grouped how):", juce::MessageBoxIconType::NoIcon);
+        aw->addTextEditor ("name", "My windows " + juce::String (q.getWindowSetNames().size() + 1));
+        aw->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        auto* qp = &q;
+        aw->enterModalState (true, juce::ModalCallbackFunction::create ([aw, qp, alive = juce::WeakReference<VisualhzrProcessor> (qp)] (int r)
+        {
+            if (r == 1 && alive != nullptr) qp->saveWindowSet (aw->getTextEditorContents ("name"));
+        }), true);
+    }));
+    if (! names.isEmpty())
+    {
+        juce::PopupMenu del;
+        for (auto& name : names)
+            del.addItem (name, later ([name] (VisualhzrProcessor& q) { q.deleteWindowSet (name); }));
+        m.addSubMenu ("Delete a set", del);
+    }
+    auto opts = juce::PopupMenu::Options();
+    m.showMenuAsync (target != nullptr ? opts.withTargetComponent (target) : opts.withMousePosition());
+}
+
 class FloatingPanel::Chrome : public juce::Component,
                               public juce::SettableTooltipClient
 {
@@ -1130,7 +1181,7 @@ public:
     explicit Chrome (FloatingPanel& f) : owner (f) {}
 
     static constexpr int headerH = 20, edge = 6, btn = 20;
-    enum { zClose = 100, zPin = 101, zUnstick = 102 };
+    enum { zClose = 100, zPin = 101, zUnstick = 102, zArrange = 103 };
 
     int zoneAt (juce::Point<int> p) const
     {
@@ -1141,7 +1192,8 @@ public:
         {
             if (x >= w - btn) return zClose;
             if (x >= w - 2 * btn) return zPin;
-            if (grouped() && x >= w - 3 * btn) return zUnstick;
+            if (x >= w - 3 * btn) return zArrange;
+            if (grouped() && x >= w - 4 * btn) return zUnstick;
         }
         int z = 0;
         if (x < edge) z |= 1;
@@ -1190,6 +1242,8 @@ public:
         suite::drawIcon (g, suite::Icon::close, closeR.reduced (4.0f), hover == zClose ? t[Role::accent] : t[Role::labelDim], 1.4f);
         const bool pinned = owner.isAlwaysOnTop();
         suite::drawIcon (g, suite::Icon::pin, pinR.reduced (4.0f), pinned ? t[Role::accent] : (hover == zPin ? t[Role::label] : t[Role::labelDim]), 1.3f);
+        auto arrR = header.removeFromRight ((float) btn);
+        suite::drawIcon (g, suite::Icon::windows, arrR.reduced (3.5f), hover == zArrange ? t[Role::accent] : t[Role::labelDim], 1.2f);
         if (isGrouped)
         {
             auto unR = header.removeFromRight ((float) btn);
@@ -1197,7 +1251,7 @@ public:
         }
 
         const auto label = owner.spec.name() + (body.getWidth() < 240.0f ? juce::String() : (isGrouped ? "  // grouped" : "  // drag"));
-        suite::draw::label (g, label, hdr.withTrimmedRight ((float) btn * 3.0f), t[Role::label], 8.5f, juce::Justification::centredLeft);
+        suite::draw::label (g, label, hdr.withTrimmedRight ((float) btn * 4.0f), t[Role::label], 8.5f, juce::Justification::centredLeft);
 
         g.setColour (t[Role::accent].withAlpha (0.8f));
         const auto br = body.getBottomRight();
@@ -1221,6 +1275,7 @@ public:
         else if (z & 12) mc = MC::UpDownResizeCursor;
         setMouseCursor (mc);
         setTooltip (z == zPin ? "Always on top" : z == zClose ? "Put back into the plugin window"
+                  : z == zArrange ? "All detached windows: line them up along the top or a side in one click; save and load window sets"
                   : z == zUnstick ? "Unstick: separate this window from the ones it is glued to"
                   : z == 16 ? "Drag: move (with its group).  Shift+drag: only this window.  Alt+drag: no magnet."
                   : (z != 0 && z < 16) ? "Resize (the group follows).  Shift/Ctrl+resize: only this window.  Alt: no magnet."
@@ -1291,6 +1346,7 @@ public:
         if (zone == zClose)   owner.dockBack();
         if (zone == zPin)     owner.setPinned (! owner.isAlwaysOnTop());
         if (zone == zUnstick) owner.unstick();
+        if (zone == zArrange) showDetachedWindowsMenu (owner.proc, this);
     }
 
     bool active = false;

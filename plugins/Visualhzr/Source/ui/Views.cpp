@@ -59,6 +59,8 @@ void Display::paint (juce::Graphics& g)
     {
         juce::Graphics::ScopedSaveState s (g);
         g.reduceClipRegion (suite::draw::shape (inner, t));
+        // every display starts opaque: images are drawn with the alpha of the current colour
+        g.setColour (juce::Colours::black);
 
         paintScreen (g, inner);
 
@@ -435,6 +437,7 @@ void XYDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     if (phosphor.isValid())
     {
         const auto origin = getLocalBounds().toFloat().reduced (2.5f).getTopLeft();
+        g.setOpacity (0.5f);         // the afterglow layer at half strength (images take the current alpha)
         g.drawImage (phosphor, juce::Rectangle<float> (origin.x, origin.y,
                                                        (float) phosphor.getWidth() / pixelScale, (float) phosphor.getHeight() / pixelScale));
     }

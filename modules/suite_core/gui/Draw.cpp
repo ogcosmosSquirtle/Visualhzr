@@ -298,6 +298,10 @@ juce::Rectangle<float> screen (juce::Graphics& g, juce::Rectangle<float> r, cons
 
     if (t.hud)
     {
+        // (in its own state: JUCE draws images with the alpha of the last colour set, and a faint
+        // tick colour left behind dimmed whatever image the caller drew next - the Art of every
+        // theme with HUD marks, in detached windows)
+        juce::Graphics::ScopedSaveState hudState (g);
         const auto hudCol = t[Role::screenText].withAlpha (0.3f);
         brackets (g, inner.reduced (5.0f), hudCol, 9.0f, 1.0f);
         // tick ruler along the bottom edge

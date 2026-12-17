@@ -487,6 +487,42 @@ public:
             juce::Timer::callAfterDelay (1500, [p] { juce::Desktop::getInstance().getMainMouseSource().setScreenPosition (p + juce::Point<float> (1.0f, 0.0f)); });
         }
 
+        if (auto ar = arg ("--arrange"); ar.isNotEmpty())
+        {
+            // lines the detached windows up along an edge (top / bottom / left / right), prints where
+            // they went; with --winset-test also saves them as a set, scatters them and loads the set back
+            const bool setTest = args.contains ("--winset-test");
+            juce::Timer::callAfterDelay (1800, [this, ar, setTest]
+            {
+                using E = visualhzr::VisualhzrProcessor::Edge;
+                auto print = [this] (const char* what)
+                {
+                    std::printf ("%s\n", what);
+                    for (auto* w : proc->getFloatingWindows())
+                    {
+                        const auto b = visualhzr::WindowGroupDrag::bodyOf (*w);
+                        std::printf ("  %-14s x %5d  y %5d  w %4d  h %4d\n", w->getName().toRawUTF8(), b.getX(), b.getY(), b.getWidth(), b.getHeight());
+                    }
+                    std::fflush (stdout);
+                };
+                print ("before:");
+                proc->arrangeFloating (ar == "left" ? E::left : ar == "right" ? E::right : ar == "bottom" ? E::bottom : E::top);
+                juce::Timer::callAfterDelay (600, [this, print, setTest]
+                {
+                    print ("after arranging:");
+                    if (! setTest) return;
+                    proc->saveWindowSet ("preview test set");
+                    for (auto* w : proc->getFloatingWindows()) w->setTopLeftPosition (w->getX() + 200, w->getY() + 150);
+                    proc->loadWindowSet ("preview test set");
+                    print ("after scattering and loading the set back:");
+                    std::printf ("sets: %s\n", proc->getWindowSetNames().joinIntoString (" | ").toRawUTF8());
+                    proc->deleteWindowSet ("preview test set");
+                    proc->deleteWindowSet (visualhzr::VisualhzrProcessor::previousWindowsSet);
+                    std::fflush (stdout);
+                });
+            });
+        }
+
         if (auto ap = arg ("--add-panels"); ap.isNotEmpty())
         {
             // adds panels one by one to the current page (view numbers, "L" = levels, "B" = a meter block)

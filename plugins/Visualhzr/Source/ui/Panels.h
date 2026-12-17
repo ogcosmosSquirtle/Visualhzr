@@ -24,6 +24,7 @@ public:
     suite::IconButton pageButton   { suite::Icon::layout,  "Page: lock layout, reset, tips (L)" };
     suite::IconButton freezeButton { suite::Icon::freeze,  "Freeze the displays (F). Meters keep measuring.", true };
     suite::IconButton miniButton   { suite::Icon::popout,  "Mini bar: a compact always-on-top meter strip that stays open while you work (M)", true };
+    suite::IconButton windowsButton { suite::Icon::windows, "Detached windows: line them all up along the top or a side of the screen in one click; save and load window sets (W)" };
     suite::IconButton themeButton  { suite::Icon::palette, "Theme: presets, colours, glow... (T)", true };
     suite::IconButton settingsButton { suite::Icon::gear,  "Settings: targets, analyser, behaviour (G)", true };
     suite::IconButton helpButton   { suite::Icon::help,    "Quick guide and shortcuts (H)", true };

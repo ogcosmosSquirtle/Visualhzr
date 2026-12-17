@@ -443,9 +443,8 @@ void VisualhzrProcessor::dockPanel (juce::Component* window)
     }
 }
 
-void VisualhzrProcessor::saveFloating()
+juce::var VisualhzrProcessor::floatingAsVar() const
 {
-    if (restoringFloating) return;
     juce::Array<juce::var> arr;
     for (auto& w : floating)
         if (auto* fp = dynamic_cast<FloatingPanel*> (w.get()))
@@ -458,17 +457,19 @@ void VisualhzrProcessor::saveFloating()
             o->setProperty ("top", fp->isAlwaysOnTop());
             arr.add (v);
         }
-    settings.set (id::floating, juce::JSON::toString (juce::var (arr), true));
+    return juce::var (arr);
 }
 
-void VisualhzrProcessor::restoreFloating()
+void VisualhzrProcessor::saveFloating()
 {
-    JUCE_ASSERT_MESSAGE_THREAD
-    if (! floating.empty()) return;
-    const auto parsed = juce::JSON::parse (settings.get (id::floating).toString());
-    auto* arr = parsed.getArray();
-    if (arr == nullptr) return;
+    if (restoringFloating) return;
+    settings.set (id::floating, juce::JSON::toString (floatingAsVar(), true));
+}
 
+void VisualhzrProcessor::createFloating (const juce::var& list)
+{
+    auto* arr = list.getArray();
+    if (arr == nullptr) return;
     const juce::ScopedValueSetter<bool> svs (restoringFloating, true);
     const auto screens = juce::Desktop::getInstance().getDisplays().getTotalBounds (true);
     for (auto& v : *arr)
@@ -480,6 +481,166 @@ void VisualhzrProcessor::restoreFloating()
     }
     // a screen may have gone since they were saved: every group back inside one
     WindowGroupDrag::keepGroupsOnScreen (getFloatingWindows());
+}
+
+void VisualhzrProcessor::restoreFloating()
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    if (! floating.empty()) return;
+    createFloating (juce::JSON::parse (settings.get (id::floating).toString()));
+}
+
+//==============================================================================
+void VisualhzrProcessor::arrangeFloating (Edge edge)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    std::vector<juce::Component*> wins;
+    for (auto& w : floating) wins.push_back (w.get());
+    if (wins.empty()) return;
+
+    // the screen they are (mostly) on, and their order along the chosen edge as they are now
+    juce::Rectangle<int> all;
+    for (auto* w : wins) all = all.isEmpty() ? WindowGroupDrag::bodyOf (*w) : all.getUnion (WindowGroupDrag::bodyOf (*w));
+    const auto area = WindowGroupDrag::screenArea (all.withSizeKeepingCentre (2, 2));
+    const bool row = edge == Edge::top || edge == Edge::bottom;
+    std::sort (wins.begin(), wins.end(), [row] (juce::Component* a, juce::Component* b)
+    {
+        const auto ca = WindowGroupDrag::bodyOf (*a).getCentre(), cb = WindowGroupDrag::bodyOf (*b).getCentre();
+        return row ? ca.x < cb.x : ca.y < cb.y;
+    });
+
+    // a row shares one height (a column one width); each window keeps its proportions, and the
+    // whole line shrinks if it would not fit the screen
+    std::vector<int> along;
+    std::vector<int> sizes;
+    for (auto* w : wins)
+    {
+        const auto b = WindowGroupDrag::bodyOf (*w);
+        sizes.push_back (row ? b.getHeight() : b.getWidth());
+    }
+    auto sorted = sizes;
+    std::sort (sorted.begin(), sorted.end());
+    const int across = row ? juce::jlimit (110, juce::jmax (110, area.getHeight() / 3), sorted[sorted.size() / 2])
+                           : juce::jlimit (180, juce::jmax (180, area.getWidth() / 3), sorted[sorted.size() / 2]);
+    double total = 0.0;
+    for (auto* w : wins)
+    {
+        const auto b = WindowGroupDrag::bodyOf (*w);
+        const double aspect = row ? (double) b.getWidth() / juce::jmax (1, b.getHeight()) : (double) b.getHeight() / juce::jmax (1, b.getWidth());
+        along.push_back (juce::jlimit (row ? 120 : 80, row ? area.getWidth() : area.getHeight(), juce::roundToInt (aspect * across)));
+        total += along.back();
+    }
+    const double room = row ? area.getWidth() : area.getHeight();
+    if (total > room)
+        for (auto& a : along) a = juce::jmax (row ? 120 : 80, (int) std::floor (a * room / total));
+    int sum = 0;
+    for (auto a : along) sum += a;
+
+    int pos = row ? area.getCentreX() - sum / 2 : area.getCentreY() - sum / 2;
+    pos = juce::jmax (row ? area.getX() : area.getY(), pos);
+    auto& animator = juce::Desktop::getInstance().getAnimator();
+    juce::Rectangle<int> line;
+    for (size_t i = 0; i < wins.size(); ++i)
+    {
+        juce::Rectangle<int> body;
+        if (edge == Edge::top)    body = { pos, area.getY(), along[i], across };
+        if (edge == Edge::bottom) body = { pos, area.getBottom() - across, along[i], across };
+        if (edge == Edge::left)   body = { area.getX(), pos, across, along[i] };
+        if (edge == Edge::right)  body = { area.getRight() - across, pos, across, along[i] };
+        pos += along[i];
+        line = line.isEmpty() ? body : line.getUnion (body);
+        const int m = (int) wins[i]->getProperties().getWithDefault ("vhzLiquidMargin", 0);
+        animator.animateComponent (wins[i], body.expanded (m), 1.0f, 280, false, 0.4, 1.6);
+    }
+    // the mini bar steps out of the way
+    if (miniBar != nullptr)
+    {
+        auto mb = WindowGroupDrag::bodyOf (*miniBar);
+        if (mb.intersects (line))
+        {
+            if (edge == Edge::top)    mb.setY (line.getBottom() + 8);
+            if (edge == Edge::bottom) mb.setY (line.getY() - mb.getHeight() - 8);
+            if (edge == Edge::left)   mb.setX (line.getRight() + 8);
+            if (edge == Edge::right)  mb.setX (line.getX() - mb.getWidth() - 8);
+            const int m = (int) miniBar->getProperties().getWithDefault ("vhzLiquidMargin", 0);
+            animator.animateComponent (miniBar.get(), WindowGroupDrag::keepOnScreen (mb.expanded (m), m), 1.0f, 280, false, 0.4, 1.6);
+        }
+    }
+    juce::Timer::callAfterDelay (330, [this, alive = juce::WeakReference<VisualhzrProcessor> (this)]
+    {
+        if (alive == nullptr) return;
+        WindowGroupDrag::keepGroupsOnScreen (getFloatingWindows());
+        saveFloating();
+    });
+}
+
+//==============================================================================
+static juce::var readWindowSets()
+{
+    juce::SharedResourcePointer<suite::ThemeManager> tm;
+    auto v = juce::JSON::parse (tm->getSuiteSettings().getValue ("visualhzrWindowSets"));
+    return v.isObject() ? v : juce::var (new juce::DynamicObject());
+}
+
+static void writeWindowSets (const juce::var& sets)
+{
+    juce::SharedResourcePointer<suite::ThemeManager> tm;
+    tm->getSuiteSettings().setValue ("visualhzrWindowSets", juce::JSON::toString (sets, true));
+    tm->getSuiteSettings().saveIfNeeded();
+}
+
+juce::StringArray VisualhzrProcessor::getWindowSetNames() const
+{
+    juce::StringArray names;
+    const auto sets = readWindowSets();          // kept alive while its names are read
+    if (auto* o = sets.getDynamicObject())
+        for (auto& p : o->getProperties()) names.add (p.name.toString());
+    names.sortNatural();
+    // "(previous windows)" last
+    if (names.contains (previousWindowsSet))
+    {
+        names.removeString (previousWindowsSet);
+        names.add (previousWindowsSet);
+    }
+    return names;
+}
+
+void VisualhzrProcessor::saveWindowSet (const juce::String& name)
+{
+    const auto n = name.trim();
+    if (n.isEmpty() || floating.empty()) return;
+    auto sets = readWindowSets();
+    sets.getDynamicObject()->setProperty (n, floatingAsVar());
+    writeWindowSets (sets);
+}
+
+void VisualhzrProcessor::loadWindowSet (const juce::String& name)
+{
+    JUCE_ASSERT_MESSAGE_THREAD
+    auto sets = readWindowSets();
+    const auto set = sets.getDynamicObject()->getProperty (name);
+    if (! set.isArray()) return;
+    // what is open now is not lost: it becomes "(previous windows)"
+    if (! floating.empty() && name != previousWindowsSet)
+    {
+        sets.getDynamicObject()->setProperty (previousWindowsSet, floatingAsVar());
+        writeWindowSets (sets);
+    }
+    {
+        const juce::ScopedValueSetter<bool> svs (restoringFloating, true);
+        auto old = std::move (floating);       // the list is empty while the old windows close
+        floating.clear();
+        old.clear();
+    }
+    createFloating (set);
+    saveFloating();
+}
+
+void VisualhzrProcessor::deleteWindowSet (const juce::String& name)
+{
+    auto sets = readWindowSets();
+    sets.getDynamicObject()->removeProperty (name);
+    writeWindowSets (sets);
 }
 
 juce::AudioProcessorEditor* VisualhzrProcessor::createEditor()
