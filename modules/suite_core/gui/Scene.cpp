@@ -1243,6 +1243,8 @@ namespace
         juce::ignoreUnused (in);
     }
 
+    void comicIntruder (juce::Graphics&, Rectangle<float>, const Theme&, const Input&, State&, float, Point<float>, float);
+
     void paintComic (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg, bool characters)
     {
         const auto paper = t[Role::chassis];
@@ -1285,7 +1287,8 @@ namespace
         st.comicBeat = in.beat;
         // on the big hits, and at least every couple of seconds while there is music
         const bool due = ! in.silent && in.level > 0.12f && in.seconds - st.lastBoom > 2.2;
-        if (((hit && ! in.silent && in.level > 0.25f && in.seconds - st.lastBoom > 0.45) || due) && st.booms.size() < 3)
+        const bool intruderOnStage = ! bg && in.seconds - st.intruderStart < 3.7;      // the laser scene has the stage
+        if (((hit && ! in.silent && in.level > 0.25f && in.seconds - st.lastBoom > 0.45) || due) && st.booms.size() < 3 && ! intruderOnStage)
         {
             State::Boom b;
             const bool leftSide = bg ? true : st.rng.nextBool();
@@ -1306,9 +1309,29 @@ namespace
         st.jaw = smooth (st.jaw, in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.mid * 1.4f + in.level * 0.4f), st.dt, 45.0f);
         const float H = juce::jmin (r.getHeight() * 0.9f, r.getWidth() * (bg ? 0.4f : 0.9f));
         if (in.clip) st.lastBolt = in.seconds;
-        const float rage = juce::jlimit (0.0f, 1.0f, 1.0f - (float) (in.seconds - st.lastBolt) / 1.2f);
+        float rage = juce::jlimit (0.0f, 1.0f, 1.0f - (float) (in.seconds - st.lastBolt) / 1.2f);
+
+        // now and then (not often) the ox or the donkey - never both - peeks in from a side, and the
+        // villain fires lasers from his eyes: the head gets charred and runs away
+        const bool intruders = characters && ! bg;
+        if (intruders)
+        {
+            if (st.nextIntruder <= 0.0) st.nextIntruder = in.seconds + 25.0 + 15.0 * st.rng.nextFloat();
+            if (! in.silent && in.seconds >= st.nextIntruder && in.seconds - st.intruderStart > 4.5)
+            {
+                st.intruderStart = in.seconds;
+                st.intruderOx = ! st.intruderOx;
+                st.nextIntruder = in.seconds + 40.0 + 35.0 * st.rng.nextFloat();
+            }
+        }
+        const float iT = (float) (in.seconds - st.intruderStart);
+        const bool intruding = intruders && iT >= 0.0f && iT < 3.7f;
+        if (intruding && iT > 0.9f && iT < 2.1f) rage = 1.0f;           // his eyes burn before and while he fires
+
         if (characters)
             villain (g, { focus.x, r.getBottom() + 2.0f }, H, st.jaw, in.beat, t, in.seconds, rage);
+        if (intruding)
+            comicIntruder (g, r, t, in, st, iT, { focus.x, r.getBottom() + 2.0f }, H);
 
         // lightning strikes on clipping
         if (rage > 0.55f && std::fmod (in.seconds * 14.0, 1.0) < 0.65)
@@ -1695,6 +1718,89 @@ namespace
             g.setColour (juce::Colours::white); g.fillPath (T (glint));
         }
     }
+
+    /** The ox or the donkey peeking into the comic; the villain lasers it, it gets charred and runs.
+        T: seconds since it started (0 .. 3.7).  base / Hv: where the villain stands and his size. */
+    void comicIntruder (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, float T,
+                        Point<float> base, float Hv)
+    {
+        const float W = r.getWidth(), H = r.getHeight();
+        auto ease = [] (float x) { x = juce::jlimit (0.0f, 1.0f, x); return x * x * (3.0f - 2.0f * x); };
+        // in (0 - 0.7 s), looking around, lasered (1.2 - 2.0 s), charred, out (2.8 - 3.6 s)
+        const float inside = ease (T / 0.7f) * (1.0f - ease ((T - 2.8f) / 0.8f));
+        const float charred = ease ((T - 1.4f) / 0.6f);
+        const bool fromLeft = ! st.intruderOx;                          // the donkey from the left, the ox from the right
+        const float sA = H / 210.0f;
+        const float look = std::sin (T * 9.0f) * 2.0f * sA * (T > 0.7f && T < 1.2f ? 1.0f : 0.0f);   // a nervous little shake
+        const Point<float> head { fromLeft ? r.getX() + W * 0.16f - (1.0f - inside) * W * 0.4f
+                                           : r.getRight() - W * 0.16f + (1.0f - inside) * W * 0.4f + look,
+                                  r.getY() + H * 0.44f };
+
+        // the animal, drawn on its own layer so it can be charred (its exact silhouette darkened)
+        const auto sz = r.getSmallestIntegerContainer().withZeroOrigin();
+        if (! st.intruderImg.isValid() || st.intruderImg.getBounds() != sz)
+            st.intruderImg = newImage (st, juce::Image::ARGB, sz, true);
+        st.intruderImg.clear (sz);
+        {
+            juce::Graphics lg (st.intruderImg);
+            lg.addTransform (juce::AffineTransform::translation (-r.getX(), -r.getY()));
+            if (fromLeft)
+            {
+                DonkeyPose dp; dp.ear = 0.6f + 0.4f * std::sin (T * 12.0f); dp.jaw = T > 1.2f && T < 2.4f ? 0.8f : 0.1f;
+                drawDonkey (lg, juce::AffineTransform::scale (sA).translated (head - Point<float> (58.0f, -118.0f) * sA), dp);
+            }
+            else
+            {
+                OxPose op; op.nod = 0.3f * std::sin (T * 6.0f);
+                drawOx (lg, juce::AffineTransform::scale (-sA, sA).translated (head - Point<float> (-100.0f, -104.0f) * sA), op);
+            }
+        }
+        g.drawImageAt (st.intruderImg, (int) r.getX(), (int) r.getY());
+        if (charred > 0.0f)
+        {
+            g.setColour (Colour (0xff1b130e).withAlpha (0.82f * charred));
+            g.drawImageAt (st.intruderImg, (int) r.getX(), (int) r.getY(), true);     // the silhouette, burnt
+        }
+
+        // the lasers: two beams from his eye slits, jittering, sparks where they hit
+        const float s = Hv / 100.0f;
+        const float bob = std::sin ((float) in.seconds * 2.2f) * 0.6f + in.beat * 1.6f;
+        const Point<float> eyes[] = { { base.x - 7.5f * s, base.y + (-68.5f + bob) * s }, { base.x + 7.5f * s, base.y + (-68.5f + bob) * s } };
+        if (T > 1.2f && T < 2.0f)
+        {
+            const float w = juce::jmax (3.0f, Hv * 0.025f);
+            const auto hit = head.translated (std::sin ((float) in.seconds * 53.0f) * 6.0f * sA, std::cos ((float) in.seconds * 41.0f) * 6.0f * sA);
+            for (auto e : eyes)
+            {
+                g.setColour (Colour (0xffff2a1a).withAlpha (0.28f));
+                g.drawLine ({ e, hit }, w * 2.4f);
+                g.setColour (Colour (0xffff3b2a));
+                g.drawLine ({ e, hit }, w);
+                g.setColour (Colour (0xfffff2d0));
+                g.drawLine ({ e, hit }, w * 0.35f);
+            }
+            Path burst;
+            burst.addStar (hit, 10, H * 0.04f, H * (0.085f + 0.02f * std::sin ((float) in.seconds * 40.0f)), (float) in.seconds * 3.0f);
+            g.setColour (Colour (0xffffd23f));
+            g.fillPath (burst);
+            g.setColour (Colour (0xff111111));
+            g.strokePath (burst, juce::PathStrokeType (2.0f));
+            extrudedText (g, "ZZAP!", Rectangle<float> (H * 0.42f, H * 0.16f).withCentre (hit.translated (fromLeft ? H * 0.12f : -H * 0.12f, -H * 0.2f)),
+                          comicFont (H * 0.12f), Colour (0xffe23a2e), Colour (0xff111111), Colour (0xff111111), juce::jmax (2.0f, H * 0.008f), { 1.0f, 1.0f });
+        }
+        // smoke off the charred head
+        if (charred > 0.0f)
+            for (int i = 0; i < 6; ++i)
+            {
+                const float ph = std::fmod (T * 0.9f + (float) i / 6.0f, 1.0f);
+                const auto p = head.translated ((hash (i * 7) - 0.5f) * 30.0f * sA + std::sin (ph * 6.0f + (float) i) * 6.0f * sA, -ph * H * 0.3f);
+                const float rr = (6.0f + 14.0f * ph) * sA;
+                g.setColour (Colour (0xff5a5550).withAlpha (0.5f * (1.0f - ph) * charred));
+                g.fillEllipse (Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (p));
+            }
+        juce::ignoreUnused (t);
+    }
+
 
     void makeHills (State& st, Rectangle<int> size)
     {

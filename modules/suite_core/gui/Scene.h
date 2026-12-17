@@ -145,6 +145,9 @@ struct State
     float comicBeat = 0.0f, noteAcc = 0.0f;
     bool comicWasSilent = true;
     double lastBoom = -10.0, lastBolt = -10.0;
+    double intruderStart = -100.0, nextIntruder = 0.0;     // comic: the ox or the donkey peeking in (and getting lasered)
+    bool intruderOx = true;
+    juce::Image intruderImg;
     int word = -1;
     double wordStart = -10.0;
     juce::Point<float> wordPos;
