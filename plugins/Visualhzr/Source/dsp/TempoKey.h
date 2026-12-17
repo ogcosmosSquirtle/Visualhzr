@@ -49,6 +49,7 @@ public:
         bool minor = false;
         float keyConfidence = 0.0f;
         bool relativeAsLikely = false;             // the relative major/minor fits almost as well
+        bool parallelAsLikely = false;             // the same tonic in the other mode fits almost as well
         float tuningCents = 0.0f;                  // the music's A against 440 Hz, in cents
         std::array<float, 12> chroma {};           // pitch-class energy, max = 1
         float secondsHeard = 0.0f;                 // audio with sound in it, analysed so far

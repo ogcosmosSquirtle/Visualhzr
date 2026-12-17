@@ -751,8 +751,10 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         g.setColour (text);
         const int rel = has ? (res.minor ? (res.key + 3) % 12 : (res.key + 9) % 12) : -1;
         // the relative major/minor has the same notes: when it fits about as well, say so
+        // and the same for the other mode on the same tonic (F# minor / F# major)
         g.drawFittedText (has ? "KEY   CAMELOT " + TempoKeyCore::camelot (res.key, res.minor) + "   relative " + TempoKeyCore::keyName (rel, ! res.minor)
                                     + (res.relativeAsLikely ? juce::String ("  (as likely)") : juce::String())
+                                    + (res.parallelAsLikely ? "   or " + TempoKeyCore::keyName (res.key, ! res.minor) + " (as likely)" : juce::String())
                               : juce::String ("KEY"),
                           line.toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
         b.removeFromTop (4.0f);

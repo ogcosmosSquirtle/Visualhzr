@@ -389,6 +389,8 @@ TempoKeyCore::Result TempoKeyCore::estimate() const
             if (k != best && k != rel) r2 = juce::jmax (r2, r[(size_t) k]);
         const double r1 = r[(size_t) best];
         res.relativeAsLikely = r1 - r[(size_t) rel] < 0.05;
+        const int par = res.minor ? res.key : 12 + res.key;               // same tonic, the other mode
+        res.parallelAsLikely = r1 - r[(size_t) par] < 0.05;
         // confident when the best key fits well and stands clear of every other (non-relative) key
         res.keyConfidence = (float) (juce::jlimit (0.0, 1.0, (r1 - 0.45) / 0.4) * juce::jlimit (0.0, 1.0, 0.3 + (r1 - r2) / 0.15));
         res.tuningCents = (float) (std::atan2 (tuneIm, tuneRe) / juce::MathConstants<double>::twoPi * 100.0);

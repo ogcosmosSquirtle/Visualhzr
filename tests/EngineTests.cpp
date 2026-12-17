@@ -96,7 +96,7 @@ static int keyScan (int argc, char** argv)
         }
         const auto r = c.estimate();
         std::printf ("  over time: %s\n  final: %s%s  conf %.2f  tuning %+.1f c   bpm %.1f (alt %.1f, conf %.2f)\n  chroma:",
-                     keys.toRawUTF8(), visualhzr::TempoKeyCore::keyName (r.key, r.minor).toRawUTF8(), r.relativeAsLikely ? " (or relative)" : "",
+                     keys.toRawUTF8(), visualhzr::TempoKeyCore::keyName (r.key, r.minor).toRawUTF8(), r.relativeAsLikely ? " (or relative)" : (r.parallelAsLikely ? " (or parallel)" : ""),
                      r.keyConfidence, r.tuningCents, r.bpm, r.altBpm, r.confidence);
         for (auto v : r.chroma) std::printf (" %.2f", v);
         std::printf ("\n");
