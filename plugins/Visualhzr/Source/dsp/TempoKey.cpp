@@ -28,6 +28,7 @@ void TempoKeyCore::prepare (double sampleRate)
     history.assign ((size_t) juce::nextPowerOfTwo (juce::jmax (N, Nc)), 0.0f);
     fluxCap = (size_t) std::ceil (12.0 / hopSeconds);
     flux.assign (fluxCap, 0.0f);
+    fluxMid.assign (fluxCap, 0.0f);
     fluxHi.assign (fluxCap, 0.0f);
     reset();
 }
@@ -37,6 +38,7 @@ void TempoKeyCore::reset()
     std::fill (history.begin(), history.end(), 0.0f);
     std::fill (prevLog.begin(), prevLog.end(), 0.0f);
     std::fill (flux.begin(), flux.end(), 0.0f);
+    std::fill (fluxMid.begin(), fluxMid.end(), 0.0f);
     std::fill (fluxHi.begin(), fluxHi.end(), 0.0f);
     histPos = 0;
     sinceHop = sinceChroma = 0;
@@ -78,17 +80,19 @@ void TempoKeyCore::analyseFrame()
     const bool voiced = std::sqrt (energy / N) > 1.0e-3;          // above -60 dBFS
     // onset strength: how much the (log-compressed) spectrum rose since the previous frame, up to 10 kHz
     const int kMax = juce::jmin (N / 2, juce::roundToInt (10000.0 * N / fs));
-    const int kLow = juce::roundToInt (200.0 * N / fs);             // kicks and bass below, the rest above
+    const int kLow = juce::roundToInt (200.0 * N / fs);             // kicks and bass below
+    const int kMid = juce::roundToInt (5000.0 * N / fs);            // snares and claps up to here, hats above
     const float norm = 4.0f / (float) N;                           // a sine of amplitude A peaks at A
-    float sumLo = 0.0f, sumHi = 0.0f;
+    float sumLo = 0.0f, sumMid = 0.0f, sumHi = 0.0f;
     for (int k = 1; k <= kMax; ++k)
     {
         const float lg = std::log1p (100.0f * frame[(size_t) k] * norm);
-        (k <= kLow ? sumLo : sumHi) += juce::jmax (0.0f, lg - prevLog[(size_t) k]);
+        (k <= kLow ? sumLo : (k <= kMid ? sumMid : sumHi)) += juce::jmax (0.0f, lg - prevLog[(size_t) k]);
         prevLog[(size_t) k] = lg;
     }
     if (voiced) voicedSamples += (uint64_t) hop;
     flux[fluxWrite] = voiced ? sumLo : 0.0f;
+    fluxMid[fluxWrite] = voiced ? sumMid : 0.0f;
     fluxHi[fluxWrite] = voiced ? sumHi : 0.0f;
     fluxWrite = (fluxWrite + 1) % fluxCap;
     fluxCount = juce::jmin (fluxCount + 1, fluxCap);
@@ -220,20 +224,21 @@ TempoKeyCore::Result TempoKeyCore::estimate() const
     const size_t M = juce::jmin (fluxCount, (size_t) std::round (10.0 / hopSeconds));
     if (res.secondsHeard >= 4.0f && M >= (size_t) (4.0 / hopSeconds))
     {
-        // the two bands, each scaled by its own mean, so the hats count as much as the kicks
+        // the three bands, each scaled by its own mean, so kicks, claps and hats count the same
         std::vector<float> o (M);
-        double meanLo = 0.0, meanHi = 0.0;
+        double meanLo = 0.0, meanMid = 0.0, meanHi = 0.0;
         for (size_t i = 0; i < M; ++i)
         {
             const size_t ix = (fluxWrite + fluxCap - M + i) % fluxCap;
-            meanLo += flux[ix]; meanHi += fluxHi[ix];
+            meanLo += flux[ix]; meanMid += fluxMid[ix]; meanHi += fluxHi[ix];
         }
-        meanLo = juce::jmax (1.0e-9, meanLo / (double) M);
-        meanHi = juce::jmax (1.0e-9, meanHi / (double) M);
+        meanLo  = juce::jmax (1.0e-9, meanLo  / (double) M);
+        meanMid = juce::jmax (1.0e-9, meanMid / (double) M);
+        meanHi  = juce::jmax (1.0e-9, meanHi  / (double) M);
         for (size_t i = 0; i < M; ++i)
         {
             const size_t ix = (fluxWrite + fluxCap - M + i) % fluxCap;
-            o[i] = (float) (flux[ix] / meanLo + fluxHi[ix] / meanHi);
+            o[i] = (float) (flux[ix] / meanLo + fluxMid[ix] / meanMid + fluxHi[ix] / meanHi);
         }
         // remove the slow trend (a local mean over ~0.4 s) and keep only the rises
         const int halfW = juce::jmax (1, (int) std::round (0.2 / hopSeconds));

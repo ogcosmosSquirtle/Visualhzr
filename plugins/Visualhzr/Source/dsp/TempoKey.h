@@ -12,8 +12,9 @@ class VisualhzrProcessor;
     Tempo (BPM) and key estimation from a mono stream: the pure algorithm, no threads
     (so it can be tested with signals whose answer is known).
 
-    Tempo: two onset-strength curves (spectral flux of log magnitudes, ~5.5 ms hop: below 200 Hz
-    the kicks and the 808, above it snares and hats), each normalised so both count the same, their
+    Tempo: three onset-strength curves (spectral flux of log magnitudes, ~5.5 ms hop: below 200 Hz
+    the kicks and the 808, 200 Hz - 5 kHz snares and claps, above 5 kHz the hats), each normalised so
+    they count the same (a clap once a bar is not drowned by the hats), their
     autocorrelation over the last ~10 s; every tempo from 55 to 220 BPM is scored by how strongly the
     music repeats at its beat AND at its bar (4 beats), plus a little at its half beat, with a mild
     preference around 120 BPM that only decides between octaves.  (Picking the single strongest
@@ -74,7 +75,7 @@ private:
     int sinceHop = 0;
     uint64_t samplesIn = 0, voicedSamples = 0;
 
-    std::vector<float> flux, fluxHi;               // onset strength below / above 200 Hz, rings of fluxCap frames
+    std::vector<float> flux, fluxMid, fluxHi;      // onset strength < 200 Hz, 200 Hz - 5 kHz, > 5 kHz (rings of fluxCap frames)
     size_t fluxCap = 0, fluxCount = 0, fluxWrite = 0;
     double hopSeconds = 0.0;
 
