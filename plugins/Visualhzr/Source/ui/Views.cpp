@@ -642,7 +642,18 @@ void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         const auto k = juce::jlimit (1, numBins - 2, (int) std::round (fCursor / an.binHz));
         // search a few pixels around the cursor (more bins where they are dense)
         const int range = juce::jlimit (2, 40, (int) std::ceil ((freqForX (mousePos->x + 6.0f, plot) - fCursor) / an.binHz));
-        const auto pk = spectrum::refinePeak (untilted, k, range, numBins);
+        auto pk = spectrum::refinePeak (untilted, k, range, numBins);
+        // the mouse is still: keep reading the same tone; move to another only if this one is gone
+        // or the other is clearly louder (3 dB) - in music two neighbours trade places all the time
+        const bool still = heldBin > 0.0 && mousePos->getDistanceFrom (heldMouse) < 3.0f;
+        if (! still) heldMouse = *mousePos;
+        if (still && std::abs (heldBin - (double) k) <= (double) range + 1.0)
+        {
+            const auto held = spectrum::refinePeak (untilted, (int) std::round (heldBin), 1, numBins);
+            if (held.found && held.prominence > 3.0 && ! (pk.found && pk.db > held.db + 3.0))
+                pk = held;
+        }
+        heldBin = (pk.found && pk.prominence > 3.0) ? pk.bin : -1.0;
         const bool onTone = pk.found && pk.prominence > 3.0;
         const float f = onTone ? (float) (pk.bin * an.binHz) : fCursor;
         const float db = onTone ? (float) pk.db : (float) untilted (k);

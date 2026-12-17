@@ -504,21 +504,26 @@ public:
                 print ("before:");
                 auto all = proc->getFloatingWindows();
                 auto* newcomer = all[3];
-                visualhzr::WindowGroupDrag g;
+
                 const auto start = visualhzr::WindowGroupDrag::bodyOf (*newcomer).getCentre();
-                g.begin (*newcomer, all, start, false, false);
-                g.drag ({ 120 + 300, 420 + 100 });            // its centre onto the Spectrum | Art seam
-                g.end();
-                visualhzr::WindowGroupDrag::keepGroupsOnScreen (all);
-                print ("after dropping it on the seam:");
-                for (auto* w : all) if (w != newcomer) w->setBounds (w->getBounds().translated (900, 0));
-                newcomer->setBounds (newcomer->getBounds().translated (900, 0));
-                visualhzr::WindowGroupDrag::keepGroupsOnScreen (all);
-                const auto area = visualhzr::WindowGroupDrag::screenArea (visualhzr::WindowGroupDrag::bodyOf (*all[0]));
-                std::printf ("screen area x %d..%d  y %d..%d\n", area.getX(), area.getRight(), area.getY(), area.getBottom());
-                print ("after pushing the group 900 px to the right (off screen):");
-                std::fflush (stdout);
-                quit();
+                auto g = std::make_shared<visualhzr::WindowGroupDrag>();
+                g->begin (*newcomer, all, start, false, false);
+                g->drag ({ 120 + 300, 420 + 100 });            // its centre onto the Spectrum | Art seam
+                print ("50 ms into the glide:");
+                juce::Timer::callAfterDelay (400, [this, g, all, newcomer, print]
+                {
+                    g->end();
+                    visualhzr::WindowGroupDrag::keepGroupsOnScreen (all);
+                    print ("after the glide (dropped on the seam):");
+                    for (auto* w : all) if (w != newcomer) w->setBounds (w->getBounds().translated (900, 0));
+                    newcomer->setBounds (newcomer->getBounds().translated (900, 0));
+                    visualhzr::WindowGroupDrag::keepGroupsOnScreen (all);
+                    const auto area = visualhzr::WindowGroupDrag::screenArea (visualhzr::WindowGroupDrag::bodyOf (*all[0]));
+                    std::printf ("screen area x %d..%d  y %d..%d\n", area.getX(), area.getRight(), area.getY(), area.getBottom());
+                    print ("after pushing the group 900 px to the right (off screen):");
+                    std::fflush (stdout);
+                    quit();
+                });
             });
         }
 

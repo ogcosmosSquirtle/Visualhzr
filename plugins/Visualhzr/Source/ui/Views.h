@@ -117,6 +117,9 @@ private:
     float yForDb (float db, juce::Rectangle<float> r) const;
     juce::Image grid;
     juce::String gridKey;
+    // hover read-out: stays on the same tone while the mouse is still (no jumping between neighbours)
+    double heldBin = -1.0;
+    juce::Point<float> heldMouse;
 };
 
 class SpectrogramDisplay : public Display

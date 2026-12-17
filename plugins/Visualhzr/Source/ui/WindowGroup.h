@@ -27,6 +27,7 @@ public:
     void end();
 
     bool isActive() const noexcept   { return primary != nullptr; }
+    bool isInserting() const noexcept   { return inserting; }
 
     /** Edge-touching windows, transitively (the group `w` belongs to, including w). */
     static std::vector<juce::Component*> groupOf (juce::Component& w, const std::vector<juce::Component*>& all);
@@ -65,7 +66,7 @@ private:
     /** Dropping a single window on the seam between two glued windows: the windows on one side
         move apart to make room, and it slots in (top-aligned).  Returns true if it is inserting. */
     bool tryInsert (juce::Rectangle<int> draggedBody);
-    void undoInsert();
+    void undoInsert (bool animated);
 
     juce::Component* primary = nullptr;
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> members;   // moved together (start bounds)
@@ -74,6 +75,7 @@ private:
     std::vector<juce::Component*> shifted;                                    // moved aside to make room
     juce::Point<int> startMouse;
     bool snapping = true, inserting = false;
+    juce::String insertPlan;                                                  // which slot is being opened
 };
 
 //==============================================================================

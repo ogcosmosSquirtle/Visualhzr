@@ -95,7 +95,8 @@ struct State
     float bearX = 0.0f, fishBite = 0.0f, fishJump = -10.0f;   // arctic: the polar bear, the fisherman
     struct Seed { float x, y, vx, vy, age; };
     std::vector<Seed> seeds;                                  // farm close-up: dandelion seeds
-    float doseNeedle = 0.0f;               // reactor: the dosimeter's needle (1 = 3.6 R/h, end of scale)
+    float doseNeedle = 0.0f;
+    float gizmo = 0.6f;                    // iso spectrum: the turning axis gizmo               // reactor: the dosimeter's needle (1 = 3.6 R/h, end of scale)
     juce::Image towerGlow;                 // towers: cached floor glow
     juce::Colour towerGlowC;
     juce::Image towerFog;                  // towers: cached ground fog

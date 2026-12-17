@@ -205,7 +205,11 @@ const std::vector<Theme>& Theme::factoryPresets()
           { "Oscilloscope", scene::lissajous }, { "Tower Boot", scene::towers }, { "Signal", scene::opart } };
       for (auto& t : list)
           for (auto& [name, kind] : arts)
-              if (t.name == name) t.art = kind;
+              if (t.name == name)
+              {
+                  t.art = kind;
+                  if (t.scene == 0) t.scene = kind;     // the same scene also lives behind the panels
+              }
       return list;
     }();
     return presets;

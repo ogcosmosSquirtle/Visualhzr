@@ -222,8 +222,13 @@ void MiniBar::mouseUp (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu()) return;
     const bool wasDragging = groupDrag.isActive();
+    const bool slid = groupDrag.isInserting();
     groupDrag.end();
-    if (wasDragging) WindowGroupDrag::keepGroupsOnScreen (proc.getFloatingWindows());   // nothing ever out of reach
+    if (wasDragging)                                  // nothing ever out of reach (after any slot-in glide)
+    {
+        juce::Component::SafePointer<MiniBar> sp (this);
+        juce::Timer::callAfterDelay (slid ? 220 : 0, [sp] { if (sp != nullptr) WindowGroupDrag::keepGroupsOnScreen (sp->proc.getFloatingWindows()); });
+    }
     if (closeArea().contains (e.position) && e.mouseWasClicked())
     {
         juce::MessageManager::callAsync ([wp = juce::WeakReference<VisualhzrProcessor> (&proc)] { if (auto* p = wp.get()) p->setMiniBarVisible (false); });

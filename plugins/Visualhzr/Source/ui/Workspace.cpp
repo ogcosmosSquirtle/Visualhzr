@@ -622,6 +622,97 @@ void Workspace::resized()
     for (auto* f : frames) f->setBounds (boundsFor (f->spec));
 }
 
+//==============================================================================
+/**
+    The theme's scene behind the panels, drawn on its own thread so a heavy scene (a 3D flight over a
+    terrain...) never holds up the meters: the UI thread posts what to draw (the sound, the theme, the
+    size) about 24 times a second and shows the latest finished picture.
+
+    Text on this thread: JUCE's software renderer keeps one shared glyph cache that is not thread-safe,
+    but it only uses it when the drawing transform has no rotation; a rotation of a millionth of a
+    radian (invisible) makes every glyph come straight from the typeface instead.  The rest of the font
+    machinery (fonts, text layout) has its own locks.
+*/
+class Workspace::SceneRenderer : private juce::Thread
+{
+public:
+    struct Job
+    {
+        suite::Theme theme;
+        suite::scene::Input in;
+        int kind = 0, w = 1, h = 1;
+        float k = 0.5f;
+        bool characters = false;
+    };
+
+    SceneRenderer() : juce::Thread ("Visualhzr scene")   { startThread (juce::Thread::Priority::low); }
+    ~SceneRenderer() override                             { stopThread (3000); }
+
+    void post (Job j)
+    {
+        {
+            const juce::ScopedLock sl (lock);
+            job = std::move (j);
+            hasJob = true;
+        }
+        notify();
+    }
+    bool busy() const noexcept                { return working.load(); }
+    bool takeNewFrame() noexcept              { return fresh.exchange (false); }
+    float cost() const noexcept               { return costMs.load(); }
+    void restart() noexcept                   { resetRequested.store (true); }
+    juce::Image latest() const
+    {
+        const juce::ScopedLock sl (lock);
+        return front;
+    }
+
+private:
+    void run() override
+    {
+        while (! threadShouldExit())
+        {
+            wait (200);
+            Job j;
+            {
+                const juce::ScopedLock sl (lock);
+                if (! hasJob) continue;
+                j = job;
+                hasJob = false;
+            }
+            working.store (true);
+            if (resetRequested.exchange (false)) state = {};
+            state.softwareImages = true;
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            const int iw = juce::jmax (1, juce::roundToInt ((float) j.w * j.k)), ih = juce::jmax (1, juce::roundToInt ((float) j.h * j.k));
+            if (! work.isValid() || work.getWidth() != iw || work.getHeight() != ih)
+                work = juce::Image (juce::Image::RGB, iw, ih, true, juce::SoftwareImageType());
+            {
+                juce::Graphics g (work);
+                g.addTransform (juce::AffineTransform::scale ((float) iw / (float) j.w, (float) ih / (float) j.h).rotated (1.0e-6f));
+                suite::scene::paint (g, { 0.0f, 0.0f, (float) j.w, (float) j.h }, j.theme, j.in, state, j.kind, true, j.characters);
+            }
+            auto done = work.createCopy();            // the UI shows this copy while the next one is drawn
+            {
+                const juce::ScopedLock sl (lock);
+                front = done;
+            }
+            const auto ms = (float) (juce::Time::getMillisecondCounterHiRes() - t0);
+            costMs.store (costMs.load() + (ms - costMs.load()) * 0.2f);
+            fresh.store (true);
+            working.store (false);
+        }
+    }
+
+    juce::CriticalSection lock;
+    Job job;
+    bool hasJob = false;
+    juce::Image work, front;
+    suite::scene::State state;
+    std::atomic<bool> fresh { false }, working { false }, resetRequested { false };
+    std::atomic<float> costMs { 0.0f };
+};
+
 void Workspace::paint (juce::Graphics& g)
 {
     if (! backdrop.isValid() || backdrop.getWidth() < getWidth())
@@ -648,42 +739,17 @@ void Workspace::paint (juce::Graphics& g)
     }
     g.drawImageAt (backdrop, 0, 0);
 
-    if (sceneActive())
+    if (sceneActive() && sceneRenderer != nullptr)
     {
-        // the theme's scene, only where it shows (JUCE clips away the opaque panels)
-        const auto& t = theme();
-        // the characters live in the Art monitor when the page has one; otherwise they are here
-        bool pageHasArt = false;
-        for (auto* f : frames)
-            if (f->spec.kind == PanelKind::display && f->spec.type == (int) ViewType::art) pageHasArt = true;
-        // rendered into a reduced-resolution picture only when the animation advances (frame()),
-        // then scaled up: a full-window scene costs a quarter of the pixels, and repaints caused by
-        // anything else (panels moving, hover) just reuse the picture
-        pageHasArtMonitor = pageHasArt;
-        const float k = pageHasArt ? 0.5f : 0.7f;       // characters (text, faces) keep more detail
-        const int iw = juce::jmax (1, juce::roundToInt ((float) getWidth() * k)),
-                  ih = juce::jmax (1, juce::roundToInt ((float) getHeight() * k));
-        if (! sceneImage.isValid() || sceneImage.getWidth() != iw || sceneImage.getHeight() != ih)
+        // the latest picture of the theme's scene (drawn on its own thread), only where it shows:
+        // JUCE clips away the opaque panels
+        const auto img = sceneRenderer->latest();
+        if (img.isValid())
         {
-            // drawn by the CPU (see ArtDisplay::paintScreen): predictable, measured, no GPU stalls
-            sceneImage = juce::Image (juce::Image::RGB, iw, ih, false, juce::SoftwareImageType());
-            sceneDirty = true;
+            g.drawImage (img, getLocalBounds().toFloat());
+            g.setColour (theme()[Role::chassis].withAlpha (0.18f));     // a veil: the panels stay in front
+            g.fillRect (getLocalBounds());
         }
-        sceneState.softwareImages = true;
-        if (sceneDirty)
-        {
-            sceneDirty = false;
-            const auto t0 = juce::Time::getMillisecondCounterHiRes();
-            {
-                juce::Graphics sg (sceneImage);
-                sg.addTransform (juce::AffineTransform::scale ((float) iw / (float) getWidth(), (float) ih / (float) getHeight()));
-                suite::scene::paint (sg, getLocalBounds().toFloat(), t, proc.analyzer.scene, sceneState, t.scene, true, ! pageHasArt);
-            }
-            sceneCostMs += ((float) (juce::Time::getMillisecondCounterHiRes() - t0) - sceneCostMs) * 0.2f;
-        }
-        g.drawImage (sceneImage, getLocalBounds().toFloat());
-        g.setColour (t[Role::chassis].withAlpha (0.18f));     // a veil: the panels stay in front
-        g.fillRect (getLocalBounds());
     }
 
     if (frames.isEmpty())
@@ -714,26 +780,39 @@ void Workspace::frame (bool fullRate)
     for (auto* f : frames)
         if (f->isVisible()) f->frame (fullRate);
 
-    if (! sceneActive()) return;
-    // animate the background at ~24 fps (10 fps in standby), repainting only the gaps between panels;
-    // a page packed with panels (little background showing) keeps a still picture: no CPU for nothing
-    const auto now = juce::Time::getMillisecondCounterHiRes();
-    // ~24 fps; heavy scenes on a slow machine, or a page whose Art monitor already shows the scene, go slower
-    double interval = proc.analyzer.isStandby() ? 100.0 : 41.0;
-    if (pageHasArtMonitor) interval = juce::jmax (interval, 55.0);
-    if (sceneCostMs > 6.0f)  interval = juce::jmax (interval, 66.0);
-    if (sceneCostMs > 12.0f) interval = juce::jmax (interval, 100.0);
-    if (now - lastSceneMs < interval) return;
-    lastSceneMs = now;
+    if (! sceneActive()) { sceneRenderer.reset(); return; }     // no scene: no thread
+    if (sceneRenderer == nullptr) sceneRenderer = std::make_unique<SceneRenderer>();
+
     juce::RectangleList<int> gaps (getLocalBounds());
     for (auto* f : frames)
         if (f->isVisible() && f->isOpaque()) gaps.subtract (f->getBounds());
+    // a new picture is ready: show it where the background shows
+    if (sceneRenderer->takeNewFrame())
+        for (auto& r : gaps) repaint (r);
+
+    // ask for the next one at ~24 fps (10 in standby; slower if it is heavy on this machine, or when the
+    // page's Art monitor already shows the scene up front); a page packed with panels keeps a still picture
+    bool pageHasArt = false;
+    for (auto* f : frames)
+        if (f->spec.kind == PanelKind::display && f->spec.type == (int) ViewType::art) pageHasArt = true;
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    double interval = proc.analyzer.isStandby() ? 100.0 : 41.0;
+    if (pageHasArt) interval = juce::jmax (interval, 50.0);
+    if (sceneRenderer->cost() > 25.0f) interval = juce::jmax (interval, 66.0);
+    if (now - lastSceneMs < interval || sceneRenderer->busy()) return;
     int64_t visible = 0;
     for (auto& r : gaps) visible += (int64_t) r.getWidth() * r.getHeight();
     if ((double) visible < 0.1 * (double) getWidth() * (double) getHeight()) return;
+    lastSceneMs = now;
     if (suite::scene::needsSpectrum (theme().scene)) proc.analyzer.requestSpectrum();
-    sceneDirty = true;
-    for (auto& r : gaps) repaint (r);
+    SceneRenderer::Job j;
+    j.theme = theme();
+    j.in = proc.analyzer.scene;
+    j.kind = theme().scene;
+    j.w = getWidth(); j.h = getHeight();
+    j.k = pageHasArt ? 0.5f : 0.7f;              // characters (faces, words) keep more detail
+    j.characters = ! pageHasArt;                // they live in the Art monitor when the page has one
+    sceneRenderer->post (std::move (j));
 }
 
 //==============================================================================
@@ -1116,10 +1195,17 @@ public:
         if (active)
         {
             active = false;
+            const bool slid = group.isInserting();
             group.end();
             groupResize.end();
-            WindowGroupDrag::keepGroupsOnScreen (owner.proc.getFloatingWindows());   // nothing ever out of reach
-            owner.proc.saveFloating();
+            // nothing ever out of reach (after the slot-in glide has finished)
+            juce::Component::SafePointer<FloatingPanel> sp (&owner);
+            juce::Timer::callAfterDelay (slid ? 220 : 0, [sp]
+            {
+                if (sp == nullptr) return;
+                WindowGroupDrag::keepGroupsOnScreen (sp->proc.getFloatingWindows());
+                sp->proc.saveFloating();
+            });
             for (auto* w : owner.proc.getFloatingWindows()) if (w != nullptr) w->repaint();
             repaint();
             return;

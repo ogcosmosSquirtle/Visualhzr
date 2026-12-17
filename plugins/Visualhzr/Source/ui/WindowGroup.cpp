@@ -137,13 +137,20 @@ void WindowGroupDrag::begin (juce::Component& dragged, const std::vector<juce::C
         }
 }
 
-void WindowGroupDrag::undoInsert()
+void WindowGroupDrag::undoInsert (bool animated)
 {
+    auto& animator = juce::Desktop::getInstance().getAnimator();
     for (auto* c : shifted)
         for (auto& [o, start] : others)
-            if (o == c) c->setBounds (start);
+            if (o == c)
+            {
+                if (animated) animator.animateComponent (c, start, 1.0f, 160, false, 0.4, 1.6);
+                else          animator.cancelAnimation (c, false);
+            }
+    if (! members.empty()) animator.cancelAnimation (members.front().first, false);
     shifted.clear();
     inserting = false;
+    insertPlan = {};
 }
 
 bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
@@ -209,43 +216,44 @@ bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
     }
     const int gap = best->vertical ? D.getWidth() : D.getHeight();
     const auto area = screenAreaFor (best->a);
-    auto unionOf = [&] (const std::vector<size_t>& v, juce::Point<int> off)
+    auto unionOf = [&] (const std::vector<size_t>& v)
     {
         juce::Rectangle<int> u;
-        for (auto i : v) { const auto b = bodies[i].second + off; u = u.isEmpty() ? b : u.getUnion (b); }
+        for (auto i : v) { const auto& b = bodies[i].second; u = u.isEmpty() ? b : u.getUnion (b); }
         return u;
     };
-    const auto push = best->vertical ? juce::Point<int> (gap, 0) : juce::Point<int> (0, gap);
-    std::vector<size_t> moving;
-    juce::Point<int> off;
-    juce::Rectangle<int> slot;
-    if (area.isEmpty() || area.contains (unionOf (after, push)))
-    {
-        moving = after; off = push;
-        slot = best->vertical ? juce::Rectangle<int> (best->pos, best->a.getY(), D.getWidth(), D.getHeight())
-                              : juce::Rectangle<int> (best->a.getX(), best->pos, D.getWidth(), D.getHeight());
-    }
-    else if (area.contains (unionOf (before, -push)))
-    {
-        moving = before; off = -push;
-        // the left (upper) side moved away by the gap: the slot is just before the old seam
-        slot = best->vertical ? juce::Rectangle<int> (best->pos - gap, best->a.getY(), D.getWidth(), D.getHeight())
-                              : juce::Rectangle<int> (best->a.getX(), best->pos - gap, D.getWidth(), D.getHeight());
-    }
-    else return false;
+    // both sides move apart by half the gap each; a side that meets the screen edge moves less
+    // and the other side makes up the rest
+    const auto ua = unionOf (after), ub = unionOf (before);
+    const int roomAfter  = area.isEmpty() ? gap : (best->vertical ? area.getRight() - ua.getRight()  : area.getBottom() - ua.getBottom());
+    const int roomBefore = area.isEmpty() ? gap : (best->vertical ? ub.getX() - area.getX()          : ub.getY() - area.getY());
+    if (roomAfter + roomBefore < gap) return false;
+    const int moveAfter  = juce::jlimit (gap - roomBefore, roomAfter, gap / 2);
+    const int moveBefore = gap - moveAfter;
+    const auto dir = best->vertical ? juce::Point<int> (1, 0) : juce::Point<int> (0, 1);
+    const auto slot = best->vertical ? juce::Rectangle<int> (best->pos - moveBefore, best->a.getY(), D.getWidth(), D.getHeight())
+                                     : juce::Rectangle<int> (best->a.getX(), best->pos - moveBefore, D.getWidth(), D.getHeight());
     if (! area.isEmpty() && ! area.contains (slot)) return false;
 
-    // preview: the windows move apart, the dragged one sits in the slot
-    undoInsert();
-    for (auto i : moving)
+    // the same plan as before: let the running animations finish
+    const auto plan = juce::String (best->vertical ? "v" : "h") + juce::String (best->pos) + ":" + juce::String (best->a.getY()) + ":" + juce::String (best->a.getX());
+    if (inserting && plan == insertPlan) return true;
+
+    undoInsert (false);
+    auto& animator = juce::Desktop::getInstance().getAnimator();
+    auto glide = [&] (juce::Component* c, juce::Rectangle<int> target)
     {
-        auto* c = bodies[i].first;
+        animator.animateComponent (c, target, 1.0f, 160, false, 0.4, 1.6);        // a short, eased slide
+    };
+    for (auto i : after)
         for (auto& [o, start] : others)
-            if (o == c) c->setBounds (start + off);
-        shifted.push_back (c);
-    }
+            if (o == bodies[i].first) { glide (o, start + dir * moveAfter); shifted.push_back (o); }
+    for (auto i : before)
+        for (auto& [o, start] : others)
+            if (o == bodies[i].first) { glide (o, start - dir * moveBefore); shifted.push_back (o); }
     auto* pc = members.front().first;
-    pc->setBounds (slot.expanded (marginOf (*pc)));
+    glide (pc, slot.expanded (marginOf (*pc)));
+    insertPlan = plan;
     inserting = true;
     return true;
 }
@@ -293,7 +301,7 @@ void WindowGroupDrag::drag (juce::Point<int> mouse)
     if (snapping && members.size() == 1)
     {
         if (tryInsert (primaryBody)) return;
-        if (inserting) undoInsert();
+        if (inserting) undoInsert (true);       // the others glide back
     }
     auto move = delta + (snapping ? snapOffset (primaryBody, targets) : juce::Point<int>());
 
@@ -320,6 +328,7 @@ void WindowGroupDrag::end()
     others.clear();
     shifted.clear();
     inserting = false;
+    insertPlan = {};
 }
 
 juce::Rectangle<int> WindowGroupDrag::snapResize (juce::Rectangle<int> r, int edges, juce::Component& self,
