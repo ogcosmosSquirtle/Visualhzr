@@ -503,10 +503,15 @@ void VisualhzrProcessor::arrangeFloating (Edge edge)
     for (auto* w : wins) all = all.isEmpty() ? WindowGroupDrag::bodyOf (*w) : all.getUnion (WindowGroupDrag::bodyOf (*w));
     const auto area = WindowGroupDrag::screenArea (all.withSizeKeepingCentre (2, 2));
     const bool row = edge == Edge::top || edge == Edge::bottom;
-    std::sort (wins.begin(), wins.end(), [row] (juce::Component* a, juce::Component* b)
+    // their order is the one they have now, read along the way they are laid out now: a row read
+    // left to right becomes a column read top to bottom (the one in the middle stays in the middle),
+    // and the other way round
+    const bool nowAcross = all.getWidth() >= all.getHeight();
+    std::stable_sort (wins.begin(), wins.end(), [nowAcross] (juce::Component* a, juce::Component* b)
     {
         const auto ca = WindowGroupDrag::bodyOf (*a).getCentre(), cb = WindowGroupDrag::bodyOf (*b).getCentre();
-        return row ? ca.x < cb.x : ca.y < cb.y;
+        if (nowAcross) return ca.x != cb.x ? ca.x < cb.x : ca.y < cb.y;
+        return ca.y != cb.y ? ca.y < cb.y : ca.x < cb.x;
     });
 
     // a row shares one height (a column one width); each window keeps its proportions, and the

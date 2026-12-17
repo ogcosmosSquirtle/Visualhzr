@@ -93,6 +93,7 @@ struct State
     float heliSide = 1.0f;
     float opPhase = 0.0f, opSpin = 0.0f, opBulge = 0.3f, opDir = 1.0f;   // op art
     float bearX = 0.0f, fishBite = 0.0f, fishJump = -10.0f;   // arctic: the polar bear, the fisherman
+    float pengWalk = 0.0f;                                      // arctic: the penguin pacing by the fisherman
     struct Seed { float x, y, vx, vy, age; };
     std::vector<Seed> seeds;                                  // farm close-up: dandelion seeds
     float doseNeedle = 0.0f;

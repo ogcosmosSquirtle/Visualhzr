@@ -660,10 +660,13 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     const auto beamC = t[Role::beam], accent = t[Role::accent];
     auto area = r.reduced (10.0f, 8.0f);
 
-    // the on/off switch, top right (the display's title is top left); the status line under them
-    auto titleRow = area.removeFromTop (16.0f);
-    switchArea = titleRow.removeFromRight (64.0f);
-    auto top = area.removeFromTop (13.0f);
+    // the display's title on the first row; the on/off switch opens the second, before the status
+    // (lower than the title: a detached window's header bar covers the top on hover, and its REC
+    // button sits top right)
+    area.removeFromTop (18.0f);
+    auto top = area.removeFromTop (16.0f);
+    switchArea = top.removeFromLeft (46.0f);
+    top.removeFromLeft (8.0f);
     g.setColour (isOn() ? accent.withAlpha (0.85f) : dim.withAlpha (0.25f));
     g.fillRoundedRectangle (switchArea, 8.0f);
     g.setColour (isOn() ? t[Role::screen] : text);
@@ -672,7 +675,7 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 
     const auto res = shown;
     juce::String status;
-    if (! isOn())                                  status = "ANALYSIS OFF  -  click ON to start (it runs only while this is on)";
+    if (! isOn())                                  status = "ANALYSIS OFF  -  click the switch to start (it runs only while on)";
     else if (res.secondsHeard < 4.0f)              status = "LISTENING...  " + juce::String (juce::roundToInt (res.secondsHeard)) + " s of sound";
     else if (an.isStandby())                       status = "PAUSED  -  silence (keeps the last reading)";
     else

@@ -2720,6 +2720,57 @@ namespace
                 g.setColour (Colour (0xffa9c7d6));
                 g.fillPath (fish);
             }
+
+            // --- a penguin keeping him company: it paces up and down beside him, waddling, bobs on
+            // the beats, and when a fish leaps out (a clip) it hops about flapping its flippers
+            {
+                const float pu = u * 1.05f, pi2 = juce::MathConstants<float>::pi;
+                st.pengWalk += st.dt * (in.silent ? 0.0f : 0.3f);
+                const float sweep = 0.5f - 0.5f * std::cos (st.pengWalk);           // 0..1 and back
+                const bool facingRight = std::sin (st.pengWalk) >= 0.0f;
+                const float px = F.x + (13.0f + 24.0f * sweep) * u;
+                const float fjp = (float) (in.seconds - st.fishJump) / 1.4f;
+                const bool excited = fjp >= 0.0f && fjp <= 1.0f;
+                const float hop = (excited ? std::abs (std::sin (fjp * pi2 * 3.0f)) * 5.0f * (1.0f - fjp) : 0.0f) + in.beat * 1.2f;
+                const auto foot = Point<float> (px, F.y + 0.5f * u);
+                g.setColour (juce::Colours::black.withAlpha (0.2f));
+                g.fillEllipse (Rectangle<float> (11.0f * pu, 2.5f * pu).withCentre (foot));        // its shadow stays on the ice
+                const auto base = foot.translated (0.0f, -hop * pu);
+                juce::Graphics::ScopedSaveState ps (g);
+                const float waddle = in.silent ? 0.0f : std::sin ((float) in.seconds * 7.5f) * 0.13f;
+                auto tr = juce::AffineTransform::rotation (waddle, base.x, base.y);
+                if (! facingRight) tr = juce::AffineTransform::scale (-1.0f, 1.0f, base.x, base.y).followedBy (tr);
+                g.addTransform (tr);
+                auto Q = [&] (float x, float y) { return Point<float> (base.x + x * pu, base.y + y * pu); };
+                const auto black = Colour (0xff10151d), orange = Colour (0xffe8902a);
+                g.setColour (orange);                                                           // feet
+                g.fillEllipse (Rectangle<float> (4.0f * pu, 1.8f * pu).withCentre (Q (-1.6f, -0.6f)));
+                g.fillEllipse (Rectangle<float> (4.0f * pu, 1.8f * pu).withCentre (Q (2.2f, -0.6f)));
+                // the flippers, out when excited
+                const float flap = excited ? 0.5f + 0.5f * std::sin (fjp * pi2 * 8.0f) : 0.0f;
+                for (float side : { -1.0f, 1.0f })
+                {
+                    juce::Graphics::ScopedSaveState fs (g);
+                    const auto sh = Q (side * 4.2f, -13.0f);
+                    g.addTransform (juce::AffineTransform::rotation (side * (0.18f + 0.9f * flap), sh.x, sh.y));
+                    g.setColour (black.brighter (0.15f));
+                    g.fillEllipse (Rectangle<float> (2.6f * pu, 9.0f * pu).withCentre (sh.translated (0.0f, 4.0f * pu)));
+                }
+                g.setColour (black);
+                g.fillEllipse (Rectangle<float> (10.5f * pu, 17.0f * pu).withCentre (Q (0.0f, -8.8f)));     // body
+                g.setColour (Colour (0xfff4f6f8));
+                g.fillEllipse (Rectangle<float> (6.6f * pu, 12.5f * pu).withCentre (Q (1.3f, -7.6f)));     // belly
+                g.setColour (black);
+                g.fillEllipse (Rectangle<float> (8.0f * pu, 7.6f * pu).withCentre (Q (0.6f, -18.4f)));     // head
+                g.setColour (Colour (0xfff4f6f8));
+                g.fillEllipse (Rectangle<float> (3.2f * pu, 3.0f * pu).withCentre (Q (2.4f, -18.6f)));     // face patch
+                g.setColour (juce::Colours::black);
+                g.fillEllipse (Rectangle<float> (1.3f * pu, 1.3f * pu).withCentre (Q (2.8f, -18.9f)));     // eye
+                Path beak;
+                beak.addTriangle (Q (4.0f, -19.0f), Q (7.3f, -17.9f), Q (4.0f, -17.2f));
+                g.setColour (orange);
+                g.fillPath (beak);
+            }
         }
     }
 
@@ -3748,7 +3799,7 @@ namespace
             st.rows.assign ((size_t) depth, {});
             for (auto& row : st.rows) row.fill (0.0f);
         }
-        st.scroll += st.dt * 9.0f;
+        st.scroll += st.dt * 4.0f;          // a calm glide (faster seemed to tremble)
         while (st.scroll >= 1.0f)
         {
             st.scroll -= 1.0f;
@@ -3848,7 +3899,7 @@ namespace
             st.rows.assign ((size_t) depth, {});
             for (auto& row : st.rows) row.fill (0.0f);
         }
-        st.scroll += st.dt * 9.0f;
+        st.scroll += st.dt * 4.0f;          // a calm glide (faster seemed to tremble)
         while (st.scroll >= 1.0f)
         {
             st.scroll -= 1.0f;
@@ -3961,8 +4012,9 @@ namespace
             st.rows.assign ((size_t) depth, {});
             for (auto& row : st.rows) row.fill (0.0f);
         }
-        // a new row 14 times a second (the newest one follows the music continuously)
-        st.scroll += st.dt * 14.0f;
+        // a new row 4.5 times a second (the newest one follows the music continuously): the field
+        // glides back calmly (at 14 a second it moved half a block per frame and seemed to tremble)
+        st.scroll += st.dt * 4.5f;
         while (st.scroll >= 1.0f)
         {
             st.scroll -= 1.0f;
