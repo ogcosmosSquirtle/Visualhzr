@@ -75,58 +75,101 @@ namespace detail
     };
 }
 
+/** One theme as a unit in a studio rack: a 1U front panel in the theme's own material, bolted to the
+    rails by its ears, a power LED, two little knobs and a display showing the theme's Art (in standby
+    until the mouse comes by). The loaded theme opens to 2U with its display lit. */
 class ThemeEditor::PresetCard : public juce::Component, public juce::SettableTooltipClient
 {
 public:
+    static constexpr float unitH = 30.0f, openH = 68.0f, ear = 13.0f;
+
     PresetCard (Theme t, bool user) : preview (std::move (t)), isUser (user)
     {
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
-        setTooltip (isUser ? "Click to apply. Right-click to delete." : "Click to apply this theme");
+        setTooltip (isUser ? "Click to load this theme. Right-click to delete." : "Click to load this theme");
+        knobSeed = (float) (preview.name.hashCode() & 0xffff) / 65535.0f;
     }
 
     std::function<void (const Theme&)> onPick;
     std::function<void (const Theme&)> onDelete;
-    bool active = false;
+    std::function<void()> onAnimate;
+    bool active = false, hover = false;
+    float open = 0.0f;      // 0 = 1U, 1 = 2U (the loaded theme)
+    float lit = 0.0f;       // display: 0 = standby, 1 = on
 
     void paint (juce::Graphics& g) override
     {
         const auto& p = preview;
-        auto r = getLocalBounds().toFloat().reduced (2.0f);
-        auto nameArea = r.removeFromBottom (15.0f);
+        const auto r = getLocalBounds().toFloat();
+        const auto metal = p[Role::chassis].interpolatedWith (juce::Colour (0xff8d9098), 0.3f);
 
-        g.setColour (p[Role::chassis]);
-        g.fillRoundedRectangle (r, 5.0f);
-        g.setColour (active ? p[Role::accent] : (hover ? p[Role::label].withAlpha (0.5f) : p[Role::chassisEdge]));
-        g.drawRoundedRectangle (r.reduced (0.5f), 5.0f, active ? 2.0f : 1.0f);
-
-        auto scr = r.reduced (6.0f, 6.0f).withTrimmedBottom (6.0f);
-        g.setColour (p[Role::screen]);
-        g.fillRoundedRectangle (scr, 3.0f);
+        // the ears, bolted to the rails: one screw per unit of height
+        for (auto e : { r.withWidth (ear), r.withLeft (r.getRight() - ear) })
         {
-            // a picture of the theme: its own Art scene
-            const float k = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
-            const auto img = thumbs->get (p, juce::roundToInt (scr.getWidth() * k), juce::roundToInt (scr.getHeight() * k));
-            juce::Graphics::ScopedSaveState ss (g);
-            juce::Path clip;
-            clip.addRoundedRectangle (scr, 3.0f);
-            g.reduceClipRegion (clip);
-            g.drawImage (img, scr);
+            g.setColour (metal.darker (0.15f));
+            g.fillRect (e);
+            g.setColour (metal.brighter (0.25f).withAlpha (0.6f));
+            g.fillRect (e.withHeight (1.0f));
+            g.setColour (juce::Colours::black.withAlpha (0.35f));
+            g.fillRect (e.withTop (e.getBottom() - 1.0f));
+            const int screws = open > 0.5f ? 2 : 1;
+            for (int k = 0; k < screws; ++k)
+                screw (g, { e.getCentreX(), r.getY() + r.getHeight() * ((float) k + 0.5f) / (float) screws }, 3.3f, metal);
         }
 
-        // tiny meter strip with the meter gradient + accent dot
-        auto strip = r.removeFromBottom (5.0f).reduced (6.0f, 1.0f);
-        g.setGradientFill (juce::ColourGradient::horizontal (p[Role::meterLow], strip.getX(), p[Role::meterHigh], strip.getRight()));
-        g.fillRect (strip);
+        // the front panel, in the theme's own material and corners
+        const auto body = r.withTrimmedLeft (ear - 1.0f).withTrimmedRight (ear - 1.0f);
+        draw::card (g, body, p, active, p[Role::accent]);
 
-        draw::label (g, p.name, nameArea, active ? theme()[Role::label] : theme()[Role::labelDim], 9.5f,
-                     juce::Justification::centred, active);
+        const auto L = layout (open);
+        // power LED and the name engraved on the panel
+        draw::led (g, L.led, 3.2f, p[Role::accent], lit > 0.5f, p);
+        const float nameSize = 10.0f + 1.5f * open;
+        draw::label (g, p.name, L.name, p[Role::label].withMultipliedAlpha (0.75f + 0.25f * lit), nameSize,
+                     juce::Justification::centredLeft, active);
+        if (open > 0.05f)
+        {
+            const auto names = scene::names();
+            const auto art = names[juce::jlimit (0, names.size() - 1, p.artKind())];
+            draw::label (g, "ART  " + art, L.info, p[Role::labelDim].withAlpha (open), 8.0f, juce::Justification::centredLeft, false);
+        }
         if (isUser)
-            draw::label (g, "user", getLocalBounds().toFloat().reduced (9.0f, 5.0f).removeFromTop (9.0f),
-                         p[Role::labelDim], 7.5f, juce::Justification::topRight, false);
+            draw::label (g, "USER", L.name.withTrimmedLeft (L.name.getWidth() - 30.0f), p[Role::labelDim], 7.5f,
+                         juce::Justification::centredRight, false);
+
+        // two small knobs (each theme leaves them where it likes them; they turn as the unit powers up)
+        for (int k = 0; k < 2; ++k)
+            knob (g, L.knobs[(size_t) k], 5.2f + 1.3f * open, -2.2f + 4.4f * std::fmod (knobSeed * (3.0f + (float) k * 5.0f), 1.0f) + 0.7f * lit, p);
+
+        // the display: the theme's own Art
+        const auto inner = draw::screen (g, L.display, p);
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (inner.toNearestInt());
+            const float k = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+            const auto target = layout (open > 0.5f ? 1.0f : 0.0f).display;      // fixed sizes: the cache stays warm
+            const auto img = thumbs->get (p, juce::roundToInt (target.getWidth() * k), juce::roundToInt (target.getHeight() * k));
+            g.setOpacity (0.6f + 0.4f * lit);
+            g.drawImage (img, inner, juce::RectanglePlacement::fillDestination);
+            g.setOpacity (1.0f);
+            if (lit > 0.03f && lit < 0.97f)
+            {
+                // the CRT warming up: a bright line opening from the middle
+                g.setColour (juce::Colours::white.withAlpha (0.5f * std::sin (lit * juce::MathConstants<float>::pi)));
+                g.fillRect (inner.withSizeKeepingCentre (inner.getWidth() * lit, juce::jmax (1.0f, inner.getHeight() * 0.08f)));
+            }
+        }
+        draw::screenOverlay (g, inner, p);
+
+        if (hover && ! active)
+        {
+            g.setColour (p[Role::label].withAlpha (0.06f));
+            g.fillPath (draw::shape (body, p));
+        }
     }
 
-    void mouseEnter (const juce::MouseEvent&) override  { hover = true;  repaint(); }
-    void mouseExit  (const juce::MouseEvent&) override  { hover = false; repaint(); }
+    void mouseEnter (const juce::MouseEvent&) override  { hover = true;  if (onAnimate) onAnimate(); }
+    void mouseExit  (const juce::MouseEvent&) override  { hover = false; if (onAnimate) onAnimate(); }
 
     void mouseUp (const juce::MouseEvent& e) override
     {
@@ -143,11 +186,61 @@ public:
     }
 
 private:
-    const Theme& theme() const { return manager->current(); }
-    juce::SharedResourcePointer<ThemeManager> manager;
+    struct Layout { juce::Point<float> led; juce::Rectangle<float> name, info, display; std::array<juce::Point<float>, 2> knobs; };
+
+    /** Where everything sits on the front panel, from 1U (0) to 2U (1). */
+    Layout layout (float o) const
+    {
+        const float W = (float) getWidth() - 2.0f * ear, H = unitH + (openH - unitH) * o;
+        const float x0 = ear + 8.0f;
+        Layout L;
+        const float row = juce::jmin (unitH, H) * 0.5f;              // middle of the first unit
+        L.led = { x0 + 3.0f, row + o * 1.0f };
+        const float dispW = W * (0.42f + 0.16f * o), dispH = H - 10.0f - 4.0f * o;
+        L.display = { ear + W - 6.0f - dispW, (H - dispH) * 0.5f, dispW, dispH };
+        const float kx = L.display.getX() - 13.0f;
+        // the name stops short of the knobs (1U) or of the display (2U)
+        const float nameRight = o < 0.5f ? kx - 24.0f : L.display.getX() - 6.0f;
+        L.name = { x0 + 11.0f, row - 8.0f, juce::jmax (20.0f, nameRight - (x0 + 11.0f)), 16.0f };
+        L.info = L.name.translated (0.0f, 15.0f).withHeight (12.0f);
+        L.knobs[0] = o < 0.5f ? juce::Point<float> (kx - 15.0f, row) : juce::Point<float> (x0 + 12.0f + o * 6.0f, H - 13.0f);
+        L.knobs[1] = o < 0.5f ? juce::Point<float> (kx, row) : juce::Point<float> (x0 + 34.0f + o * 6.0f, H - 13.0f);
+        if (o > 0.0f && o < 1.0f)
+        {
+            // glide between the two places
+            const auto a = layout (0.0f), b = layout (1.0f);
+            for (int k = 0; k < 2; ++k)
+                L.knobs[(size_t) k] = a.knobs[(size_t) k] + (b.knobs[(size_t) k] - a.knobs[(size_t) k]) * o;
+        }
+        return L;
+    }
+
+    static void screw (juce::Graphics& g, juce::Point<float> c, float rad, juce::Colour metal)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.45f));
+        g.fillEllipse (juce::Rectangle<float> (rad * 2.0f + 1.5f, rad * 2.0f + 1.5f).withCentre (c.translated (0.4f, 0.6f)));
+        g.setColour (metal.brighter (0.35f));
+        g.fillEllipse (juce::Rectangle<float> (rad * 2.0f, rad * 2.0f).withCentre (c));
+        g.setColour (metal.darker (0.5f));
+        g.drawLine ({ c.translated (-rad * 0.6f, -rad * 0.35f), c.translated (rad * 0.6f, rad * 0.35f) }, 1.1f);
+    }
+
+    static void knob (juce::Graphics& g, juce::Point<float> c, float rad, float angle, const Theme& p)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.fillEllipse (juce::Rectangle<float> (rad * 2.0f + 2.0f, rad * 2.0f + 2.0f).withCentre (c.translated (0.0f, 1.0f)));
+        g.setColour (p[Role::chassisEdge].interpolatedWith (p[Role::chassis], 0.3f));
+        g.fillEllipse (juce::Rectangle<float> (rad * 2.0f, rad * 2.0f).withCentre (c));
+        g.setColour (p[Role::label].withAlpha (0.25f));
+        g.drawEllipse (juce::Rectangle<float> (rad * 2.0f, rad * 2.0f).withCentre (c), 0.8f);
+        g.setColour (p[Role::label].withAlpha (0.9f));
+        g.drawLine ({ c, c + juce::Point<float> (std::sin (angle), -std::cos (angle)) * rad * 0.8f }, 1.3f);
+    }
+
     juce::SharedResourcePointer<detail::ThemeThumbCache> thumbs;
     Theme preview;
-    bool isUser = false, hover = false;
+    bool isUser = false;
+    float knobSeed = 0.0f;
 };
 
 //==============================================================================
@@ -197,7 +290,7 @@ private:
 };
 
 //==============================================================================
-class ThemeEditor::Content : public juce::Component
+class ThemeEditor::Content : public juce::Component, private juce::Timer
 {
 public:
     explicit Content (ThemeEditor& o) : owner (o)
@@ -309,6 +402,7 @@ public:
         {
             auto* card = cards.add (new PresetCard (t, isUser));
             card->onPick = [this] (const Theme& th) { manager->setCurrent (th); };
+            card->onAnimate = [this] { startTimerHz (60); };
             card->onDelete = [this] (const Theme& th)
             {
                 manager->deleteUserTheme (th.name);
@@ -318,6 +412,7 @@ public:
         };
         for (auto& t : factory) add (t, false);
         for (auto& t : user)    add (t, true);
+        snapNext = true;            // a fresh rack: the loaded unit is open at once, no animation
         resized();
     }
 
@@ -350,18 +445,43 @@ public:
         for (int i = 0; i < cards.size() && i < (int) all.size(); ++i)
             cards[i]->active = (all[(size_t) i].colours == t.colours && all[(size_t) i].name == t.name);
 
+        if (snapNext)
+        {
+            snapNext = false;
+            for (auto* c : cards)
+            {
+                c->open = c->active ? 1.0f : 0.0f;
+                c->lit = c->active || c->hover ? 1.0f : 0.0f;
+            }
+            resized();
+        }
+        else
+            startTimerHz (60);
+
         for (auto* c : cards) c->repaint();
         for (auto* r : rows)  r->repaint();
         repaint();
     }
 
-    int layoutHeight (int w)
+    void timerCallback() override
     {
-        // must mirror resized()
-        const int cols = 3;
-        const int cardRows = (cards.size() + cols - 1) / cols;
-        juce::ignoreUnused (w);
-        return 26 + cardRows * 64 + 12 + 26 + 30 + 12 + 26 + rows.size() * 24 + (4 * 14) + 12 + 26 + 5 * 30 + 20;
+        // the loaded unit opens to 2U, the one left closes; displays power up under the mouse
+        bool moving = false, relayout = false;
+        auto approach = [] (float& v, float to, float rate)
+        {
+            if (std::abs (v - to) < 0.004f) { const bool changed = std::abs (v - to) > 0.0f; v = to; return changed; }
+            v += (to - v) * rate;
+            return true;
+        };
+        for (auto* c : cards)
+        {
+            bool changed = false;
+            if (approach (c->open, c->active ? 1.0f : 0.0f, 0.2f)) { changed = true; relayout = true; }
+            if (approach (c->lit, c->active || c->hover ? 1.0f : 0.0f, 0.18f)) changed = true;
+            if (changed) { c->repaint(); moving = true; }
+        }
+        if (relayout) resized();
+        if (! moving) stopTimer();
     }
 
     void resized() override
@@ -377,11 +497,18 @@ public:
         };
 
         section ("Presets");
-        const int cols = 3, gap = 6;
-        const int cw = (r.getWidth() - gap * (cols - 1)) / cols;
-        for (int i = 0; i < cards.size(); ++i)
-            cards[i]->setBounds (r.getX() + (i % cols) * (cw + gap), y + (i / cols) * 64, cw, 60);
-        y += ((cards.size() + cols - 1) / cols) * 64 + 12;
+        // the rack: one unit per theme, stacked on two rails
+        rack = { r.getX(), y, r.getWidth(), 0 };
+        y += 3;
+        for (auto* c : cards)
+        {
+            const int h = juce::roundToInt (PresetCard::unitH + (PresetCard::openH - PresetCard::unitH) * c->open);
+            c->setBounds (r.getX(), y, r.getWidth(), h);
+            y += h + 2;
+        }
+        y += 1;
+        rack.setBottom (y);
+        y += 12;
 
         section ("Build from one colour");
         oneColour.setBounds (r.getX(), y, r.getWidth() / 2 - 4, 26);
@@ -435,12 +562,31 @@ public:
         mascot.setBounds (r.getX(), y, r.getWidth() / 2, 26);
         y += 30;
 
-        if (getHeight() < y + 20) setSize (getWidth(), y + 20);
+        if (getHeight() != y + 20) setSize (getWidth(), y + 20);
     }
 
     void paint (juce::Graphics& g) override
     {
         const auto& t = manager->current();
+        if (! rack.isEmpty())
+        {
+            // the rack: dark depth between two rails punched with square holes (three per unit)
+            const auto rr = rack.toFloat();
+            g.setColour (juce::Colour (0xff09090b));
+            g.fillRect (rr);
+            const auto rail = t[Role::chassis].interpolatedWith (juce::Colour (0xff4a4d55), 0.55f);
+            const float ear = PresetCard::ear;
+            for (auto e : { rr.withWidth (ear), rr.withLeft (rr.getRight() - ear) })
+            {
+                g.setColour (rail);
+                g.fillRect (e);
+                g.setColour (rail.brighter (0.3f).withAlpha (0.5f));
+                g.fillRect (e.withWidth (1.0f));
+                g.setColour (juce::Colours::black.withAlpha (0.55f));
+                for (float yy = rr.getY() + 5.0f; yy < rr.getBottom() - 3.0f; yy += 10.0f)
+                    g.fillRect (juce::Rectangle<float> (3.6f, 3.6f).withCentre ({ e.getCentreX(), yy }));
+            }
+        }
         for (auto& s : sections)
         {
             draw::label (g, s.title, s.area.toFloat(), t[Role::labelDim], 10.0f, juce::Justification::centredLeft);
@@ -486,6 +632,8 @@ private:
     ThemeEditor& owner;
     juce::SharedResourcePointer<ThemeManager> manager;
     juce::OwnedArray<PresetCard> cards;
+    juce::Rectangle<int> rack;
+    bool snapNext = true;
     juce::OwnedArray<ColourRow> rows;
     juce::Slider glow, width, persistence, corner, grit, chamfer;
     juce::ToggleButton scan, lightBody, hud, lcd, grat, mascot;
