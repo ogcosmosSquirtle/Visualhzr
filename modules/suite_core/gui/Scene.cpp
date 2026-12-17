@@ -2539,21 +2539,21 @@ namespace
                 juce::Graphics fg (st.towerFog);
                 const auto fr = sz.toFloat();
                 const auto mist = juce::Colours::white.interpolatedWith (glowC, 0.5f);
-                fg.setGradientFill (juce::ColourGradient (mist.withAlpha (0.0f), 0.0f, fr.getHeight() * 0.45f,
-                                                          mist.withAlpha (0.2f), 0.0f, fr.getBottom(), false));
+                fg.setGradientFill (juce::ColourGradient (mist.withAlpha (0.0f), 0.0f, fr.getHeight() * 0.35f,
+                                                          mist.withAlpha (0.34f), 0.0f, fr.getBottom(), false));
                 fg.fillAll();
             }
             g.drawImageAt (st.towerFog, (int) r.getX(), (int) r.getY());
             // drifting banks: wide, flat and soft-edged (a radial fade), whatever the window's shape
             const auto mist = juce::Colours::white.interpolatedWith (glowC, 0.5f);
             const float unit = juce::jmin (r.getWidth(), r.getHeight());
-            for (int i = 0; i < 5; ++i)
+            for (int i = 0; i < 8; ++i)
             {
                 const float drift = std::fmod ((float) in.seconds * (0.008f + 0.006f * hash (i)) + hash (i * 13), 1.6f) - 0.3f;
                 const float cx = r.getX() + r.getWidth() * drift;
-                const float cy = r.getY() + r.getHeight() * (0.58f + 0.34f * hash (i * 5));
-                const float w = juce::jmax (r.getWidth() * 1.1f, unit * 1.6f), h = unit * (0.12f + 0.08f * hash (i * 9));
-                const auto a = mist.withAlpha (0.06f + 0.04f * in.low);
+                const float cy = r.getY() + r.getHeight() * (0.45f + 0.47f * hash (i * 5));
+                const float w = juce::jmax (r.getWidth() * 1.1f, unit * 1.6f), h = unit * (0.12f + 0.1f * hash (i * 9));
+                const auto a = mist.withAlpha (0.1f + 0.05f * in.low);
                 juce::ColourGradient fade (a, cx, cy, a.withAlpha (0.0f), cx, cy - h * 0.5f, true);
                 juce::Graphics::ScopedSaveState ss (g);
                 g.setGradientFill (fade);
@@ -2590,44 +2590,66 @@ namespace
         const float u = juce::jmin (W / 140.0f, H / 300.0f);          // size unit
         const auto ink = Colour (0xff0b1220);
 
-        // --- the polar bear, further away, walking right to left (it stops in the silence)
+        // --- the polar bear, further away, walking right to left (it stops in the silence):
+        // a long body with the shoulder hump, the head low on a long neck, thick legs in a slow walk
         {
-            const float ub = u * 0.85f;
-            const float span = W + 80.0f * ub;
+            const float ub = u * 0.62f;
+            const float span = W + 120.0f * ub;
             st.bearX += st.dt * (in.silent ? 0.0f : W / 55.0f);
-            const float x = r.getRight() + 40.0f * ub - std::fmod (st.bearX, span);
+            const float x = r.getRight() + 60.0f * ub - std::fmod (st.bearX, span);
             const auto B = Point<float> (x, shoreY + lakeH * 0.3f);
-            const float walk = in.silent ? 0.0f : (float) in.seconds * 5.0f;
-            const float bob = std::sin (walk * 2.0f) * 0.5f * ub;
-            const auto fur = Colour (0xffeaf0f3), furShade = Colour (0xffc3cfd8);
-            g.setColour (juce::Colours::black.withAlpha (0.18f));
-            g.fillEllipse (B.x - 18.0f * ub, B.y - 1.5f * ub, 40.0f * ub, 4.0f * ub);               // shadow on the ice
-            for (int i = 0; i < 4; ++i)                                                               // legs
+            const float walk = in.silent ? 0.0f : (float) in.seconds * 3.2f;
+            const float bob = std::sin (walk * 2.0f) * 0.4f;
+            auto P = [&] (float px, float py) { return Point<float> (B.x + px * ub, B.y + (py + (py < -4.0f ? bob : 0.0f)) * ub); };
+            const auto fur = Colour (0xfff1f5f7), furShade = Colour (0xffc9d5de), farFur = Colour (0xffd5dfe6);
+
+            g.setColour (juce::Colours::black.withAlpha (0.16f));
+            g.fillEllipse (B.x - 30.0f * ub, B.y - 2.0f * ub, 62.0f * ub, 5.0f * ub);          // its shadow on the ice
+            // legs: the far pair behind the body, the near pair in front, swinging in opposite phase
+            auto leg = [&] (float hipX, float phase, Colour c)
             {
-                const float lx = B.x + (i < 2 ? -4.0f : 14.0f) * ub + (i % 2 == 0 ? 0.0f : 3.0f * ub);
-                const float swing = std::sin (walk + (float) i * pi * (i < 2 ? 1.0f : 1.0f) + (i >= 2 ? pi * 0.5f : 0.0f)) * 2.0f * ub;
-                g.setColour (i % 2 == 0 ? furShade : fur);
-                g.fillRoundedRectangle (lx + swing - 2.0f * ub, B.y - 9.5f * ub, 4.2f * ub, 9.5f * ub, 1.5f * ub);
+                const float sw = std::sin (walk + phase) * 3.5f;
+                Path l;
+                l.startNewSubPath (P (hipX - 3.0f, -10.0f));
+                l.lineTo (P (hipX + 3.5f, -10.0f));
+                l.lineTo (P (hipX + 3.0f + sw, -1.0f));
+                l.quadraticTo (P (hipX + 4.5f + sw, 0.2f), P (hipX - 0.5f + sw, 0.2f));     // the paw
+                l.lineTo (P (hipX - 3.5f + sw, -0.6f));
+                l.closeSubPath();
+                g.setColour (c);
+                g.fillPath (l);
+            };
+            leg (-8.0f, 0.0f, farFur);  leg (16.0f, pi, farFur);
+            Path body;
+            body.startNewSubPath (P (-31.0f, -12.0f));                       // the nose
+            body.quadraticTo (P (-29.0f, -15.5f), P (-24.0f, -16.5f));        // snout to brow
+            body.quadraticTo (P (-21.0f, -19.5f), P (-16.0f, -18.0f));        // the top of the head
+            body.quadraticTo (P (-11.0f, -17.0f), P (-6.0f, -21.5f));         // neck up to the shoulder hump
+            body.quadraticTo (P (2.0f, -24.0f), P (12.0f, -21.0f));           // the back
+            body.quadraticTo (P (22.0f, -20.5f), P (25.5f, -14.0f));          // the rump
+            body.quadraticTo (P (27.0f, -9.0f), P (22.0f, -7.0f));            // round to the hind leg
+            body.lineTo (P (-2.0f, -7.5f));                                     // the belly
+            body.quadraticTo (P (-10.0f, -7.0f), P (-14.0f, -10.0f));         // the chest
+            body.quadraticTo (P (-20.0f, -10.5f), P (-24.0f, -10.0f));        // under the neck and jaw
+            body.quadraticTo (P (-29.0f, -10.0f), P (-31.0f, -12.0f));
+            body.closeSubPath();
+            g.setColour (fur);
+            g.fillPath (body);
+            {
+                // a cool shade along the belly and the neck's underside
+                juce::Graphics::ScopedSaveState ss (g);
+                g.reduceClipRegion (body);
+                g.setColour (furShade.withAlpha (0.7f));
+                g.fillRect (Rectangle<float>::leftTopRightBottom (P (-32.0f, -11.0f).x, P (0.0f, -11.5f).y, P (28.0f, 0.0f).x, P (0.0f, -6.0f).y));
             }
-            g.setColour (fur);
-            g.fillEllipse (B.x - 8.0f * ub, B.y - 19.0f * ub + bob, 32.0f * ub, 15.0f * ub);         // body
-            g.setColour (furShade.withAlpha (0.6f));
-            g.fillEllipse (B.x - 5.0f * ub, B.y - 11.0f * ub + bob, 26.0f * ub, 6.0f * ub);          // belly shade
-            Path neck;
-            neck.startNewSubPath (B.x - 4.0f * ub, B.y - 18.0f * ub + bob);
-            neck.quadraticTo (B.x - 10.0f * ub, B.y - 17.0f * ub, B.x - 14.0f * ub, B.y - 14.0f * ub + bob);
-            neck.lineTo (B.x - 12.0f * ub, B.y - 9.0f * ub + bob);
-            neck.lineTo (B.x - 3.0f * ub, B.y - 9.0f * ub + bob);
-            neck.closeSubPath();
-            g.setColour (fur);
-            g.fillPath (neck);
-            const auto head = Point<float> (B.x - 15.0f * ub, B.y - 13.5f * ub + bob);
-            g.fillEllipse (Rectangle<float> (11.0f * ub, 8.0f * ub).withCentre (head));
-            g.fillEllipse (Rectangle<float> (7.0f * ub, 4.5f * ub).withCentre (head.translated (-5.0f * ub, 1.2f * ub)));   // snout
-            g.fillEllipse (Rectangle<float> (3.0f * ub, 3.0f * ub).withCentre (head.translated (2.5f * ub, -4.0f * ub)));   // ear
-            g.setColour (ink);
-            g.fillEllipse (Rectangle<float> (2.2f * ub, 1.8f * ub).withCentre (head.translated (-8.2f * ub, 0.6f * ub)));   // nose
-            g.fillEllipse (Rectangle<float> (1.3f * ub, 1.3f * ub).withCentre (head.translated (-2.5f * ub, -1.5f * ub)));  // eye
+            leg (-12.0f, pi * 0.5f, fur);  leg (19.0f, pi * 1.5f, fur);
+            g.setColour (furShade);
+            g.fillEllipse (Rectangle<float> (4.2f * ub, 3.6f * ub).withCentre (P (-16.0f, -18.6f)));   // the ear
+            g.setColour (Colour (0xff141b24));
+            g.fillEllipse (Rectangle<float> (2.6f * ub, 2.2f * ub).withCentre (P (-30.6f, -12.6f)));   // nose
+            g.fillEllipse (Rectangle<float> (1.4f * ub, 1.4f * ub).withCentre (P (-24.5f, -15.0f)));   // eye
+            g.setColour (Colour (0xff9fb3c4).withAlpha (0.5f));
+            g.drawLine ({ P (-30.0f, -10.8f), P (-26.5f, -10.6f) }, 0.6f * ub);                      // the mouth line
         }
 
         // --- the ice fisherman on his bucket, facing his hole
@@ -2814,7 +2836,7 @@ namespace
         // the frozen lake: the sky and the curtains mirrored, rippled
         {
             const auto lake = Rectangle<float> (r.getX(), shoreY, W, r.getBottom() - shoreY);
-            g.setColour (Colour (0xff061427));
+            g.setColour (Colour (0xff17304a));               // ice, not black water
             g.fillRect (lake);
             for (size_t k = 0; k < curtains.size(); ++k)
             {
@@ -2830,8 +2852,8 @@ namespace
                 g.strokePath (refl, juce::PathStrokeType (3.0f));
             }
             // the ice gets paler and snowier towards us (it is a frozen lake, not dark water)
-            g.setGradientFill (juce::ColourGradient (Colour (0x00dbe8f5), 0.0f, shoreY + lake.getHeight() * 0.15f,
-                                                     Colour (0x55dbe8f5), 0.0f, lake.getBottom(), false));
+            g.setGradientFill (juce::ColourGradient (Colour (0x10dbe8f5), 0.0f, shoreY + lake.getHeight() * 0.1f,
+                                                     Colour (0x90dbe8f5), 0.0f, lake.getBottom(), false));
             g.fillRect (lake);
             for (int i = 0; i < 6; ++i)
             {
@@ -4118,11 +4140,14 @@ namespace
     void paintHighway (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         stepTraffic (in, st);
-        const float horizon = r.getY() + r.getHeight() * (bg ? 0.46f : 0.43f);
-        const float f = r.getHeight() * (bg ? 0.8f : 0.95f);
+        // a tall window: the lens follows the width (by the height it zoomed into a wall of asphalt),
+        // the horizon a little lower, so the road runs off into the distance under a big night sky
+        const bool tallView = ! bg && r.getHeight() > r.getWidth() * 1.3f;
+        const float horizon = r.getY() + r.getHeight() * (bg ? 0.46f : (tallView ? 0.5f : 0.43f));
+        const float f = tallView ? juce::jmin (r.getHeight() * 0.95f, r.getWidth() * 1.45f) : r.getHeight() * (bg ? 0.8f : 0.95f);
         const float camH = 1.25f;
         const float cx = r.getCentreX() + (bg ? 0.0f : -r.getWidth() * 0.06f);     // we sit on the left (LHD)
-        const float nearZ = 1.3f, farZ = 300.0f;
+        const float nearZ = tallView ? 0.55f : 1.3f, farZ = 300.0f;     // a tall view sees the road right up to the bonnet
         auto P = [&] (float x, float y, float z) { return Point<float> (cx + (x - st.camX) * f / z, horizon + (camH - y) * f / z); };
         const auto fogC = Colour (0xff1a1424).interpolatedWith (t[Role::beam], 0.08f);
         auto fogged = [&] (Colour c, float z) { return c.interpolatedWith (fogC, juce::jlimit (0.0f, 1.0f, z / 240.0f)); };
@@ -4135,10 +4160,26 @@ namespace
             st.skyline = {};
         }
         g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
-        for (int i = 0; i < 40; ++i)
+        for (int i = 0; i < (tallView ? 110 : 40); ++i)
         {
-            g.setColour (juce::Colours::white.withAlpha (0.15f + 0.4f * hash (i * 5)));
+            const float tw = 0.7f + 0.3f * std::sin ((float) in.seconds * (1.0f + hash (i)) + (float) i);
+            g.setColour (juce::Colours::white.withAlpha ((0.15f + 0.4f * hash (i * 5)) * tw));
             g.fillRect (r.getX() + hash (i * 13) * r.getWidth(), r.getY() + hash (i * 17) * (horizon - r.getY()) * 0.8f, 1.3f, 1.3f);
+        }
+        if (tallView)
+        {
+            // the moon, with a soft halo, high in the tall sky
+            const float mr = r.getWidth() * 0.075f;
+            const auto mc = Point<float> (r.getX() + r.getWidth() * 0.7f, r.getY() + (horizon - r.getY()) * 0.22f);
+            g.setColour (Colour (0x18f3ecd2));
+            g.fillEllipse (Rectangle<float> (mr * 5.0f, mr * 5.0f).withCentre (mc));
+            g.setColour (Colour (0x28f3ecd2));
+            g.fillEllipse (Rectangle<float> (mr * 2.8f, mr * 2.8f).withCentre (mc));
+            g.setColour (Colour (0xfff3ecd2));
+            g.fillEllipse (Rectangle<float> (mr * 2.0f, mr * 2.0f).withCentre (mc));
+            g.setColour (Colour (0x30a49a80));
+            g.fillEllipse (Rectangle<float> (mr * 0.5f, mr * 0.45f).withCentre (mc.translated (-mr * 0.3f, -mr * 0.2f)));
+            g.fillEllipse (Rectangle<float> (mr * 0.35f, mr * 0.3f).withCentre (mc.translated (mr * 0.35f, mr * 0.3f)));
         }
 
         juce::Graphics::ScopedSaveState world (g);
@@ -4167,7 +4208,7 @@ namespace
 
         // the city: a silhouette band sliding a little as we change lanes
         {
-            const int sh = juce::jmax (8, (int) (r.getHeight() * 0.15f));
+            const int sh = juce::jmax (8, (int) (juce::jmin (r.getHeight(), r.getWidth() * 1.3f) * 0.15f));
             const int sw = (int) (r.getWidth() * 1.4f);
             if (! st.skyline.isValid() || st.skyline.getWidth() != sw || st.skyline.getHeight() != sh)
                 st.skyline = makeSkyline (st, sw, sh, Colour (0xff0b0a12), t[Role::beam].interpolatedWith (Colour (0xffffd9a0), 0.5f));
@@ -4183,15 +4224,18 @@ namespace
             g.setColour (fogged (Colour (0xff17181c), std::sqrt (za * zb)));
             g.fillPath (quad (-7.6f, 7.9f, 0.0f, za, zb));
         }
-        // our headlights on the road
-        for (int i = 0; i < 10; ++i)
+        // our headlights on the road (a tall view sees the road right up to the bonnet: the beams start
+        // there, or the stretch just in front of us was left in the dark)
+        for (int i = tallView ? -2 : 0; i < 10; ++i)
         {
-            const float za = 2.0f + 4.0f * (float) i, zb = za + 4.0f;
-            const float wa = 1.6f + 2.9f * (za - 2.0f) / 40.0f, wb = 1.6f + 2.9f * (zb - 2.0f) / 40.0f;
+            const float za = i < 0 ? (i == -2 ? nearZ : 0.5f * (nearZ + 2.0f)) : 2.0f + 4.0f * (float) i;
+            const float zb = i < 0 ? (i == -2 ? 0.5f * (nearZ + 2.0f) : 2.0f) : za + 4.0f;
+            auto halfW = [] (float z) { return 1.6f + 2.9f * (z - 2.0f) / 40.0f; };
+            const float wa = halfW (za), wb = halfW (zb);
             Path beam;
             beam.startNewSubPath (P (st.camX - wa, 0, za)); beam.lineTo (P (st.camX + wa, 0, za));
             beam.lineTo (P (st.camX + wb, 0, zb)); beam.lineTo (P (st.camX - wb, 0, zb)); beam.closeSubPath();
-            g.setColour (Colour (0xfffff3d6).withAlpha (0.19f * (1.0f - (float) i / 10.0f)));
+            g.setColour (Colour (0xfffff3d6).withAlpha (0.19f * (1.0f - (float) juce::jmax (0, i) / 10.0f)));
             g.fillPath (beam);
         }
         // lane markings: dashes scroll by (stretched a little with the speed, as motion blur) and fade in
@@ -4530,6 +4574,51 @@ namespace
             const auto virt = Rectangle<float> (X + W * 0.5f - Wv * 0.34f, r.getBottom() - Hv, Wv, Hv);   // the cluster centred
             juce::Graphics::ScopedSaveState ss (g);
             g.reduceClipRegion (r.toNearestInt());
+            {
+                // the bonnet, between the road and the dash: wide and nearly flat, its front edge a gentle
+                // curve, two ridges running to it, the street lights sliding over it towards us
+                const float dashTop = virt.getY() + Hv * 0.7f;
+                const float rise = juce::jmax (Hv * 0.07f, (H - Hv) * 0.17f);
+                const float crownX = X + W * 0.56f, crownY = dashTop - rise, sideY = crownY + rise * 0.22f;
+                Path edge;
+                edge.startNewSubPath (X - 2.0f, sideY);
+                edge.quadraticTo (crownX, crownY - rise * 0.2f, X + W + 2.0f, sideY);
+                Path bon (edge);
+                bon.lineTo (X + W + 2.0f, Y + H);
+                bon.lineTo (X - 2.0f, Y + H);
+                bon.closeSubPath();
+                g.setColour (Colour (0xff0d0e13));
+                g.fillPath (bon);
+                juce::Graphics::ScopedSaveState sb (g);
+                g.reduceClipRegion (bon);
+                // the sky in the paint: a pale band just behind the front edge, fading down in steps
+                for (int k = 0; k < 4; ++k)
+                {
+                    g.setColour (Colour (0xff272a36).withAlpha (0.55f - 0.12f * (float) k));
+                    g.strokePath (edge, juce::PathStrokeType (rise * 0.08f + 1.0f), juce::AffineTransform::translation (0.0f, rise * (0.05f + 0.08f * (float) k)));
+                }
+                // two ridges from the windscreen to the front edge
+                for (float side : { -1.0f, 1.0f })
+                {
+                    Path ridge;
+                    ridge.startNewSubPath (crownX + side * W * 0.34f, Y + H);
+                    ridge.quadraticTo (crownX + side * W * 0.2f, dashTop - rise * 0.3f, crownX + side * W * 0.14f, crownY - rise * 0.02f);
+                    g.setColour (Colour (0x22c8d0e6));
+                    g.strokePath (ridge, juce::PathStrokeType (1.0f));
+                }
+                // street lights: an orange streak sliding from the front edge down to the windscreen
+                for (int k = 0; k < 2; ++k)
+                {
+                    const float ph = std::fmod (st.travelled / 32.0f + 0.5f * (float) k, 1.0f);
+                    const float y = crownY + rise * (0.1f + 1.0f * ph);
+                    const float a = std::sin (ph * juce::MathConstants<float>::pi) * 0.13f;
+                    g.setColour (Colour (0xffffb45a).withAlpha (a));
+                    g.fillRect (Rectangle<float> (W * (0.3f + 0.5f * ph), juce::jmax (1.0f, rise * 0.03f)).withCentre ({ crownX - st.steer * W * 0.05f, y }));
+                }
+                // the front edge catching our own headlights
+                g.setColour (Colour (0x48d8dcea));
+                g.strokePath (edge, juce::PathStrokeType (1.2f));
+            }
             paintDashboard (g, virt, t, in, st);
         }
         else
