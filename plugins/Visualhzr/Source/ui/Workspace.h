@@ -118,6 +118,9 @@ public:
     void frame (bool fullRate);
 
     void addPanel (PanelSpec);
+    /** Where a new panel of this kind goes: the biggest free space on the page, or else half of the
+        biggest panel (which is given its new place in `victim` / `victimRel`). Never on top of another. */
+    juce::Rectangle<float> roomFor (PanelKind, PanelFrame*& victim, juce::Rectangle<float>& victimRel) const;
     void showAddMenu (juce::Component* target);
     void showPageMenu (juce::Component* target);
     void resetPage();

@@ -949,21 +949,98 @@ void Workspace::changePanelType (PanelFrame& f, int newType)
     });
 }
 
+juce::Rectangle<float> Workspace::roomFor (PanelKind kind, PanelFrame*& victim, juce::Rectangle<float>& victimRel) const
+{
+    victim = nullptr;
+    // the size a new panel would like, and the least it can live with (relative to the page)
+    const auto a = area().toFloat();
+    const float aspect = a.getWidth() / juce::jmax (1.0f, a.getHeight());
+    float prefW = 0.45f, prefH = 0.45f, minW = 0.2f, minH = 0.2f;
+    if (kind == PanelKind::levels) { prefW = 0.12f; prefH = 0.6f; minW = 0.07f; minH = 0.3f; }
+    if (kind == PanelKind::block)  { prefW = 0.17f; prefH = 0.2f; minW = 0.11f; minH = 0.11f * aspect; }
+
+    // 1) free space: the page as a grid of cells, the panels marked on it, every empty rectangle tried
+    constexpr int N = 40;
+    std::array<int, (N + 1) * (N + 1)> sum {};          // prefix sums of occupied cells
+    auto at = [] (int x, int y) { return (size_t) (y * (N + 1) + x); };
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x)
+        {
+            const juce::Point<float> c ((x + 0.5f) / N, (y + 0.5f) / N);
+            int busy = 0;
+            for (auto* f : frames)
+                if (f->spec.rel.contains (c)) { busy = 1; break; }
+            sum[at (x + 1, y + 1)] = busy + sum[at (x, y + 1)] + sum[at (x + 1, y)] - sum[at (x, y)];
+        }
+    auto empty = [&] (int x0, int y0, int x1, int y1)
+    { return sum[at (x1, y1)] - sum[at (x0, y1)] - sum[at (x1, y0)] + sum[at (x0, y0)] == 0; };
+
+    juce::Rectangle<float> best;
+    float bestScore = 0.0f;
+    for (int y0 = 0; y0 < N; ++y0)
+        for (int x0 = 0; x0 < N; ++x0)
+        {
+            if (! empty (x0, y0, x0 + 1, y0 + 1)) continue;
+            int xMax = N;               // the widest run so far, shrinking as the rectangle grows down
+            for (int y1 = y0 + 1; y1 <= N; ++y1)
+            {
+                int x1 = x0;
+                while (x1 < xMax && empty (x0, y1 - 1, x1 + 1, y1)) ++x1;
+                xMax = x1;
+                if (xMax == x0) break;
+                const float w = (float) (xMax - x0) / N, h = (float) (y1 - y0) / N;
+                if (w + 1.0e-4f < minW || h + 1.0e-4f < minH) continue;
+                const float pw = juce::jmin (w, prefW), ph = juce::jmin (h, prefH);
+                const float score = pw * ph - 0.001f * ((float) y0 / N + (float) x0 / N);      // ties: top-left first
+                if (score > bestScore) { bestScore = score; best = { (float) x0 / N, (float) y0 / N, pw, ph }; }
+            }
+        }
+    if (! best.isEmpty()) return best;
+
+    // 2) no room: the biggest panel gives up part of its space, cut across its longer side
+    for (auto* f : frames)
+        if (victim == nullptr || f->getWidth() * f->getHeight() > victim->getWidth() * victim->getHeight())
+            victim = f;
+    if (victim == nullptr)
+        return { 0.05f, 0.05f, prefW, prefH };
+    const auto v = victim->spec.rel;
+    const bool acrossWidth = v.getWidth() * a.getWidth() >= v.getHeight() * a.getHeight();
+    const float share = kind == PanelKind::display ? 0.5f : (kind == PanelKind::levels ? (acrossWidth ? 0.28f : 0.5f) : 0.4f);
+    if (acrossWidth)
+    {
+        victimRel = v.withWidth (v.getWidth() * (1.0f - share));
+        return v.withLeft (victimRel.getRight());
+    }
+    victimRel = v.withHeight (v.getHeight() * (1.0f - share));
+    return v.withTop (victimRel.getBottom());
+}
+
 void Workspace::addPanel (PanelSpec spec)
 {
+    PanelFrame* victim = nullptr;
+    juce::Rectangle<float> victimRel;
     if (spec.rel.isEmpty())
+        spec.rel = roomFor (spec.kind, victim, victimRel);
+
+    auto& animator = juce::Desktop::getInstance().getAnimator();
+    if (victim != nullptr)
     {
-        const auto n = (float) (frames.size() % 6);
-        switch (spec.kind)
-        {
-            case PanelKind::display: spec.rel = { 0.2f + 0.03f * n, 0.12f + 0.03f * n, 0.45f, 0.45f }; break;
-            case PanelKind::levels:  spec.rel = { 0.8f - 0.02f * n, 0.08f + 0.02f * n, 0.12f, 0.6f };  break;
-            case PanelKind::block:   spec.rel = { 0.35f + 0.03f * n, 0.6f + 0.02f * n, 0.17f, 0.2f }; break;
-        }
+        // the panel that makes room slides into its smaller place
+        victim->spec.rel = victimRel;
+        animator.animateComponent (victim, boundsFor (victim->spec), 1.0f, 220, false, 0.4, 1.6);
     }
+
     auto* fr = frames.add (new PanelFrame (*this, spec, proc));
     addAndMakeVisible (fr);
-    fr->setBounds (boundsFor (spec));
+    const auto target = boundsFor (spec);
+    // the new one grows into its place: from a sliver at the cut (or from its centre), fading in
+    auto start = target.withSizeKeepingCentre (juce::jmax (24, target.getWidth() / 3), juce::jmax (24, target.getHeight() / 3));
+    if (victim != nullptr)
+        start = victimRel.getRight() < spec.rel.getRight() - 1.0e-3f ? target.withWidth (juce::jmin (24, target.getWidth()))
+                                                                     : target.withHeight (juce::jmin (24, target.getHeight()));
+    fr->setBounds (start);
+    fr->setAlpha (0.0f);
+    animator.animateComponent (fr, target, 1.0f, 220, false, 0.4, 1.6);
     fr->flashHighlight();
     save();
     repaint();

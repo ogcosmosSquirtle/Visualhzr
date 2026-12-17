@@ -487,6 +487,45 @@ public:
             juce::Timer::callAfterDelay (1500, [p] { juce::Desktop::getInstance().getMainMouseSource().setScreenPosition (p + juce::Point<float> (1.0f, 0.0f)); });
         }
 
+        if (auto ap = arg ("--add-panels"); ap.isNotEmpty())
+        {
+            // adds panels one by one to the current page (view numbers, "L" = levels, "B" = a meter block)
+            // and prints where every panel ends up: nothing may overlap
+            auto tokens = juce::StringArray::fromTokens (ap, ",", "");
+            for (int i = 0; i < tokens.size(); ++i)
+                juce::Timer::callAfterDelay (1200 + 400 * i, [this, tok = tokens[i]]
+                {
+                    std::function<visualhzr::Workspace* (juce::Component*)> find = [&find] (juce::Component* c) -> visualhzr::Workspace*
+                    {
+                        if (auto* w = dynamic_cast<visualhzr::Workspace*> (c)) return w;
+                        for (auto* ch : c->getChildren()) if (auto* w = find (ch)) return w;
+                        return nullptr;
+                    };
+                    auto* ws = find (editor.get());
+                    if (ws == nullptr) { std::printf ("no workspace\n"); return; }
+                    if (tok == "L")      ws->addPanel ({ visualhzr::PanelKind::levels, 0, {} });
+                    else if (tok == "B") ws->addPanel ({ visualhzr::PanelKind::block, 1, {} });
+                    else                 ws->addPanel ({ visualhzr::PanelKind::display, tok.getIntValue(), {} });
+                    juce::Timer::callAfterDelay (300, [ws, tok]
+                    {
+                        std::printf ("after adding %s:\n", tok.toRawUTF8());
+                        std::vector<juce::Rectangle<int>> rs;
+                        for (auto* ch : ws->getChildren())
+                            if (auto* f = dynamic_cast<visualhzr::PanelFrame*> (ch))
+                            {
+                                rs.push_back (f->getBounds());
+                                std::printf ("  %-22s %4d %4d %4d %4d\n", f->spec.name().toRawUTF8(), f->getX(), f->getY(), f->getWidth(), f->getHeight());
+                            }
+                        int overlaps = 0;
+                        for (size_t a = 0; a < rs.size(); ++a)
+                            for (size_t b = a + 1; b < rs.size(); ++b)
+                                if (rs[a].intersects (rs[b])) ++overlaps;
+                        std::printf ("  overlaps: %d\n", overlaps);
+                        std::fflush (stdout);
+                    });
+                });
+        }
+
         if (args.contains ("--insert-test"))
         {
             // a fourth window dropped on the seam of the group (Spectrum | Art), then the group
