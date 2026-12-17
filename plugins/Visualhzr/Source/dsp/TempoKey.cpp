@@ -28,6 +28,7 @@ void TempoKeyCore::prepare (double sampleRate)
     history.assign ((size_t) juce::nextPowerOfTwo (juce::jmax (N, Nc)), 0.0f);
     fluxCap = (size_t) std::ceil (12.0 / hopSeconds);
     flux.assign (fluxCap, 0.0f);
+    fluxHi.assign (fluxCap, 0.0f);
     reset();
 }
 
@@ -36,6 +37,7 @@ void TempoKeyCore::reset()
     std::fill (history.begin(), history.end(), 0.0f);
     std::fill (prevLog.begin(), prevLog.end(), 0.0f);
     std::fill (flux.begin(), flux.end(), 0.0f);
+    std::fill (fluxHi.begin(), fluxHi.end(), 0.0f);
     histPos = 0;
     sinceHop = sinceChroma = 0;
     samplesIn = voicedSamples = 0;
@@ -76,16 +78,18 @@ void TempoKeyCore::analyseFrame()
     const bool voiced = std::sqrt (energy / N) > 1.0e-3;          // above -60 dBFS
     // onset strength: how much the (log-compressed) spectrum rose since the previous frame, up to 10 kHz
     const int kMax = juce::jmin (N / 2, juce::roundToInt (10000.0 * N / fs));
+    const int kLow = juce::roundToInt (200.0 * N / fs);             // kicks and bass below, the rest above
     const float norm = 4.0f / (float) N;                           // a sine of amplitude A peaks at A
-    float sum = 0.0f;
+    float sumLo = 0.0f, sumHi = 0.0f;
     for (int k = 1; k <= kMax; ++k)
     {
         const float lg = std::log1p (100.0f * frame[(size_t) k] * norm);
-        sum += juce::jmax (0.0f, lg - prevLog[(size_t) k]);
+        (k <= kLow ? sumLo : sumHi) += juce::jmax (0.0f, lg - prevLog[(size_t) k]);
         prevLog[(size_t) k] = lg;
     }
     if (voiced) voicedSamples += (uint64_t) hop;
-    flux[fluxWrite] = voiced ? sum : 0.0f;
+    flux[fluxWrite] = voiced ? sumLo : 0.0f;
+    fluxHi[fluxWrite] = voiced ? sumHi : 0.0f;
     fluxWrite = (fluxWrite + 1) % fluxCap;
     fluxCount = juce::jmin (fluxCount + 1, fluxCap);
 }
@@ -216,9 +220,21 @@ TempoKeyCore::Result TempoKeyCore::estimate() const
     const size_t M = juce::jmin (fluxCount, (size_t) std::round (10.0 / hopSeconds));
     if (res.secondsHeard >= 4.0f && M >= (size_t) (4.0 / hopSeconds))
     {
+        // the two bands, each scaled by its own mean, so the hats count as much as the kicks
         std::vector<float> o (M);
+        double meanLo = 0.0, meanHi = 0.0;
         for (size_t i = 0; i < M; ++i)
-            o[i] = flux[(fluxWrite + fluxCap - M + i) % fluxCap];
+        {
+            const size_t ix = (fluxWrite + fluxCap - M + i) % fluxCap;
+            meanLo += flux[ix]; meanHi += fluxHi[ix];
+        }
+        meanLo = juce::jmax (1.0e-9, meanLo / (double) M);
+        meanHi = juce::jmax (1.0e-9, meanHi / (double) M);
+        for (size_t i = 0; i < M; ++i)
+        {
+            const size_t ix = (fluxWrite + fluxCap - M + i) % fluxCap;
+            o[i] = (float) (flux[ix] / meanLo + fluxHi[ix] / meanHi);
+        }
         // remove the slow trend (a local mean over ~0.4 s) and keep only the rises
         const int halfW = juce::jmax (1, (int) std::round (0.2 / hopSeconds));
         std::vector<float> d (M);
@@ -245,14 +261,26 @@ TempoKeyCore::Result TempoKeyCore::estimate() const
         auto bpmFor = [this] (double lag) { return 60.0 / (lag * hopSeconds); };
         auto prior = [] (double bpm) { const double o2 = std::log2 (bpm / 120.0); return std::exp (-0.5 * o2 * o2); };
 
-        int best = -1;
-        double bestScore = 0.0;
-        for (int L = Lmin; L <= juce::jmin (Lmax, Ltop - 1); ++L)
+        // every tempo is scored by the repetition at its beat and at its bar, a little at its half beat
+        auto A = [&] (double lag)
         {
-            if (acf[(size_t) L] < acf[(size_t) L - 1] || acf[(size_t) L] < acf[(size_t) L + 1]) continue;   // local peaks only
-            const double sc = acf[(size_t) L] * prior (bpmFor (L));
-            if (sc > bestScore) { bestScore = sc; best = L; }
+            const int i = (int) std::floor (lag);
+            if (i < 0 || i + 1 > Ltop + 1) return 0.0;
+            const double f = lag - i;
+            return acf[(size_t) i] * (1.0 - f) + acf[(size_t) i + 1] * f;
+        };
+        auto score = [&] (double bpm)
+        {
+            const double P = 60.0 / (bpm * hopSeconds);
+            return (A (P) + A (4.0 * P) + 0.25 * A (0.5 * P)) * prior (bpm);
+        };
+        double bestBpm = 0.0, bestScore = 0.0;
+        for (double b = 55.0; b <= 220.0; b += 0.25)
+        {
+            const double sc = score (b);
+            if (sc > bestScore) { bestScore = sc; bestBpm = b; }
         }
+        const int best = bestBpm > 0.0 ? juce::jlimit (Lmin, Ltop - 1, (int) std::round (60.0 / (bestBpm * hopSeconds))) : -1;
         if (best > 0 && acf[0] > 0.0)
         {
             // the period, refined on the peaks at 1, 2, 3 and 4 periods (each k times more precise)
@@ -268,7 +296,7 @@ TempoKeyCore::Result TempoKeyCore::estimate() const
                 height = b;
                 return den < 0.0 ? (double) l + 0.5 * (a - cc) / den : (double) l;
             };
-            double sumW = 0.0, sumP = 0.0, period = best;
+            double sumW = 0.0, sumP = 0.0, period = 60.0 / (bestBpm * hopSeconds);
             for (int k = 1; k <= 4; ++k)
             {
                 if (k * best + 2 > Ltop) break;
@@ -278,47 +306,35 @@ TempoKeyCore::Result TempoKeyCore::estimate() const
                 sumW += h; sumP += h * p / k;
                 period = sumP / sumW;                      // each step refines where to look next
             }
-            // music with dense drums at a fast tempo (drum'n'bass, 160-180) reads as its half too:
-            // when the pulse at double speed is strong and lands in that range, show the faster one
-            // (a 76 BPM ballad with eighth-note hats stays 76, with 152 as the alternative)
-            {
-                double hDouble = 0.0;
-                const double pd = peakNear (period * 0.5, hDouble);
-                if (bpmFor (pd) >= 160.0 && bpmFor (pd) <= 180.0 && hDouble >= 0.55 * acf[(size_t) best])
-                {
-                    res.altBpm = (float) bpmFor (period);
-                    period = pd;
-                    // refine the new period on its own multiples
-                    double sw = 0.0, sp = 0.0, per = period;
-                    for (int k = 1; k <= 4 && k * per + 2 <= Ltop; ++k)
-                    {
-                        double h = 0.0;
-                        const double p = peakNear (per * k, h);
-                        if (h <= 0.0) continue;
-                        sw += h; sp += h * p / k;
-                        per = sp / sw;
-                    }
-                    period = per;
-                }
-            }
             res.bpm = (float) bpmFor (period);
 
-            // confidence: how far the beat peak stands above the typical correlation
-            std::vector<double> band (acf.begin() + Lmin, acf.begin() + juce::jmin (Lmax, Ltop) + 1);
-            std::nth_element (band.begin(), band.begin() + (long) band.size() / 2, band.end());
-            const double median = band[band.size() / 2];
-            res.confidence = (float) juce::jlimit (0.0, 1.0, (acf[(size_t) best] - median) / juce::jmax (1.0e-12, acf[0] - median) * 1.4);
+            // confidence: how clearly the tempo beats every rival that is not its own half or double
+            // (those are the same pulse, reported as the alternative), and that it repeats at all
+            {
+                double rival = 0.0;
+                for (double b = 55.0; b <= 220.0; b += 0.25)
+                {
+                    bool related = false;
+                    for (double f : { 0.5, 1.0, 2.0 })
+                        related = related || std::abs (b - bestBpm * f) <= bestBpm * f * 0.03;
+                    if (! related) rival = juce::jmax (rival, score (b));
+                }
+                std::vector<double> band (acf.begin() + Lmin, acf.begin() + juce::jmin (Lmax, Ltop) + 1);
+                std::nth_element (band.begin(), band.begin() + (long) band.size() / 2, band.end());
+                const double median = band[band.size() / 2];
+                const double periodic = juce::jlimit (0.0, 1.0, (acf[(size_t) best] - median) / juce::jmax (1.0e-12, acf[0] - median) * 4.0);
+                const double clear = juce::jlimit (0.0, 1.0, (1.0 - rival / juce::jmax (1.0e-12, bestScore)) * 2.5);
+                res.confidence = (float) (periodic * clear);
+            }
 
-            // half or double tempo almost as likely?  say so
+            // half or double tempo almost as likely?  say so (drum'n'bass at 174 often reads as 87:
+            // the 174 is then shown as the alternative)
             for (double f : { 2.0, 0.5 })
                 if (res.altBpm <= 0.0f)
                 {
-                    const double alt = period / f;
-                    const double altBpm = bpmFor (alt);
-                    if (altBpm < 55.0 || altBpm > 220.0 || alt + 2 > Ltop) continue;
-                    double h = 0.0;
-                    peakNear (alt, h);
-                    if (h * prior (altBpm) >= 0.8 * bestScore) res.altBpm = (float) altBpm;
+                    const double altBpm = res.bpm * f;
+                    if (altBpm < 55.0 || altBpm > 220.0) continue;
+                    if (score (altBpm) >= 0.6 * bestScore) res.altBpm = (float) altBpm;
                 }
 
             // where the beats fall: the phase whose comb collects the most onset strength

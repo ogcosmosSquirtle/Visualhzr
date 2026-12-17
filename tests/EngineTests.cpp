@@ -406,6 +406,51 @@ int main (int argc, char** argv)
             check ("tempo: steady noise -> low confidence", c.estimate().confidence, 0.0, 0.3);
         }
 
+        // real grooves (not a kick on every beat): trap's dotted kicks 1.5 beats apart with a
+        // half-time clap, an 808 and hat rolls used to read as their dotted pulse (128 -> 85-88)
+        {
+            struct Groove { const char* name; double bpm; std::vector<double> kicks, claps; double hatStep; bool b808; };
+            const Groove grooves[] = {
+                { "trap 128, dotted kicks, half-time clap, 808, triplet hats", 128.0, { 0.0, 1.5, 2.75 }, { 2.0 }, 1.0 / 3.0, true },
+                { "trap 140, half-time",                                       140.0, { 0.0, 0.75, 2.5 }, { 2.0 }, 0.5, true },
+                { "boom bap 88",                                                88.0, { 0.0, 0.75, 2.5 }, { 1.0, 3.0 }, 0.5, false },
+                { "house 124",                                                 124.0, { 0.0, 1.0, 2.0, 3.0 }, { 1.0, 3.0 }, 0.5, false },
+                { "R&B 72, 16th hats",                                          72.0, { 0.0, 1.75, 2.5 }, { 1.0, 3.0 }, 0.25, false },
+            };
+            const double fs = 48000.0, tp = juce::MathConstants<double>::twoPi;
+            juce::Random r2 (21);
+            for (auto& gv : grooves)
+            {
+                const double beat = 60.0 / gv.bpm, bar = 4.0 * beat, secs = 30.0;
+                std::vector<float> x ((size_t) (fs * secs), 0.0f);
+                auto add = [&] (double at, double len, const std::function<double (double)>& sig)
+                {
+                    const auto i0 = (size_t) (at * fs);
+                    for (size_t i = 0; i < (size_t) (len * fs) && i0 + i < x.size(); ++i) x[i0 + i] += (float) sig ((double) i / fs);
+                };
+                for (double b0 = 0.0; b0 < secs; b0 += bar)
+                {
+                    for (double k : gv.kicks)
+                    {
+                        add (b0 + k * beat, 0.5, [&] (double t) { double ph = tp * (48.0 * t + 110.0 * 0.02 * (1.0 - std::exp (-t / 0.02))); return std::sin (ph) * std::exp (-t / 0.3) * 0.5; });
+                        if (gv.b808) add (b0 + k * beat, 1.0, [&] (double t) { return std::tanh (2.5 * std::sin (tp * 46.25 * t)) * std::exp (-t / 0.9) * 0.3; });
+                    }
+                    for (double c : gv.claps)
+                        add (b0 + c * beat, 0.3, [&] (double t) { return (r2.nextDouble() - 0.5) * 1.4 * std::exp (-t / 0.12) * 0.5; });
+                    for (double h = 0.0; h < 3.999; h += gv.hatStep)
+                        add (b0 + h * beat, 0.06, [&] (double t) { return (r2.nextDouble() - 0.5) * std::exp (-t / 0.025) * 0.35; });
+                }
+                for (auto& v : x) v = (float) std::tanh (v * 1.2) * 0.6f;
+                visualhzr::TempoKeyCore c;
+                c.prepare (fs);
+                feed (c, x);
+                const auto e = c.estimate();
+                char name[160];
+                std::snprintf (name, sizeof (name), "tempo, groove: %s (shown %.1f / alt %.1f, confidence %.2f)", gv.name, e.bpm, e.altBpm, e.confidence);
+                check (name, e.bpm, gv.bpm, 0.3);
+            }
+        }
+
         // chord progressions, each chord 2 s (a bass note + a triad, with a few harmonics)
         auto chords = [&] (double fs, const std::vector<std::vector<int>>& prog, int repeats)
         {
