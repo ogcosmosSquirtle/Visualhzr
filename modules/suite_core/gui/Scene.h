@@ -98,10 +98,15 @@ struct State
     std::vector<Seed> seeds;                                  // farm close-up: dandelion seeds
     float doseNeedle = 0.0f;
     float gizmo = 0.6f;                    // iso spectrum: the turning axis gizmo               // reactor: the dosimeter's needle (1 = 3.6 R/h, end of scale)
-    juce::Image towerGlow;                 // towers: cached floor glow
-    juce::Colour towerGlowC;
+    juce::Colour towerGlowC;               // towers: the colour the sky + floor glow image was made with
     juce::Image towerFog;                  // towers: cached ground fog
     juce::Colour towerFogC;
+    std::vector<juce::Image> fogBanks;     // towers: the drifting fog banks, one picture each (alpha 1 at the core)
+    juce::Rectangle<int> fogBanksFor;
+    juce::Colour fogBanksC;
+    juce::Colour bakedC;                   // dolphin / reactor: the colour their cached backdrop was made with
+    juce::Rectangle<int> gridBakedFor;     // iso spectrum: the floor grid is in the backdrop for this size
+    juce::Image glowSprite;                // a soft round glow (white, alpha 1 at the centre to 0 at the rim)
     float alleyZ = 0.0f;                     // neon alley: walked distance
     juce::Image noise;                       // test card: snow
     juce::StringArray termLines;             // terminal: the log

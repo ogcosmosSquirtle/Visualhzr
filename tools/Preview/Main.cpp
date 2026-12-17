@@ -289,13 +289,54 @@ public:
             return;
         }
 
+        if (args.contains ("--bench-bg"))
+        {
+            // the background exactly as the workspace's scene thread draws it: 1280x800 at 0.7, with and
+            // without the tiny rotation that keeps glyph drawing off the shared glyph cache
+            for (const auto& t : tm->getAllThemes())
+            {
+                const int W = 1280, H = 800; const float k = 0.7f;
+                double ms[2] {};
+                for (int mode = 0; mode < 2; ++mode)
+                {
+                    juce::Image img (juce::Image::RGB, juce::roundToInt (W * k), juce::roundToInt (H * k), true, juce::SoftwareImageType());
+                    suite::scene::State st; st.softwareImages = true;
+                    suite::scene::Input in;
+                    in.silent = false; in.level = 0.6f; in.low = 0.7f; in.mid = 0.5f; in.high = 0.4f;
+                    for (size_t b = 0; b < in.bands.size(); ++b) in.bands[b] = 0.75f - 0.5f * (float) b / 24.0f + 0.2f * std::sin ((float) b);
+                    double total = 0.0;
+                    for (int i = 0; i < 45; ++i)
+                    {
+                        in.seconds = 10.0 + i / 24.0;
+                        juce::Graphics g (img);
+                        auto tr = juce::AffineTransform::scale (k);
+                        if (mode == 0) tr = tr.rotated (1.0e-6f);
+                        g.addTransform (tr);
+                        g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);     // as the scene thread does
+                        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                        suite::scene::paint (g, { 0.0f, 0.0f, (float) W, (float) H }, t, in, st, t.scene, true, true);
+                        if (i >= 5) total += juce::Time::getMillisecondCounterHiRes() - t0;
+                    }
+                    ms[mode] = total / 40.0;
+                }
+                std::printf ("bg %-14s rotated %6.2f ms   plain scale %6.2f ms\n", t.name.toRawUTF8(), ms[0], ms[1]);
+                std::fflush (stdout);
+            }
+            quit();
+            return;
+        }
+
         if (args.contains ("--bench-scenes"))
         {
             // CPU cost of one frame of every theme scene (full window, panel-sized and background)
             for (const auto& t : tm->getAllThemes())
             {
                 const int kind = t.artKind();
-                for (auto size : { juce::Rectangle<int> (0, 0, 620, 420) })
+                // a panel, the top strip, a tall side window, and the background (at the renderer's ~0.6 scale)
+                const bool allSizes = args.contains ("--all-sizes");
+                std::vector<juce::Rectangle<int>> sizes { { 0, 0, 620, 420 } };
+                if (allSizes) { sizes.push_back ({ 0, 0, 950, 135 }); sizes.push_back ({ 0, 0, 300, 700 }); sizes.push_back ({ 0, 0, 1152, 640 }); }
+                for (auto size : sizes)
                 {
                     juce::Image img (juce::Image::RGB, size.getWidth(), size.getHeight(), true, juce::SoftwareImageType());
                     juce::Graphics g (img);
@@ -312,7 +353,8 @@ public:
                         in.seconds = 10.0 + i / 60.0;
                         in.beat = (i % 20 == 0) ? 1.0f : in.beat * 0.8f;
                         const auto t0 = juce::Time::getMillisecondCounterHiRes();
-                        suite::scene::paint (g, size.toFloat(), t, in, st, kind, size.getWidth() > 1000);
+                        const bool bgSize = size.getWidth() > 1000;
+                        suite::scene::paint (g, size.toFloat(), t, in, st, bgSize ? t.scene : kind, bgSize);
                         if (i >= 5) total += juce::Time::getMillisecondCounterHiRes() - t0;
                     }
                     std::printf ("%-14s %4dx%-4d  %.2f ms/frame\n", t.name.toRawUTF8(), size.getWidth(), size.getHeight(), total / frames);
@@ -335,6 +377,21 @@ public:
                     std::printf ("  %-34s %.2f ms\n", name, (juce::Time::getMillisecondCounterHiRes() - t0) / 30.0);
                 };
                 bench ("linear gradient 1280x720", [&] { g.setGradientFill (juce::ColourGradient (juce::Colours::red, 0, 0, juce::Colours::blue, 0, 720, false)); g.fillRect (0, 0, 1280, 720); });
+                {
+                    // the building blocks a scene can choose between (all onto an opaque software image)
+                    juce::Image argb (juce::Image::ARGB, 1280, 720, true, juce::SoftwareImageType());
+                    { juce::Graphics ag (argb); ag.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.0f), 0, 250, juce::Colours::white.withAlpha (0.35f), 0, 720, false)); ag.fillAll(); }
+                    juce::Image half (juce::Image::ARGB, 640, 360, true, juce::SoftwareImageType());
+                    { juce::Graphics hg (half); hg.drawImage (argb, half.getBounds().toFloat()); }
+                    bench ("ARGB blit 1280x720 (translucent)", [&] { g.drawImageAt (argb, 0, 0); });
+                    bench ("ARGB blit, opacity 0.5", [&] { g.setOpacity (0.5f); g.drawImageAt (argb, 0, 0); g.setOpacity (1.0f); });
+                    bench ("ARGB half-res x2, low quality", [&] { g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality); g.drawImageTransformed (half, juce::AffineTransform::scale (2.0f)); g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality); });
+                    bench ("ARGB half-res x2, medium quality", [&] { g.drawImageTransformed (half, juce::AffineTransform::scale (2.0f)); });
+                    bench ("translucent linear gradient fill", [&] { g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.0f), 0, 250, juce::Colours::white.withAlpha (0.35f), 0, 720, false)); g.fillRect (0, 0, 1280, 720); });
+                    bench ("translucent radial gradient fill", [&] { g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.3f), 640, 360, juce::Colours::white.withAlpha (0.0f), 1000, 360, true)); g.fillRect (0, 0, 1280, 720); });
+                    bench ("translucent solid fillRect", [&] { g.setColour (juce::Colours::white.withAlpha (0.2f)); g.fillRect (0, 0, 1280, 720); });
+                    bench ("translucent solid ellipse 700", [&] { g.setColour (juce::Colours::white.withAlpha (0.2f)); g.fillEllipse (290, 10, 700, 700); });
+                }
                 bench ("image blit 1280x720", [&] { g.drawImageAt (src, 0, 0); });
                 juce::Path p; p.startNewSubPath (0, 300); for (int i = 0; i < 1700; ++i) p.lineTo ((float) (i % 1280), 300.0f + (float) ((i * 37) % 200));
                 bench ("stroke 1700 segs w=3.5", [&] { g.setColour (juce::Colours::cyan.withAlpha (0.2f)); g.strokePath (p, juce::PathStrokeType (3.5f)); });

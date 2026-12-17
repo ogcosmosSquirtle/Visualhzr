@@ -690,6 +690,9 @@ private:
             {
                 juce::Graphics g (work);
                 g.addTransform (juce::AffineTransform::scale ((float) iw / (float) j.w, (float) ih / (float) j.h).rotated (1.0e-6f));
+                // the scenes' cached pictures (skies, walls, glows) are smooth: in this scaled layer they are
+                // resampled without filtering, at half the cost (a backdrop behind the panels shows no difference)
+                g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
                 suite::scene::paint (g, { 0.0f, 0.0f, (float) j.w, (float) j.h }, j.theme, j.in, state, j.kind, true, j.characters);
             }
             auto done = work.createCopy();            // the UI shows this copy while the next one is drawn

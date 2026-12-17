@@ -311,6 +311,18 @@ namespace
     //  road, highs on the far sides; past the music rows a grid plain runs on
     //  to the horizon under a haze, so the land never ends.
     //==========================================================================
+    /** Lines made of separate straight segments (no joints between them): each segment a thin quad, all
+        filled at once - the same picture as strokePath with butt ends, without the stroker's cost (the
+        stroker was most of the terrain's cost: 40 % of Hyperdrive alone). */
+    void fillSegments (juce::Graphics& g, const std::vector<juce::Line<float>>& segs, float width)
+    {
+        if (segs.empty()) return;
+        Path p;
+        p.preallocateSpace ((int) segs.size() * 16);
+        for (const auto& l : segs) p.addLineSegment (l, width);
+        g.fillPath (p);
+    }
+
     struct TerrainLook
     {
         Colour line, hot, ground, pulse, haze;
@@ -392,22 +404,19 @@ namespace
         {
             g.setColour (L.ground);
             g.fillRect (Rectangle<float> (r.getX() - L.extend, horizonY, r.getWidth() + 2.0f * L.extend, fillBottom - horizonY));
-            Path grid;
+            std::vector<juce::Line<float>> grid;
+            grid.reserve (75);
             const float colStep = 2.0f * L.halfWidth / (float) (cols - 1);
             for (int k = -30; k <= 30; ++k)
-            {
-                grid.startNewSubPath (project ((float) k * colStep, 0.0f, zFar));
-                grid.lineTo (project ((float) k * colStep, 0.0f, 400.0f));
-            }
+                grid.push_back ({ project ((float) k * colStep, 0.0f, zFar), project ((float) k * colStep, 0.0f, 400.0f) });
             const float frac = st.scroll / spacing;
             for (int k = 1; k < 13; ++k)
             {
                 const float z = zFar * std::pow (1.2f, (float) k - frac);
-                grid.startNewSubPath (project (-2000.0f, 0.0f, z));
-                grid.lineTo (project (2000.0f, 0.0f, z));
+                grid.push_back ({ project (-2000.0f, 0.0f, z), project (2000.0f, 0.0f, z) });
             }
             g.setColour (L.line.withAlpha (0.2f));
-            g.strokePath (grid, juce::PathStrokeType (0.7f));
+            fillSegments (g, grid, 0.7f);
             g.setColour (L.line.withAlpha (0.6f));
             g.fillRect (r.getX() - L.extend, horizonY - 0.5f, r.getWidth() + 2.0f * L.extend, 1.0f);     // horizon line
         }
@@ -461,19 +470,18 @@ namespace
 
             // lines: cool where it is low, hot (alt colour) on the crests
             const float fade = 1.0f - (float) i / (float) numRows;
-            Path cool, hot;
+            std::vector<juce::Line<float>> cool, hot;
+            cool.reserve (2 * cols); hot.reserve (2 * cols);
             for (int c = 1; c < cols; ++c)
             {
-                auto& path = (hs[(size_t) c] + hs[(size_t) c - 1]) * 0.5f > hotLevel ? hot : cool;
-                path.startNewSubPath (pts[(size_t) c - 1]);
-                path.lineTo (pts[(size_t) c]);
+                auto& segs = (hs[(size_t) c] + hs[(size_t) c - 1]) * 0.5f > hotLevel ? hot : cool;
+                segs.push_back ({ pts[(size_t) c - 1], pts[(size_t) c] });
             }
             if (havePrev)
                 for (int c = 0; c < cols; ++c)
                 {
-                    auto& path = (hs[(size_t) c] + prevH[(size_t) c]) * 0.5f > hotLevel ? hot : cool;
-                    path.startNewSubPath (pts[(size_t) c]);
-                    path.lineTo (prev[(size_t) c]);
+                    auto& segs = (hs[(size_t) c] + prevH[(size_t) c]) * 0.5f > hotLevel ? hot : cool;
+                    segs.push_back ({ pts[(size_t) c], prev[(size_t) c] });
                 }
             const auto coolCol = L.line.interpolatedWith (L.pulse, pulse);
             const auto hotCol  = L.hot.interpolatedWith (juce::Colours::white, 0.25f * pulse);
@@ -481,14 +489,14 @@ namespace
             if (i < L.glowRows || pulse > 0.05f)       // glow on the nearest rows and on the beat wave
             {
                 g.setColour (coolCol.withAlpha ((0.10f + 0.25f * pulse) * juce::jmax (fade, pulse)));
-                g.strokePath (cool, juce::PathStrokeType (w * 3.0f));
+                fillSegments (g, cool, w * 3.0f);
                 g.setColour (hotCol.withAlpha (0.25f * juce::jmax (fade, 0.4f)));
-                g.strokePath (hot, juce::PathStrokeType (w * 3.5f));
+                fillSegments (g, hot, w * 3.5f);
             }
             g.setColour (coolCol.withAlpha (juce::jmin (1.0f, 0.25f + 0.65f * fade + 0.5f * pulse)));
-            g.strokePath (cool, juce::PathStrokeType (w));
+            fillSegments (g, cool, w);
             g.setColour (hotCol.withAlpha (juce::jmin (1.0f, 0.45f + 0.55f * fade)));
-            g.strokePath (hot, juce::PathStrokeType (w * 1.15f));
+            fillSegments (g, hot, w * 1.15f);
 
             // sparks on the highest peaks of the nearest rows
             if (i < 12)
@@ -693,9 +701,10 @@ namespace
                 renderFighterWorld (lg, r, in, st, t, horizon, centre, ext, bg);
             }
 
+            // (the resampling quality is the caller's: smooth in the Art monitor, the cheap kind in the
+            // background layer, where the panels sit in front)
             juce::Graphics::ScopedSaveState ss (g);
             g.reduceClipRegion (r.toNearestInt());
-            g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
             g.drawImageTransformed (st.layer, juce::AffineTransform::scale (1.0f / k)
                                                   .translated (layerArea.getPosition().toFloat())
                                                   .rotated (st.roll, centre.x, centre.y));
@@ -775,22 +784,50 @@ namespace
     //==========================================================================
     //  5  DOLPHIN: car-stereo dot display, a dolphin riding the sound waves
     //==========================================================================
-    void lcdDot (juce::Graphics& g, Point<float> p, float d, Colour c)   { g.setColour (c); g.fillRect (p.x - d * 0.5f, p.y - d * 0.5f, d, d); }
+    /** The lit LCD dots of a frame, gathered by colour and filled one list per colour at the end: a few
+        fills instead of hundreds (each a full path fill in the rotated background layer). */
+    struct DotBatch
+    {
+        std::vector<std::pair<juce::uint32, juce::RectangleList<float>>> lists;
+        void add (Point<float> p, float d, Colour c)
+        {
+            const auto argb = c.getARGB();
+            for (auto& l : lists)
+                if (l.first == argb) { l.second.addWithoutMerging ({ p.x - d * 0.5f, p.y - d * 0.5f, d, d }); return; }
+            lists.push_back ({ argb, {} });
+            lists.back().second.addWithoutMerging ({ p.x - d * 0.5f, p.y - d * 0.5f, d, d });
+        }
+        void flush (juce::Graphics& g)
+        {
+            for (auto& l : lists) { g.setColour (Colour (l.first)); g.fillRectList (l.second); }
+            lists.clear();
+        }
+    };
 
     void paintDolphinSea (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg, bool characters)
     {
         const auto c = t[Role::beam], alt = t[Role::beamAlt], scr = t[Role::screen];
-        g.setColour (scr);
-        g.fillRect (r);
         const bool tall = r.getHeight() > r.getWidth() * 1.3f;
         const float d = juce::jlimit (2.0f, 4.0f, (tall ? r.getWidth() * 2.5f : r.getHeight()) / 110.0f);     // dot size
         const float pitch = d * 1.6f;
 
-        // unlit LCD matrix
-        g.setColour (c.withAlpha (0.045f));
-        for (float y = r.getY() + pitch * 0.5f; y < r.getBottom(); y += pitch * 2.0f)
-            for (float x = r.getX() + pitch * 0.5f; x < r.getRight(); x += pitch * 2.0f)
-                g.fillRect (x, y, d, d);
+        // the screen and its unlit LCD matrix: thousands of dots that never change, drawn once into a
+        // picture (drawn every frame they cost up to 30 ms in the rotated background layer)
+        if (skyNeedsUpdate (st, r) || st.bakedC != c)
+        {
+            st.bakedC = c;
+            st.sky = newImage (st, juce::Image::RGB, r.toNearestInt(), false);
+            juce::Graphics bg2 (st.sky);
+            bg2.fillAll (scr);
+            bg2.setColour (c.withAlpha (0.045f));
+            juce::RectangleList<float> dots;
+            for (float y = pitch * 0.5f; y < r.getHeight(); y += pitch * 2.0f)
+                for (float x = pitch * 0.5f; x < r.getWidth(); x += pitch * 2.0f)
+                    dots.addWithoutMerging ({ x, y, d, d });
+            bg2.fillRectList (dots);
+        }
+        g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
+        DotBatch dots;
 
         // car-stereo spectrum: 16 dot bars along the top, with falling peak dots
         {
@@ -811,7 +848,7 @@ namespace
                     const bool on = k < lit, peak = k == peakRow && peakRow > 0;
                     if (! on && ! peak) continue;
                     for (float x = top.getX() + (float) b * bw + pitch * 0.5f; x < top.getX() + (float) (b + 1) * bw - pitch * 0.6f; x += pitch)
-                        lcdDot (g, { x, top.getBottom() - (float) k * pitch }, d, (k > rowsN * 3 / 4 || peak) ? alt : c.withAlpha (0.85f));
+                        dots.add ({ x, top.getBottom() - (float) k * pitch }, d, (k > rowsN * 3 / 4 || peak) ? alt : c.withAlpha (0.85f));
                 }
             }
         }
@@ -828,11 +865,11 @@ namespace
                 const float u = (x - r.getX()) / r.getWidth();
                 const int k = juce::jlimit (0, 63, (int) (std::fmod (u + st.seaPhase * 0.1f * (float) (layer + 1), 1.0f) * 63.0f));
                 const float y = y0 + in.wave[(size_t) k] * amp + std::sin (u * 9.0f + st.seaPhase * 2.0f + (float) layer) * amp * 0.4f;
-                lcdDot (g, { x, y }, d, c.withAlpha (0.75f - 0.2f * (float) layer));
+                dots.add ({ x, y }, d, c.withAlpha (0.75f - 0.2f * (float) layer));
             }
         }
 
-        if (! characters) return;
+        if (! characters) { dots.flush (g); return; }
 
         // the dolphin swims along and leaps on the beats
         st.dolphinX += st.dt * (0.05f + 0.08f * in.level);
@@ -859,7 +896,7 @@ namespace
         {
             const auto p = p0.transformedBy (pose);
             const bool under = p.y > water + 2.0f;
-            lcdDot (g, p, d * 0.85f, under ? c.withAlpha (0.15f) : c);
+            dots.add (p, d * 0.85f, under ? c.withAlpha (0.15f) : c);
         }
         // splash when it dives back in
         const float sp = 1.0f - (float) (in.seconds - st.splash) / 0.6f;
@@ -868,8 +905,9 @@ namespace
             {
                 const float a = pi * (0.1f + 0.8f * (float) i / 8.0f);
                 const float rr = size * (0.4f + 0.6f * (1.0f - sp));
-                lcdDot (g, { x + size * 0.3f - std::cos (a) * rr, water - std::sin (a) * rr * sp }, d, alt.withAlpha (sp));
+                dots.add ({ x + size * 0.3f - std::cos (a) * rr, water - std::sin (a) * rr * sp }, d, alt.withAlpha (sp));
             }
+        dots.flush (g);
         juce::ignoreUnused (bg);
     }
 
@@ -878,10 +916,13 @@ namespace
     //==========================================================================
     const char* const comicWords[] = { "BOOM!", "BAM!", "POW!", "WHAM!", "THUD!", "BLAM!" };
 
+    /** The comic's paper with its Ben-Day dots, as one opaque picture (paper + a see-through dot layer
+        on top of it every frame cost a third of the scene). */
     void makeHalftone (State& st, Rectangle<int> size, const Theme& t)
     {
-        st.halftone = newImage (st, juce::Image::ARGB, size, true);
+        st.halftone = newImage (st, juce::Image::RGB, size, false);
         juce::Graphics g (st.halftone);
+        g.fillAll (t[Role::chassis]);
         const auto dot = t[Role::beamAlt].withAlpha (0.55f);
         const auto dot2 = t[Role::accent].withAlpha (0.45f);
         const float step = 9.0f;
@@ -1251,15 +1292,14 @@ namespace
         const auto ink = Colour (0xff111111);
         const auto yellow = t[Role::warn], red = t[Role::accent];
 
-        g.setColour (paper);
-        g.fillRect (r);
         const auto key = r.toNearestInt();
         if (! st.halftone.isValid() || st.cachedFor.getWidth() != key.getWidth() || st.cachedFor.getHeight() != key.getHeight())
         {
             st.cachedFor = key;
             makeHalftone (st, key, t);
         }
-        g.drawImageAt (st.halftone, key.getX(), key.getY());
+        g.drawImageAt (st.halftone, key.getX(), key.getY());           // the paper and its dots
+        juce::ignoreUnused (paper);
 
         // speed lines radiating from the villain
         const Point<float> focus { bg ? r.getRight() - r.getWidth() * 0.2f : r.getCentreX(), r.getY() + r.getHeight() * 0.42f };
@@ -2414,8 +2454,17 @@ namespace
     {
         const auto deep = t[Role::screen].interpolatedWith (Colour (0xff020617), 0.5f);
         const auto glowC = t[Role::beam], alt = t[Role::beamAlt];
-        if (skyNeedsUpdate (st, r))
+        // the sky and the glow on the floor in one picture (made again only for a new size or colour)
+        if (skyNeedsUpdate (st, r) || st.towerGlowC != glowC)
+        {
+            st.towerGlowC = glowC;
             st.sky = gradientImage (st, r.toNearestInt(), deep, deep.interpolatedWith (glowC, 0.18f), 1.0f);
+            juce::Graphics gg (st.sky);
+            const auto lr = st.sky.getBounds().toFloat();
+            gg.setGradientFill (juce::ColourGradient (glowC.withAlpha (0.18f), lr.getCentreX(), lr.getHeight() * 0.62f,
+                                                      glowC.withAlpha (0.0f), 0.0f, lr.getBottom(), true));
+            gg.fillAll();
+        }
         g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
         // a starry sky, twinkling (denser towards the top)
         for (int i = 0; i < 150; ++i)
@@ -2511,25 +2560,10 @@ namespace
                 if (toEye.x < 0.0f) { tris.push_back ({ p3, p0, q0, side }); tris.push_back ({ p3, q0, q3, side }); }   // -x face
                 tris.push_back ({ q0, q1, q2, top });  tris.push_back ({ q0, q2, q3, top });
             }
-        // floor glow (a radial gradient over the whole view: cached, it only changes with the size or colour)
-        {
-            const auto sz = r.getSmallestIntegerContainer().withZeroOrigin();
-            if (! st.towerGlow.isValid() || st.towerGlow.getBounds() != sz || st.towerGlowC != glowC)
-            {
-                st.towerGlow = newImage (st, juce::Image::ARGB, sz, true);
-                st.towerGlowC = glowC;
-                juce::Graphics gg (st.towerGlow);
-                const auto lr = sz.toFloat();
-                gg.setGradientFill (juce::ColourGradient (glowC.withAlpha (0.18f), lr.getCentreX(), lr.getHeight() * 0.62f,
-                                                          glowC.withAlpha (0.0f), 0.0f, lr.getBottom(), true));
-                gg.fillAll();
-            }
-            g.drawImageAt (st.towerGlow, (int) r.getX(), (int) r.getY());
-        }
         r3d::Light light;
         light.direction = { 0.3f, 1.0f, -0.5f };
         light.ambient = 0.7f;
-        r3d::drawTriangles (g, cam, tris, light, glowC.withAlpha (0.25f), 0.6f);
+        r3d::drawTriangles (g, cam, tris, light, glowC.withAlpha (0.25f), 0.6f, true);
 
         // a light fog lying among the feet of the towers, drifting slowly
         {
@@ -2545,22 +2579,43 @@ namespace
                                                           mist.withAlpha (0.34f), 0.0f, fr.getBottom(), false));
                 fg.fillAll();
             }
-            g.drawImageAt (st.towerFog, (int) r.getX(), (int) r.getY());
-            // drifting banks: wide, flat and soft-edged (a radial fade), whatever the window's shape
+            // (the fog starts at 35 % of the height: only that band is drawn)
+            const int fogTop = (int) ((float) sz.getHeight() * 0.35f);
+            g.drawImage (st.towerFog, (int) r.getX(), (int) r.getY() + fogTop, sz.getWidth(), sz.getHeight() - fogTop,
+                         0, fogTop, sz.getWidth(), sz.getHeight() - fogTop);
+            // drifting banks: wide, flat and soft-edged (a radial fade), whatever the window's shape - each
+            // made once as a picture (a stretched radial gradient per frame was a third of the scene's cost)
             const auto mist = juce::Colours::white.interpolatedWith (glowC, 0.5f);
             const float unit = juce::jmin (r.getWidth(), r.getHeight());
-            for (int i = 0; i < 8; ++i)
+            const float bw = juce::jmax (r.getWidth() * 1.1f, unit * 1.6f);
+            if (st.fogBanks.size() != 8 || st.fogBanksFor != sz || st.fogBanksC != mist)
             {
-                const float drift = std::fmod ((float) in.seconds * (0.008f + 0.006f * hash (i)) + hash (i * 13), 1.6f) - 0.3f;
-                const float cx = r.getX() + r.getWidth() * drift;
-                const float cy = r.getY() + r.getHeight() * (0.45f + 0.47f * hash (i * 5));
-                const float w = juce::jmax (r.getWidth() * 1.1f, unit * 1.6f), h = unit * (0.12f + 0.1f * hash (i * 9));
-                const auto a = mist.withAlpha (0.1f + 0.05f * in.low);
-                juce::ColourGradient fade (a, cx, cy, a.withAlpha (0.0f), cx, cy - h * 0.5f, true);
+                st.fogBanks.clear();
+                st.fogBanksFor = sz;
+                st.fogBanksC = mist;
+                for (int i = 0; i < 8; ++i)
+                {
+                    const float h = unit * (0.12f + 0.1f * hash (i * 9));
+                    auto img = newImage (st, juce::Image::ARGB, Rectangle<float> (bw, h).getSmallestIntegerContainer(), true);
+                    juce::Graphics bgfx (img);
+                    const float cx = bw * 0.5f, cy = h * 0.5f;
+                    bgfx.setGradientFill (juce::ColourGradient (mist, cx, cy, mist.withAlpha (0.0f), cx, cy - h * 0.5f, true));
+                    bgfx.addTransform (juce::AffineTransform::scale (bw / h, 1.0f, cx, cy));     // the round fade stretched flat
+                    bgfx.fillEllipse (cx - h * 0.5f, cy - h * 0.5f, h, h);
+                    st.fogBanks.push_back (img);
+                }
+            }
+            {
                 juce::Graphics::ScopedSaveState ss (g);
-                g.setGradientFill (fade);
-                g.addTransform (juce::AffineTransform::scale (w / h, 1.0f, cx, cy));     // the round fade stretched flat
-                g.fillEllipse (cx - h * 0.5f, cy - h * 0.5f, h, h);
+                g.setOpacity (0.1f + 0.05f * in.low);
+                for (int i = 0; i < 8; ++i)
+                {
+                    const float drift = std::fmod ((float) in.seconds * (0.008f + 0.006f * hash (i)) + hash (i * 13), 1.6f) - 0.3f;
+                    const float cx = r.getX() + r.getWidth() * drift;
+                    const float cy = r.getY() + r.getHeight() * (0.45f + 0.47f * hash (i * 5));
+                    const auto& img = st.fogBanks[(size_t) i];
+                    g.drawImageAt (img, juce::roundToInt (cx - (float) img.getWidth() * 0.5f), juce::roundToInt (cy - (float) img.getHeight() * 0.5f));
+                }
             }
         }
 
@@ -3344,27 +3399,38 @@ namespace
 
     void dosimeter (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, float unit, float sh);
 
+    /** A soft round glow (col at the centre fading to nothing at radius).  (A cached alpha picture
+        stretched to size was measured slower than the radial gradient here: the gradient stays.) */
+    void softGlow (juce::Graphics& g, State& st, Point<float> centre, float radius, Colour col)
+    {
+        juce::ignoreUnused (st);
+        if (radius < 0.5f || col.getAlpha() == 0) return;
+        g.setGradientFill (juce::ColourGradient (col, centre, col.withAlpha (0.0f), centre.translated (radius, 0.0f), true));
+        g.fillEllipse (Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (centre));
+    }
+
     void paintReactor (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         const auto hot = t[Role::accent], beam = t[Role::beam], alt = t[Role::beamAlt];
         const auto dark = t[Role::chassis].interpolatedWith (juce::Colours::black, 0.55f);
-        if (skyNeedsUpdate (st, r))
-            st.sky = gradientImage (st, r.toNearestInt(), dark.darker (0.4f), dark.interpolatedWith (hot, 0.08f), 1.0f);
-        g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
-
         const float unit = juce::jmin (r.getWidth(), r.getHeight());
         const auto c = r.getCentre().translated (0.0f, bg ? 0.0f : unit * 0.02f);
 
-        // the back wall: a hex lattice, lit by the core
+        // the back wall: a hex lattice, lit by the core - the wall never changes, so it is drawn into the
+        // backdrop picture once (stroked every frame it was a quarter of the scene's cost)
+        if (skyNeedsUpdate (st, r) || st.bakedC != t[Role::chassisEdge].interpolatedWith (hot, 0.5f))
         {
+            st.bakedC = t[Role::chassisEdge].interpolatedWith (hot, 0.5f);
+            st.sky = gradientImage (st, r.toNearestInt(), dark.darker (0.4f), dark.interpolatedWith (hot, 0.08f), 1.0f);
+            juce::Graphics wg (st.sky);
             Path hex;
             const float hs = unit * 0.07f;
             const float hw = hs * 1.732f;
             for (int row = -1; row * hs * 1.5f < r.getHeight() + hs; ++row)
                 for (int col = -1; col * hw < r.getWidth() + hw; ++col)
                 {
-                    const float x = r.getX() + (float) col * hw + (row % 2 == 0 ? 0.0f : hw * 0.5f);
-                    const float y = r.getY() + (float) row * hs * 1.5f;
+                    const float x = (float) col * hw + (row % 2 == 0 ? 0.0f : hw * 0.5f);
+                    const float y = (float) row * hs * 1.5f;
                     for (int k = 0; k < 6; ++k)
                     {
                         const float a0 = pi / 6.0f + (float) k * pi / 3.0f, a1 = a0 + pi / 3.0f;
@@ -3372,12 +3438,12 @@ namespace
                         hex.lineTo (x + std::cos (a1) * hs, y + std::sin (a1) * hs);
                     }
                 }
-            g.setColour (t[Role::chassisEdge].withAlpha (0.35f));
-            g.strokePath (hex, juce::PathStrokeType (1.0f));
-            const float R = unit * (0.55f + 0.25f * in.low);
-            g.setGradientFill (juce::ColourGradient (hot.withAlpha (0.18f + 0.22f * in.level), c, hot.withAlpha (0.0f), c.translated (R, 0.0f), true));
-            g.fillEllipse (Rectangle<float> (R * 2.0f, R * 2.0f).withCentre (c));
+            wg.setColour (t[Role::chassisEdge].withAlpha (0.35f));
+            wg.strokePath (hex, juce::PathStrokeType (1.0f));
         }
+        g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
+        // the core lighting the wall, breathing with the bass
+        softGlow (g, st, c, unit * (0.55f + 0.25f * in.low), hot.withAlpha (0.18f + 0.22f * in.level));
 
         // electrodes around the core, pointing at it
         const int electrodes = 6;
@@ -3456,11 +3522,7 @@ namespace
         {
             const float cr = unit * (0.07f + 0.05f * in.low + 0.03f * in.beat);
             for (int k = 3; k >= 1; --k)
-            {
-                const float R = cr * (1.0f + 0.9f * (float) k);
-                g.setGradientFill (juce::ColourGradient (hot.withAlpha (0.35f / (float) k), c, hot.withAlpha (0.0f), c.translated (R, 0.0f), true));
-                g.fillEllipse (Rectangle<float> (R * 2.0f, R * 2.0f).withCentre (c));
-            }
+                softGlow (g, st, c, cr * (1.0f + 0.9f * (float) k), hot.withAlpha (0.35f / (float) k));
             g.setGradientFill (juce::ColourGradient (juce::Colours::white, c, hot, c.translated (cr, 0.0f), true));
             g.fillEllipse (Rectangle<float> (cr * 2.0f, cr * 2.0f).withCentre (c));
             // plasma swirling around it
@@ -4037,13 +4099,20 @@ namespace
         const auto c0 = t[Role::meterLow], c1 = t[Role::meterMid], c2 = t[Role::meterHigh];
         auto heat = [&] (float v) { return v < 0.5f ? c0.interpolatedWith (c1, v * 2.0f) : c1.interpolatedWith (c2, (v - 0.5f) * 2.0f); };
 
-        // floor grid
+        // floor grid: it never moves, so it goes into the backdrop picture once (stroked every frame it was
+        // a fifth of the scene's cost); this first frame draws it too
+        if (st.gridBakedFor != st.skyFor)
         {
-            Path grid;
-            for (int b = 0; b <= bands; ++b) { grid.startNewSubPath (iso ((float) b, 0, 0)); grid.lineTo (iso ((float) b, (float) depth, 0)); }
-            for (int j = 0; j <= depth; ++j) { grid.startNewSubPath (iso (0, (float) j, 0)); grid.lineTo (iso ((float) bands, (float) j, 0)); }
+            std::vector<juce::Line<float>> grid;
+            for (int b = 0; b <= bands; ++b) grid.push_back ({ iso ((float) b, 0, 0), iso ((float) b, (float) depth, 0) });
+            for (int j = 0; j <= depth; ++j) grid.push_back ({ iso (0, (float) j, 0), iso ((float) bands, (float) j, 0) });
             g.setColour (ink.withAlpha (0.12f));
-            g.strokePath (grid, juce::PathStrokeType (0.8f));
+            fillSegments (g, grid, 0.8f);
+            juce::Graphics sg (st.sky);
+            sg.addTransform (juce::AffineTransform::translation (-r.getX(), -r.getY()));
+            sg.setColour (ink.withAlpha (0.12f));
+            fillSegments (sg, grid, 0.8f);
+            st.gridBakedFor = st.skyFor;
         }
         // blocks, back to front (j = 0 is the oldest row, at the back)
         const float gap = 0.12f;
@@ -4067,8 +4136,11 @@ namespace
                                      iso (i1, j1, 0).x, iso (i1, j1, 0).y, iso (i0, j1, 0).x, iso (i0, j1, 0).y);
                 rp.addQuadrilateral (iso (i1, j0, hgt).x, iso (i1, j0, hgt).y, iso (i1, j1, hgt).x, iso (i1, j1, hgt).y,
                                      iso (i1, j1, 0).x, iso (i1, j1, 0).y, iso (i1, j0, 0).x, iso (i1, j0, 0).y);
-                g.setColour (left);  g.fillPath (lp);
-                g.setColour (right); g.fillPath (rp);
+                if (hgt > 2.5f)            // a block barely off the floor: its sides are slivers the top covers
+                {
+                    g.setColour (left);  g.fillPath (lp);
+                    g.setColour (right); g.fillPath (rp);
+                }
                 g.setColour (top);   g.fillPath (tp);
             }
         }
@@ -5920,7 +5992,11 @@ namespace
         g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
         g.drawImage (st.noise, r);
         g.setColour (Colour (0x1a000000));
-        for (float y = r.getY(); y < r.getBottom(); y += 2.0f) g.fillRect (r.getX(), y, r.getWidth(), 1.0f);
+        {
+            juce::RectangleList<float> lines;           // one fill for every scanline (not one each)
+            for (float y = r.getY(); y < r.getBottom(); y += 2.0f) lines.addWithoutMerging ({ r.getX(), y, r.getWidth(), 1.0f });
+            g.fillRectList (lines);
+        }
         if (bg) return;
 
         // the reticle, the lock on the big hits, telemetry

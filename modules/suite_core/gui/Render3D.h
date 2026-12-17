@@ -65,7 +65,7 @@ struct Light
 
 /** Flat-shaded triangles, back to front.  Optional thin edges (wireframe over the fill). */
 inline void drawTriangles (juce::Graphics& g, const Camera& cam, const std::vector<Tri>& tris, const Light& light,
-                           juce::Colour edge = {}, float edgeWidth = 0.0f)
+                           juce::Colour edge = {}, float edgeWidth = 0.0f, bool edgesInOnePass = false)
 {
     struct Item { float depth; juce::Point<float> p[3]; juce::Colour c; };
     std::vector<Item> items;
@@ -111,14 +111,24 @@ inline void drawTriangles (juce::Graphics& g, const Camera& cam, const std::vect
         g.fillPath (p);
         if (edgeWidth > 0.0f)
         {
-            // the three edges as thin quads, filled once (no stroker, no joints)
-            e.clear();
+            // the three edges as thin quads, filled once (no stroker, no joints); with edgesInOnePass
+            // they are gathered and drawn after every fill, in a single pass (for see-through shapes,
+            // where the order does not show: one fill instead of one per triangle)
+            if (! edgesInOnePass) e.clear();
             e.addLineSegment ({ it.p[0], it.p[1] }, edgeWidth);
             e.addLineSegment ({ it.p[1], it.p[2] }, edgeWidth);
             e.addLineSegment ({ it.p[2], it.p[0] }, edgeWidth);
-            g.setColour (edge);
-            g.fillPath (e);
+            if (! edgesInOnePass)
+            {
+                g.setColour (edge);
+                g.fillPath (e);
+            }
         }
+    }
+    if (edgesInOnePass && ! e.isEmpty())
+    {
+        g.setColour (edge);
+        g.fillPath (e);
     }
 }
 
