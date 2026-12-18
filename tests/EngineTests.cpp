@@ -77,8 +77,10 @@ static int keyScan (int argc, char** argv)
         juce::AudioBuffer<float> buf ((int) reader->numChannels, 4096);
         std::vector<float> mono (4096);
         std::printf ("%s\n", f.getFileNameWithoutExtension().toRawUTF8());
-        double nextReport = 5.0;
+        double nextReport = 5.0, nextEstimate = 1.0;
         juce::String keys;
+        visualhzr::TempoKeyCore::KeyHold hold;      // as the panel: an estimate every second through the hold
+        visualhzr::TempoKeyCore::Result held;
         for (juce::int64 pos = 0; pos < reader->lengthInSamples; pos += 4096)
         {
             const int n = (int) std::min<juce::int64> (4096, reader->lengthInSamples - pos);
@@ -86,21 +88,91 @@ static int keyScan (int argc, char** argv)
             for (int i = 0; i < n; ++i)
                 mono[(size_t) i] = buf.getNumChannels() > 1 ? 0.5f * (buf.getSample (0, i) + buf.getSample (1, i)) : buf.getSample (0, i);
             c.process (mono.data(), n);
+            if (c.streamSeconds() >= nextEstimate)
+            {
+                nextEstimate += 1.0;
+                held = c.estimate();
+                if (std::getenv ("VISUALHZR_NOHOLD") == nullptr) hold.apply (held, c.streamSeconds());
+            }
             if (c.streamSeconds() >= nextReport)
             {
                 nextReport += 5.0;
-                const auto r = c.estimate();
+                const auto r = held;
                 keys << (r.key >= 0 ? visualhzr::TempoKeyCore::keyName (r.key, r.minor).replace (" major", "").replace (" minor", "m") : juce::String ("--"))
                      << "(" << juce::String (r.keyConfidence, 2) << ") ";
             }
         }
-        const auto r = c.estimate();
+        auto r = c.estimate();
+        if (std::getenv ("VISUALHZR_NOHOLD") == nullptr) hold.apply (r, c.streamSeconds());
         std::printf ("  over time: %s\n  final: %s%s  conf %.2f  tuning %+.1f c   bpm %.1f (alt %.1f, conf %.2f)\n  chroma:",
                      keys.toRawUTF8(), visualhzr::TempoKeyCore::keyName (r.key, r.minor).toRawUTF8(), r.relativeAsLikely ? " (or relative)" : (r.parallelAsLikely ? " (or parallel)" : ""),
                      r.keyConfidence, r.tuningCents, r.bpm, r.altBpm, r.confidence);
         for (auto v : r.chroma) std::printf (" %.2f", v);
+        std::printf ("\n  bass:");
+        for (auto v : r.bass) std::printf (" %.2f", v);
         std::printf ("\n");
     }
+    return 0;
+}
+
+/** VisualhzrTests --tempo-precision : grooves placed sample-exactly at known tempos (as a DAW renders
+    them), the estimate printed every few seconds with three decimals - to see the error, not just pass. */
+static int tempoPrecision()
+{
+    const double tp = juce::MathConstants<double>::twoPi;
+    struct Groove { const char* name; std::vector<double> kicks, claps; double hatStep; bool b808; };
+    const Groove grooves[] = {
+        { "four on the floor", { 0.0, 1.0, 2.0, 3.0 }, { 1.0, 3.0 }, 0.5, false },
+        { "trap half-time",    { 0.0, 0.75, 2.5 },     { 2.0 },      0.5, true },
+        { "trap dotted",       { 0.0, 1.5, 2.75 },     { 2.0 },      1.0 / 3.0, true },
+    };
+    double worst = 0.0;
+    for (double fs : { 44100.0, 48000.0 })
+        for (double bpm : { 140.0, 128.0, 93.0, 174.0, 120.0, 86.0, 150.0, 100.0, 100.5, 127.5 })
+            for (auto& gv : grooves)
+            {
+                const double secs = 30.0;
+                std::vector<float> x ((size_t) (fs * secs), 0.0f);
+                juce::Random r2 (7);
+                // every hit at the sample a sequencer would put it on: round (beat position * samples per beat)
+                const double spb = 60.0 / bpm * fs;
+                auto add = [&] (double beatPos, double len, const std::function<double (double)>& sig)
+                {
+                    const auto i0 = (size_t) std::llround (beatPos * spb);
+                    for (size_t i = 0; i < (size_t) (len * fs) && i0 + i < x.size(); ++i) x[i0 + i] += (float) sig ((double) i / fs);
+                };
+                const double totalBeats = secs * bpm / 60.0;
+                for (double b0 = 0.0; b0 < totalBeats; b0 += 4.0)
+                {
+                    for (double k : gv.kicks)
+                    {
+                        add (b0 + k, 0.5, [&] (double t) { double ph = tp * (48.0 * t + 110.0 * 0.02 * (1.0 - std::exp (-t / 0.02))); return std::sin (ph) * std::exp (-t / 0.3) * 0.5; });
+                        if (gv.b808) add (b0 + k, 1.0, [&] (double t) { return std::tanh (2.5 * std::sin (tp * 46.25 * t)) * std::exp (-t / 0.9) * 0.3; });
+                    }
+                    for (double c : gv.claps)
+                        add (b0 + c, 0.3, [&] (double t) { return (r2.nextDouble() - 0.5) * 1.4 * std::exp (-t / 0.12) * 0.5; });
+                    for (double h = 0.0; h < 3.999; h += gv.hatStep)
+                        add (b0 + h, 0.06, [&] (double t) { return (r2.nextDouble() - 0.5) * std::exp (-t / 0.025) * 0.35; });
+                }
+                for (auto& v : x) v = (float) std::tanh (v * 1.2) * 0.6f;
+                visualhzr::TempoKeyCore c;
+                c.prepare (fs);
+                juce::String line;
+                double next = 8.0;
+                for (size_t i = 0; i < x.size(); i += 512)
+                {
+                    c.process (x.data() + i, (int) std::min<size_t> (512, x.size() - i));
+                    if (c.streamSeconds() >= next)
+                    {
+                        next += 4.0;
+                        const auto e = c.estimate();
+                        line << juce::String (e.bpm, 3) << " ";
+                        if (c.streamSeconds() > 11.0) worst = std::max (worst, std::abs ((double) e.bpm - bpm));
+                    }
+                }
+                std::printf ("%5.0f Hz  %6.1f  %-18s %s\n", fs, bpm, gv.name, line.toRawUTF8());
+            }
+    std::printf ("worst error after 11 s: %.3f BPM\n", worst);
     return 0;
 }
 
@@ -111,6 +183,7 @@ int main (int argc, char** argv)
     // MeterEngine holds ~250 KB of history buffers: tests keep them on the heap
     // (Windows threads only have 1 MB of stack)
     if (argc > 2 && juce::String (argv[1]) == "--keyscan") return keyScan (argc, argv);
+    if (argc > 1 && juce::String (argv[1]) == "--tempo-precision") return tempoPrecision();
     if (argc > 1) return analyseFiles (argc, argv);
 
     const double twoPi = juce::MathConstants<double>::twoPi;
@@ -391,8 +464,9 @@ int main (int argc, char** argv)
             double got = r.bpm;
             if (std::abs (got - tc.bpm) > 1.0 && std::abs (r.altBpm - tc.bpm) < 1.0) got = r.altBpm;
             char name[96];
-            std::snprintf (name, sizeof (name), "tempo %.1f BPM drums @ %.1f kHz (shown %.1f / alt %.1f)", tc.bpm, tc.fs / 1000.0, r.bpm, r.altBpm);
-            check (name, got, tc.bpm, 0.3);
+            std::snprintf (name, sizeof (name), "tempo %.1f BPM drums @ %.1f kHz (shown %.2f / alt %.2f)", tc.bpm, tc.fs / 1000.0, r.bpm, r.altBpm);
+            // a whole tempo (what a DAW plays) must read exactly; a half one within a twentieth
+            check (name, got, tc.bpm, std::abs (tc.bpm - std::round (tc.bpm)) < 1.0e-9 ? 0.01 : 0.06);
         }
 
         // no rhythm at all (steady noise): it must not claim a tempo with confidence
@@ -446,8 +520,8 @@ int main (int argc, char** argv)
                 feed (c, x);
                 const auto e = c.estimate();
                 char name[160];
-                std::snprintf (name, sizeof (name), "tempo, groove: %s (shown %.1f / alt %.1f, confidence %.2f)", gv.name, e.bpm, e.altBpm, e.confidence);
-                check (name, e.bpm, gv.bpm, 0.3);
+                std::snprintf (name, sizeof (name), "tempo, groove: %s (shown %.2f / alt %.2f, confidence %.2f)", gv.name, e.bpm, e.altBpm, e.confidence);
+                check (name, e.bpm, gv.bpm, 0.01);
             }
         }
 

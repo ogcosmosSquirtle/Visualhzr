@@ -740,15 +740,32 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         }
         g.setColour (accent.withAlpha (0.15f + 0.85f * glow));
         g.fillEllipse (light);
+        // in a DAW the project tempo is known exactly: when what is heard agrees with it (or with its half
+        // or double), the DAW's own figure is shown; when it does not (a reference track at its own tempo),
+        // what is heard is shown, and the project tempo beside it
+        const double host = proc.hostBpm.load (std::memory_order_relaxed);
+        double bpmShown = res.bpm, altShown = res.altBpm;
+        bool fromHost = false;
+        if (has && host > 0.0)
+            for (double f : { 1.0, 0.5, 2.0 })
+                if (std::abs (res.bpm / (host * f) - 1.0) < 0.012)
+                {
+                    bpmShown = host * f;
+                    if (altShown > 0.0) altShown = bpmShown * (altShown > bpmShown ? 2.0 : 0.5);
+                    fromHost = true;
+                    break;
+                }
         auto big = b.removeFromTop (b.getHeight() * 0.62f);
         const float size = juce::jlimit (16.0f, 64.0f, juce::jmin (big.getHeight() * 0.85f, big.getWidth() * 0.28f));
         g.setFont (suite::mono (size, true));
-        g.setColour (has ? (unsure ? dim : beamC) : dim.withAlpha (0.4f));
-        g.drawFittedText (has ? juce::String (res.bpm, 1) : "---.-", big.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+        g.setColour (has ? (unsure && ! fromHost ? dim : beamC) : dim.withAlpha (0.4f));
+        g.drawFittedText (has ? juce::String (bpmShown, 1) : "---.-", big.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
         auto line = b.removeFromTop (14.0f);
         g.setFont (suite::labelFont (9.0f, true));
         g.setColour (text);
-        g.drawText ("BPM" + juce::String (has && res.altBpm > 0.0f ? "   or " + juce::String (res.altBpm, 1) + " (half/double)" : ""), line, juce::Justification::centredLeft);
+        juce::String note = has && altShown > 0.0 ? "   or " + juce::String (altShown, 1) + " (half/double)" : juce::String();
+        if (host > 0.0) note << (fromHost ? "   = DAW tempo" : "   DAW " + juce::String (host, 1));
+        g.drawFittedText ("BPM" + note, line.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
         b.removeFromTop (4.0f);
         if (has) confBar (b.removeFromTop (8.0f), res.confidence, unsure ? "UNSURE" : "CONFIDENCE");
     }

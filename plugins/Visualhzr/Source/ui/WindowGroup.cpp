@@ -4,6 +4,60 @@
 namespace visualhzr
 {
 
+//==============================================================================
+std::vector<WindowGlider::Glide>& WindowGlider::glides()
+{
+    static std::vector<Glide> g;
+    return g;
+}
+
+void WindowGlider::glide (juce::Component* c, juce::Rectangle<int> target, double ms)
+{
+    if (c == nullptr) return;
+    auto& g = glides();
+    g.erase (std::remove_if (g.begin(), g.end(), [c] (const Glide& x) { return x.c == c || x.c == nullptr; }), g.end());
+    if (c->getBounds() == target) return;
+    g.push_back ({ c, c->getBounds(), target, juce::Time::getMillisecondCounterHiRes(), juce::jmax (1.0, ms) });
+}
+
+void WindowGlider::cancel (juce::Component* c, bool jumpToEnd)
+{
+    auto& g = glides();
+    for (auto& x : g)
+        if (x.c == c && jumpToEnd && x.c != nullptr) x.c->setBounds (x.to);
+    g.erase (std::remove_if (g.begin(), g.end(), [c] (const Glide& x) { return x.c == c || x.c == nullptr; }), g.end());
+}
+
+bool WindowGlider::isGliding (const juce::Component* c)
+{
+    for (auto& x : glides()) if (x.c == c) return true;
+    return false;
+}
+
+bool WindowGlider::any()   { return ! glides().empty(); }
+
+void WindowGlider::step()
+{
+    static double lastStep = 0.0;
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (now - lastStep < 2.0) return;          // every window calls this on its frame: once is enough
+    lastStep = now;
+    auto& g = glides();
+    for (auto& x : g)
+    {
+        if (x.c == nullptr) continue;
+        const double t = juce::jlimit (0.0, 1.0, (now - x.t0) / x.ms);
+        const double e = 1.0 - std::pow (1.0 - t, 3.0);                 // ease out (cubic): it settles gently
+        auto lerp = [e] (int a, int b) { return juce::roundToInt ((double) a + ((double) b - (double) a) * e); };
+        const juce::Rectangle<int> b (lerp (x.from.getX(), x.to.getX()), lerp (x.from.getY(), x.to.getY()),
+                                      lerp (x.from.getWidth(), x.to.getWidth()), lerp (x.from.getHeight(), x.to.getHeight()));
+        if (b != x.c->getBounds()) x.c->setBounds (b);
+        if (t >= 1.0) x.ms = -1.0;
+    }
+    g.erase (std::remove_if (g.begin(), g.end(), [] (const Glide& x) { return x.c == nullptr || x.ms < 0.0; }), g.end());
+}
+
+
 static int marginOf (const juce::Component& c)   { return (int) c.getProperties().getWithDefault ("vhzLiquidMargin", 0); }
 
 juce::Rectangle<int> WindowGroupDrag::bodyOf (const juce::Component& c)
@@ -139,15 +193,14 @@ void WindowGroupDrag::begin (juce::Component& dragged, const std::vector<juce::C
 
 void WindowGroupDrag::undoInsert (bool animated)
 {
-    auto& animator = juce::Desktop::getInstance().getAnimator();
     for (auto* c : shifted)
         for (auto& [o, start] : others)
             if (o == c)
             {
-                if (animated) animator.animateComponent (c, start, 1.0f, 160, false, 0.4, 1.6);
-                else          animator.cancelAnimation (c, false);
+                if (animated) WindowGlider::glide (c, start, 220.0);
+                else          WindowGlider::cancel (c);
             }
-    if (! members.empty()) animator.cancelAnimation (members.front().first, false);
+    if (! members.empty()) WindowGlider::cancel (members.front().first);
     shifted.clear();
     inserting = false;
     insertPlan = {};
@@ -240,10 +293,9 @@ bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
     if (inserting && plan == insertPlan) return true;
 
     undoInsert (false);
-    auto& animator = juce::Desktop::getInstance().getAnimator();
     auto glide = [&] (juce::Component* c, juce::Rectangle<int> target)
     {
-        animator.animateComponent (c, target, 1.0f, 160, false, 0.4, 1.6);        // a short, eased slide
+        WindowGlider::glide (c, target, 240.0);                                     // a short slide, easing into place
     };
     for (auto i : after)
         for (auto& [o, start] : others)
@@ -303,7 +355,23 @@ void WindowGroupDrag::drag (juce::Point<int> mouse)
         if (tryInsert (primaryBody)) return;
         if (inserting) undoInsert (true);       // the others glide back
     }
-    auto move = delta + (snapping ? snapOffset (primaryBody, targets) : juce::Point<int>());
+    // the magnet pulls gradually: nothing at the edge of its reach, the whole way when close - the window
+    // glides onto its neighbour instead of jumping (what is left is finished with a glide on release)
+    juce::Point<int> pull;
+    pendingSnap = {};
+    if (snapping)
+    {
+        const auto full = snapOffset (primaryBody, targets);
+        auto part = [] (int d)
+        {
+            const float a = (float) std::abs (d) / (float) snapDistance;          // 0 = there .. 1 = edge of the reach
+            const float k = juce::jlimit (0.0f, 1.0f, (1.0f - a) / 0.6f);         // full pull in the nearer 40 %
+            return juce::roundToInt ((float) d * k * k * (3.0f - 2.0f * k));
+        };
+        pull = { part (full.x), part (full.y) };
+        pendingSnap = full - pull;
+    }
+    auto move = delta + pull;
 
     // the whole group stays on the screen the dragged window is on
     juce::Rectangle<int> groupBody;
@@ -322,6 +390,11 @@ void WindowGroupDrag::drag (juce::Point<int> mouse)
 
 void WindowGroupDrag::end()
 {
+    // released inside the magnet's reach: the rest of the way, as a glide
+    if (pendingSnap != juce::Point<int>() && ! inserting)
+        for (auto& [c, start] : members)
+            WindowGlider::glide (c, c->getBounds() + pendingSnap, 160.0);
+    pendingSnap = {};
     primary = nullptr;
     members.clear();
     targets.clear();

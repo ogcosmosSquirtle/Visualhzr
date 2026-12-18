@@ -69,6 +69,7 @@ private:
     void undoInsert (bool animated);
 
     juce::Component* primary = nullptr;
+    juce::Point<int> pendingSnap;                                             // the part of the magnet's pull not yet applied
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> members;   // moved together (start bounds)
     std::vector<juce::Rectangle<int>> targets;                                // everything else (bodies)
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> others;    // everything else (start bounds)
@@ -76,6 +77,30 @@ private:
     juce::Point<int> startMouse;
     bool snapping = true, inserting = false;
     juce::String insertPlan;                                                  // which slot is being opened
+};
+
+//==============================================================================
+/**
+    Window glides driven by the screen's own refresh (the detached windows step it from their
+    vertical-blank callback), with a curve that slows down into place: JUCE's animator moved them
+    50 times a second on a 60 or 144 Hz screen - a slight judder - and its curves ended fast.
+*/
+class WindowGlider
+{
+public:
+    /** Glides `c` to `target` (screen bounds) over `ms`, easing out; a glide already running for it
+        continues from where it is. */
+    static void glide (juce::Component* c, juce::Rectangle<int> target, double ms = 240.0);
+    /** Stops a glide where it is now (or at its end). */
+    static void cancel (juce::Component* c, bool jumpToEnd = false);
+    static bool isGliding (const juce::Component* c);
+    static bool any();
+    /** One step for every glide (called once per screen frame; extra calls in the same frame do nothing). */
+    static void step();
+
+private:
+    struct Glide { juce::Component::SafePointer<juce::Component> c; juce::Rectangle<int> from, to; double t0, ms; };
+    static std::vector<Glide>& glides();
 };
 
 //==============================================================================

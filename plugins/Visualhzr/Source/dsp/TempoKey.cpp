@@ -118,6 +118,7 @@ void TempoKeyCore::analyseChroma()
     {
         // sound after two seconds of silence: a new song, start the key afresh
         chromaAcc.fill (0.0);
+        bassAcc.fill (0.0);
         chromaWeight = 0.0;
         tuneRe = tuneIm = 0.0;
     }
@@ -212,6 +213,16 @@ void TempoKeyCore::analyseChroma()
     const double decay = std::exp (-0.2 / 45.0);
     for (size_t i = 0; i < 12; ++i) chromaAcc[i] = chromaAcc[i] * decay + c[i] / total;
     chromaWeight = chromaWeight * decay + 1.0;
+    {
+        std::array<double, 12> b {};
+        double bt = 0.0;
+        for (int m = 40; m <= 55; ++m)                                      // E2 .. G3
+        {
+            const double v = semis[(size_t) (m - m0)];
+            b[(size_t) (m % 12)] += v; bt += v;
+        }
+        for (size_t i = 0; i < 12; ++i) bassAcc[i] = bassAcc[i] * decay + (bt > 0.0 ? b[i] / bt : 0.0);
+    }
 }
 
 //==============================================================================
@@ -311,6 +322,56 @@ TempoKeyCore::Result TempoKeyCore::estimate() const
                 sumW += h; sumP += h * p / k;
                 period = sumP / sumW;                      // each step refines where to look next
             }
+            // the period, fitted finely: a comb of beats laid along the whole window (onsets slightly blurred
+            // so it can sit between hops), the period and phase that collect the most onset strength.  The
+            // peaks of the autocorrelation alone left up to 0.05 BPM of error (a DAW's 140 could show 139.9)
+            {
+                std::vector<float> sm (M, 0.0f);
+                {
+                    const float k3[] = { 0.06f, 0.24f, 0.4f, 0.24f, 0.06f };           // ~1.5 hops of blur
+                    for (int i = 0; i < (int) M; ++i)
+                    {
+                        float acc2 = 0.0f;
+                        for (int j = -2; j <= 2; ++j)
+                            acc2 += k3[j + 2] * d[(size_t) juce::jlimit (0, (int) M - 1, i + j)];
+                        sm[(size_t) i] = acc2;
+                    }
+                }
+                auto at = [&] (double t)
+                {
+                    const int i = (int) std::floor (t);
+                    if (i < 0 || i + 1 >= (int) M) return 0.0;
+                    const double f = t - (double) i;
+                    return (double) sm[(size_t) i] * (1.0 - f) + (double) sm[(size_t) i + 1] * f;
+                };
+                auto comb = [&] (double T)             // the best phase's sum, for period T (in hops)
+                {
+                    double bestSum = 0.0;
+                    for (double ph = 0.0; ph < T; ph += 0.25)
+                    {
+                        double s2 = 0.0;
+                        for (double t = (double) M - 1.0 - ph; t >= 0.0; t -= T) s2 += at (t);
+                        bestSum = juce::jmax (bestSum, s2);
+                    }
+                    return bestSum;
+                };
+                double bestT = period, bestC = comb (period);
+                for (int step = -30; step <= 30; ++step)                              // +-0.6 %, 0.02 % steps
+                {
+                    const double T = period * (1.0 + 0.0002 * (double) step);
+                    const double cv = comb (T);
+                    if (cv > bestC) { bestC = cv; bestT = T; }
+                }
+                period = bestT;
+                // music made in a DAW runs at a whole tempo: when the nearest whole BPM fits as well as the
+                // finest estimate (within what the window can tell apart), that is what is shown
+                const double whole = std::round (bpmFor (period));
+                if (whole >= 55.0 && whole <= 220.0 && std::abs (whole - bpmFor (period)) < 0.25)
+                {
+                    const double Tw = 60.0 / (whole * hopSeconds);
+                    if (comb (Tw) >= 0.985 * bestC) period = Tw;
+                }
+            }
             res.bpm = (float) bpmFor (period);
 
             // confidence: how clearly the tempo beats every rival that is not its own half or double
@@ -362,6 +423,11 @@ TempoKeyCore::Result TempoKeyCore::estimate() const
         double mx = 0.0;
         for (auto v : chromaAcc) mx = juce::jmax (mx, v);
         for (size_t i = 0; i < 12; ++i) res.chroma[i] = mx > 0.0 ? (float) (chromaAcc[i] / mx) : 0.0f;
+        {
+            double bm = 0.0;
+            for (auto v : bassAcc) bm = juce::jmax (bm, v);
+            for (size_t i = 0; i < 12; ++i) res.bass[i] = bm > 0.0 ? (float) (bassAcc[i] / bm) : 0.0f;
+        }
 
         static const double major[12] = { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 };
         static const double minor[12] = { 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17 };
@@ -385,6 +451,7 @@ TempoKeyCore::Result TempoKeyCore::estimate() const
             r[(size_t) k] = pearson (k < 12 ? major : minor, k % 12);
             if (r[(size_t) k] > r[(size_t) best]) best = k;
         }
+        for (int k = 0; k < 24; ++k) res.keyScores[(size_t) k] = (float) r[(size_t) k];
         res.key = best % 12;
         res.minor = best >= 12;
         // the relative major / minor has the very same notes: not a rival, but worth saying when close
@@ -401,6 +468,30 @@ TempoKeyCore::Result TempoKeyCore::estimate() const
         res.tuningCents = (float) (std::atan2 (tuneIm, tuneRe) / juce::MathConstants<double>::twoPi * 100.0);
     }
     return res;
+}
+
+void TempoKeyCore::KeyHold::apply (Result& res, double now)
+{
+    if (res.key < 0) { reset(); return; }                 // nothing yet, or a new song
+    const auto& sc = res.keyScores;
+    const int best = res.minor ? 12 + res.key : res.key;
+    if (shown < 0 || res.secondsHeard < 10.0f) shown = best;       // the first seconds: still taking shape, no holding
+    if (best == shown) challenger = -1;
+    else
+    {
+        if (challenger != best) { challenger = best; since = now; }
+        const float lead = sc[(size_t) best] - sc[(size_t) shown];
+        if ((now - since >= 4.0 && lead > 0.01f) || lead > 0.06f) { shown = best; challenger = -1; }
+    }
+    if (shown == best) return;
+    // the key held on screen, with its own relative / parallel notes
+    res.key = shown % 12;
+    res.minor = shown >= 12;
+    const float r1 = sc[(size_t) shown];
+    const int rel = res.minor ? (res.key + 3) % 12 : 12 + (res.key + 9) % 12;
+    const int par = res.minor ? res.key : 12 + res.key;
+    res.relativeAsLikely = std::abs (r1 - sc[(size_t) rel]) < 0.05f || sc[(size_t) rel] > r1;
+    res.parallelAsLikely = std::abs (r1 - sc[(size_t) par]) < 0.05f || sc[(size_t) par] > r1;
 }
 
 juce::String TempoKeyCore::keyName (int key, bool minor)

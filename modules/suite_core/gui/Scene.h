@@ -83,6 +83,8 @@ struct State
     std::vector<juce::Path> trails;                 // vector scope afterglow
     float morph = 0.0f;                             // vector scope: shape morph
     float wireSpeed = 0.35f, wireSize = 0.32f, wireWobble = 0.0f, wireGlow = 0.0f;   // vector scope: eased motion
+    float wireKick = 0.0f;                                                          // vector scope: the beat's push
+    std::array<float, 24> wireBands {};                                             // vector scope: eased spectrum
     std::array<float, 6> knobs {};                  // vector scope: the front panel knobs
     float spin = 0.0f, tunnelZ = 0.0f, gear = 0.0f, piston = 0.0f, gauge = 0.0f;
     struct Spark { float x = 0, y = 0, vx = 0, vy = 0; double start = 0; };

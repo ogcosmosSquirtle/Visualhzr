@@ -150,7 +150,11 @@ void LiquidField::paint (juce::Graphics& g, const juce::Component& w, const suit
         // just merged: like two drops coalescing, the liquid surges out at both ends of the
         // seam and rings down; a flash runs along the seam.  Then nothing: one block.
         const auto u = (float) juce::jlimit (0.0, 1.0, (now - l.touchStart) / mergeMs);
-        const auto ring = std::exp (-4.0f * u) * std::abs (std::sin (u * juce::MathConstants<float>::pi * 3.2f));
+        // a smooth surge and ring-down: rises softly (no jump at the touch), sways twice and settles to exactly
+        // nothing (|sin| made sharp kinks at each zero - the drop seemed to bounce)
+        const float attack = juce::jlimit (0.0f, 1.0f, u / 0.16f);
+        const auto ring = attack * attack * (3.0f - 2.0f * attack) * std::exp (-3.0f * u) * std::sqrt (1.0f - u)
+                          * (0.72f + 0.28f * std::cos (juce::MathConstants<float>::twoPi * 2.0f * u));
         const auto bulge = juce::jmax (2.0f, M) * 1.1f * ring;
         const auto spread = juce::jmax (6.0f, M * 1.6f) * (0.6f + 0.4f * ring);
 

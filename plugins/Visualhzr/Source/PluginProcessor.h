@@ -80,6 +80,7 @@ public:
     juce::Component* getMiniBar() const noexcept { return miniBar.get(); }
 
     std::atomic<bool> hostIsPlaying { false };
+    std::atomic<double> hostBpm { 0.0 };          // the DAW's project tempo, when it gives one (0 = none: standalone)
 
     //==========================================================================
     /** Panels pulled out of the plugin window into their own windows (anywhere on

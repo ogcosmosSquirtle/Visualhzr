@@ -3919,10 +3919,18 @@ namespace
         // lurch), the waveform swells it as a whole (pushing each edge's ends by different samples tore the
         // shape apart), and a change of shape fades the old one out before the new one fades in (both at
         // full brightness read as two shapes mixed)
-        st.wireSpeed  = smooth (st.wireSpeed, 0.3f + 0.45f * in.mid, st.dt, 900.0f);
-        st.wireSize   = smooth (st.wireSize, 0.3f + 0.07f * in.low, st.dt, 350.0f);
-        st.wireWobble = smooth (st.wireWobble, 0.07f * juce::jlimit (0.0f, 1.0f, in.level), st.dt, 250.0f);
+        // it follows the music in the open, every motion eased (quick up, slower down) so it never lurches:
+        // the size breathes with the level and jumps a little on the beat, the bass ripples it, each vertex
+        // reaches out with the band of the spectrum it points at, the spin speeds up with the mids
+        auto follow = [&] (float cur, float target, float upMs, float downMs) { return smooth (cur, target, st.dt, target > cur ? upMs : downMs); };
+        const float lvl = in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.level);
+        st.wireSpeed  = follow (st.wireSpeed, 0.25f + 1.3f * in.mid, 250.0f, 700.0f);
+        st.wireSize   = follow (st.wireSize, 0.22f + 0.11f * lvl, 70.0f, 300.0f);
+        st.wireWobble = follow (st.wireWobble, 0.03f + 0.17f * juce::jlimit (0.0f, 1.0f, in.low), 60.0f, 260.0f);
+        st.wireKick   = juce::jmax (in.silent ? 0.0f : in.beat, st.wireKick - st.dt * 3.0f);
         st.wireGlow   = juce::jmax (in.beat, st.wireGlow - st.dt * 2.5f);
+        for (size_t b = 0; b < 24; ++b)
+            st.wireBands[b] = follow (st.wireBands[b], in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.bands[b]), 60.0f, 220.0f);
         st.morph += st.dt * 0.055f;                      // a new shape every ~18 s
         st.spin += st.dt * st.wireSpeed;
         const auto& shapes = wireShapes();
@@ -3930,13 +3938,19 @@ namespace
         const float mf = juce::jlimit (0.0f, 1.0f, (std::fmod (st.morph, 1.0f) - 0.85f) / 0.15f);    // ~2.7 s change
         const float alphaA = juce::jlimit (0.0f, 1.0f, 1.0f - mf * 1.8f), alphaB = juce::jlimit (0.0f, 1.0f, mf * 1.8f - 0.8f);
         const float ax = st.spin * 0.55f, ay = st.spin, az = st.spin * 0.21f;
-        const float scale = juce::jmin (grat.getWidth(), grat.getHeight()) * st.wireSize;
+        const float scale = juce::jmin (grat.getWidth(), grat.getHeight()) * st.wireSize * (1.0f + 0.12f * st.wireKick * st.wireKick);
         const auto cc = grat.getCentre();
         auto project = [&] (r3d::V3 v, float grow)
         {
-            // a slow ripple round the shape: the same for every edge meeting at a vertex, so it stays whole
-            const float ripple = std::sin (3.0f * std::atan2 (v.z, v.x) + 2.0f * v.y + st.spin * 1.7f);
-            v = v * (grow * (1.0f + st.wireWobble * ripple));
+            // a ripple round the shape and the spectrum pulling each vertex out along its direction: both depend
+            // on the vertex alone (not on the edge being drawn), so the shape always stays whole
+            const float azim = std::atan2 (v.z, v.x);
+            const float ripple = std::sin (3.0f * azim + 2.0f * v.y + st.spin * 1.7f);
+            const float u = (azim / pi + 1.0f) * 0.5f;                              // 0..1 around the vertical axis
+            const float bandPos = juce::jlimit (0.0f, 22.999f, (0.5f + 0.5f * v.y) * 11.0f + u * 12.0f);
+            const int bi = (int) bandPos;
+            const float band = st.wireBands[(size_t) bi] + (st.wireBands[(size_t) bi + 1] - st.wireBands[(size_t) bi]) * (bandPos - (float) bi);
+            v = v * (grow * (1.0f + st.wireWobble * ripple + 0.22f * band));
             v = v.rotatedX (ax).rotatedY (ay).rotatedZ (az);
             const float persp = 1.0f / (1.0f + v.z * 0.25f);
             return Point<float> (cc.x + v.x * scale * persp, cc.y - v.y * scale * persp);
@@ -4423,7 +4437,7 @@ namespace
     }
 
     /** Bottom right of the reactor: a field dosimeter.  Loud music pins its needle at the end of the
-        scale, 3.6 R/h ("not great, not terrible"); a clip sends it off the chart: 15 000 R/h. */
+        scale, 3.6 R/h; a clip sends it off the chart: 15 000 R/h. */
     void dosimeter (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, float unit, float sh)
     {
         const float w = juce::jlimit (92.0f, 150.0f, unit * 0.30f), h = w * 0.66f;
@@ -4499,9 +4513,10 @@ namespace
             const auto cap = Rectangle<float> (box.getX() - w * 0.4f, box.getY() - h * 0.24f, w * 1.4f, h * 0.2f);
             g.setFont (mono (juce::jmax (7.5f, h * 0.13f), true));
             g.setColour (juce::Colours::black.withAlpha (0.55f));
-            g.fillRect (cap.withSizeKeepingCentre (juce::jmin (cap.getWidth(), textWidth (g.getCurrentFont(), crisis ? "IT'S NOT 3.6. IT'S 15 000." : "NOT GREAT, NOT TERRIBLE.") + 10.0f), cap.getHeight()).withRightX (box.getRight()));
+            const juce::String verdict = crisis ? "OFF SCALE" : "MAX DOSE";
+            g.fillRect (cap.withSizeKeepingCentre (juce::jmin (cap.getWidth(), textWidth (g.getCurrentFont(), verdict) + 10.0f), cap.getHeight()).withRightX (box.getRight()));
             g.setColour (crisis ? t[Role::bad] : Colour (0xffd9d4b8));
-            g.drawFittedText (crisis ? "IT'S NOT 3.6. IT'S 15 000." : "NOT GREAT, NOT TERRIBLE.", cap.toNearestInt().withRightX ((int) box.getRight()).reduced (4, 0),
+            g.drawFittedText (verdict, cap.toNearestInt().withRightX ((int) box.getRight()).reduced (4, 0),
                               juce::Justification::centredRight, 1, 0.6f);
         }
     }

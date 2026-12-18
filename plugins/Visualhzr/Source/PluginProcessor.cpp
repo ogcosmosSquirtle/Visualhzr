@@ -86,9 +86,14 @@ void VisualhzrProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 void VisualhzrProcessor::handleTransport()
 {
     bool playing = false;
+    double bpm = 0.0;
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
+        {
             playing = pos->getIsPlaying();
+            if (auto b = pos->getBpm()) bpm = *b;
+        }
+    hostBpm.store (isStandalone() || bpm < 20.0 || bpm > 999.0 ? 0.0 : bpm, std::memory_order_relaxed);
 
     if (playing && ! wasPlaying && autoResetOnPlay.load (std::memory_order_relaxed))
         engine.requestReset();   // fresh integrated loudness every time you press play
@@ -543,7 +548,6 @@ void VisualhzrProcessor::arrangeFloating (Edge edge)
 
     int pos = row ? area.getCentreX() - sum / 2 : area.getCentreY() - sum / 2;
     pos = juce::jmax (row ? area.getX() : area.getY(), pos);
-    auto& animator = juce::Desktop::getInstance().getAnimator();
     juce::Rectangle<int> line;
     for (size_t i = 0; i < wins.size(); ++i)
     {
@@ -555,7 +559,7 @@ void VisualhzrProcessor::arrangeFloating (Edge edge)
         pos += along[i];
         line = line.isEmpty() ? body : line.getUnion (body);
         const int m = (int) wins[i]->getProperties().getWithDefault ("vhzLiquidMargin", 0);
-        animator.animateComponent (wins[i], body.expanded (m), 1.0f, 280, false, 0.4, 1.6);
+        WindowGlider::glide (wins[i], body.expanded (m), 320.0);          // in step with the screen, easing into place
     }
     // the mini bar steps out of the way
     if (miniBar != nullptr)
@@ -568,7 +572,7 @@ void VisualhzrProcessor::arrangeFloating (Edge edge)
             if (edge == Edge::left)   mb.setX (line.getRight() + 8);
             if (edge == Edge::right)  mb.setX (line.getX() - mb.getWidth() - 8);
             const int m = (int) miniBar->getProperties().getWithDefault ("vhzLiquidMargin", 0);
-            animator.animateComponent (miniBar.get(), WindowGroupDrag::keepOnScreen (mb.expanded (m), m), 1.0f, 280, false, 0.4, 1.6);
+            juce::Desktop::getInstance().getAnimator().animateComponent (miniBar.get(), WindowGroupDrag::keepOnScreen (mb.expanded (m), m), 1.0f, 320, false, 1.6, 0.0);
         }
     }
     juce::Timer::callAfterDelay (330, [this, alive = juce::WeakReference<VisualhzrProcessor> (this)]

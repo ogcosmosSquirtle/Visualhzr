@@ -38,6 +38,7 @@ void TempoKeyAnalyzer::run()
             fs = proc.engine.getSampleRate();
             core.prepare (fs);
             recentBpm.clear();
+            keyHold.reset();
             readPos = ring.getWritePosition();
             const juce::SpinLock::ScopedLockType sl (lock);
             result = {};
@@ -71,6 +72,7 @@ void TempoKeyAnalyzer::run()
                 if (std::abs (res.bpm - med) / med < 0.03f) res.bpm = med;
                 else res.confidence *= 0.6f;                  // it is changing: less sure
             }
+            keyHold.apply (res, core.streamSeconds());
             // the time base for the beat light: the UI compares it with the same clock
             res.lastBeatSeconds = res.lastBeatSeconds - core.streamSeconds() + now / 1000.0;
             const juce::SpinLock::ScopedLockType sl (lock);

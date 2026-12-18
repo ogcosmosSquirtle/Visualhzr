@@ -53,9 +53,22 @@ public:
         bool parallelAsLikely = false;             // the same tonic in the other mode fits almost as well
         float tuningCents = 0.0f;                  // the music's A against 440 Hz, in cents
         std::array<float, 12> chroma {};           // pitch-class energy, max = 1
+        std::array<float, 12> bass {};             // the bass line's pitch classes, max = 1
+        std::array<float, 24> keyScores {};        // fit of each key (0..11 major, 12..23 minor)
         float secondsHeard = 0.0f;                 // audio with sound in it, analysed so far
     };
     Result estimate() const;
+
+    /** Steadiness for the key on screen: a key that fits about as well as the one shown (its relative, its
+        fifth) only takes over once it has led for a few seconds, or at once when it clearly leads -
+        the reading no longer flips back and forth between two keys that share their notes. */
+    struct KeyHold
+    {
+        int shown = -1, challenger = -1;
+        double since = 0.0;
+        void reset()   { shown = challenger = -1; since = 0.0; }
+        void apply (Result& res, double nowSeconds);
+    };
 
     double streamSeconds() const noexcept   { return (double) samplesIn / fs; }
 
@@ -84,6 +97,7 @@ private:
     std::unique_ptr<juce::dsp::FFT> chromaFft;
     std::vector<float> chromaWindow, chromaFrame;
     std::array<double, 12> chromaAcc {};
+    std::array<double, 12> bassAcc {};             // the bass line (E2..G3) as pitch classes: where the tonic usually sits
     double chromaWeight = 0.0;
     double tuneRe = 0.0, tuneIm = 0.0;             // circular mean of the peaks' offsets from the 440 grid
     int silentChroma = 0;                          // chroma frames of silence in a row
@@ -111,6 +125,7 @@ private:
     TempoKeyCore::Result result;
     std::atomic<bool> restartRequested { false };
     std::deque<float> recentBpm;
+    TempoKeyCore::KeyHold keyHold;
 };
 
 } // namespace visualhzr

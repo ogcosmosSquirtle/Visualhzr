@@ -31,7 +31,7 @@ public:
 
     static constexpr int floatingMargin = 12;   // transparent margin of detached monitors
     static constexpr int reach = 64;            // px: where the attraction starts
-    static constexpr double mergeMs = 650.0;    // length of the merge animation
+    static constexpr double mergeMs = 760.0;    // length of the merge animation
 
 private:
     struct Link
