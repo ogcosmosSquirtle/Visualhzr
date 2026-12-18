@@ -16,6 +16,9 @@ namespace visualhzr
     - Shift + drag moves only that window: take it out of the group or
       re-arrange the group.  Alt + drag moves without the magnet.
     - Joining is aligned by the top of the windows.
+    - On release a window that joins a group lines up with the window it touches: next to it, the same
+      top and height (a row keeps one height); above or below it, the same left edge and width (a column
+      keeps one width).  A whole group dropped next to another only lines up (no resizing).
 */
 class WindowGroupDrag
 {
@@ -46,6 +49,12 @@ public:
         stored by the window in the "vhzLiquidMargin" property).  Windows touch body to body. */
     static juce::Rectangle<int> bodyOf (const juce::Component& c);
     static void setMargin (juce::Component& c, int margin)   { c.getProperties().set ("vhzLiquidMargin", margin); }
+    /** The smallest body the window may have (a window joining a group never gets smaller than this). */
+    static void setMinBody (juce::Component& c, juce::Point<int> minBody)
+    {
+        c.getProperties().set ("vhzMinBodyW", minBody.x);
+        c.getProperties().set ("vhzMinBodyH", minBody.y);
+    }
 
     /** Window bounds moved (not resized) so that the body stays inside the screen it is on. */
     static juce::Rectangle<int> keepOnScreen (juce::Rectangle<int> windowBounds, int margin);
@@ -67,6 +76,11 @@ private:
         move apart to make room, and it slots in (top-aligned).  Returns true if it is inserting. */
     bool tryInsert (juce::Rectangle<int> draggedBody);
     void undoInsert (bool animated);
+    /** The drag offset moved so the whole group stays on the screen the dragged window is on. */
+    juce::Point<int> keepMoveOnScreen (juce::Point<int> move) const;
+    /** Where the moved windows come to rest (window bounds, in `rest`): lined up with the neighbour
+        they join, and a single window takes its row's height or its column's width. */
+    void settle (std::vector<juce::Rectangle<int>>& rest) const;
 
     juce::Component* primary = nullptr;
     juce::Point<int> pendingSnap;                                             // the part of the magnet's pull not yet applied

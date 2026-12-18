@@ -59,6 +59,10 @@ void WindowGlider::step()
 
 
 static int marginOf (const juce::Component& c)   { return (int) c.getProperties().getWithDefault ("vhzLiquidMargin", 0); }
+static juce::Point<int> minBodyOf (const juce::Component& c)
+{
+    return { (int) c.getProperties().getWithDefault ("vhzMinBodyW", 60), (int) c.getProperties().getWithDefault ("vhzMinBodyH", 40) };
+}
 
 juce::Rectangle<int> WindowGroupDrag::bodyOf (const juce::Component& c)
 {
@@ -179,7 +183,10 @@ void WindowGroupDrag::begin (juce::Component& dragged, const std::vector<juce::C
 
     const auto group = solo ? std::vector<juce::Component*> { &dragged } : groupOf (dragged, all);
     for (auto* c : group)
+    {
+        WindowGlider::cancel (c);              // picked up while still settling: it stops where it is
         members.push_back ({ c, c->getScreenBounds() });
+    }
     others.clear();
     shifted.clear();
     inserting = false;
@@ -267,6 +274,10 @@ bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
         else if (hi <= best->pos + 2) before.push_back (i);
         else return false;
     }
+    // it slots into the row with the row's height (into a column with the column's width)
+    const auto minBody = minBodyOf (*members.front().first);
+    if (best->vertical) D.setHeight (juce::jmax (minBody.y, best->a.getHeight()));
+    else                D.setWidth  (juce::jmax (minBody.x, best->a.getWidth()));
     const int gap = best->vertical ? D.getWidth() : D.getHeight();
     const auto area = screenAreaFor (best->a);
     auto unionOf = [&] (const std::vector<size_t>& v)
@@ -343,10 +354,28 @@ juce::Point<int> WindowGroupDrag::snapOffset (juce::Rectangle<int> r, const std:
     return { std::abs (bestX) <= snapDistance ? bestX : 0, std::abs (bestY) <= snapDistance ? bestY : 0 };
 }
 
+juce::Point<int> WindowGroupDrag::keepMoveOnScreen (juce::Point<int> move) const
+{
+    juce::Rectangle<int> groupBody;
+    for (auto& [c, start] : members)
+    {
+        const auto b = start.reduced (marginOf (*c)) + move;
+        groupBody = groupBody.isEmpty() ? b : groupBody.getUnion (b);
+    }
+    const auto primaryBody = members.front().second.reduced (marginOf (*members.front().first)) + move;
+    const auto area = screenAreaFor (primaryBody);
+    if (! area.isEmpty() && groupBody.getWidth() <= area.getWidth() && groupBody.getHeight() <= area.getHeight())
+        move += insideOffset (groupBody, area);
+    return move;
+}
+
 void WindowGroupDrag::drag (juce::Point<int> mouse)
 {
     if (primary == nullptr || members.empty()) return;
-    const auto delta = mouse - startMouse;
+    // the group is kept on the screen FIRST, and the magnet works from there: worked out from where the
+    // mouse would have put it (above the top edge, say) the pull that was left for the release was added
+    // after the clamp, and pushed a group that was against the top edge down
+    const auto delta = keepMoveOnScreen (mouse - startMouse);
     const auto primaryBody = members.front().second.reduced (marginOf (*members.front().first)) + delta;
 
     // a single window over the seam of two glued ones: make room and slot it in
@@ -357,7 +386,7 @@ void WindowGroupDrag::drag (juce::Point<int> mouse)
     }
     // the magnet pulls gradually: nothing at the edge of its reach, the whole way when close - the window
     // glides onto its neighbour instead of jumping (what is left is finished with a glide on release)
-    juce::Point<int> pull;
+    auto move = delta;
     pendingSnap = {};
     if (snapping)
     {
@@ -368,32 +397,88 @@ void WindowGroupDrag::drag (juce::Point<int> mouse)
             const float k = juce::jlimit (0.0f, 1.0f, (1.0f - a) / 0.6f);         // full pull in the nearer 40 %
             return juce::roundToInt ((float) d * k * k * (3.0f - 2.0f * k));
         };
-        pull = { part (full.x), part (full.y) };
-        pendingSnap = full - pull;
+        move = keepMoveOnScreen (delta + juce::Point<int> (part (full.x), part (full.y)));
+        // the rest of the way, also on the screen
+        pendingSnap = keepMoveOnScreen (delta + full) - move;
     }
-    auto move = delta + pull;
-
-    // the whole group stays on the screen the dragged window is on
-    juce::Rectangle<int> groupBody;
-    for (auto& [c, start] : members)
-    {
-        const auto b = start.reduced (marginOf (*c)) + move;
-        groupBody = groupBody.isEmpty() ? b : groupBody.getUnion (b);
-    }
-    const auto area = screenAreaFor (primaryBody + (move - delta));
-    if (! area.isEmpty() && groupBody.getWidth() <= area.getWidth() && groupBody.getHeight() <= area.getHeight())
-        move += insideOffset (groupBody, area);
 
     for (auto& [c, start] : members)
         c->setBounds (start + move);
 }
 
+void WindowGroupDrag::settle (std::vector<juce::Rectangle<int>>& rest) const
+{
+    if (members.empty() || rest.size() != members.size()) return;
+
+    // the neighbour the moved windows share the longest edge with
+    struct Join { size_t m; juce::Rectangle<int> o; bool side; int shared; bool fixedNeighbour; };
+    std::optional<Join> best;
+    for (size_t i = 0; i < members.size(); ++i)
+    {
+        const auto b = rest[i].reduced (marginOf (*members[i].first));
+        for (auto& [oc, ostart] : others)
+        {
+            if (oc == nullptr) continue;
+            const auto o = bodyOf (*oc);
+            const bool fixedO = (bool) oc->getProperties().getWithDefault ("vhzFixedSize", false);
+            const int vShare = juce::jmin (b.getBottom(), o.getBottom()) - juce::jmax (b.getY(), o.getY());
+            const int hShare = juce::jmin (b.getRight(), o.getRight()) - juce::jmax (b.getX(), o.getX());
+            const bool side  = vShare > 4 && (std::abs (b.getRight() - o.getX()) <= 2 || std::abs (o.getRight() - b.getX()) <= 2);
+            const bool stack = hShare > 4 && (std::abs (b.getBottom() - o.getY()) <= 2 || std::abs (o.getBottom() - b.getY()) <= 2);
+            if (side  && (! best || vShare > best->shared)) best = Join { i, o, true,  vShare, fixedO };
+            if (stack && (! best || hShare > best->shared)) best = Join { i, o, false, hShare, fixedO };
+        }
+    }
+    if (! best) return;
+
+    // a proposal is taken only if it stays on the screen and overlaps nobody
+    auto fits = [&] (const std::vector<juce::Rectangle<int>>& cand)
+    {
+        juce::Rectangle<int> u;
+        for (size_t i = 0; i < members.size(); ++i)
+        {
+            const auto b = cand[i].reduced (marginOf (*members[i].first));
+            u = u.isEmpty() ? b : u.getUnion (b);
+            for (auto& [oc, ostart] : others)
+                if (oc != nullptr && b.reduced (1).intersects (bodyOf (*oc).reduced (1))) return false;
+        }
+        const auto area = screenAreaFor (u);
+        return area.isEmpty() || area.contains (u);
+    };
+
+    const auto& [m, o, side, shared, fixedNeighbour] = *best;
+    const auto mb = rest[m].reduced (marginOf (*members[m].first));
+    const auto align = side ? juce::Point<int> (0, o.getY() - mb.getY()) : juce::Point<int> (o.getX() - mb.getX(), 0);
+
+    auto* c = members[m].first;
+    if (members.size() == 1 && ! fixedNeighbour && ! (bool) c->getProperties().getWithDefault ("vhzFixedSize", false))
+    {
+        // a single window joining a group: a row's height, or a column's width (never the mini bar's)
+        const auto minBody = minBodyOf (*c);
+        const auto sized = side ? mb.withY (o.getY()).withHeight (juce::jmax (minBody.y, o.getHeight()))
+                                : mb.withX (o.getX()).withWidth  (juce::jmax (minBody.x, o.getWidth()));
+        std::vector<juce::Rectangle<int>> cand { sized.expanded (marginOf (*c)) };
+        if (fits (cand)) { rest = cand; return; }
+    }
+    // a group (or no room to resize): only lined up
+    auto cand = rest;
+    for (auto& r : cand) r += align;
+    if (fits (cand)) rest = cand;
+}
+
 void WindowGroupDrag::end()
 {
-    // released inside the magnet's reach: the rest of the way, as a glide
-    if (pendingSnap != juce::Point<int>() && ! inserting)
-        for (auto& [c, start] : members)
-            WindowGlider::glide (c, c->getBounds() + pendingSnap, 160.0);
+    // where the windows come to rest: the rest of the magnet's pull, then lined up with the neighbour
+    // they join (a single window also takes the row's height or the column's width) - as one glide
+    if (! inserting && ! members.empty())
+    {
+        std::vector<juce::Rectangle<int>> rest;
+        for (auto& [c, start] : members) rest.push_back (c->getBounds() + pendingSnap);
+        if (snapping) settle (rest);
+        for (size_t i = 0; i < members.size(); ++i)
+            if (rest[i] != members[i].first->getBounds())
+                WindowGlider::glide (members[i].first, rest[i], 200.0);
+    }
     pendingSnap = {};
     primary = nullptr;
     members.clear();

@@ -3721,6 +3721,105 @@ namespace
 
     /** One front-panel knob: `face` draws the still parts (scale, skirt, cap, knurling, label), `pointer`
         the line that turns with `value01` (the faces are made once into the panel's picture). */
+    /** The four wireframes, each cut into the same number of short segments (the longest edges into the
+        most pieces) and put in one order - by the direction of each segment from the centre, in bands of
+        latitude, along longitude - so that segment i of one shape lies where segment i of the next will
+        be: moving each segment from one to the other turns one shape smoothly into the next. */
+    const std::array<Wire, 4>& morphShapes()
+    {
+        static const std::array<Wire, 4> shapes = []
+        {
+            const auto& raw = wireShapes();
+            size_t K = 0;
+            for (auto& w : raw) K = juce::jmax (K, w.size());
+            std::array<Wire, 4> out;
+            for (size_t si = 0; si < 4; ++si)
+            {
+                const auto& w = raw[si];
+                std::vector<float> len (w.size());
+                float total = 0.0f;
+                for (size_t e = 0; e < w.size(); ++e) { len[e] = (w[e].second - w[e].first).length(); total += len[e]; }
+                std::vector<int> n (w.size(), 1);
+                int sum = (int) w.size();
+                while (sum < (int) K)                       // the edge whose pieces are longest gets one more
+                {
+                    size_t best = 0;
+                    for (size_t e = 1; e < w.size(); ++e)
+                        if (len[e] / (float) n[e] > len[best] / (float) n[best]) best = e;
+                    ++n[best]; ++sum;
+                }
+                Wire segs;
+                for (size_t e = 0; e < w.size(); ++e)
+                    for (int k = 0; k < n[e]; ++k)
+                    {
+                        const float t0 = (float) k / (float) n[e], t1 = (float) (k + 1) / (float) n[e];
+                        segs.push_back ({ w[e].first + (w[e].second - w[e].first) * t0, w[e].first + (w[e].second - w[e].first) * t1 });
+                    }
+                auto key = [] (const std::pair<r3d::V3, r3d::V3>& sgm)
+                {
+                    const auto m = (sgm.first + sgm.second) * 0.5f;
+                    const float r = juce::jmax (1.0e-4f, m.length());
+                    const float elev = std::asin (juce::jlimit (-1.0f, 1.0f, m.y / r));
+                    const int band = juce::jlimit (0, 7, (int) ((elev + pi * 0.5f) / pi * 8.0f));
+                    const float az = std::atan2 (m.z, m.x);
+                    return (float) band * 10.0f + (band % 2 == 0 ? az : -az);        // serpentine: neighbours stay near
+                };
+                std::stable_sort (segs.begin(), segs.end(), [&] (const auto& a, const auto& b) { return key (a) < key (b); });
+                out[si] = std::move (segs);
+            }
+            return out;
+        }();
+        return shapes;
+    }
+
+    /** For the change from shape s to shape s+1: segment i of s goes to segment pairTarget[i] of s+1, its
+        ends swapped if that is shorter.  Each segment takes the nearest free one (by midpoint), so pieces
+        travel short ways and the shape seems to turn into the next, not to scatter and regather. */
+    struct MorphPair { std::vector<int> target; std::vector<bool> flip; };
+    const std::array<MorphPair, 4>& morphPairs()
+    {
+        static const std::array<MorphPair, 4> pairs = []
+        {
+            const auto& sh = morphShapes();
+            std::array<MorphPair, 4> out;
+            for (size_t si = 0; si < 4; ++si)
+            {
+                const auto& A = sh[si];
+                const auto& B = sh[(si + 1) % 4];
+                const size_t n = juce::jmin (A.size(), B.size());
+                std::vector<bool> used (n, false);
+                auto& mp = out[si];
+                mp.target.assign (n, 0);
+                mp.flip.assign (n, false);
+                // the pieces farthest from the centre choose first (the outline keeps its shape best)
+                std::vector<size_t> order (n);
+                for (size_t i = 0; i < n; ++i) order[i] = i;
+                std::sort (order.begin(), order.end(), [&] (size_t a, size_t b)
+                {
+                    return ((A[a].first + A[a].second) * 0.5f).length() > ((A[b].first + A[b].second) * 0.5f).length();
+                });
+                for (auto i : order)
+                {
+                    const auto ma = (A[i].first + A[i].second) * 0.5f;
+                    float bestD = 1.0e9f; size_t best = 0;
+                    for (size_t j = 0; j < n; ++j)
+                    {
+                        if (used[j]) continue;
+                        const float d = (((B[j].first + B[j].second) * 0.5f) - ma).length();
+                        if (d < bestD) { bestD = d; best = j; }
+                    }
+                    used[best] = true;
+                    mp.target[i] = (int) best;
+                    const float straight = (B[best].first - A[i].first).length() + (B[best].second - A[i].second).length();
+                    const float crossed  = (B[best].second - A[i].first).length() + (B[best].first - A[i].second).length();
+                    mp.flip[i] = crossed < straight;
+                }
+            }
+            return out;
+        }();
+        return pairs;
+    }
+
     void scopeKnob (juce::Graphics& g, Point<float> c, float R, float value01, const juce::String& label, const Theme& t, bool lightPanel,
                     bool face = true, bool pointer = true)
     {
@@ -3933,10 +4032,12 @@ namespace
             st.wireBands[b] = follow (st.wireBands[b], in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.bands[b]), 60.0f, 220.0f);
         st.morph += st.dt * 0.055f;                      // a new shape every ~18 s
         st.spin += st.dt * st.wireSpeed;
-        const auto& shapes = wireShapes();
+        // one shape turns into the next: every segment slides from where it is in this shape to where it is in
+        // the next (over ~4 s, eased in and out), the whole swelling a little on the way
+        const auto& shapes = morphShapes();
         const int sA = ((int) std::floor (st.morph)) % 4, sB = (sA + 1) % 4;
-        const float mf = juce::jlimit (0.0f, 1.0f, (std::fmod (st.morph, 1.0f) - 0.85f) / 0.15f);    // ~2.7 s change
-        const float alphaA = juce::jlimit (0.0f, 1.0f, 1.0f - mf * 1.8f), alphaB = juce::jlimit (0.0f, 1.0f, mf * 1.8f - 0.8f);
+        float mf = juce::jlimit (0.0f, 1.0f, (std::fmod (st.morph, 1.0f) - 0.78f) / 0.22f);
+        mf = mf * mf * mf * (mf * (mf * 6.0f - 15.0f) + 10.0f);                  // smootherstep
         const float ax = st.spin * 0.55f, ay = st.spin, az = st.spin * 0.21f;
         const float scale = juce::jmin (grat.getWidth(), grat.getHeight()) * st.wireSize * (1.0f + 0.12f * st.wireKick * st.wireKick);
         const auto cc = grat.getCentre();
@@ -3955,20 +4056,23 @@ namespace
             const float persp = 1.0f / (1.0f + v.z * 0.25f);
             return Point<float> (cc.x + v.x * scale * persp, cc.y - v.y * scale * persp);
         };
-        auto shapePath = [&] (const Wire& w, float grow)
-        {
-            Path p;
-            for (auto& e : w)
-            {
-                p.startNewSubPath (project (e.first, grow));
-                p.lineTo (project (e.second, grow));
-            }
-            return p;
-        };
         Path wire;
-        float wireAlpha = 1.0f;
-        if (alphaB <= 0.0f)      { wire = shapePath (shapes[(size_t) sA], 1.0f - 0.25f * mf); wireAlpha = alphaA; }
-        else                     { wire = shapePath (shapes[(size_t) sB], 0.8f + 0.2f * alphaB); wireAlpha = alphaB; }
+        const float wireAlpha = 1.0f;
+        {
+            const auto& A = shapes[(size_t) sA];
+            const auto& B = shapes[(size_t) sB];
+            const auto& mp = morphPairs()[(size_t) sA];
+            const float swell = 1.0f + 0.1f * std::sin (pi * mf);
+            for (size_t i = 0; i < A.size() && i < mp.target.size(); ++i)
+            {
+                const auto& b = B[(size_t) mp.target[i]];
+                const auto b0 = mp.flip[i] ? b.second : b.first, b1 = mp.flip[i] ? b.first : b.second;
+                const auto p0 = mf <= 0.0f ? A[i].first  : A[i].first  + (b0 - A[i].first)  * mf;
+                const auto p1 = mf <= 0.0f ? A[i].second : A[i].second + (b1 - A[i].second) * mf;
+                wire.startNewSubPath (project (p0, swell));
+                wire.lineTo (project (p1, swell));
+            }
+        }
 
         // afterglow: the last few frames' traces fade like phosphor
         st.trails.insert (st.trails.begin(), wire);
@@ -4559,32 +4663,30 @@ namespace
         }
     }
 
-    /** Lab Cream's axis gizmo: FREQ, TIME and dB, turning slowly, the level axis breathing with the sound. */
+    /** Lab Cream's axis legend: FREQ, TIME and dB drawn along the chart's own axes (as the blocks are laid out
+        in this view), so it reads as a key to the chart; the dB arrow breathes with the level.  (It used to
+        spin forever about the dB axis, telling nothing about the chart.)  Directions are on screen; TIME
+        points back into the history. */
     template <typename Heat>
-    void labCreamGizmo (juce::Graphics& g, Point<float> c, float len, const Theme& t, const Input& in, State& st, Heat&& heat)
+    void labCreamGizmo (juce::Graphics& g, Point<float> c, float len, const Theme& t, const Input& in,
+                        Point<float> dFreq, Point<float> dTime, Point<float> dDb, Heat&& heat)
     {
         const auto ink = t[Role::screenText];
-        st.gizmo += st.dt * (0.25f + 0.5f * in.level);
-        const float a = st.gizmo;
-        auto proj = [&] (float x, float y, float z)          // a little isometric camera, turning about the vertical
-        {
-            const float xr = x * std::cos (a) - z * std::sin (a), zr = x * std::sin (a) + z * std::cos (a);
-            return c + Point<float> (xr, -y * 1.1f + zr * 0.45f) * len;
-        };
+        auto unit = [] (Point<float> d) { const float l = std::hypot (d.x, d.y); return l > 0.0f ? d / l : d; };
         const Colour cols[] = { heat (0.15f), heat (0.55f), heat (0.95f) };
         const char* labels[] = { "FREQ", "TIME", "dB" };
-        const Point<float> ends[] = { proj (1, 0, 0), proj (0, 0, 1), proj (0, 1, 0) };
+        const Point<float> dirs[] = { unit (dFreq), unit (dTime), unit (dDb) };
         g.setColour (ink.withAlpha (0.12f));
         g.fillEllipse (Rectangle<float> (len * 2.6f, len * 1.0f).withCentre (c.translated (0.0f, len * 0.15f)));
         g.setFont (labelFont (juce::jlimit (7.0f, 10.0f, len * 0.22f)));
         for (int i = 0; i < 3; ++i)
         {
-            const float grow = i == 2 ? 0.6f + 0.6f * in.level : 1.0f;
-            const auto e = c + (ends[i] - c) * grow;
+            const float grow = i == 2 ? 0.6f + 0.6f * juce::jlimit (0.0f, 1.0f, in.level) : 1.0f;
+            const auto e = c + dirs[i] * (len * grow);
             g.setColour (cols[i]);
             g.drawArrow ({ c, e }, juce::jmin (2.0f, len * 0.05f + 0.8f), juce::jmin (7.0f, len * 0.2f + 2.0f), juce::jmin (7.0f, len * 0.2f + 2.0f));
             g.setColour (ink.withAlpha (0.8f));
-            g.drawText (labels[i], Rectangle<float> (40.0f, 12.0f).withCentre (c + (e - c) * 1.32f), juce::Justification::centred, false);
+            g.drawText (labels[i], Rectangle<float> (40.0f, 12.0f).withCentre (c + dirs[i] * (len * grow * 1.35f + 6.0f)), juce::Justification::centred, false);
         }
         g.setColour (ink);
         g.fillEllipse (Rectangle<float> (5.0f, 5.0f).withCentre (c));
@@ -4592,11 +4694,13 @@ namespace
 
     /** Lab Cream's side panels, in the empty corners above the field (a squarish window). */
     template <typename Heat>
-    void labCreamSides (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, Heat&& heat)
+    void labCreamSides (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, float slope, Heat&& heat)
     {
         const float u = juce::jmin (r.getWidth(), r.getHeight());
         labCreamCard (g, Rectangle<float> (u * 0.36f, u * 0.25f).withPosition (r.getX() + 12.0f, r.getY() + 28.0f), t, in, heat);
-        labCreamGizmo (g, { r.getRight() - u * 0.16f, r.getY() + u * 0.2f }, u * 0.1f, t, in, st, heat);
+        // the iso field: bands run right-down, the history goes back right-up, the level stands up
+        labCreamGizmo (g, { r.getRight() - u * 0.16f, r.getY() + u * 0.2f }, u * 0.1f, t, in,
+                       { 1.0f, slope }, { 1.0f, -slope }, { 0.0f, -1.0f }, heat);
     }
 
     /** Lab Cream's field.  The rows stay in fixed places: nothing slides (a field gliding back a fraction
@@ -4726,7 +4830,8 @@ namespace
             auto head = Rectangle<float> (r.getX() + 8.0f, r.getY() + 24.0f, W - 16.0f, headH - 4.0f);
             labCreamCard (g, head.removeFromLeft (head.getWidth() * 0.62f), t, in, heat);
             const float gl = juce::jmin (head.getWidth() * 0.3f, head.getHeight() * 0.3f);
-            labCreamGizmo (g, head.getCentre().translated (0.0f, gl * 0.2f), gl, t, in, st, heat);
+            // the tall field: bands stack up, the level grows to the right, the history steps back up-right
+            labCreamGizmo (g, head.getCentre().translated (-gl * 0.2f, gl * 0.35f), gl, t, in, { 0.0f, -1.0f }, { dX, -dY }, { 1.0f, 0.0f }, heat);
         }
     }
 
@@ -4748,6 +4853,8 @@ namespace
         if (sides)
         {
             cardArea = field.removeFromLeft (juce::jmin (field.getWidth() * 0.2f, r.getHeight() * 1.9f)).reduced (0.0f, r.getHeight() * 0.16f);
+            // below the monitor's own label ("09 // ART" sits in the top left corner of the screen)
+            cardArea.setTop (juce::jmax (cardArea.getY(), r.getY() + 20.0f));
             field.removeFromLeft (10.0f);
             gizmoArea = field.removeFromRight (juce::jmin (field.getWidth() * 0.13f, r.getHeight() * 1.1f));
             field.removeFromRight (6.0f);
@@ -4818,7 +4925,8 @@ namespace
         {
             labCreamCard (g, cardArea, t, in, heat);
             const float len = juce::jmin (gizmoArea.getWidth() * 0.32f, gizmoArea.getHeight() * 0.3f);
-            labCreamGizmo (g, gizmoArea.getCentre().translated (0.0f, len * 0.15f), len, t, in, st, heat);
+            // the strip seen from the front: bands to the right, the level up, the history back up-right
+            labCreamGizmo (g, gizmoArea.getCentre().translated (-len * 0.3f, len * 0.35f), len, t, in, { 1.0f, 0.0f }, { dX, -dY }, { 0.0f, -1.0f }, heat);
         }
     }
 
@@ -4918,7 +5026,7 @@ namespace
         }
         g.drawText ("SPECTRUM / TIME", r.reduced (10.0f, 8.0f).removeFromTop (14.0f), juce::Justification::centredLeft, false);
         if (! strip && r.getWidth() > 380.0f && r.getHeight() > 260.0f)
-            labCreamSides (g, r, t, in, st, heat);
+            labCreamSides (g, r, t, in, slope, heat);
     }
 
     //==========================================================================

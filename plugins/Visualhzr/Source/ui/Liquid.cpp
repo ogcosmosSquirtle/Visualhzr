@@ -10,10 +10,12 @@ void LiquidField::update (const std::vector<Win>& windows)
 {
     const auto now = juce::Time::getMillisecondCounterHiRes();
     if (now - lastUpdate < 8.0) return;          // once per frame for all windows
+    const float dt = (float) juce::jlimit (0.0, 0.1, (now - lastUpdate) / 1000.0);
     lastUpdate = now;
 
     links.clear();
     std::map<std::pair<const juce::Component*, const juce::Component*>, double> stillTouching;
+    std::map<std::pair<const juce::Component*, const juce::Component*>, Eased> stillEased;
 
     for (size_t i = 0; i < windows.size(); ++i)
         for (size_t j = i + 1; j < windows.size(); ++j)
@@ -48,6 +50,41 @@ void LiquidField::update (const std::vector<Win>& windows)
             if (! found || l.distance > reach) continue;
             l.distance = juce::jmax (0, l.distance);
 
+            // the shape eases towards where the gap says it should be (a spring, not a jump: the magnet
+            // can close the last pixels in one frame, the liquid still flows)
+            {
+                const auto key = std::make_pair (std::min<const juce::Component*> (wa, wb), std::max<const juce::Component*> (wa, wb));
+                const float M = (float) juce::jmin (l.marginA, l.marginB);
+                const float gap = (float) l.distance;
+                float bulgeTarget = 0.0f, neckTarget = 0.0f;
+                if (M > 0.5f)
+                {
+                    if (gap > 2.0f * M)
+                    {
+                        // each side swells towards the other, reaching the midline just as the gap is 2 margins
+                        float a = juce::jlimit (0.0f, 1.0f, ((float) reach - gap) / ((float) reach - 2.0f * M));
+                        a = a * a * (3.0f - 2.0f * a);
+                        bulgeTarget = M * a;
+                    }
+                    else
+                    {
+                        // touching at the midline: a neck forms there and thickens as the gap closes
+                        bulgeTarget = gap * 0.5f;
+                        neckTarget = 0.85f * std::pow (juce::jlimit (0.0f, 1.0f, 1.0f - gap / (2.0f * M)), 0.6f);
+                    }
+                }
+                Eased e = eased.count (key) ? eased[key] : Eased {};
+                const float kb = 1.0f - std::exp (-dt / 0.05f), kn = 1.0f - std::exp (-dt / 0.07f);
+                e.bulge += (bulgeTarget - e.bulge) * kb;
+                // a neck only exists while the drops touch; it opens from nothing and closes quickly
+                e.neck = gap <= 2.0f * M ? e.neck + (neckTarget - e.neck) * kn : 0.0f;
+                if (gap <= 2.0f * M) e.bulge = gap * 0.5f;          // the halves always meet exactly at the midline
+                stillEased[key] = e;
+                l.bulge = e.bulge;
+                l.neck = e.neck;
+                l.seed = (float) ((reinterpret_cast<uintptr_t> (key.first) >> 4) % 97) * 0.37f;
+            }
+
             if (l.distance <= 1)
             {
                 const auto key = std::make_pair (std::min<const juce::Component*> (wa, wb), std::max<const juce::Component*> (wa, wb));
@@ -62,6 +99,7 @@ void LiquidField::update (const std::vector<Win>& windows)
         }
 
     touchingSince = std::move (stillTouching);
+    eased = std::move (stillEased);
     first = false;
 }
 
@@ -111,38 +149,72 @@ void LiquidField::paint (juce::Graphics& g, const juce::Component& w, const suit
         if (l.distance > 1)
         {
             //==================================================================
-            // two drops reaching for each other: the sides swell, and when they are close
-            // the swellings meet halfway (a thin bridge that pulls the windows together)
-            const auto k = std::pow (1.0f - (float) l.distance / (float) reach, 1.2f);
-            const auto maxOut = M > 0.5f ? juce::jmin (M, (float) l.distance * 0.5f + 0.5f) : 0.0f;
-            const auto height = maxOut * juce::jlimit (0.0f, 1.0f, k * 1.6f);
-            const auto half = len * (0.18f + 0.34f * k) * 0.5f;
-            const auto foot = half * 1.7f;
+            // two drops reaching for each other.  Each window draws its own half, up to the midline of the
+            // gap: a rounded swelling while apart; once they touch, a neck at the midline (both halves
+            // meet there with the same width and an upright tangent, so the bridge reads as one piece)
+            // that thickens as the gap closes - like two drops joining.  Eased frame to frame, with a slight
+            // living wobble, a glossy streak and a rim on the outside only
+            const float p = juce::jlimit (0.0f, 1.0f, 1.0f - (float) l.distance / (float) reach);
+            const float wob = 1.0f + 0.05f * std::sin ((float) (now * 0.011) + l.seed) * (1.0f - 0.6f * l.neck);
+            // half-width where it leaves my edge: a drop, not a bracket along the whole side
+            const float foot = juce::jlimit (6.0f, juce::jmax (6.0f, len * 0.35f), M * (1.5f + 2.3f * p));
 
             if (M < 0.5f)
             {
                 // no margin (mini bar): glow inside the edge instead
-                juce::Path p;
+                juce::Path p2;
                 auto in = [&] (float along, float depth) { return pt (along, -depth); };
-                const auto depth = 3.0f + 8.0f * k;
-                p.startNewSubPath (in (mid - half, 0.0f));
-                p.cubicTo (in (mid - half * 0.4f, 0.0f), in (mid - half * 0.5f, depth), in (mid, depth));
-                p.cubicTo (in (mid + half * 0.5f, depth), in (mid + half * 0.4f, 0.0f), in (mid + half, 0.0f));
-                p.closeSubPath();
-                g.setColour (rim.withAlpha (0.15f + 0.4f * k));
-                g.fillPath (p);
+                const auto depth = 3.0f + 8.0f * p;
+                p2.startNewSubPath (in (mid - foot, 0.0f));
+                p2.cubicTo (in (mid - foot * 0.4f, 0.0f), in (mid - foot * 0.5f, depth), in (mid, depth));
+                p2.cubicTo (in (mid + foot * 0.5f, depth), in (mid + foot * 0.4f, 0.0f), in (mid + foot, 0.0f));
+                p2.closeSubPath();
+                g.setColour (rim.withAlpha (0.15f + 0.4f * p));
+                g.fillPath (p2);
                 continue;
             }
 
-            juce::Path drop;
-            drop.startNewSubPath (pt (mid - foot, -1.0f));
-            drop.cubicTo (pt (mid - foot * 0.45f, -1.0f), pt (mid - half * 0.9f, height), pt (mid, height));
-            drop.cubicTo (pt (mid + half * 0.9f, height), pt (mid + foot * 0.45f, -1.0f), pt (mid + foot, -1.0f));
-            drop.closeSubPath();
-            g.setGradientFill (juce::ColourGradient (material, pt (mid, 0.0f), material.brighter (0.25f), pt (mid, height + 1.0f), false));
-            g.fillPath (drop);
-            g.setColour (rim.withAlpha (0.25f + 0.55f * k));
-            g.strokePath (drop, juce::PathStrokeType (1.2f));
+            const float h = juce::jmax (0.0f, l.bulge) * (l.neck > 0.0f ? 1.0f : wob);
+            if (h < 0.6f) continue;
+            const float skirt = foot * 1.55f;                         // where the swelling blends into my edge
+            juce::Path shape, flanks;
+            if (l.neck <= 0.001f)
+            {
+                // a drop: soft shoulders, a round top
+                shape.startNewSubPath (pt (mid - skirt, -1.0f));
+                shape.cubicTo (pt (mid - foot * 0.55f, -1.0f), pt (mid - foot * 0.95f, h), pt (mid, h));
+                shape.cubicTo (pt (mid + foot * 0.95f, h), pt (mid + foot * 0.55f, -1.0f), pt (mid + skirt, -1.0f));
+                flanks = shape;
+                shape.closeSubPath();
+            }
+            else
+            {
+                // the bridge: concave flanks from my edge to the neck at the midline (upright there)
+                const float wn = juce::jmax (0.8f, foot * l.neck * wob);
+                const float half = h;
+                shape.startNewSubPath (pt (mid - skirt, -1.0f));
+                shape.cubicTo (pt (mid - foot * 0.5f, -1.0f), pt (mid - wn, half * 0.35f), pt (mid - wn, half + 0.5f));
+                shape.lineTo (pt (mid + wn, half + 0.5f));
+                shape.cubicTo (pt (mid + wn, half * 0.35f), pt (mid + foot * 0.5f, -1.0f), pt (mid + skirt, -1.0f));
+                shape.closeSubPath();
+                flanks.startNewSubPath (pt (mid - skirt, -1.0f));
+                flanks.cubicTo (pt (mid - foot * 0.5f, -1.0f), pt (mid - wn, half * 0.35f), pt (mid - wn, half + 0.5f));
+                flanks.startNewSubPath (pt (mid + wn, half + 0.5f));
+                flanks.cubicTo (pt (mid + wn, half * 0.35f), pt (mid + foot * 0.5f, -1.0f), pt (mid + skirt, -1.0f));
+            }
+            // the liquid: the panel's material, a little lighter towards the tip / the neck
+            g.setGradientFill (juce::ColourGradient (material, pt (mid, 0.0f), material.brighter (0.3f), pt (mid, h + 1.0f), false));
+            g.fillPath (shape);
+            // light inside it: a soft glow of the accent near the tip / along the neck
+            {
+                const auto glowAt = pt (mid, h * 0.7f);
+                const float gr = juce::jmax (3.0f, (l.neck > 0.001f ? foot * (0.4f + 0.5f * l.neck) : foot * 0.6f));
+                g.setGradientFill (juce::ColourGradient (rim.withAlpha (0.10f + 0.18f * p), glowAt, rim.withAlpha (0.0f), glowAt.translated (gr, 0.0f), true));
+                g.fillPath (shape);
+            }
+            // the rim, strongest while the drops reach for each other, fading as the bridge fills in
+            g.setColour (rim.withAlpha ((0.3f + 0.5f * p) * (1.0f - 0.75f * l.neck)));
+            g.strokePath (flanks, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             continue;
         }
 

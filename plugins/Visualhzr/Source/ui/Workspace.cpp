@@ -1221,8 +1221,9 @@ public:
         if (y < headerH)
         {
             if (x >= w - btn) return zClose;
-            if (x >= w - 2 * btn) return zArrange;
-            if (grouped() && x >= w - 3 * btn) return zUnstick;
+            if (x >= w - 2 * btn) return zPin;
+            if (x >= w - 3 * btn) return zArrange;
+            if (grouped() && x >= w - 4 * btn) return zUnstick;
         }
         int z = 0;
         if (x < edge) z |= 1;
@@ -1266,10 +1267,11 @@ public:
         hdr.removeFromLeft (12.0f);
 
         const bool isGrouped = grouped();
-        // (no pin button: detached windows always stay above other apps - one click on a pin let the
-        // browser cover a window; to reach what is behind them there is the see-through mode)
         auto closeR = header.removeFromRight ((float) btn);
+        auto pinR   = header.removeFromRight ((float) btn);
         suite::drawIcon (g, suite::Icon::close, closeR.reduced (4.0f), hover == zClose ? t[Role::accent] : t[Role::labelDim], 1.4f);
+        const bool pinned = owner.isAlwaysOnTop();
+        suite::drawIcon (g, suite::Icon::pin, pinR.reduced (4.0f), pinned ? t[Role::accent] : (hover == zPin ? t[Role::label] : t[Role::labelDim]), 1.3f);
         auto arrR = header.removeFromRight ((float) btn);
         suite::drawIcon (g, suite::Icon::windows, arrR.reduced (3.5f), hover == zArrange ? t[Role::accent] : t[Role::labelDim], 1.2f);
         if (isGrouped)
@@ -1302,7 +1304,7 @@ public:
         else if (z & 3) mc = MC::LeftRightResizeCursor;
         else if (z & 12) mc = MC::UpDownResizeCursor;
         setMouseCursor (mc);
-        setTooltip (z == zClose ? "Put back into the plugin window"
+        setTooltip (z == zPin ? "Always on top (on: above every other app; off: other apps can come in front)" : z == zClose ? "Put back into the plugin window"
                   : z == zArrange ? "All detached windows: line them up along the top or a side in one click; save and load window sets"
                   : z == zUnstick ? "Unstick: separate this window from the ones it is glued to"
                   : z == 16 ? "Drag: move (with its group).  Shift+drag: only this window.  Alt+drag: no magnet."
@@ -1358,9 +1360,10 @@ public:
             const bool slid = group.isInserting();
             group.end();
             groupResize.end();
-            // nothing ever out of reach (after the slot-in glide has finished)
+            // nothing ever out of reach, saved where it comes to rest (after the slot-in or settle glide)
+            const bool settling = slid || WindowGlider::any();
             juce::Component::SafePointer<FloatingPanel> sp (&owner);
-            juce::Timer::callAfterDelay (slid ? 220 : 0, [sp]
+            juce::Timer::callAfterDelay (settling ? 260 : 0, [sp]
             {
                 if (sp == nullptr) return;
                 WindowGroupDrag::keepGroupsOnScreen (sp->proc.getFloatingWindows());
@@ -1371,6 +1374,7 @@ public:
             return;
         }
         if (! e.mouseWasClicked()) return;
+        if (zone == zPin)     owner.setPinned (! owner.isAlwaysOnTop());
         if (zone == zClose)   owner.dockBack();
         if (zone == zUnstick) owner.unstick();
         if (zone == zArrange) showDetachedWindowsMenu (owner.proc, this);
@@ -1437,6 +1441,7 @@ FloatingPanel::FloatingPanel (VisualhzrProcessor& p, const PanelSpec& s, juce::R
 
     const auto minSize = minSizeFor (spec.kind) + juce::Point<int> (2 * margin, 2 * margin);
     WindowGroupDrag::setMargin (*this, margin);
+    WindowGroupDrag::setMinBody (*this, minSizeFor (spec.kind));
     // never (re)open outside the screen, e.g. saved on a monitor that is not connected any more
     setBounds (WindowGroupDrag::keepOnScreen (screenBounds.withSize (juce::jmax (minSize.x, screenBounds.getWidth()),
                                                                       juce::jmax (minSize.y, screenBounds.getHeight())), margin));
@@ -1458,8 +1463,7 @@ FloatingPanel::FloatingPanel (VisualhzrProcessor& p, const PanelSpec& s, juce::R
             peer->setCurrentRenderingEngine (sw);
     }
    #endif
-    juce::ignoreUnused (onTop);
-    setAlwaysOnTop (true);               // always above other apps (an old saved "not on top" is ignored)
+    setAlwaysOnTop (onTop);              // the pin: above other apps, or an ordinary window
     ghost.apply();                       // see-through mode may already be on
     setVisible (true);
     vblank = std::make_unique<juce::VBlankAttachment> (this, [this] { onFrame(); });
@@ -1486,6 +1490,7 @@ void FloatingPanel::rebuildContent()
         d->extendMenu = [this] (juce::PopupMenu& m)
         {
             m.addSeparator();
+            m.addItem ("Always on top", true, isAlwaysOnTop(), [this] { setPinned (! isAlwaysOnTop()); });
             m.addItem ("Unstick from the group", true, false, [this] { unstick(); });
             m.addItem ("Put back into the plugin window", [this] { dockBack(); });
         };
@@ -1508,6 +1513,7 @@ void FloatingPanel::rebuildContent()
         auto menu = [this]
         {
             juce::PopupMenu m;
+            m.addItem ("Always on top", true, isAlwaysOnTop(), [this] { setPinned (! isAlwaysOnTop()); });
             m.addItem ("Unstick from the group", [this] { unstick(); });
             m.addItem ("Put back into the plugin window", [this] { dockBack(); });
             m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
@@ -1572,9 +1578,9 @@ void FloatingPanel::onFrame()
     WindowGlider::step();               // window glides move with the screen's refresh
     if ((++recCheck & 15) == 0) updateRecLeader();
     if ((recCheck & 31) == 7) syncPinWithGroup();
-    // above every other app, always: asserted again twice a second (another app that makes itself topmost
-    // later - a video player, an overlay - would otherwise stay over it)
-    if ((recCheck & 31) == 16) { if (! isAlwaysOnTop()) setAlwaysOnTop (true); ghost::keepOnTop (*this); }
+    // pinned windows stay above every other app: asserted again twice a second (another app that makes
+    // itself topmost later - a video player, an overlay - would otherwise stay over it)
+    if ((recCheck & 31) == 16 && isAlwaysOnTop()) ghost::keepOnTop (*this);
     // about once a second (one window does it for all): every group back inside a screen if
     // anything pushed it out (a monitor unplugged, the OS moving windows...), never mid-drag
     if ((recCheck & 63) == 32)

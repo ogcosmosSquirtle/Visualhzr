@@ -43,10 +43,15 @@ private:
         juce::Range<int> span;          // shared stretch along the edge (bodies), screen coordinates
         int distance = 0;               // gap between the window rectangles (0 = touching)
         double touchStart = 0.0;
+        float bulge = 0.0f;             // eased: how far each side's drop reaches out (px)
+        float neck = 0.0f;              // eased: the bridge's width at the midline, as a share of its foot
+        float seed = 0.0f;              // a phase for the gentle wobble of this pair
     };
+    struct Eased { float bulge = 0.0f, neck = 0.0f; };
 
     std::vector<Link> links;
     std::map<std::pair<const juce::Component*, const juce::Component*>, double> touchingSince;
+    std::map<std::pair<const juce::Component*, const juce::Component*>, Eased> eased;   // per pair, frame to frame
     double lastUpdate = 0.0;
     bool first = true;
 };

@@ -6,6 +6,7 @@
 #include <PluginProcessor.h>
 #include <ui/PluginEditor.h>
 #include <ui/Workspace.h>
+#include <ui/WindowGroup.h>
 
 namespace
 {
@@ -569,6 +570,144 @@ public:
             proc->detachPanel (spec (visualhzr::ViewType::spectrum), { x0 - m, y0 - m, 300 + 2 * m, h + 2 * m });
             proc->detachPanel (spec (visualhzr::ViewType::art),      { x0 + 300 - m, y0 - m, 440 + 2 * m, h + 2 * m });
             proc->detachPanel (spec (visualhzr::ViewType::vu),       { x0 + 740 - m, y0 - m, 320 + 2 * m, juce::jmin (h, 220) + 2 * m });
+        }
+
+        if (args.contains ("--join-test"))
+        {
+            // a row of three detached monitors and a fourth one dropped next to it (15 px off, as in the user's
+            // screenshot), below it, into its middle seam; and a group pushed up against the top edge
+            const int m = visualhzr::FloatingPanel::margin;
+            auto spec = [] (visualhzr::ViewType v)
+            {
+                visualhzr::PanelSpec ps;
+                ps.kind = visualhzr::PanelKind::display;
+                ps.type = (int) v;
+                ps.rel = { 0.0f, 0.0f, 0.5f, 0.5f };
+                return ps.toVar();
+            };
+            for (auto v : { visualhzr::ViewType::scope, visualhzr::ViewType::art, visualhzr::ViewType::vu, visualhzr::ViewType::spectrogram })
+                proc->detachPanel (spec (v), { 0, 0, 200, 200 });
+            juce::Timer::callAfterDelay (1500, [this, m]
+            {
+                using visualhzr::WindowGroupDrag;
+                auto wins = proc->getFloatingWindows();
+                if (wins.size() < 4) { std::printf ("join-test: windows missing\n"); quit(); return; }
+                auto body = [m] (juce::Rectangle<int> b) { return b.expanded (m); };
+                auto settleAll = []
+                {
+                    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                    while (visualhzr::WindowGlider::any() && juce::Time::getMillisecondCounterHiRes() - t0 < 1500.0)
+                    {
+                        visualhzr::WindowGlider::step();
+                        juce::Thread::sleep (3);
+                    }
+                };
+                auto reset = [&] (juce::Rectangle<int> w)
+                {
+                    wins[0]->setBounds (body ({ 400, 100, 300, 200 }));
+                    wins[1]->setBounds (body ({ 700, 100, 300, 200 }));
+                    wins[2]->setBounds (body ({ 1000, 100, 300, 200 }));
+                    wins[3]->setBounds (body (w));
+                };
+                // drags window `who` so that its body's top-left ends at `to` (grab at its centre)
+                auto dragTo = [&] (juce::Component* who, juce::Point<int> to, bool solo = false)
+                {
+                    WindowGroupDrag d;
+                    const auto b = WindowGroupDrag::bodyOf (*who);
+                    const auto grab = b.getCentre();
+                    d.begin (*who, wins, grab, solo);
+                    const int steps = 12;
+                    for (int i = 1; i <= steps; ++i)
+                        d.drag (grab + (to - b.getPosition()) * i / steps);
+                    settleAll();
+                    d.end();
+                    settleAll();
+                };
+                auto show = [&] (const char* what, juce::Component* c)
+                {
+                    const auto b = WindowGroupDrag::bodyOf (*c);
+                    std::printf ("%-34s body x=%d y=%d w=%d h=%d\n", what, b.getX(), b.getY(), b.getWidth(), b.getHeight());
+                };
+                reset ({ 1250, 500, 250, 330 });
+                dragTo (wins[3], { 1300, 115 });
+                show ("right of the row, 15 px low:", wins[3]);
+                reset ({ 1250, 500, 250, 330 });
+                dragTo (wins[3], { 400 - 250, 128 });
+                show ("left of the row, 28 px low:", wins[3]);
+                reset ({ 1250, 500, 250, 330 });
+                dragTo (wins[3], { 410, 300 });
+                show ("below the first, 10 px right:", wins[3]);
+                reset ({ 1250, 500, 250, 330 });
+                dragTo (wins[3], { 700 - 125, 40 });
+                settleAll();
+                show ("into the seam 1|2 (inserted):", wins[3]);
+                show ("  first of the row:", wins[0]);
+                show ("  second of the row:", wins[1]);
+                // group against the top edge with a window there to line up with: the row is dragged up past
+                // the top (the mouse keeps going) right next to the lone window at the top
+                const auto area = WindowGroupDrag::screenArea (WindowGroupDrag::bodyOf (*wins[0]));
+                wins[0]->setBounds (body ({ 200, 400, 300, 200 }));
+                wins[1]->setBounds (body ({ 500, 400, 300, 200 }));
+                wins[2]->setBounds (body ({ 800, 400, 300, 200 }));
+                wins[3]->setBounds (body ({ 1100, area.getY(), 250, 180 }));
+                for (int over : { 4, 12, 40 })
+                {
+                    wins[0]->setBounds (body ({ 200, 400, 300, 200 }));
+                    wins[1]->setBounds (body ({ 500, 400, 300, 200 }));
+                    wins[2]->setBounds (body ({ 800, 400, 300, 200 }));
+                    dragTo (wins[1], { 500, area.getY() - over });
+                    std::printf ("row pushed %2d px past the top:   row top y=%d (screen top %d), lone top y=%d\n", over,
+                                 WindowGroupDrag::bodyOf (*wins[0]).getY(), area.getY(), WindowGroupDrag::bodyOf (*wins[3]).getY());
+                }
+                std::fflush (stdout);
+                quit();
+            });
+        }
+
+        if (auto lt = arg ("--liquid-test"); lt.isNotEmpty())
+        {
+            // two detached monitors side by side, the gap between their bodies stepped through the given
+            // values (comma separated, px); each step is captured with both windows composited as on screen
+            const int m = visualhzr::FloatingPanel::margin;
+            auto spec = [] (visualhzr::ViewType v)
+            {
+                visualhzr::PanelSpec ps;
+                ps.kind = visualhzr::PanelKind::display;
+                ps.type = (int) v;
+                ps.rel = { 0.0f, 0.0f, 0.5f, 0.5f };
+                return ps.toVar();
+            };
+            proc->detachPanel (spec (visualhzr::ViewType::spectrum), { 200 - m, 300 - m, 300 + 2 * m, 200 + 2 * m });
+            proc->detachPanel (spec (visualhzr::ViewType::vu),       { 560 - m, 300 - m, 300 + 2 * m, 200 + 2 * m });
+            auto gaps = juce::StringArray::fromTokens (lt, ",", "");
+            const auto out = juce::File (arg ("--liquid-out", "/tmp"));
+            for (int i = 0; i < gaps.size(); ++i)
+            {
+                const int gap = gaps[i].getIntValue();
+                juce::Timer::callAfterDelay (1500 + 900 * i, [this, gap, m]
+                {
+                    auto wins = proc->getFloatingWindows();
+                    if (wins.size() >= 2) wins[1]->setBounds (500 + gap - m, 300 - m - 30, 300 + 2 * m, 200 + 2 * m);
+                });
+                juce::Timer::callAfterDelay (1500 + 900 * i + 700, [this, gap, out]
+                {
+                    auto wins = proc->getFloatingWindows();
+                    if (wins.size() < 2) return;
+                    juce::Rectangle<int> all;
+                    for (auto* w : wins) all = all.isEmpty() ? w->getBounds() : all.getUnion (w->getBounds());
+                    juce::Image canvas (juce::Image::RGB, all.getWidth(), all.getHeight(), true);
+                    {
+                        juce::Graphics g (canvas);
+                        g.fillAll (juce::Colour (0xff2b3036));
+                        for (auto* w : wins)
+                            g.drawImageAt (w->createComponentSnapshot (w->getLocalBounds(), true, 1.0f), w->getX() - all.getX(), w->getY() - all.getY());
+                    }
+                    juce::FileOutputStream os (out.getChildFile ("liquid_" + juce::String (gap).paddedLeft ('0', 3) + ".png"));
+                    os.setPosition (0); os.truncate();
+                    juce::PNGImageFormat().writeImageToStream (canvas, os);
+                });
+            }
+            juce::Timer::callAfterDelay (1500 + 900 * gaps.size() + 300, [this] { quit(); });
         }
 
         if (auto fv = arg ("--float-view"); fv.isNotEmpty())
