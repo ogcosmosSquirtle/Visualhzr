@@ -33,6 +33,11 @@ juce_add_plugin(Visualhzr
     AU_MAIN_TYPE              kAudioUnitType_Effect
     AAX_CATEGORY              SoundField
     LV2URI                    "urn:visualhzr:visualhzr"
+    # macOS asks the user before an app may hear the microphone or the system's sound: without these
+    # texts in Info.plist the request is refused silently (the microphone gave pure silence)
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Visualhzr shows what your audio input hears. It never plays it back, and records only when you press REC."
+    PLIST_TO_MERGE [=[<plist><dict><key>NSAudioCaptureUsageDescription</key><string>Visualhzr shows what this Mac is playing (System audio). It never plays it back, and records only when you press REC.</string></dict></plist>]=]
     COPY_PLUGIN_AFTER_BUILD   ${SUITE_COPY_AFTER_BUILD})
 
 target_sources(Visualhzr PRIVATE
@@ -55,9 +60,13 @@ target_sources(Visualhzr PRIVATE
     Source/ui/Liquid.cpp
     Source/audio/ClipRecorder.cpp)
 
-# "what you hear" capture: WASAPI loopback on Windows, stub elsewhere (for now)
+# "what you hear" capture: WASAPI loopback on Windows, a Core Audio process tap on macOS (14.2+), stub on Linux
 if(WIN32)
     target_sources(Visualhzr PRIVATE Source/audio/SystemAudioCapture_win.cpp Source/ui/GhostMode_win.cpp)
+elseif(APPLE)
+    target_sources(Visualhzr PRIVATE Source/audio/SystemAudioCapture_mac.mm Source/ui/GhostMode_other.cpp)
+    set_source_files_properties(Source/audio/SystemAudioCapture_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(Visualhzr PRIVATE "-framework CoreAudio" "-framework Foundation")
 else()
     target_sources(Visualhzr PRIVATE Source/audio/SystemAudioCapture_stub.cpp Source/ui/GhostMode_other.cpp)
 endif()

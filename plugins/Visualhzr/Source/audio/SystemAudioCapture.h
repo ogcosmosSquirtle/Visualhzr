@@ -12,8 +12,9 @@ namespace visualhzr
     microphone and without playing anything back.
 
     Windows: WASAPI loopback on the default output device; follows the default
-    device when it changes.  Other platforms: not supported yet (isSupported()
-    returns false; macOS needs a Core Audio tap or a virtual device).
+    device when it changes.  macOS 14.2+: a Core Audio process tap of every app
+    (asks for the "System Audio Recording" permission once); follows the default
+    output device too.  Linux / older macOS: not supported (isSupported() false).
 
     Plain C++ (no JUCE) so the Windows part can be compile-checked anywhere.
     Callbacks run on the capture thread.

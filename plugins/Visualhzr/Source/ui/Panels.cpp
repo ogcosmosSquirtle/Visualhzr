@@ -248,7 +248,12 @@ void StatusBar::showSourceMenu()
     {
         if (! proc.canUseSource (s) && s != Source::system) return;
         const bool possible = proc.canUseSource (s);
-        m.addItem (text + (possible ? juce::String() : juce::String ("   (Windows only for now)")), possible, current == s,
+       #if JUCE_MAC
+        const juce::String why ("   (needs macOS 14.2 or later; or use a loopback device as Audio input)");
+       #else
+        const juce::String why ("   (not available on this system yet; use a loopback device as Audio input)");
+       #endif
+        m.addItem (text + (possible ? juce::String() : why), possible, current == s,
                    [this, s] { proc.settings.set (id::source, (int) s); repaint(); });
     };
 

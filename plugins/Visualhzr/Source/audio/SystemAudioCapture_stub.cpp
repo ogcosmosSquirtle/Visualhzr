@@ -1,4 +1,4 @@
-// Platforms without system-audio capture (yet): macOS, Linux.
+// Platforms without system-audio capture (yet): Linux.
 #include "SystemAudioCapture.h"
 
 namespace visualhzr
