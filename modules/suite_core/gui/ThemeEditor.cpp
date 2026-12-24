@@ -134,7 +134,9 @@ public:
         {
             const auto names = scene::names();
             const auto art = names[juce::jlimit (0, names.size() - 1, p.artKind())];
-            draw::label (g, "ART  " + art, L.info, p[Role::labelDim].withAlpha (open), 8.0f, juce::Justification::centredLeft, false);
+            const auto full = art.toUpperCase(), brief = full.upToFirstOccurrenceOf (" (", false, false);
+            draw::label (g, draw::fitting (labelFont (8.5f, false), { "ART  " + full, full, "ART  " + brief, brief }, L.info.getWidth()),
+                         L.info, p[Role::labelDim].withAlpha (open), 8.5f, juce::Justification::centredLeft, false);
         }
         if (isUser)
             draw::label (g, "USER", L.name.withTrimmedLeft (L.name.getWidth() - 30.0f), p[Role::labelDim], 7.5f,

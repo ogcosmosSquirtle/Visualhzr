@@ -44,14 +44,16 @@ public:
     {
         items = std::move (newItems); tips = std::move (newTips);
         selected = juce::jlimit (0, juce::jmax (0, items.size() - 1), selected);
+        measure();
         repaint();
     }
-    /** Abbreviations used automatically when the full labels do not fit. */
-    void setShortItems (juce::StringArray s)  { shortItems = std::move (s); repaint(); }
+    /** Abbreviations used automatically when the full labels do not fit (all of them, or none). */
+    void setShortItems (juce::StringArray s)  { shortItems = std::move (s); measure(); repaint(); }
 
     std::function<void (int)> onChange;
 
     void paint (juce::Graphics&) override;
+    void resized() override   { measure(); }
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -61,7 +63,11 @@ private:
     void themeChanged() override   { repaint(); }
     int indexAt (juce::Point<int>) const;
     juce::Rectangle<float> itemBounds (int i) const;
+    float fontHeight() const   { return juce::jlimit (9.0f, 12.0f, (float) getHeight() * 0.42f); }
+    void measure();                          // which labels fit, and where each item ends
 
+    std::vector<float> ends;                 // with short labels set: the right edge of each item
+    bool useShort = false;
     juce::StringArray items, tips, shortItems;
     int selected = 0, hovered = -1;
     bool showShortcuts = false, tabStyle = true;

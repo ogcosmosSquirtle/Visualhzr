@@ -18,6 +18,23 @@ static const char* blockTitle (MeterBlock::Kind k)
     return "";
 }
 
+/** The name on the card: whole, or a known short form in a narrow card. */
+static juce::String blockTitle (MeterBlock::Kind k, const juce::Font& f, float width)
+{
+    using Kind = MeterBlock::Kind;
+    const auto full = juce::String (blockTitle (k)).toUpperCase();
+    switch (k)
+    {
+        case Kind::momentary:   return suite::draw::fitting (f, { full, "MOMENT.", "MOM", "M" }, width);
+        case Kind::shortTerm:   return suite::draw::fitting (f, { full, "SHORT", "S-T", "S" }, width);
+        case Kind::integrated:  return suite::draw::fitting (f, { full, "INTEG.", "INT", "I" }, width);
+        case Kind::truePeak:    return suite::draw::fitting (f, { full, "PEAK", "TP" }, width);
+        case Kind::dynamics:    return suite::draw::fitting (f, { full, "DYNAM.", "DYN" }, width);
+        case Kind::correlation: return suite::draw::fitting (f, { full, "CORR.", "COR" }, width);
+    }
+    return full;
+}
+
 static const char* blockHelp (MeterBlock::Kind k)
 {
     switch (k)
@@ -95,10 +112,11 @@ juce::Colour MeterBlock::statusColour (float& bar, juce::String& value, juce::St
         case Kind::dynamics:
         {
             const bool valid = m.integrated > -70.0f && m.truePeakMaxDb > -100.0f;
-            value = valid ? juce::String (m.plr, 1) : juce::String ("--.-");
+            value = valid ? juce::String (std::abs (m.plr) < 0.05f ? 0.0f : m.plr, 1) : juce::String ("--.-");      // (never "-0.0")
             unit = "PLR";
             bar = valid ? juce::jlimit (0.0f, 1.0f, m.plr / 20.0f) : 0.0f;
-            foot = "LRA " + juce::String (m.lra, 1) + " LU";
+            // the range between the quiet and the loud parts: means nothing before there are a few seconds of sound
+            foot = "LRA " + (m.soundSeconds >= 4.0 ? juce::String (m.lra, 1) : juce::String ("--")) + " LU";
             if (! valid) return t[Role::labelDim];
             if (m.plr < 6.0f) return t[Role::bad];
             if (m.plr < 8.0f) return t[Role::warn];
@@ -107,12 +125,17 @@ juce::Colour MeterBlock::statusColour (float& bar, juce::String& value, juce::St
 
         case Kind::correlation:
         {
+            unit = "";
+            if (m.silent || m.hostIdle)
+            {
+                // silence has no correlation and no width: dashes, like the loudness blocks
+                value = "-.--"; bar = 0.5f; foot = "width --";
+                return t[Role::labelDim];
+            }
             const auto c = m.correlation;
             value = (c >= 0 ? "+" : "") + juce::String (c, 2);
-            unit = "";
             bar = (c + 1.0f) * 0.5f;
             foot = "width " + juce::String (juce::roundToInt (m.width * 100.0f)) + "%";
-            if (m.silent) return t[Role::labelDim];
             if (c < 0.0f) return t[Role::bad];
             if (c < 0.3f) return t[Role::warn];
             return t[Role::good];
@@ -149,11 +172,13 @@ void MeterBlock::paint (juce::Graphics& g)
         suite::draw::hazard (g, r.reduced (r.getWidth() * 0.25f, 0.0f).withHeight (3.0f).translated (0.0f, 1.0f), alertCol.withAlpha (0.7f), 4.0f);
     }
 
-    auto content = r.reduced (10.0f, 7.0f);
+    const auto card = suite::draw::cardInner (r, t);
+    auto content = card.reduced (juce::jlimit (3.0f, 10.0f, card.getWidth() * 0.09f), 7.0f);      // a narrow card keeps its room for the number
     const auto small = content.getHeight() < 60.0f;
+    const float fs = small || content.getWidth() < 110.0f ? 9.5f : 10.5f;
 
     auto top = content.removeFromTop (12.0f);
-    suite::draw::label (g, blockTitle (kind), top, t[Role::labelDim], 9.0f);
+    suite::draw::label (g, blockTitle (kind, suite::labelFont (fs), top.getWidth() - 10.0f), top, t[Role::labelDim], fs);
     suite::draw::led (g, { top.getRight() - 4.0f, top.getCentreY() }, 3.2f, status, status != t[Role::labelDim], t);
 
     auto footArea = content.removeFromBottom (small ? 10.0f : 12.0f);
@@ -162,13 +187,15 @@ void MeterBlock::paint (juce::Graphics& g)
     // big value
     const auto valueH = juce::jlimit (14.0f, 34.0f, content.getHeight() * 0.92f);
     auto valueFont = suite::mono (valueH, true);
-    const auto unitFont = suite::labelFont (juce::jmax (8.0f, valueH * 0.32f), false);
+    const auto unitFont = suite::labelFont (juce::jmax (9.5f, valueH * 0.34f), false);
     auto unitW = unit.isEmpty() ? 0.0f : suite::textWidth (unitFont, unit) + 6.0f;
-    // shrink if too wide for the block
-    while (suite::textWidth (valueFont, value) + unitW > content.getWidth() && valueFont.getHeight() > 10.0f)
-        valueFont = suite::mono (valueFont.getHeight() - 1.0f, true);
+    // the unit goes first when both do not fit, then the number shrinks: it is what the card is for
+    if (suite::textWidth (suite::mono (14.0f, true), value) + unitW > content.getWidth()) { unit = {}; unitW = 0.0f; }
+    while (suite::textWidth (valueFont, value) + unitW > content.getWidth() && valueFont.getHeight() > 8.5f)
+        valueFont = suite::mono (valueFont.getHeight() - 0.5f, true);
 
-    const auto valueCol = status == t[Role::labelDim] ? t[Role::label].withAlpha (0.55f) : t[Role::label];
+    // below the target the number is a step quieter, but still a number to read
+    const auto valueCol = status == t[Role::labelDim] ? suite::draw::readable (t[Role::label].withAlpha (0.55f), t.cardSeen) : t[Role::label];
     auto valueArea = content;
     auto numberArea = valueArea.removeFromLeft (content.getWidth() - unitW);
     if (t.segment && suite::draw::segmentCanShow (value))
@@ -196,7 +223,8 @@ void MeterBlock::paint (juce::Graphics& g)
     {
         const auto zx = barArea.getCentreX(), x = barArea.getX() + bar * barArea.getWidth();
         g.setColour (status);
-        g.fillRoundedRectangle (juce::Rectangle<float>::leftTopRightBottom (juce::jmin (zx, x), barArea.getY(), juce::jmax (zx, x), barArea.getBottom()), barArea.getHeight() * 0.5f);
+        if (std::abs (x - zx) > 0.5f)
+            g.fillRoundedRectangle (juce::Rectangle<float>::leftTopRightBottom (juce::jmin (zx, x), barArea.getY(), juce::jmax (zx, x), barArea.getBottom()), barArea.getHeight() * 0.5f);
         g.setColour (t[Role::labelDim]);
         g.fillRect (zx - 0.5f, barArea.getY() - 1.5f, 1.0f, barArea.getHeight() + 3.0f);
     }
@@ -220,13 +248,23 @@ void MeterBlock::paint (juce::Graphics& g)
         }
     }
 
-    g.setFont (suite::mono (small ? 8.5f : 9.5f));
-    g.setColour (t[Role::labelDim]);
-    g.drawText (foot, footArea, juce::Justification::centredLeft, true);
-
+    // with the mouse over it the block says what a click does (in place of the small print, never over it)
     if (hover)
-        suite::draw::label (g, kind == Kind::momentary || kind == Kind::shortTerm || kind == Kind::correlation ? "inspect" : "inspect / 2x reset",
-                            footArea, t[Role::accent].withAlpha (0.8f), 7.5f, juce::Justification::centredRight, false);
+    {
+        const float hs = small ? 8.5f : 9.5f;
+        const bool resets = ! (kind == Kind::momentary || kind == Kind::shortTerm || kind == Kind::correlation);
+        suite::draw::label (g, suite::draw::fitting (suite::labelFont (hs, false), { resets ? "CLICK: DETAILS / 2X: RESET" : "CLICK: DETAILS", "CLICK: DETAILS", "DETAILS" }, footArea.getWidth()),
+                            footArea.expanded (0.0f, 1.0f), suite::draw::readable (t[Role::accent], t.cardSeen), hs, juce::Justification::centredLeft, false);
+    }
+    else
+    {
+        // whole, or its last part, or nothing: never cut in the middle of a number
+        const auto font = suite::mono (small ? 9.5f : 10.5f);
+        g.setFont (font);
+        g.setColour (t[Role::labelDim]);
+        g.drawText (suite::draw::fitting (font, { foot, foot.fromLastOccurrenceOf ("  ", false, false) }, footArea.getWidth()),
+                    footArea.expanded (0.0f, 1.0f), juce::Justification::centredLeft, false);
+    }
 }
 
 void MeterBlock::mouseUp (const juce::MouseEvent& e)
@@ -314,14 +352,17 @@ void LevelsPanel::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat();
 
     cardCache.draw (g, r.reduced (1.0f), t, *this);
-    auto content = r.reduced (10.0f, 8.0f);
-    suite::draw::label (g, "Levels", content.removeFromTop (12.0f), t[Role::labelDim], 9.0f);
+    const auto card = suite::draw::cardInner (r.reduced (1.0f), t);
+    auto content = card.reduced (juce::jlimit (3.0f, 9.0f, card.getWidth() * 0.1f), 7.0f);
+    suite::draw::label (g, suite::draw::fitting (suite::labelFont (10.5f), { "LEVELS", "LVL" }, content.getWidth()), content.removeFromTop (12.0f), t[Role::labelDim], 10.5f);
 
-    auto numbers = content.removeFromBottom (30.0f);
+    auto numbers = content.removeFromBottom (39.0f);        // L R M, then peak and RMS
     content.removeFromTop (16.0f);   // room for clip LEDs
 
-    const auto scaleW = 22.0f;
-    const auto barW = juce::jmin (16.0f, (content.getWidth() - scaleW - 12.0f) / 3.0f);
+    // the bars come first: in a very narrow column the numbers of the scale give them their room
+    const bool numbered = content.getWidth() >= 52.0f;
+    const auto scaleW = numbered ? 22.0f : 3.0f;
+    const auto barW = juce::jlimit (3.0f, 16.0f, (content.getWidth() - scaleW - (numbered ? 12.0f : 11.0f)) / 3.0f);
     auto lBar = content.removeFromLeft (barW);
     content.removeFromLeft (3.0f);
     auto rBar = content.removeFromLeft (barW);
@@ -332,12 +373,15 @@ void LevelsPanel::paint (juce::Graphics& g)
     drawBar (g, lBar, m.peakDb[0], m.rmsDb[0], m.holdDb[0], m.clip[0]);
     drawBar (g, rBar, m.peakDb[1], m.rmsDb[1], m.holdDb[1], m.clip[1]);
 
-    // scale
-    g.setFont (suite::mono (8.5f));
+    // scale (a number that would touch the one above it is left out)
+    g.setFont (suite::mono (10.0f));
+    g.setColour (t[Role::labelDim]);
+    float lastY = -1000.0f;
     for (float db : { 0.0f, -3.0f, -6.0f, -10.0f, -15.0f, -20.0f, -30.0f, -40.0f, -60.0f })
     {
         const auto y = yFor (db, lBar);
-        g.setColour (t[Role::labelDim]);
+        if (! numbered || y - lastY < 10.0f) continue;
+        lastY = y;
         g.drawText (juce::String ((int) std::abs (db)), juce::Rectangle<float> (scale.getX(), y - 6.0f, scale.getWidth(), 12.0f), juce::Justification::centred);
     }
 
@@ -361,20 +405,23 @@ void LevelsPanel::paint (juce::Graphics& g)
         g.fillRect (mBar.getX(), ty - 0.75f, mBar.getWidth(), 1.5f);
     }
 
-    g.setFont (suite::labelFont (8.5f));
+    g.setFont (suite::labelFont (10.0f));
     g.setColour (t[Role::labelDim]);
-    g.drawText ("L", lBar.withY (lBar.getBottom() + 2.0f).withHeight (11.0f), juce::Justification::centred);
-    g.drawText ("R", rBar.withY (rBar.getBottom() + 2.0f).withHeight (11.0f), juce::Justification::centred);
-    g.drawText ("M", mBar.withY (mBar.getBottom() + 2.0f).withHeight (11.0f), juce::Justification::centred);
+    auto under = [] (juce::Rectangle<float> bar) { return bar.withY (bar.getBottom() + 2.0f).withHeight (12.0f).expanded (2.0f, 0.0f); };
+    g.drawText ("L", under (lBar), juce::Justification::centred);
+    g.drawText ("R", under (rBar), juce::Justification::centred);
+    g.drawText ("M", under (mBar), juce::Justification::centred);
 
-    numbers.removeFromTop (12.0f);
-    g.setFont (suite::mono (10.0f, true));
+    numbers.removeFromTop (14.0f);
+    const auto bold = suite::mono (10.5f, true), plain = suite::mono (10.5f);
+    g.setFont (bold);
     g.setColour (t[Role::label]);
-    const auto hold = juce::jmax (m.holdDb[0], m.holdDb[1]);
-    g.drawText ("pk " + suite::draw::db (hold, 1, -90.0f), numbers.removeFromTop (12.0f), juce::Justification::centredLeft);
+    const auto hold = suite::draw::db (juce::jmax (m.holdDb[0], m.holdDb[1]), 1, -90.0f);
+    g.drawText (suite::draw::fitting (bold, { "pk " + hold, "pk" + hold }, numbers.getWidth() + 2.0f), numbers.removeFromTop (12.5f), juce::Justification::centredLeft, false);
     g.setColour (t[Role::labelDim]);
-    g.setFont (suite::mono (9.5f));
-    g.drawText ("rms " + suite::draw::db (juce::jmax (m.rmsDb[0], m.rmsDb[1]), 1, -90.0f), numbers, juce::Justification::centredLeft);
+    g.setFont (plain);
+    g.drawText (suite::draw::fitting (plain, { "rms " + suite::draw::db (juce::jmax (m.rmsDb[0], m.rmsDb[1]), 1, -90.0f) }, numbers.getWidth() + 2.0f),
+                numbers, juce::Justification::centredLeft, false);
 }
 
 void LevelsPanel::mouseUp (const juce::MouseEvent& e)

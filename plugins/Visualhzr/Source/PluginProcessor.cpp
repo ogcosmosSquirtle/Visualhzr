@@ -251,7 +251,7 @@ static juce::String defaultDeviceName (juce::AudioDeviceManager& dm, bool isInpu
 }
 #endif
 
-void VisualhzrProcessor::setDeviceInputEnabled (bool shouldEnable)
+void VisualhzrProcessor::setDeviceInputEnabled (bool shouldEnable, const juce::String& device)
 {
    #if JucePlugin_Build_Standalone
     if (! isStandalone()) return;
@@ -263,8 +263,13 @@ void VisualhzrProcessor::setDeviceInputEnabled (bool shouldEnable)
     inputError.clear();
     auto& dm = holder->deviceManager;
     auto setup = dm.getAudioDeviceSetup();
-    if (setup.inputDeviceName.isNotEmpty())
-        settings.set (id::inputDevice, setup.inputDeviceName);      // the one chosen in the device settings
+    if (device.isNotEmpty())
+    {
+        settings.set (id::inputDevice, device);
+        setup.inputDeviceName = device;
+    }
+    else if (setup.inputDeviceName.isNotEmpty())
+        settings.set (id::inputDevice, setup.inputDeviceName);      // the one chosen in the input's options
 
     if (shouldEnable)
     {
@@ -316,7 +321,13 @@ void VisualhzrProcessor::setDeviceInputEnabled (bool shouldEnable)
             if (setup.inputDeviceName.isNotEmpty()) inputError = dm.setAudioDeviceSetup (setup, true);
         }
         if (inputError.isEmpty() && dm.getCurrentAudioDevice() == nullptr) inputError = "The audio input could not be opened";
-        if (inputError.isNotEmpty()) inputError = "Audio input: " + inputError.replace ("\n", " ").trim();
+        if (inputError.isNotEmpty())
+        {
+            inputError = "Audio input: " + inputError.replace ("\n", " ").trim();
+           #if JUCE_WINDOWS
+            inputError << "  (check Windows Settings > Privacy & security > Microphone: desktop apps must be allowed)";
+           #endif
+        }
         inputWatch.begin();
     }
     else
@@ -338,7 +349,7 @@ void VisualhzrProcessor::setDeviceInputEnabled (bool shouldEnable)
         dm.setAudioDeviceSetup (setup, true);
     }
    #else
-    juce::ignoreUnused (shouldEnable);
+    juce::ignoreUnused (shouldEnable, device);
    #endif
 }
 
@@ -365,11 +376,86 @@ void VisualhzrProcessor::InputWatch::timerCallback()
     }
 }
 
-void VisualhzrProcessor::showAudioDeviceSettings()
+juce::StringArray VisualhzrProcessor::getInputDevices() const
 {
    #if JucePlugin_Build_Standalone
     if (auto* holder = juce::StandalonePluginHolder::getInstance())
-        holder->showAudioSettingsDialog();
+        if (auto* type = holder->deviceManager.getCurrentDeviceTypeObject())
+        {
+            type->scanForDevices();              // one plugged in a moment ago is there too
+            return type->getDeviceNames (true);
+        }
+   #endif
+    return {};
+}
+
+juce::String VisualhzrProcessor::getInputDevice() const
+{
+   #if JucePlugin_Build_Standalone
+    if (auto* holder = juce::StandalonePluginHolder::getInstance())
+        if (const auto open = holder->deviceManager.getAudioDeviceSetup().inputDeviceName; open.isNotEmpty())
+            return open;
+   #endif
+    return settings.get (id::inputDevice).toString();
+}
+
+void VisualhzrProcessor::useInputDevice (const juce::String& name)
+{
+    if (! canUseSource (Source::input) || name.isEmpty()) return;
+    settings.set (id::inputDevice, name);
+    if (getSource() != Source::input) settings.set (id::source, (int) Source::input);      // opens it
+    else setDeviceInputEnabled (true, name);
+}
+
+#if JucePlugin_Build_Standalone
+/** The options of the audio input.  JUCE's own audio window also offers an output, a test tone, MIDI inputs and
+    a "mute the input" switch: none of them means anything here, and the last one only made the app deaf. */
+class InputSettings : public juce::Component
+{
+public:
+    explicit InputSettings (juce::AudioDeviceManager& dm) : selector (dm, 0, 2, 0, 0, false, false, true, false)
+    {
+        setLookAndFeel (&lnf);
+        addAndMakeVisible (selector);
+        setSize (470, 250);
+    }
+    ~InputSettings() override   { setLookAndFeel (nullptr); }
+    void paint (juce::Graphics& g) override   { g.fillAll (lnf.findColour (juce::ResizableWindow::backgroundColourId)); }
+    void resized() override   { selector.setBounds (getLocalBounds().reduced (6)); }
+
+private:
+    suite::SuiteLookAndFeel lnf;
+    juce::AudioDeviceSelectorComponent selector;
+};
+#endif
+
+void VisualhzrProcessor::showInputSettings()
+{
+   #if JucePlugin_Build_Standalone
+    if (auto* holder = juce::StandalonePluginHolder::getInstance())
+    {
+        juce::DialogWindow::LaunchOptions o;
+        o.content.setOwned (new InputSettings (holder->deviceManager));
+        o.dialogTitle = "Visualhzr  -  audio input";
+        o.dialogBackgroundColour = juce::SharedResourcePointer<suite::ThemeManager>()->shown()[suite::Role::chassis];
+        o.escapeKeyTriggersCloseButton = true;
+        o.useNativeTitleBar = true;
+        o.resizable = false;
+        o.launchAsync();
+    }
+   #endif
+}
+
+juce::String VisualhzrProcessor::privacySettings (Source s)
+{
+   #if JUCE_WINDOWS
+    return s == Source::input ? "ms-settings:privacy-microphone" : juce::String();
+   #elif JUCE_MAC
+    return s == Source::input  ? "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+         : s == Source::system ? "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture" : juce::String();
+   #else
+    juce::ignoreUnused (s);
+    return {};
    #endif
 }
 
@@ -384,12 +470,15 @@ juce::String VisualhzrProcessor::getSourceStatus() const
             if (inputError.isNotEmpty()) return inputError;
            #if JucePlugin_Build_Standalone
             if (auto* holder = juce::StandalonePluginHolder::getInstance())
+            {
                 if (auto* dev = holder->deviceManager.getCurrentAudioDevice())
                 {
                     const auto setup = holder->deviceManager.getAudioDeviceSetup();
                     return "Listening to: " + (setup.inputDeviceName.isNotEmpty() ? setup.inputDeviceName : dev->getName())
                          + " (never played back)";
                 }
+                return "No audio input is open: choose one";
+            }
            #endif
             return "Listening to the audio input (never played back)";
         }

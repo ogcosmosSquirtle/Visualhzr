@@ -127,6 +127,11 @@ void VisualAnalyzer::updateScene (float dt)
     else
         s.beat *= std::exp (-dt / 180.0f);
 
+    // the tempo, as the BPM & Key monitor shows it, or the DAW's own while it plays: a scene never makes one up
+    {
+        const auto heard = proc.heardBpm.load (std::memory_order_relaxed);
+        s.bpm = (float) (s.silent ? 0.0 : (heard > 0.0 ? heard : (meters.playing ? proc.hostBpm.load (std::memory_order_relaxed) : 0.0)));
+    }
     s.clip = juce::jmax (meters.peakDb[0], meters.peakDb[1]) >= -0.05f;
     s.balance += (juce::jlimit (-1.0f, 1.0f, s.silent ? 0.0f : meters.balance) - s.balance) * juce::jlimit (0.0f, 1.0f, dt / 300.0f);
     {
@@ -250,6 +255,7 @@ void VisualAnalyzer::updateMeters (float dt)
                         ? juce::jlimit (-40.0f, 40.0f, 10.0f * std::log10 ((ms[1] + 1.0e-14f) / (ms[0] + 1.0e-14f)))
                         : 0.0f;
     m.seconds     = o.measuredSeconds.load();
+    m.soundSeconds = o.soundSeconds.load();
     m.clipCount   = o.clipCount.load();
     m.silent      = o.silent.load() || idle;
     m.playing     = proc.hostIsPlaying.load();
@@ -348,7 +354,7 @@ void VisualAnalyzer::updateAlerts (float dt)
     if (now - lastTpOverMs < 2500.0)
         alerts.push_back ({ Alert::Kind::truePeak, 2, "True peak " + suite::draw::db (lastTpOverDb, 1) + " dBTP",
                             "Over your " + juce::String (ceiling, 1) + " dBTP ceiling: risk of distortion after encoding.",
-                            ViewType::waveform, 3 });
+                            ViewType::waveform, 3, "Over your " + juce::String (ceiling, 1) + " dBTP ceiling." });
     else
         lastTpOverDb = -120.0f;
 
@@ -356,31 +362,31 @@ void VisualAnalyzer::updateAlerts (float dt)
     if (live && m.correlation < -0.1f) phaseMs += dt; else phaseMs = juce::jmax (0.0f, phaseMs - 2.0f * dt);
     if (phaseMs > 400.0f)
         alerts.push_back ({ Alert::Kind::phase, m.correlation < -0.3f ? 2 : 1, "Phase " + juce::String (m.correlation, 2),
-                            "Left and right are cancelling: this part will lose energy in mono.", ViewType::xy, 5 });
+                            "Left and right are cancelling: this part will lose energy in mono.", ViewType::xy, 5, "Cancels in mono." });
 
     // 3. louder than the target
     if (live && m.shortTerm > target + 1.5f) loudMs += dt; else loudMs = juce::jmax (0.0f, loudMs - dt);
     if (loudMs > 2000.0f)
         alerts.push_back ({ Alert::Kind::tooLoud, 1, "Short-term +" + juce::String (m.shortTerm - target, 1) + " LU",
                             "Above the " + s.targetName() + " target (" + juce::String (target, 0) + " LUFS): platforms will turn it down.",
-                            ViewType::loudness, 1 });
+                            ViewType::loudness, 1, "Above " + s.targetName() + "." });
 
-    // 4. integrated vs target (after enough material)
-    if (m.seconds > 20.0 && m.integrated > -70.0f)
+    // 4. integrated vs target (after enough sound to judge it)
+    if (hasVerdict())
     {
         const auto diff = m.integrated - target;
         if (diff > 1.0f)
             alerts.push_back ({ Alert::Kind::integratedHigh, 1, "Integrated +" + juce::String (diff, 1) + " LU",
-                                "Whole programme is louder than " + s.targetName() + ".", ViewType::loudness, 2 });
+                                "Whole programme is louder than " + s.targetName() + ".", ViewType::loudness, 2, "Louder than " + s.targetName() + "." });
         else if (diff < -2.0f)
             alerts.push_back ({ Alert::Kind::integratedLow, 0, "Integrated " + juce::String (diff, 1) + " LU",
-                                "Quieter than " + s.targetName() + ": there is room to push.", ViewType::loudness, 2 });
+                                "Quieter than " + s.targetName() + ": there is room to push.", ViewType::loudness, 2, "Quieter than " + s.targetName() + "." });
 
         // 5. over-compression
         if (m.plr > 0.0f && m.plr < 6.0f)
             alerts.push_back ({ Alert::Kind::squashed, 1, "PLR " + juce::String (m.plr, 1) + " dB",
                                 "Very little peak-to-loudness ratio: heavily limited, transients may feel flat.",
-                                ViewType::waveform, 4 });
+                                ViewType::waveform, 4, "Heavily limited." });
     }
 
     // 6. stereo balance
@@ -392,7 +398,8 @@ void VisualAnalyzer::updateAlerts (float dt)
         alerts.push_back ({ Alert::Kind::balance, oneSide ? 2 : 1,
                             oneSide ? "Only " + side + " channel" : "Leans " + side + " " + juce::String (std::abs (m.balanceDb), 1) + " dB",
                             oneSide ? "The other channel is silent: check panning, routing or a mono source on one side."
-                                    : "One side is consistently louder than the other.", ViewType::xy, 5 });
+                                    : "One side is consistently louder than the other.", ViewType::xy, 5,
+                            oneSide ? "The other channel is silent." : "One side is louder." });
     }
 
     std::stable_sort (alerts.begin(), alerts.end(), [] (const Alert& a, const Alert& b) { return a.severity > b.severity; });

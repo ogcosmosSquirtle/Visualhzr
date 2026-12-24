@@ -28,7 +28,15 @@ public:
     ThemeManager();
     ~ThemeManager() override;
 
+    /** The active theme's data (what is saved and edited). */
     const Theme& current() const noexcept    { return theme; }
+
+    /** The active theme as every window draws it: see Theme::legible().  Message thread. */
+    const Theme& shown() const
+    {
+        if (! shownValid) { shownTheme = theme.legible(); shownValid = true; }
+        return shownTheme;
+    }
 
     /** Applies a theme everywhere (live).  Persisted to disk shortly after. */
     void setCurrent (const Theme& t);
@@ -56,6 +64,8 @@ private:
     static juce::String sanitiseFileName (const juce::String&);
 
     Theme theme;
+    mutable Theme shownTheme;
+    mutable bool shownValid = false;
     bool dirty = false;
     int  ticksSinceChange = 0;
     juce::Time lastKnownFileTime;
@@ -72,7 +82,7 @@ public:
     ThemeListener()             { manager->addChangeListener (this); }
     ~ThemeListener() override   { manager->removeChangeListener (this); }
 
-    const Theme& theme() const noexcept     { return manager->current(); }
+    const Theme& theme() const              { return manager->shown(); }
     ThemeManager& themeManager() noexcept   { return *manager; }
 
 protected:

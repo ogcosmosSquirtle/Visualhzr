@@ -87,7 +87,7 @@ void MiniBar::paint (juce::Graphics& g)
     auto bars = r.removeFromLeft (juce::jmin (170.0f, r.getWidth() * 0.27f));
     auto drawBar = [&] (juce::Rectangle<float> b, float peakDb, float rmsDb, float holdDb, bool clip, const char* name)
     {
-        suite::draw::label (g, name, b.removeFromLeft (12.0f), t[Role::labelDim], 8.5f);
+        suite::draw::label (g, name, b.removeFromLeft (12.0f), t[Role::labelDim], 10.0f);
         auto led = b.removeFromRight (10.0f);
         suite::draw::led (g, led.getCentre(), 2.6f, t[Role::bad], clip, t);
         b.removeFromRight (3.0f);
@@ -116,7 +116,7 @@ void MiniBar::paint (juce::Graphics& g)
     // readouts on the right
     auto readout = [&] (juce::Rectangle<float> b, const juce::String& name, const juce::String& value, juce::Colour status)
     {
-        suite::draw::label (g, name, b.removeFromTop (11.0f), t[Role::labelDim], 8.0f);
+        suite::draw::label (g, name, b.removeFromTop (11.0f), t[Role::labelDim], 9.5f);
         g.setColour (status);
         g.fillRoundedRectangle (b.removeFromLeft (3.0f).reduced (0, 4.0f), 1.5f);
         b.removeFromLeft (5.0f);
@@ -142,12 +142,15 @@ void MiniBar::paint (juce::Graphics& g)
     r.removeFromRight (20.0f);   // close button
     auto right = r.removeFromRight (juce::jmin (330.0f, r.getWidth() * 0.5f));
     const auto cw = right.getWidth() / 4.0f;
-    readout (right.removeFromLeft (cw), "short-term", lufs (m.shortTerm), loudCol (m.shortTerm));
-    readout (right.removeFromLeft (cw), "integrated", lufs (m.integrated), loudCol (m.integrated));
-    readout (right.removeFromLeft (cw), "true peak", suite::draw::db (m.truePeakMaxDb, 1, -99.0f),
+    // the names whole, or all four short: they ran into one another at the bar's usual size
+    const auto nameFont = suite::labelFont (9.5f);
+    const bool wide = suite::textWidth (nameFont, "SHORT-TERM") <= cw - 5.0f && suite::textWidth (nameFont, "INTEGRATED") <= cw - 5.0f;
+    readout (right.removeFromLeft (cw), wide ? "short-term" : "short", lufs (m.shortTerm), loudCol (m.shortTerm));
+    readout (right.removeFromLeft (cw), wide ? "integrated" : "integ.", lufs (m.integrated), loudCol (m.integrated));
+    readout (right.removeFromLeft (cw), wide ? "true peak" : "peak", suite::draw::db (m.truePeakMaxDb, 1, -99.0f),
              m.truePeakMaxDb > ceiling ? t[Role::bad] : (m.truePeakMaxDb > ceiling - 1.0f ? t[Role::warn] : t[Role::good]));
-    readout (right, "phase", (m.correlation >= 0 ? "+" : "") + juce::String (m.correlation, 2),
-             m.silent ? t[Role::labelDim] : (m.correlation < 0.0f ? t[Role::bad] : (m.correlation < 0.3f ? t[Role::warn] : t[Role::good])));
+    readout (right, "phase", m.silent || m.hostIdle ? juce::String ("-.--") : (m.correlation >= 0 ? "+" : "") + juce::String (m.correlation, 2),
+             m.silent || m.hostIdle ? t[Role::labelDim] : (m.correlation < 0.0f ? t[Role::bad] : (m.correlation < 0.3f ? t[Role::warn] : t[Role::good])));
     r.removeFromRight (10.0f);
 
     // mini spectrum in the middle
@@ -179,7 +182,11 @@ void MiniBar::paint (juce::Graphics& g)
             suite::draw::beam (g, p, t[Role::beam], th);
         }
         if (an.isStandby())
-            suite::draw::label (g, "standby", scr, t[Role::screenText].withAlpha (0.45f), 8.5f, juce::Justification::centred, false);
+        {
+            const auto box = juce::Rectangle<float> (juce::jmin (scr.getWidth(), 78.0f), 15.0f).withCentre (scr.getCentre());
+            suite::draw::plate (g, box, t);
+            suite::draw::label (g, "standby", box, t.caption(), 9.5f, juce::Justification::centred, false);
+        }
         suite::draw::screenOverlay (g, scr, t);
     }
 

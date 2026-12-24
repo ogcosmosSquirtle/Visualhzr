@@ -72,8 +72,10 @@ public:
     static void setFixedSize (juce::Component& c)   { c.getProperties().set ("vhzFixedSize", true); }
 
 private:
-    /** Dropping a single window on the seam between two glued windows: the windows on one side
-        move apart to make room, and it slots in (top-aligned).  Returns true if it is inserting. */
+    /** Slotting a single window into a group: over the seam between two glued windows, or pushed against the
+        edge of the screen over the end of a row (column) that leaves less room there than the window needs.
+        The windows move apart - away from that edge - and it slots in, level with them; if they and it are
+        wider than the screen, all of them shrink alike to fit.  Returns true if it is inserting. */
     bool tryInsert (juce::Rectangle<int> draggedBody);
     void undoInsert (bool animated);
     /** The drag offset moved so the whole group stays on the screen the dragged window is on. */
@@ -88,7 +90,7 @@ private:
     std::vector<juce::Rectangle<int>> targets;                                // everything else (bodies)
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> others;    // everything else (start bounds)
     std::vector<juce::Component*> shifted;                                    // moved aside to make room
-    juce::Point<int> startMouse;
+    juce::Point<int> startMouse, pointer;                                     // the mouse when picked up, and now
     bool snapping = true, inserting = false;
     juce::String insertPlan;                                                  // which slot is being opened
 };

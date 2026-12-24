@@ -32,6 +32,13 @@ bool inTransparentWindow (const juce::Component& c);
     the platform's fastest kind everywhere else. */
 juce::Image cacheImage (const juce::Component& c, juce::Image::PixelFormat, int width, int height, bool clear);
 
+/** Contrast of two opaque colours: 1 (the same) .. 21 (black on white), the web guidelines' formula. */
+float contrast (juce::Colour a, juce::Colour b) noexcept;
+
+/** A text colour that reads on `surface`: `c` as it would be seen there if its contrast is at least `ratio`,
+    else the same hue made stronger only as far as needed (less see-through, then lighter or darker). */
+juce::Colour readable (juce::Colour c, juce::Colour surface, float ratio = 4.8f) noexcept;
+
 /** Outline of a panel in the theme's style: cut corners (chamfer) or rounded. */
 juce::Path shape (juce::Rectangle<float> r, const Theme& t, float extraInset = 0.0f);
 
@@ -41,11 +48,24 @@ void chassis (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t);
 /** A recessed display with bezel, vignette, grime and HUD marks.  Returns the usable inner area. */
 juce::Rectangle<float> screen (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t);
 
+/** The usable inner area screen() returns for the same rectangle, without drawing anything. */
+juce::Rectangle<float> screenInner (juce::Rectangle<float> r, const Theme& t);
+
+/** The part of a card() that content may use (a comic card leaves room for its ink border and hard shadow). */
+juce::Rectangle<float> cardInner (juce::Rectangle<float> r, const Theme& t);
+
+/** A small plate of the display's own colour: text on it reads whatever is drawn underneath. */
+void plate (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, float alpha = 0.86f);
+
 /** CRT scanlines + glass reflection drawn over a screen's content. */
 void screenOverlay (juce::Graphics& g, juce::Rectangle<float> inner, const Theme& t);
 
 /** Strokes a trace like a phosphor beam: halo + core, using theme glow/width. */
 void beam (juce::Graphics& g, const juce::Path& p, juce::Colour c, const Theme& t, float widthScale = 1.0f);
+
+/** The first of these wordings (longest first) that fits `width` whole; empty if none does.  A name is
+    shortened to a known short form, never cut in the middle or run into its neighbour. */
+juce::String fitting (const juce::Font& f, std::initializer_list<juce::String> wordings, float width);
 
 /** Engraved uppercase label on the chassis. */
 void label (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> r, juce::Colour c,

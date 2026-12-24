@@ -187,7 +187,7 @@ public:
         juce::Desktop::setMousePosition ({ 4000, 4000 });   // no hover/tooltips in screenshots
         juce::SharedResourcePointer<suite::ThemeManager> tm;
         juce::SharedResourcePointer<suite::Fonts> fontsKeepAlive;   // as the plugin does
-        tm->getSuiteSettings().setValue ("guideSeen2", true);
+        tm->getSuiteSettings().setValue ("guideSeen3", ! args.contains ("--first-run"));
         if (auto name = arg ("--theme"); name.isNotEmpty())
             for (auto& t : tm->getAllThemes())
                 if (t.name.equalsIgnoreCase (name)) tm->setCurrent (t);
@@ -205,7 +205,7 @@ public:
             const auto name = arg ("--bench-anim");
             auto themes = tm->getAllThemes();
             auto t = themes[0];
-            for (auto& th : themes) if (th.name == name) t = th;
+            for (auto& th : themes) if (th.name == name) t = th.legible();      // as the windows draw it
             const auto sz = arg ("--anim-size", "620x420");
             juce::Image img (juce::Image::RGB, sz.upToFirstOccurrenceOf ("x", false, true).getIntValue(),
                              sz.fromFirstOccurrenceOf ("x", false, true).getIntValue(), true, juce::SoftwareImageType());
@@ -494,6 +494,12 @@ public:
         window->setContentNonOwned (editor.get(), true);
         window->setTopLeftPosition (0, 0);
         window->setVisible (true);
+        if (args.contains ("--overlay-help"))
+            if (auto* e = dynamic_cast<visualhzr::VisualhzrEditor*> (editor.get()))
+                e->keyPressed (juce::KeyPress ('h', {}, 'h'));
+        if (args.contains ("--overlay-settings"))
+            if (auto* e = dynamic_cast<visualhzr::VisualhzrEditor*> (editor.get()))
+                e->keyPressed (juce::KeyPress ('g', {}, 'g'));
         if (args.contains ("--overlay-theme"))
             if (auto* e = dynamic_cast<visualhzr::VisualhzrEditor*> (editor.get()))
             {
@@ -669,6 +675,64 @@ public:
                 show ("into the seam 1|2 (inserted):", wins[3]);
                 show ("  first of the row:", wins[0]);
                 show ("  second of the row:", wins[1]);
+                // the ends of a row that is close to the edge of the screen: less room there than the window needs,
+                // so the row slides away from the edge and the window ends level, beside it, on the screen
+                {
+                    const auto scr = WindowGroupDrag::screenArea (WindowGroupDrag::bodyOf (*wins[0]));
+                    auto check = [&] (const char* what, bool vertical)
+                    {
+                        bool level = true, apart = true, onScreen = true, glued = true;
+                        for (size_t i = 0; i < 4; ++i)
+                        {
+                            const auto a = WindowGroupDrag::bodyOf (*wins[i]);
+                            onScreen = onScreen && scr.contains (a);
+                            level = level && (vertical ? a.getX() == WindowGroupDrag::bodyOf (*wins[0]).getX() && a.getWidth() == WindowGroupDrag::bodyOf (*wins[0]).getWidth()
+                                                       : a.getY() == WindowGroupDrag::bodyOf (*wins[0]).getY() && a.getHeight() == WindowGroupDrag::bodyOf (*wins[0]).getHeight());
+                            for (size_t j = i + 1; j < 4; ++j) apart = apart && ! a.reduced (1).intersects (WindowGroupDrag::bodyOf (*wins[j]).reduced (1));
+                        }
+                        glued = WindowGroupDrag::groupOf (*wins[3], wins).size() == 4;
+                        std::printf ("%-44s %s (level %d, no overlap %d, on screen %d, one group %d)  x=%d..%d y=%d\n", what,
+                                     level && apart && onScreen && glued ? "ok  " : "FAIL", (int) level, (int) apart, (int) onScreen, (int) glued,
+                                     WindowGroupDrag::bodyOf (*wins[3]).getX(), WindowGroupDrag::bodyOf (*wins[3]).getRight(), WindowGroupDrag::bodyOf (*wins[3]).getY());
+                    };
+                    auto row = [&] (int x, int y) { for (int i = 0; i < 3; ++i) wins[(size_t) i]->setBounds (body ({ x + 300 * i, y, 300, 200 })); };
+                    auto column = [&] (int x, int y) { for (int i = 0; i < 3; ++i) wins[(size_t) i]->setBounds (body ({ x, y + 180 * i, 300, 180 })); };
+                    const int R = scr.getRight(), B = scr.getBottom();
+
+                    row (R - 900 - 90, 300);  wins[3]->setBounds (body ({ 40, 700, 250, 220 }));
+                    dragTo (wins[3], { R - 250, 315 });
+                    check ("right end, 90 px free of 250:", false);
+                    row (R - 900, 300);  wins[3]->setBounds (body ({ 40, 700, 250, 220 }));
+                    dragTo (wins[3], { R - 250, 290 });
+                    check ("right end, row against the edge:", false);
+                    row (60, 300);  wins[3]->setBounds (body ({ 900, 700, 250, 220 }));
+                    dragTo (wins[3], { 0, 306 });
+                    check ("left end, 60 px free of 250:", false);
+                    column (200, B - 540 - 40);  wins[3]->setBounds (body ({ 900, 60, 260, 200 }));
+                    dragTo (wins[3], { 215, B - 200 });
+                    check ("bottom of a column, 40 px free of 200:", true);
+                    // a full-width row: the four of them shrink to fit side by side
+                    for (int i = 0; i < 3; ++i) wins[(size_t) i]->setBounds (body ({ R * i / 3, 0, R / 3, 200 }));
+                    wins[3]->setBounds (body ({ 40, 700, 250, 220 }));
+                    dragTo (wins[3], { R - 250, 4 });
+                    check ("full-width row along the top:", false);
+                    // only passing by: the row goes back to where it was
+                    row (R - 900 - 90, 300);  wins[3]->setBounds (body ({ 40, 700, 250, 220 }));
+                    {
+                        WindowGroupDrag d;
+                        const auto b0 = WindowGroupDrag::bodyOf (*wins[3]);
+                        d.begin (*wins[3], wins, b0.getCentre(), false);
+                        auto go = [&] (juce::Point<int> to) { for (int i = 0; i < 6; ++i) d.drag (b0.getCentre() + (to - b0.getPosition())); settleAll(); };
+                        go ({ R - 250, 315 });
+                        const int moved = WindowGroupDrag::bodyOf (*wins[0]).getX();
+                        go ({ 300, 720 });
+                        d.end();
+                        settleAll();
+                        const int back = WindowGroupDrag::bodyOf (*wins[0]).getX();
+                        std::printf ("%-44s %s (row at %d while over it, back at %d, was %d)\n", "passing by the end:",
+                                     moved < R - 990 && back == R - 990 ? "ok  " : "FAIL", moved, back, R - 990);
+                    }
+                }
                 // group against the top edge with a window there to line up with: the row is dragged up past
                 // the top (the mouse keeps going) right next to the lone window at the top
                 const auto area = WindowGroupDrag::screenArea (WindowGroupDrag::bodyOf (*wins[0]));
@@ -855,6 +919,7 @@ public:
                 };
                 print ("before:");
                 auto all = proc->getFloatingWindows();
+                if (all.size() < 4) { std::printf ("insert-test: run it together with --float-group\n"); quit(); return; }
                 auto* newcomer = all[3];
 
                 const auto start = visualhzr::WindowGroupDrag::bodyOf (*newcomer).getCentre();

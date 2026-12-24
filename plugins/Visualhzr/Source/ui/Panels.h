@@ -32,6 +32,7 @@ public:
 private:
     void themeChanged() override   { repaint(); }
     VisualhzrProcessor& proc;
+    bool wordmark = true, statusWord = true;       // left out of a narrow window: the page tabs need the room
 };
 
 //==============================================================================
@@ -50,11 +51,15 @@ public:
 
     std::function<void (ViewType)> onInspect;
     void showSourceMenu();
+    juce::Rectangle<int> sourceChip() const   { return chips().source.toNearestInt(); }
 
 private:
     void themeChanged() override   { repaint(); }
     struct Chips { juce::Rectangle<float> target, source, reset; };
     Chips chips() const;
+    /** What the line says right now, from the most complete wording to the shortest (the first that fits is shown). */
+    struct Line { juce::Colour dot; juce::String title; juce::StringArray wordings; bool sourceProblem = false; };
+    Line line() const;
 
     VisualhzrProcessor& proc;
     int hoverZone = 0;   // 1 alert, 2 target, 3 auto-reset, 4 source
@@ -128,7 +133,36 @@ private:
 };
 
 //==============================================================================
-/** First-run guide + shortcuts, dismissed with a click. */
+/** The very first time: one thing to do (play something), next to where to change what is listened to, and three
+    pointers.  It watches the sound: it says so as soon as some arrives, and leaves by itself a little later. */
+class FirstSteps : public juce::Component,
+                   private suite::ThemeListener
+{
+public:
+    explicit FirstSteps (VisualhzrProcessor& p) : proc (p)   { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    std::function<void()> onClose;
+
+    void paint (juce::Graphics&) override;
+    void mouseUp (const juce::MouseEvent&) override   { if (onClose) onClose(); }
+    /** Call it a few times a second. */
+    void tick();
+    /** Over the bottom of `area`, its arrow on the source chip (both in the parent's coordinates). */
+    void place (juce::Rectangle<int> areaToUse, juce::Rectangle<int> sourceChip);
+
+private:
+    void themeChanged() override   { repaint(); }
+    juce::String advice() const;
+    struct Texts { juce::TextLayout say; std::vector<std::pair<suite::Icon, juce::TextLayout>> pointers; float height = 0.0f; };
+    Texts texts (float width) const;         // laid out for a card this wide, and how high that makes it
+
+    static constexpr float arrowH = 11.0f, padX = 18.0f, padY = 12.0f;
+    VisualhzrProcessor& proc;
+    juce::Rectangle<int> area, chip;
+    juce::String said;
+    double lastMs = 0.0, soundMs = 0.0, measured = 0.0;       // soundMs: how long sound has been arriving
+};
+
+/** The guide: what can be done, and the shortcuts (H).  Dismissed with a click. */
 class HelpOverlay : public juce::Component,
                     private suite::ThemeListener
 {

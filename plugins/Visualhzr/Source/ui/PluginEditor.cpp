@@ -40,13 +40,19 @@ VisualhzrEditor::VisualhzrEditor (VisualhzrProcessor& p)
     setSize (initialW, initialH);
     constructed = true;
 
-    // first run ever (across the whole suite): show the quick guide once
+    // the first time ever (across the whole suite): one thing to do, once
     auto& suiteSettings = themeManager().getSuiteSettings();
-    if (! suiteSettings.getBoolValue ("guideSeen2", false))
+    if (! suiteSettings.getBoolValue ("guideSeen3", false))
     {
-        suiteSettings.setValue ("guideSeen2", true);
+        suiteSettings.setValue ("guideSeen3", true);
         suiteSettings.saveIfNeeded();
-        setOverlay (Overlay::help);
+        firstSteps = std::make_unique<FirstSteps> (proc);
+        firstSteps->onClose = [this]
+        {
+            juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<VisualhzrEditor> (this)] { if (sp) sp->firstSteps.reset(); });
+        };
+        addAndMakeVisible (*firstSteps);
+        layoutOverlay();
     }
 
     // waiting screen on top of everything; the panels are built once it is on screen (see updateSplash)
@@ -67,7 +73,7 @@ void VisualhzrEditor::syncTabs()
     topBar.tabs.setItems (workspace.getPageNames(),
                           { "Spectrum, levels and all meters (1)", "Loudness history, waveform and the mastering meters (2)",
                             "Stereo image: X-Y, scope, correlation (3)", "Spectrum and spectrogram (4)",
-                            "All six displays at once (5)", "Your own page: add and arrange anything (6)" });
+                            "All eight displays at once (5)", "Your own page: add and arrange anything (6)" });
     topBar.tabs.setSelected (workspace.getPage(), juce::dontSendNotification);
 }
 
@@ -145,6 +151,8 @@ void VisualhzrEditor::onFrame()
 
     if (settings.getBool (id::diag))
         repaint (diagBounds());
+    if (firstSteps != nullptr && frameIndex % 8 == 0)
+        firstSteps->tick();
 
     if (topBar.miniButton.getToggleState() != proc.isMiniBarVisible())
         topBar.miniButton.setToggleState (proc.isMiniBarVisible(), juce::dontSendNotification);
@@ -214,6 +222,7 @@ void VisualhzrEditor::setOverlay (Overlay o)
             break;
     }
 
+    if (o == Overlay::help) firstSteps.reset();        // the whole guide instead
     topBar.themeButton.setToggleState (o == Overlay::theme, juce::dontSendNotification);
     topBar.settingsButton.setToggleState (o == Overlay::settings, juce::dontSendNotification);
     topBar.helpButton.setToggleState (o == Overlay::help, juce::dontSendNotification);
@@ -230,6 +239,7 @@ void VisualhzrEditor::layoutOverlay()
     if (settingsPanel) settingsPanel->setBounds (r.removeFromRight (juce::jmin (SettingsPanel::preferredWidth + 6, getWidth() / 2 + 60)));
     workspace.setBounds (r);
     if (help)          help->setBounds (getLocalBounds());
+    if (firstSteps)    firstSteps->place (r, statusBar.sourceChip() + statusBar.getPosition());
 }
 
 //==============================================================================
@@ -299,6 +309,7 @@ bool VisualhzrEditor::keyPressed (const juce::KeyPress& k)
     const auto c = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
 
     if (k == juce::KeyPress::escapeKey && overlay != Overlay::none) { setOverlay (Overlay::none); return true; }
+    if (k == juce::KeyPress::escapeKey && firstSteps != nullptr)    { firstSteps.reset(); return true; }
     if (c >= '1' && c <= '9' && (int) (c - '1') < workspace.getNumPages()) { workspace.setPage ((int) (c - '1')); syncTabs(); return true; }
 
     switch (c)

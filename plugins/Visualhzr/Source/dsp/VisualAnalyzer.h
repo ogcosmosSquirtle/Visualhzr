@@ -21,7 +21,8 @@ struct MeterSnapshot
     float plr = 0;                   // peak-to-loudness ratio (TP max - integrated)
     float correlation = 1, width = 0, balance = 0, balanceDb = 0;
     std::array<float, 2> vuDbfs { -120, -120 };   // VU needle (sine-RMS calibrated), in dBFS
-    double seconds = 0;
+    double seconds = 0;              // since the reset
+    double soundSeconds = 0;         // of which sound: what the integrated value is made of
     uint32_t clipCount = 0;
 
     bool silent = true;              // no signal for a moment
@@ -39,6 +40,7 @@ struct Alert
     juce::String title, detail;
     ViewType inspect = ViewType::spectrum;
     int block = -1;                  // meter block to highlight (0..5)
+    juce::String brief;              // the detail in a few words, where there is little room
 };
 
 //==============================================================================
@@ -60,6 +62,10 @@ public:
     MeterSnapshot meters;
     std::vector<Alert> alerts;                          // sorted, most important first
     const Alert* topAlert() const noexcept              { return alerts.empty() ? nullptr : &alerts.front(); }
+    /** Seconds of sound before the integrated loudness is judged against the target. */
+    static constexpr double verdictSeconds = 20.0;
+    /** True once "within the target" (or not) can be said at all: enough sound heard, loud enough to measure. */
+    bool hasVerdict() const noexcept                    { return meters.soundSeconds >= verdictSeconds && meters.integrated > -70.0f; }
     bool isAlertActiveForBlock (int block, int& severity) const noexcept;
 
     bool isStandby() const noexcept                     { return meters.silent || meters.hostIdle; }

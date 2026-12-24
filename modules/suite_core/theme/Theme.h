@@ -76,6 +76,19 @@ struct Theme
     /** The scene the Art monitor shows. */
     int artKind() const noexcept;
 
+    //==============================================================================
+    /** This theme as it is drawn: the colours of small text (labelDim, and the ones below) made as much
+        stronger as reading needs - contrast 4.5 : 1 or more - on this theme's own surfaces, measured as they
+        are really drawn (material, grain, vignette, glass).  A theme that already reads well is unchanged. */
+    Theme legible() const;
+
+    // worked out by legible(), not part of the theme's data (not saved, not compared)
+    juce::Colour axisText, captionText;             // inside the displays: scales; titles and read-outs
+    juce::Colour bodySeen, cardSeen, screenSeen;    // the surfaces, where text is hardest to read on them
+
+    juce::Colour axis() const noexcept      { return axisText.isTransparent()    ? (*this)[Role::screenText].withAlpha (0.6f)  : axisText; }
+    juce::Colour caption() const noexcept   { return captionText.isTransparent() ? (*this)[Role::screenText].withAlpha (0.75f) : captionText; }
+
     bool isLightChassis() const noexcept   { return (*this)[Role::chassis].getPerceivedBrightness() > 0.5f; }
 
     juce::var    toVar() const;

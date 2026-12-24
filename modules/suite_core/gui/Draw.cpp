@@ -133,6 +133,39 @@ const juce::Image& Textures::wood()
 namespace draw
 {
 
+static float luminance (juce::Colour c) noexcept
+{
+    auto lin = [] (float v) { return v <= 0.04045f ? v / 12.92f : std::pow ((v + 0.055f) / 1.055f, 2.4f); };
+    return 0.2126f * lin (c.getFloatRed()) + 0.7152f * lin (c.getFloatGreen()) + 0.0722f * lin (c.getFloatBlue());
+}
+
+float contrast (juce::Colour a, juce::Colour b) noexcept
+{
+    const float la = luminance (a), lb = luminance (b);
+    return (juce::jmax (la, lb) + 0.05f) / (juce::jmin (la, lb) + 0.05f);
+}
+
+juce::Colour readable (juce::Colour c, juce::Colour surface, float ratio) noexcept
+{
+    const auto under = surface.withAlpha (1.0f), solid = c.withAlpha (1.0f);
+    const auto seen = under.overlaidWith (c);
+    if (contrast (seen, under) >= ratio) return seen;
+
+    // toward white or black: the side the text is already on, unless there is no room for the ratio there
+    const float ls = luminance (under);
+    const float roomUp = 1.05f / (ls + 0.05f), roomDown = (ls + 0.05f) / 0.05f;
+    bool up = luminance (solid) >= ls;
+    if ((up ? roomUp : roomDown) < ratio && (up ? roomDown : roomUp) > (up ? roomUp : roomDown)) up = ! up;
+    const auto end = up ? juce::Colours::white : juce::Colours::black;
+
+    auto good = [&] (juce::Colour x) { return (luminance (x) >= ls) == up && contrast (x, under) >= ratio; };
+    for (int i = 1; i <= 16; ++i)
+        if (const auto x = seen.interpolatedWith (solid, (float) i / 16.0f); good (x)) return x;
+    for (int i = 1; i <= 32; ++i)
+        if (const auto x = solid.interpolatedWith (end, (float) i / 32.0f); good (x)) return x;
+    return end;
+}
+
 bool inTransparentWindow (const juce::Component& c)
 {
     if (auto* top = c.getTopLevelComponent())
@@ -252,6 +285,24 @@ void chassis (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t)
     grime (g, r, t, t.grit * (light ? 0.5f : 0.75f));
 }
 
+juce::Rectangle<float> screenInner (juce::Rectangle<float> r, const Theme& t)
+{
+    if (t.face == Theme::comicFace)
+        return r.withTrimmedRight (5.0f).withTrimmedBottom (5.0f).reduced (4.0f);
+    return r.reduced (1.5f);
+}
+
+juce::Rectangle<float> cardInner (juce::Rectangle<float> r, const Theme& t)
+{
+    return t.face == Theme::comicFace ? r.withTrimmedRight (5.0f).withTrimmedBottom (5.0f).reduced (1.0f) : r;
+}
+
+void plate (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, float alpha)
+{
+    g.setColour (t[Role::screen].withAlpha (alpha));
+    g.fillRoundedRectangle (r, juce::jmin (4.0f, t.cornerRadius));
+}
+
 juce::Rectangle<float> screen (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t)
 {
     if (t.face == Theme::comicFace)
@@ -347,6 +398,13 @@ void beam (juce::Graphics& g, const juce::Path& p, juce::Colour c, const Theme& 
 
     g.setColour (c);
     g.strokePath (p, juce::PathStrokeType (w, juce::PathStrokeType::beveled, juce::PathStrokeType::rounded));
+}
+
+juce::String fitting (const juce::Font& f, std::initializer_list<juce::String> wordings, float width)
+{
+    for (auto& w : wordings)
+        if (textWidth (f, w) <= width) return w;
+    return {};
 }
 
 void label (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> r, juce::Colour c,
@@ -980,4 +1038,71 @@ juce::String db (float v, int decimals, float floor)
 }
 
 } // namespace draw
+
+//==============================================================================
+Theme Theme::legible() const
+{
+    auto t = *this;
+
+    // the surfaces as they are really drawn, in ordinary memory images (no window or screen needed)
+    auto drawn = [] (int w, int h, auto&& paint)
+    {
+        juce::Image img (juce::Image::RGB, w, h, true, juce::SoftwareImageType());
+        juce::Graphics g (img);
+        paint (g);
+        return img;
+    };
+    auto average = [] (const juce::Image& img, juce::Rectangle<int> area)
+    {
+        const juce::Image::BitmapData bd (img, juce::Image::BitmapData::readOnly);
+        area = area.getIntersection (img.getBounds());
+        double r = 0, g = 0, b = 0;
+        for (int y = area.getY(); y < area.getBottom(); ++y)
+            for (int x = area.getX(); x < area.getRight(); ++x)
+            {
+                const auto c = bd.getPixelColour (x, y);
+                r += c.getFloatRed(); g += c.getFloatGreen(); b += c.getFloatBlue();
+            }
+        const auto n = (double) juce::jmax (1, area.getWidth() * area.getHeight());
+        return juce::Colour::fromFloatRGBA ((float) (r / n), (float) (g / n), (float) (b / n), 1.0f);
+    };
+
+    const auto card = drawn (190, 110, [&] (juce::Graphics& g)
+    {
+        draw::chassis (g, { 0.0f, 0.0f, 190.0f, 110.0f }, t);
+        draw::card (g, { 1.0f, 1.0f, 188.0f, 108.0f }, t);
+    });
+    const auto body = drawn (190, 380, [&] (juce::Graphics& g) { draw::chassis (g, { 0.0f, 0.0f, 190.0f, 380.0f }, t); });
+    const auto display = drawn (260, 150, [&] (juce::Graphics& g)
+    {
+        const juce::Rectangle<float> r { 0.0f, 0.0f, 260.0f, 150.0f };
+        draw::chassis (g, r, t);
+        draw::screenOverlay (g, draw::screen (g, r.reduced (1.0f), t), t);
+    });
+
+    // where small text sits on them: along the top (titles) and along the bottom (scales, maxima, units)
+    const juce::Colour cards[]   = { average (card, { 14, 8, 130, 12 }), average (card, { 14, 86, 130, 14 }) };
+    const juce::Colour bodies[]  = { average (body, { 14, 6, 160, 24 }), average (body, { 14, 350, 160, 24 }) };
+    const juce::Colour screens[] = { average (display, { 16, 10, 220, 12 }), average (display, { 16, 60, 220, 20 }), average (display, { 16, 126, 220, 12 }) };
+
+    // the surface on which `c` is hardest to read
+    auto hardest = [] (juce::Colour c, auto&... groups)
+    {
+        juce::Colour worst;
+        float least = 1.0e9f;
+        auto look = [&] (auto& group) { for (auto s : group) if (const float k = draw::contrast (c.withAlpha (1.0f), s); k < least) { least = k; worst = s; } };
+        (look (groups), ...);
+        return worst;
+    };
+    t.cardSeen   = hardest (t[Role::label], cards);
+    t.bodySeen   = hardest (t[Role::label], bodies);
+    t.screenSeen = hardest (t[Role::screenText], screens);
+
+    t[Role::label]    = draw::readable (draw::readable (t[Role::label], t.cardSeen, 6.0f), t.bodySeen, 6.0f);
+    t[Role::labelDim] = draw::readable (draw::readable (t[Role::labelDim], t.cardSeen), t.bodySeen);
+    t.axisText        = draw::readable (t[Role::screenText].withAlpha (0.55f), t.screenSeen);
+    t.captionText     = draw::readable (t[Role::screenText].withAlpha (0.70f), t.screenSeen, 6.0f);
+    return t;
+}
+
 } // namespace suite

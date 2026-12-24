@@ -12,6 +12,81 @@ Display::Display (VisualhzrProcessor& p)
     setTooltip ("Right-click for options of this display");
 }
 
+/** The numbers of a scale, none over another: draw the most useful ones first, a number that has no room
+    left is skipped. */
+struct ScaleText
+{
+    ScaleText (juce::Graphics& gr, juce::Font f, float gapX = 5.0f, float gapY = 1.0f)
+        : g (gr), font (std::move (f)), dx (gapX), dy (gapY) {}
+
+    /** `over`: a plate in this theme's colours behind it, for a text that sits on a trace. */
+    bool draw (const juce::String& text, juce::Rectangle<float> area, juce::Justification j, const suite::Theme* over = nullptr)
+    {
+        const auto box = j.appliedToRectangle (juce::Rectangle<float> (suite::textWidth (font, text), font.getHeight() * 0.8f), area);
+        for (auto& t : taken) if (t.intersects (box)) return false;
+        taken.push_back (box.expanded (dx, dy));
+        if (over != nullptr)
+        {
+            juce::Graphics::ScopedSaveState state (g);
+            suite::draw::plate (g, box.expanded (3.0f, 2.5f), *over, 0.65f);
+        }
+        g.setFont (font);
+        g.drawText (text, area, j, false);
+        return true;
+    }
+
+    juce::Graphics& g;
+    juce::Font font;
+    float dx, dy;
+    std::vector<juce::Rectangle<float>> taken;
+};
+
+/** Names of the traces in their own colours, on one row: in full if they fit, else their letters. */
+struct LegendItem { juce::String name, letter; juce::Colour colour; };
+static void legend (juce::Graphics& g, juce::Rectangle<float> row, float size, const std::vector<LegendItem>& items)
+{
+    const auto font = suite::labelFont (size);
+    auto widthOf = [&] (bool full)
+    {
+        float w = 0.0f;
+        for (auto& i : items) w += suite::textWidth (font, full ? i.name : i.letter) + 12.0f;
+        return w;
+    };
+    const bool full = widthOf (true) <= row.getWidth() + 12.0f;
+    g.setFont (font);
+    for (auto& i : items)
+    {
+        const auto& text = full ? i.name : i.letter;
+        const float w = suite::textWidth (font, text) + 12.0f;
+        g.setColour (i.colour);
+        g.drawText (text, row.removeFromLeft (w), juce::Justification::centredLeft, false);
+    }
+}
+
+static juce::String hzText (float f)   { return f >= 1000.0f ? juce::String ((int) (f / 1000.0f)) + "k" : juce::String ((int) f); }
+
+//==============================================================================
+juce::Rectangle<float> Display::glass() const
+{
+    return suite::draw::screenInner (getLocalBounds().toFloat().reduced (1.0f), theme());
+}
+
+static juce::String titleOf (ViewType v)   { return juce::String ((int) v + 1).paddedLeft ('0', 2) + " // " + viewNames()[(int) v]; }
+
+float Display::titleRight() const
+{
+    return glass().getX() + 12.0f + suite::textWidth (suite::labelFont (smallText()), titleOf (type()).toUpperCase());
+}
+
+juce::String Display::standbyText() const
+{
+    using Source = VisualhzrProcessor::Source;
+    const auto source = proc.getSource();
+    if (source == Source::daw) return an.meters.hostIdle ? "press play in the DAW" : "waiting for sound";
+    if (! proc.getSourceStatus().startsWith ("Listening")) return "no sound: check the source";
+    return source == Source::system ? "nothing is playing" : "no sound on the input";
+}
+
 void Display::resized()
 {
     inner = {};
@@ -73,9 +148,19 @@ void Display::paint (juce::Graphics& g)
             g.fillRect (inner);
             if (t.mascot == 1)
                 mascotPose = suite::draw::dolphin (g, mascotArea, nowMs / 1000.0, t[Role::beam], t);
-            suite::draw::label (g, an.meters.hostIdle ? "standby // no audio" : "standby // waiting for signal",
-                                inner.withTrimmedBottom (8.0f).removeFromBottom (16.0f), t[Role::screenText].withAlpha (0.55f), 9.5f,
-                                juce::Justification::centred, false);
+            // why nothing moves, on a plate of its own so that it reads over any scale or trace: in the
+            // middle of the glass (at the bottom where a mascot has the stage)
+            const auto font = suite::labelFont (smallText() + 1.0f);
+            auto text = standbyText().toUpperCase();
+            if (suite::textWidth (font, text) + 24.0f > inner.getWidth()) text = "STANDBY";
+            auto box = juce::Rectangle<float> (juce::jmin (inner.getWidth(), suite::textWidth (font, text) + 24.0f), 22.0f);
+            box = t.mascot == 1 ? box.withCentre ({ inner.getCentreX(), inner.getBottom() - 17.0f }) : box.withCentre (inner.getCentre());
+            suite::draw::plate (g, box, t, 0.92f);
+            g.setColour (t.axis().withAlpha (0.5f));
+            g.drawRoundedRectangle (box.reduced (0.5f), juce::jmin (4.0f, t.cornerRadius), 1.0f);
+            g.setColour (t.caption());
+            g.setFont (font);
+            g.drawText (text, box, juce::Justification::centred, false);
         }
         if (standby != wasStandby)
         {
@@ -106,13 +191,22 @@ void Display::paint (juce::Graphics& g)
     else
         g.drawImage (overlay, bounds);    // glass + scanlines
 
-    // title chip: "03 // SPECTRUM"
-    const auto title = juce::String ((int) type() + 1).paddedLeft ('0', 2) + " // " + viewNames()[(int) type()];
-    auto titleArea = inner.reduced (12.0f, 8.0f).removeFromTop (12.0f);
-    suite::draw::label (g, title, titleArea, t[Role::screenText].withAlpha (0.6f), 9.0f);
+    // title: "03 // SPECTRUM"
+    const auto titleArea = inner.reduced (12.0f, 7.0f).removeFromTop (14.0f);
+    if (showsTitle())
+    {
+        if (traceCanCoverTitle())
+            suite::draw::plate (g, titleArea.withRight (titleRight()).expanded (4.0f, 1.0f), t, 0.72f);
+        suite::draw::label (g, titleOf (type()), titleArea, t.caption(), smallText());
+    }
 
     if (an.frozen)
-        suite::draw::label (g, "frozen", titleArea, t[Role::accent], 9.0f, juce::Justification::centredRight);
+    {
+        const float w = suite::textWidth (suite::labelFont (smallText()), "FROZEN") + 12.0f;
+        const auto tag = titleArea.withLeft (titleArea.getRight() - w).translated (4.0f, 0.0f);
+        suite::draw::plate (g, tag, t);
+        suite::draw::label (g, "frozen", tag, suite::draw::readable (t[Role::accent], t[Role::screen]), smallText(), juce::Justification::centred);
+    }
 }
 
 void Display::drawHint (juce::Graphics& g, juce::Rectangle<float> area, const juce::StringArray& lines)
@@ -237,11 +331,6 @@ void ScopeDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         drawHLine (g, r.getCentreY(), r);
     }
 
-    g.setColour (t[Role::screenText].withAlpha (0.5f));
-    g.setFont (suite::mono (9.5f));
-    const auto shownMs = (float) span * 1000.0f / juce::jmax (1.0f, sr);
-    g.drawText (juce::String (shownMs / 10.0f, shownMs < 20.0f ? 1 : 0) + " ms/div", r.reduced (10.0f, 6.0f), juce::Justification::bottomRight);
-
     // trigger: last rising zero-crossing (on mid) that leaves `span` samples after it
     const auto& L = an.latestL; const auto& R = an.latestR;
     const int N = VisualAnalyzer::latestSize;
@@ -258,13 +347,6 @@ void ScopeDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     for (int i = start; i < start + span; ++i) peak = juce::jmax (peak, std::abs (L[(size_t) i]), std::abs (R[(size_t) i]));
     const float targetGain = settings.getBool (id::xyAutoGain) ? juce::jlimit (1.0f, 60.0f, 0.85f / peak) : 1.0f;
     gain += (targetGain - gain) * (targetGain < gain ? 0.5f : 0.08f);
-    {
-        // the amplitude scale: the top of the screen is this level (auto gain zooms in on quiet signals)
-        g.setColour (t[Role::screenText].withAlpha (0.5f));
-        g.drawText ((gain > 1.01f ? "x" + juce::String (gain, 1) + "  " : juce::String())
-                        + "top " + juce::String (juce::Decibels::gainToDecibels (1.0f / gain), 1) + " dBFS",
-                    r.reduced (10.0f, 6.0f), juce::Justification::bottomLeft);
-    }
 
     auto buildPath = [&] (auto sampleAt)
     {
@@ -306,9 +388,26 @@ void ScopeDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         suite::draw::beam (g, buildPath ([&] (int i) { return R[(size_t) i]; }), t[Role::beamAlt].withMultipliedAlpha (0.85f), t, 0.85f);
         suite::draw::beam (g, buildPath ([&] (int i) { return L[(size_t) i]; }), t[Role::beam], t);
 
-        g.setFont (suite::labelFont (9.0f));
-        g.setColour (t[Role::beam]);       g.drawText ("L", r.reduced (10.0f, 22.0f).removeFromTop (12.0f), juce::Justification::left);
-        g.setColour (t[Role::beamAlt]);    g.drawText ("R", r.reduced (22.0f, 22.0f).removeFromTop (12.0f), juce::Justification::left);
+        const auto names = r.reduced (12.0f, 22.0f).removeFromTop (14.0f);
+        suite::draw::plate (g, names.withWidth (22.0f).expanded (4.0f, 1.0f), t, 0.72f);
+        g.setFont (suite::labelFont (smallText()));
+        g.setColour (t[Role::beam]);       g.drawText ("L", names, juce::Justification::left);
+        g.setColour (t[Role::beamAlt]);    g.drawText ("R", names.withTrimmedLeft (14.0f), juce::Justification::left);
+    }
+
+    // the read-outs go on top of the trace, on plates: a loud hit runs through every corner of the screen
+    ScaleText readouts (g, suite::mono (smallText()), 8.0f);
+    g.setColour (t.axis());
+    const auto shownMs = (float) span * 1000.0f / juce::jmax (1.0f, sr);
+    readouts.draw (juce::String (shownMs / 10.0f, shownMs < 20.0f ? 1 : 0) + " ms/div", r.reduced (10.0f, 6.0f), juce::Justification::bottomRight, &t);
+    {
+        // the amplitude scale: the top of the screen is this level (auto gain zooms in on quiet signals);
+        // in a narrow window without the zoom factor, which the level already tells
+        g.setColour (t.axis());
+        const auto level = "top " + juce::String (juce::Decibels::gainToDecibels (1.0f / gain), 1) + " dBFS";
+        const auto zoom = gain > 1.01f ? "x" + juce::String (gain, 1) + "  " : juce::String();
+        if (! readouts.draw (zoom + level, r.reduced (10.0f, 6.0f), juce::Justification::bottomLeft, &t))
+            readouts.draw (level, r.reduced (10.0f, 6.0f), juce::Justification::bottomLeft, &t);
     }
 }
 
@@ -322,16 +421,27 @@ void XYDisplay::fillMenu (juce::PopupMenu& m)
     m.addItem ("Clear afterglow", [this] { phosphor = {}; repaint(); });
 }
 
+XYDisplay::Geometry XYDisplay::geometry() const
+{
+    Geometry geo;
+    geo.plot = glass().withTrimmedBottom (22.0f);
+    geo.c = geo.plot.getCentre();
+    // room around the circle for its letters (M on top, S at the side)
+    geo.radius = juce::jmax (8.0f, juce::jmin (geo.plot.getWidth() * 0.5f - 18.0f, geo.plot.getHeight() * 0.5f - 15.0f,
+                                               juce::jmin (geo.plot.getWidth(), geo.plot.getHeight()) * 0.47f));
+    return geo;
+}
+
 void XYDisplay::frame()
 {
     if (an.frameCounter == lastFrame) { repaint(); return; }
     lastFrame = an.frameCounter;
 
     const auto& t = theme();
-    auto area = getLocalBounds().toFloat().reduced (2.5f);
+    const auto geo = geometry();
     // render at the physical pixel density (crisp on Retina / HiDPI), capped for CPU
     pixelScale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
-    const int lw = juce::jmax (8, (int) area.getWidth()), lh = juce::jmax (8, (int) area.getHeight() - 22);
+    const int lw = juce::jmax (8, (int) std::ceil (geo.plot.getWidth())), lh = juce::jmax (8, (int) std::ceil (geo.plot.getHeight()));
     const int w = juce::roundToInt ((float) lw * pixelScale), h = juce::roundToInt ((float) lh * pixelScale);
     if (! phosphor.isValid() || phosphor.getWidth() != w || phosphor.getHeight() != h)
     {
@@ -369,8 +479,8 @@ void XYDisplay::frame()
     const auto targetGain = settings.getBool (id::xyAutoGain) ? juce::jlimit (1.0f, 40.0f, 0.9f / peak) : 1.0f;
     gain += (targetGain - gain) * (targetGain < gain ? 0.5f : 0.05f);
 
-    const auto cx = (float) lw * 0.5f, cy = (float) lh * 0.5f;
-    const auto radius = juce::jmin ((float) lw, (float) lh) * 0.47f;
+    const auto cx = geo.c.x - geo.plot.getX(), cy = geo.c.y - geo.plot.getY();
+    const auto radius = geo.radius;
     // M = (L + R) / 2 up, S = (R - L) / 2 across: a full-scale mono signal reaches the circle's top,
     // full-scale anti-phase its sides, one channel alone 0.71 of the way out on the L / R diagonals (x gain)
     const auto k = gain * radius * 0.5f;
@@ -411,9 +521,8 @@ void XYDisplay::frame()
 void XYDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto& t = theme();
-    auto plot = r.withTrimmedBottom (22.0f);
-    const auto c = plot.getCentre();
-    const auto radius = juce::jmin (plot.getWidth(), plot.getHeight()) * 0.47f;
+    const auto [plot, c, radius] = geometry();
+    const bool sound = ! an.isStandby();
 
     if (t.graticule)
         suite::draw::graticule (g, juce::Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (c), t, 8, 8);
@@ -427,44 +536,63 @@ void XYDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     g.drawLine (c.x - d, c.y - d, c.x + d, c.y + d, 1.0f);
     g.drawLine (c.x + d, c.y - d, c.x - d, c.y + d, 1.0f);
 
-    g.setFont (suite::labelFont (9.0f));
-    g.setColour (t[Role::screenText].withAlpha (0.5f));
-    g.drawText ("M", juce::Rectangle<float> (20, 12).withCentre ({ c.x, c.y - radius - 8.0f }), juce::Justification::centred);
-    g.drawText ("L", juce::Rectangle<float> (20, 12).withCentre ({ c.x - d - 8.0f, c.y - d - 8.0f }), juce::Justification::centred);
-    g.drawText ("R", juce::Rectangle<float> (20, 12).withCentre ({ c.x + d + 8.0f, c.y - d - 8.0f }), juce::Justification::centred);
-    g.drawText ("S", juce::Rectangle<float> (20, 12).withCentre ({ c.x - radius - 10.0f, c.y }), juce::Justification::centred);
-
     if (phosphor.isValid())
     {
-        const auto origin = getLocalBounds().toFloat().reduced (2.5f).getTopLeft();
         g.setOpacity (0.5f);         // the afterglow layer at half strength (images take the current alpha)
-        g.drawImage (phosphor, juce::Rectangle<float> (origin.x, origin.y,
+        g.drawImage (phosphor, juce::Rectangle<float> (plot.getX(), plot.getY(),
                                                        (float) phosphor.getWidth() / pixelScale, (float) phosphor.getHeight() / pixelScale));
     }
 
-    // correlation bar
-    auto bar = r.removeFromBottom (22.0f).reduced (14.0f, 7.0f);
+    const float fs = smallText();
+    {
+        // the directions, over the trace (a mono signal runs straight through the M)
+        ScaleText letters (g, suite::labelFont (fs));
+        auto letter = [&] (const char* name, juce::Point<float> at)
+        {
+            g.setColour (t.caption());
+            letters.draw (name, juce::Rectangle<float> (20, 14).withCentre (at), juce::Justification::centred, &t);
+        };
+        letter ("M", { c.x, c.y - radius - 8.0f });
+        // (in a small window the L would sit on the display's title: then just under it, on the same diagonal)
+        const float titleBottom = r.getY() + 21.0f;
+        juce::Point<float> atL { c.x - d - 8.0f, c.y - d - 8.0f };
+        if (atL.y - 7.0f < titleBottom && atL.x - 6.0f < titleRight()) atL = atL.translated (titleBottom + 7.0f - atL.y, titleBottom + 7.0f - atL.y);
+        letter ("L", atL);
+        letter ("R", { c.x + d + 8.0f, c.y - d - 8.0f });
+        letter ("S", { c.x - radius - 9.0f, c.y });
+    }
+
+    // correlation bar (empty while nothing sounds: silence has no correlation)
+    auto bar = r.removeFromBottom (22.0f).reduced (18.0f, 7.0f);
     const auto corr = an.meters.correlation;
     g.setColour (t[Role::grid]);
     g.fillRoundedRectangle (bar, 3.0f);
     const auto zeroX = bar.getCentreX();
-    const auto x = bar.getX() + (corr + 1.0f) * 0.5f * bar.getWidth();
-    const auto col = corr < 0.0f ? t[Role::bad] : (corr < 0.3f ? t[Role::warn] : t[Role::good]);
-    g.setColour (col.withAlpha (0.8f));
-    g.fillRoundedRectangle (juce::Rectangle<float> (juce::jmin (zeroX, x), bar.getY(), std::abs (x - zeroX), bar.getHeight()), 2.0f);
-    g.setColour (t[Role::screenText].withAlpha (0.6f));
+    if (sound)
+    {
+        const auto x = bar.getX() + (corr + 1.0f) * 0.5f * bar.getWidth();
+        const auto col = corr < 0.0f ? t[Role::bad] : (corr < 0.3f ? t[Role::warn] : t[Role::good]);
+        g.setColour (col.withAlpha (0.8f));
+        g.fillRoundedRectangle (juce::Rectangle<float> (juce::jmin (zeroX, x), bar.getY(), std::abs (x - zeroX), bar.getHeight()), 2.0f);
+    }
+    g.setColour (t.axis());
     g.fillRect (zeroX - 0.5f, bar.getY() - 2.0f, 1.0f, bar.getHeight() + 4.0f);
-    g.setFont (suite::mono (9.0f));
-    g.drawText ("-1", bar.withTrimmedLeft (-12.0f).withWidth (12.0f).translated (-2.0f, 0), juce::Justification::centredRight);
-    g.drawText ("+1", bar.withX (bar.getRight() + 3.0f).withWidth (14.0f), juce::Justification::centredLeft);
+    g.setFont (suite::mono (fs));
+    g.drawText ("-1", bar.withX (bar.getX() - 17.0f).withWidth (14.0f).expanded (0.0f, 3.0f), juce::Justification::centredRight);
+    g.drawText ("+1", bar.withX (bar.getRight() + 3.0f).withWidth (14.0f).expanded (0.0f, 3.0f), juce::Justification::centredLeft);
 
     // the amplitude scale: the circle is this level (auto gain zooms in on quiet signals)
-    g.setColour (t[Role::screenText].withAlpha (0.5f));
-    g.drawText ((gain > 1.01f ? "x" + juce::String (gain, 1) + "  " : juce::String())
-                    + "circle " + juce::String (juce::Decibels::gainToDecibels (1.0f / gain), 1) + " dBFS",
-                plot.reduced (10.0f, 6.0f), juce::Justification::bottomLeft);
-    g.setColour (t[Role::screenText].withAlpha (0.6f));
-    g.drawText ("width " + juce::String (juce::roundToInt (an.meters.width * 100.0f)) + "%", plot.reduced (10.0f, 6.0f), juce::Justification::bottomRight);
+    if (sound)
+    {
+        ScaleText readouts (g, suite::mono (fs), 8.0f);
+        const auto area = plot.reduced (10.0f, 6.0f);
+        g.setColour (t.axis());
+        readouts.draw ("width " + juce::String (juce::roundToInt (an.meters.width * 100.0f)) + "%", area, juce::Justification::bottomRight, &t);
+        const auto level = "circle " + juce::String (juce::Decibels::gainToDecibels (1.0f / gain), 1) + " dBFS";
+        const auto zoom = gain > 1.01f ? "x" + juce::String (gain, 1) + "  " : juce::String();
+        if (! readouts.draw (zoom + level, area, juce::Justification::bottomLeft, &t))
+            readouts.draw (level, area, juce::Justification::bottomLeft, &t);
+    }
 }
 
 //==============================================================================
@@ -543,41 +671,42 @@ void SpectrumDisplay::fillMenu (juce::PopupMenu& m)
 void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto& t = theme();
-    auto plot = r.withTrimmedBottom (16.0f).withTrimmedRight (28.0f).withTrimmedTop (18.0f);
+    const float fs = smallText();
+    auto plot = r.withTrimmedBottom (18.0f).withTrimmedRight (30.0f).withTrimmedTop (20.0f);
 
     // grid: cached, or drawn live in detached (transparent) windows
     auto drawGrid = [&] (juce::Graphics& gg)
     {
-    gg.setFont (suite::mono (9.0f));
-    const float freqs[] = { 20.f, 30.f, 40.f, 50.f, 60.f, 70.f, 80.f, 90.f, 100.f, 200.f, 300.f, 400.f, 500.f, 600.f, 700.f, 800.f, 900.f, 1000.f,
-                            2000.f, 3000.f, 4000.f, 5000.f, 6000.f, 7000.f, 8000.f, 9000.f, 10000.f, 20000.f };
-    const bool majors[]  = { 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1 };
-    for (size_t fi = 0; fi < std::size (freqs); ++fi)
-    {
-        const auto f = freqs[fi];
-        const bool major = majors[fi];
-        gg.setColour (major ? t[Role::grid].brighter (0.15f) : t[Role::grid].withAlpha (0.5f));
-        const auto x = xForFreq (f, plot);
-        drawVLine (gg, x, plot);
-        if (major)
+        const float freqs[] = { 20.f, 30.f, 40.f, 50.f, 60.f, 70.f, 80.f, 90.f, 100.f, 200.f, 300.f, 400.f, 500.f, 600.f, 700.f, 800.f, 900.f, 1000.f,
+                                2000.f, 3000.f, 4000.f, 5000.f, 6000.f, 7000.f, 8000.f, 9000.f, 10000.f, 20000.f };
+        const bool majors[]  = { 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1 };
+        for (size_t fi = 0; fi < std::size (freqs); ++fi)
         {
-            gg.setColour (t[Role::screenText].withAlpha (0.5f));
-            const auto txt = f >= 1000.f ? juce::String ((int) (f / 1000.f)) + "k" : juce::String ((int) f);
-            auto lr = juce::Rectangle<float> (32, 14).withCentre ({ x, plot.getBottom() + 8.0f });
-            if (lr.getX() < plot.getX()) lr.setX (plot.getX() + 2.0f);
-            if (lr.getRight() > plot.getRight()) lr.setX (plot.getRight() - lr.getWidth());
-            gg.drawText (txt, lr, juce::Justification::centred);
+            gg.setColour (majors[fi] ? t[Role::grid].brighter (0.15f) : t[Role::grid].withAlpha (0.5f));
+            drawVLine (gg, xForFreq (freqs[fi], plot), plot);
         }
-    }
-    const auto floor = settings.getFloat (id::specFloor);
-    for (float db = 0.0f; db >= floor; db -= (floor < -100.0f ? 24.0f : 12.0f))
-    {
-        const auto y = yForDb (db, plot);
-        gg.setColour (t[Role::grid].withAlpha (db > -0.5f ? 1.0f : 0.7f));
-        drawHLine (gg, y, plot);
-        gg.setColour (t[Role::screenText].withAlpha (0.45f));
-        gg.drawText (juce::String ((int) db), juce::Rectangle<float> (plot.getRight() + 2.0f, y - 7.0f, 24.0f, 14.0f), juce::Justification::centredLeft);
-    }
+        const auto floor = settings.getFloat (id::specFloor);
+        const float step = floor < -100.0f ? 24.0f : 12.0f;
+        for (float db = 0.0f; db >= floor; db -= step)
+        {
+            gg.setColour (t[Role::grid].withAlpha (db > -0.5f ? 1.0f : 0.7f));
+            drawHLine (gg, yForDb (db, plot), plot);
+        }
+
+        // the numbers, the round ones first: in a narrow display the others are left out, never overprinted
+        gg.setColour (t.axis());
+        ScaleText hz (gg, suite::mono (fs), 5.0f);
+        for (float f : { 100.f, 1000.f, 10000.f, 20.f, 20000.f, 500.f, 5000.f, 50.f, 200.f, 2000.f })
+        {
+            const auto w = suite::textWidth (hz.font, hzText (f));
+            auto lr = juce::Rectangle<float> (w, 15.0f).withCentre ({ xForFreq (f, plot), plot.getBottom() + 9.0f });
+            lr.setX (juce::jlimit (plot.getX() + 3.0f, juce::jmax (plot.getX() + 3.0f, plot.getRight() - w), lr.getX()));
+            hz.draw (hzText (f), lr, juce::Justification::centred);
+        }
+        float labelStep = step;
+        while (plot.getHeight() * labelStep / (6.0f - floor) < fs + 2.0f && labelStep < 60.0f) labelStep *= 2.0f;
+        for (float db = 0.0f; db >= floor; db -= labelStep)
+            gg.drawText (juce::String ((int) db), juce::Rectangle<float> (plot.getRight() + 3.0f, yForDb (db, plot) - 7.0f, 27.0f, 14.0f), juce::Justification::centredLeft);
     };
     if (suite::draw::inTransparentWindow (*this))
         drawGrid (g);
@@ -613,14 +742,12 @@ void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         g.strokePath (peakPath, juce::PathStrokeType (1.0f));
     }
 
-    // legend
+    // legend, on the title's row: words, or the letters where there is no room for them
     if (an.hasSecondTrace)
     {
         const bool lr = settings.getInt (id::specMode) == 1;
-        g.setFont (suite::labelFont (9.0f));
-        auto lg = r.reduced (10.0f, 7.0f).removeFromTop (12.0f).withTrimmedLeft (90.0f);
-        g.setColour (t[Role::beam]);    g.drawText (lr ? "L" : "MID",  lg.removeFromLeft (34.0f), juce::Justification::centredLeft);
-        g.setColour (t[Role::beamAlt]); g.drawText (lr ? "R" : "SIDE", lg.removeFromLeft (40.0f), juce::Justification::centredLeft);
+        legend (g, r.reduced (10.0f, 7.0f).removeFromTop (14.0f).withLeft (titleRight() + 14.0f), fs,
+                { { lr ? "L" : "MID", lr ? "L" : "M", t[Role::beam] }, { lr ? "R" : "SIDE", lr ? "R" : "S", t[Role::beamAlt] } });
     }
 
     // the display slope: the curve is tilted around 1 kHz (so music reads flat); the axis is tilted with it,
@@ -628,10 +755,16 @@ void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     const auto slope = settings.getFloat (id::slope);
     if (std::abs (slope) > 0.01f)
     {
-        g.setFont (suite::labelFont (8.5f));
-        g.setColour (t[Role::screenText].withAlpha (0.55f));
-        g.drawText ("SLOPE " + juce::String (slope > 0 ? "+" : "") + juce::String (slope, 1) + " dB/OCT @ 1K",
-                    plot.reduced (6.0f, 3.0f).removeFromTop (12.0f), juce::Justification::centredRight);
+        const auto font = suite::labelFont (fs);
+        const auto tilt = juce::String (slope > 0 ? "+" : "") + juce::String (slope, 1);
+        const auto row = plot.reduced (6.0f, 3.0f).removeFromTop (14.0f);
+        auto text = "SLOPE " + tilt + " dB/OCT @ 1K";
+        if (suite::textWidth (font, text) > row.getWidth() * 0.8f) text = tilt + " dB/OCT";
+        // on a plate: the grid's vertical lines ran through the letters
+        suite::draw::plate (g, row.withLeft (row.getRight() - suite::textWidth (font, text)).expanded (3.0f, 0.0f), t, 0.8f);
+        g.setFont (font);
+        g.setColour (t.axis());
+        g.drawText (text, row, juce::Justification::centredRight);
     }
 
     // hover read-out: the tone under the cursor at its true frequency and level (dBFS, no slope):
@@ -703,13 +836,18 @@ void SpectrogramDisplay::buildLut()
         lut[(size_t) i] = grad.getColourAtPosition ((double) i / 255.0).getPixelARGB();
 }
 
+juce::Rectangle<float> SpectrogramDisplay::pictureArea() const
+{
+    return glass().withTrimmedLeft (34.0f).withTrimmedTop (22.0f).toNearestInt().toFloat();
+}
+
 void SpectrogramDisplay::frame()
 {
     an.requestSpectrum();
     if (an.frameCounter == lastFrame) { repaint(); return; }
     lastFrame = an.frameCounter;
 
-    auto area = getLocalBounds().toFloat().reduced (2.5f).withTrimmedLeft (30.0f);
+    const auto area = pictureArea();
     const int w = juce::jmax (8, (int) area.getWidth()), h = juce::jmax (8, (int) area.getHeight());
     if (! image.isValid() || image.getWidth() != w || image.getHeight() != h)
     {
@@ -764,7 +902,7 @@ void SpectrogramDisplay::frame()
 void SpectrogramDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto& t = theme();
-    auto area = getLocalBounds().toFloat().reduced (2.5f).withTrimmedLeft (30.0f);
+    const auto area = pictureArea();
 
     if (image.isValid())
     {
@@ -775,15 +913,14 @@ void SpectrogramDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
         if (writeX > 0) g.drawImage (image, x0 + (w - writeX), y0, writeX, h, 0, 0, writeX, h);
     }
 
-    g.setFont (suite::mono (9.0f));
-    for (float f : { 50.f, 100.f, 200.f, 500.f, 1000.f, 2000.f, 5000.f, 10000.f })
+    ScaleText hz (g, suite::mono (smallText()), 0.0f, 2.0f);
+    for (float f : { 100.f, 1000.f, 10000.f, 500.f, 5000.f, 50.f, 200.f, 2000.f })
     {
         const auto y = area.getBottom() - area.getHeight() * std::log (f / fMin) / std::log (fMax / fMin);
-        g.setColour (t[Role::screenText].withAlpha (0.18f));
-        g.fillRect (area.getX(), y, 6.0f, 1.0f);
-        g.setColour (t[Role::screenText].withAlpha (0.5f));
-        g.drawText (f >= 1000.f ? juce::String ((int) (f / 1000.f)) + "k" : juce::String ((int) f),
-                    juce::Rectangle<float> (r.getX() + 2.0f, y - 7.0f, 26.0f, 14.0f), juce::Justification::centredRight);
+        g.setColour (t.axis().withAlpha (0.35f));
+        g.fillRect (area.getX() - 4.0f, y, 4.0f, 1.0f);
+        g.setColour (t.axis());
+        hz.draw (hzText (f), juce::Rectangle<float> (r.getX() + 2.0f, y - 7.0f, area.getX() - r.getX() - 8.0f, 14.0f), juce::Justification::centredRight);
     }
 }
 
@@ -805,7 +942,8 @@ void LoudnessDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto& t = theme();
     const auto& m = an.meters;
-    auto plot = r.withTrimmedTop (20.0f).withTrimmedBottom (16.0f).withTrimmedRight (40.0f).withTrimmedLeft (8.0f);
+    const float fs = smallText();
+    auto plot = r.withTrimmedTop (22.0f).withTrimmedBottom (18.0f).withTrimmedRight (30.0f).withTrimmedLeft (8.0f);
 
     const auto target = settings.targetLufs();
     const auto top = target + 9.0f, bottom = target - 27.0f;
@@ -815,13 +953,13 @@ void LoudnessDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     g.setColour (t[Role::good].withAlpha (0.10f));
     g.fillRect (juce::Rectangle<float>::leftTopRightBottom (plot.getX(), yFor (target + 1.0f), plot.getRight(), yFor (target - 1.0f)));
 
-    g.setFont (suite::mono (9.0f));
+    ScaleText lufs (g, suite::mono (fs), 0.0f, 2.0f), time (g, suite::mono (fs), 6.0f);
     for (float v = top; v >= bottom; v -= 6.0f)
     {
         g.setColour (t[Role::grid]);
         drawHLine (g, yFor (v), plot);
-        g.setColour (t[Role::screenText].withAlpha (0.45f));
-        g.drawText (juce::String ((int) std::round (v)), juce::Rectangle<float> (plot.getRight() + 4.0f, yFor (v) - 7.0f, 34.0f, 14.0f), juce::Justification::centredLeft);
+        g.setColour (t.axis());
+        lufs.draw (juce::String ((int) std::round (v)), juce::Rectangle<float> (plot.getRight() + 3.0f, yFor (v) - 7.0f, 27.0f, 14.0f), juce::Justification::centredLeft);
     }
 
     const auto minutes = settings.getFloat (id::loudMinutes);
@@ -837,9 +975,9 @@ void LoudnessDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         const auto x = plot.getRight() - plot.getWidth() * s / secs;
         g.setColour (t[Role::grid].withAlpha (0.6f));
         drawVLine (g, x, plot);
-        g.setColour (t[Role::screenText].withAlpha (0.4f));
-        g.drawText ("-" + (s >= 60.0f ? juce::String (s / 60.0f, 0) + "m" : juce::String ((int) s) + "s"),
-                    juce::Rectangle<float> (40, 14).withCentre ({ x, plot.getBottom() + 8.0f }), juce::Justification::centred);
+        g.setColour (t.axis());
+        time.draw ("-" + (s >= 60.0f ? juce::String (s / 60.0f, 0) + "m" : juce::String ((int) s) + "s"),
+                   juce::Rectangle<float> (40, 15).withCentre ({ x, plot.getBottom() + 9.0f }), juce::Justification::centred);
     }
 
     // skip the leading part where loudness was not measured yet (no vertical jump from -inf)
@@ -878,23 +1016,28 @@ void LoudnessDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     g.setColour (t[Role::accent]);
     const float dash[] = { 5.0f, 4.0f };
     g.drawDashedLine (juce::Line<float> (plot.getX(), ty, plot.getRight(), ty), dash, 2, 1.2f);
-    suite::draw::label (g, "target " + juce::String (target, 0), juce::Rectangle<float> (plot.getX() + 6.0f, ty - 15.0f, 120.0f, 12.0f), t[Role::accent], 8.5f);
+    suite::draw::label (g, "target " + juce::String (target, 0), juce::Rectangle<float> (plot.getX() + 6.0f, ty - 16.0f, 120.0f, 14.0f),
+                        suite::draw::readable (t[Role::accent], t[Role::screen]), fs);
 
     // integrated
     if (m.integrated > -70.0f)
     {
         const auto iy = yFor (m.integrated);
-        g.setColour (t[Role::screenText].withAlpha (0.7f));
-        g.fillRect (plot.getRight() - 46.0f, iy - 0.5f, 46.0f, 1.5f);
-        g.setFont (suite::mono (9.5f, true));
-        g.drawText ("I " + juce::String (m.integrated, 1), juce::Rectangle<float> (plot.getRight() - 80.0f, iy - 14.0f, 76.0f, 12.0f), juce::Justification::centredRight);
+        const auto font = suite::mono (fs, true);
+        const auto text = "I " + juce::String (m.integrated, 1);
+        const float w = suite::textWidth (font, text) + 8.0f;
+        g.setColour (t.caption());
+        g.fillRect (plot.getRight() - w, iy - 0.5f, w, 1.5f);
+        const auto tag = juce::Rectangle<float> (plot.getRight() - w, iy - 16.0f, w, 14.0f);
+        suite::draw::plate (g, tag, t, 0.7f);              // it sits on the traces
+        g.setColour (t.caption());
+        g.setFont (font);
+        g.drawText (text, tag, juce::Justification::centred);
     }
 
-    // legend
-    g.setFont (suite::labelFont (9.0f));
-    auto lg = r.reduced (10.0f, 7.0f).removeFromTop (12.0f).withTrimmedLeft (90.0f);
-    g.setColour (t[Role::beam]);    g.drawText ("SHORT-TERM", lg.removeFromLeft (86.0f), juce::Justification::centredLeft);
-    g.setColour (t[Role::beamAlt]); g.drawText ("MOMENTARY", lg.removeFromLeft (80.0f), juce::Justification::centredLeft);
+    // legend, on the title's row (S and M are the standard's own letters for them)
+    legend (g, r.reduced (10.0f, 7.0f).removeFromTop (14.0f).withLeft (titleRight() + 14.0f), fs,
+            { { "SHORT-TERM", "S", t[Role::beam] }, { "MOMENTARY", "M", t[Role::beamAlt] } });
 }
 
 //==============================================================================
@@ -914,20 +1057,18 @@ void WaveformDisplay::mouseWheelMove (const juce::MouseEvent&, const juce::Mouse
 void WaveformDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto& t = theme();
-    auto plot = r.withTrimmedTop (20.0f).withTrimmedBottom (10.0f).reduced (8.0f, 0.0f);
+    const float fs = smallText();
+    auto plot = r.withTrimmedTop (22.0f).withTrimmedBottom (10.0f).reduced (8.0f, 0.0f);
     const auto mid = plot.getCentreY();
     const auto halfH = plot.getHeight() * 0.5f;
 
     g.setColour (t[Role::grid]);
     drawHLine (g, mid, plot);
-    g.setFont (suite::mono (8.5f));
     for (float lvl : { 0.5f, 1.0f })
     {
         g.setColour (t[Role::grid]);
         drawHLine (g, mid - halfH * lvl, plot);
         drawHLine (g, mid + halfH * lvl, plot);
-        g.setColour (t[Role::screenText].withAlpha (0.4f));        // linear amplitude: 1.0 = 0 dBFS, 0.5 = -6 dBFS
-        g.drawText (lvl > 0.9f ? "0" : "-6", juce::Rectangle<float> (plot.getX() + 2.0f, mid - halfH * lvl, 22.0f, 11.0f), juce::Justification::centredLeft);
     }
 
     // ceiling lines
@@ -942,7 +1083,29 @@ void WaveformDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     const int n = juce::jlimit (16, 8000, (int) (secs * sr / 256.0));
     points.resize ((size_t) n);
     const int got = proc.engine.waveHistory.copyLatest (points.data(), n);
-    if (got < 2) return;
+
+    // the texts, over the waveform: each on its plate
+    auto captions = [&]
+    {
+        g.setFont (suite::mono (fs));
+        auto tag = [&] (const juce::String& text, juce::Point<float> topLeft, bool fromRight, juce::Colour c)
+        {
+            const float w = suite::textWidth (suite::mono (fs), text) + 6.0f;
+            const auto box = juce::Rectangle<float> (fromRight ? topLeft.x - w : topLeft.x, topLeft.y, w, 13.0f);
+            suite::draw::plate (g, box, t, 0.7f);
+            g.setColour (c);
+            g.drawText (text, box, juce::Justification::centred, false);
+        };
+        for (float lvl : { 0.5f, 1.0f })                                    // linear amplitude: 1.0 = 0 dBFS, 0.5 = -6 dBFS
+            tag (lvl > 0.9f ? "0" : "-6", { plot.getX() + 1.0f, mid - halfH * lvl + 1.0f }, false, t.axis());
+        tag (juce::String (secs, secs < 10.0f ? 1 : 0) + " s", { r.getRight() - 8.0f, r.getBottom() - 18.0f }, true, t.axis());
+        // the ceiling, above its line: next to the title in a wide display, shorter in a narrow one
+        const auto ceil = juce::String (settings.ceiling(), 1) + " dBTP";
+        const bool roomy = plot.getRight() - suite::textWidth (suite::mono (fs), "ceiling " + ceil) - 14.0f > titleRight();
+        tag ((roomy ? "ceiling " : "") + ceil, { plot.getRight(), mid - halfH * ceilLin - 14.0f }, true,
+             suite::draw::readable (t[Role::bad], t[Role::screen]));
+    };
+    if (got < 2) { captions(); return; }
 
     const auto pixels = juce::jmax (1, (int) plot.getWidth());
     const auto perPx = (float) n / (float) pixels;
@@ -984,12 +1147,7 @@ void WaveformDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     g.fillPath (rms);
     g.setColour (t[Role::beam].withAlpha (0.8f));
     g.strokePath (env, juce::PathStrokeType (0.8f));
-
-    g.setFont (suite::mono (9.0f));
-    g.setColour (t[Role::screenText].withAlpha (0.5f));
-    g.drawText (juce::String (secs, secs < 10.0f ? 1 : 0) + " s", r.reduced (10.0f, 6.0f), juce::Justification::bottomRight);
-    g.setColour (t[Role::bad].withAlpha (0.8f));
-    g.drawText ("ceiling " + juce::String (settings.ceiling(), 1) + " dBTP", plot.withHeight (14.0f).translated (0, halfH * (1.0f - ceilLin) - 16.0f), juce::Justification::centredRight);
+    captions();
 }
 
 //==============================================================================

@@ -54,6 +54,7 @@ struct Input
     std::array<float, 64> wave {};    // the latest waveform, -1..1 (auto-gained)
     std::array<float, 128> left {}, right {};   // the latest stereo samples (auto-gained), for X-Y figures
     float vuL = -40.0f, vuR = -40.0f; // VU meter levels (0 VU = the user's reference), for VU needles in scenes
+    float bpm = 0.0f;                 // the tempo as measured (or the DAW's), 0 while it is not known: never guessed by a scene
     bool wantsSpectrum = false;       // set by scenes that use `bands`
 };
 
@@ -115,8 +116,7 @@ struct State
     float alleyZ = 0.0f;                     // neon alley: walked distance
     juce::Image noise;                       // test card: snow
     juce::StringArray termLines;             // terminal: the log
-    float termAcc = 0.0f, termBpm = 0.0f;
-    double termLastBeat = 0.0;
+    float termAcc = 0.0f;
     int termCount = 0;
     float sweep = 0.0f;                      // radar: the beam's bearing
 

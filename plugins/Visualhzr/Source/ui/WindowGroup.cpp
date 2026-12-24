@@ -176,7 +176,7 @@ std::vector<juce::Component*> WindowGroupDrag::groupOf (juce::Component& w, cons
 void WindowGroupDrag::begin (juce::Component& dragged, const std::vector<juce::Component*>& all, juce::Point<int> mouse, bool solo, bool noSnap)
 {
     primary = &dragged;
-    startMouse = mouse;
+    startMouse = pointer = mouse;
     snapping = ! noSnap;
     members.clear();
     targets.clear();
@@ -218,37 +218,78 @@ bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
     // the bodies as they were when the drag started (previews move them)
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> bodies;
     for (auto& [c, start] : others)
-        bodies.push_back ({ c, start.reduced (marginOf (*c)) });
+        if (c != nullptr) bodies.push_back ({ c, start.reduced (marginOf (*c)) });
 
-    struct Seam { bool vertical; int pos; juce::Rectangle<int> a; int dist; };
+    // everything below is worked out along one axis: x for a row of windows, y for a column
+    struct Span { int lo, hi; int size() const { return hi - lo; } int mid() const { return (lo + hi) / 2; } };
+    auto along  = [] (juce::Rectangle<int> r, bool row) { return row ? Span { r.getX(), r.getRight() } : Span { r.getY(), r.getBottom() }; };
+    auto across = [&] (juce::Rectangle<int> r, bool row) { return along (r, ! row); };
+    // beside each other, rather than above or below: the middle of one within the other, or the tops (left edges) near
+    auto level = [&] (juce::Rectangle<int> a, bool row)
+    {
+        const auto d = across (D, row), s = across (a, row);
+        return (d.mid() > s.lo && d.mid() < s.hi) || std::abs (d.lo - s.lo) < s.size() / 2;
+    };
+
+    // where it could go: before / after which window, at which position
+    enum Side { between, atEnd, atStart };
+    struct Seam { bool row; int pos; juce::Rectangle<int> a; Side side; int dist; };
     std::optional<Seam> best;
-    const auto dc = D.getCentre();
+    auto offer = [&best] (const Seam& s) { if (! best || s.dist < best->dist) best = s; };
+
     for (auto& [ca, a] : bodies)
-        for (auto& [cb, b] : bodies)
+        for (const bool row : { true, false })
         {
-            if (ca == cb) continue;
-            // side by side: a | b, sharing a good part of their height, D's centre on the seam
-            if (std::abs (a.getRight() - b.getX()) <= 2)
+            const auto sa = along (a, row), ca2 = across (a, row);
+            for (auto& [cb, b] : bodies)
             {
-                const int top = juce::jmax (a.getY(), b.getY()), bot = juce::jmin (a.getBottom(), b.getBottom());
-                if (bot - top > 30 && dc.y > top && dc.y < bot && std::abs (dc.x - b.getX()) < D.getWidth() * 2 / 5)
-                {
-                    const int dist = std::abs (dc.x - b.getX());
-                    if (! best || dist < best->dist) best = Seam { true, b.getX(), a, dist };
-                }
+                // a | b glued together, sharing a good part of their side, D's middle on the seam
+                const auto sb = along (b, row), cb2 = across (b, row);
+                if (ca == cb || std::abs (sa.hi - sb.lo) > 2) continue;
+                if (juce::jmin (ca2.hi, cb2.hi) - juce::jmax (ca2.lo, cb2.lo) <= 30 || ! level (a, row)) continue;
+                const int dist = std::abs (along (D, row).mid() - sb.lo);
+                if (dist < along (D, row).size() * 2 / 5) offer ({ row, sb.lo, a, between, dist });
             }
-            // stacked: a above b
-            if (std::abs (a.getBottom() - b.getY()) <= 2)
-            {
-                const int l = juce::jmax (a.getX(), b.getX()), r = juce::jmin (a.getRight(), b.getRight());
-                if (r - l > 30 && dc.x > l && dc.x < r && std::abs (dc.y - b.getY()) < D.getHeight() * 2 / 5)
+        }
+
+    if (! best)
+        for (auto& [ca, a] : bodies)
+        {
+            if ((bool) ca->getProperties().getWithDefault ("vhzFixedSize", false)) continue;
+            const auto area = screenAreaFor (a);
+            if (area.isEmpty()) continue;
+            bool besideOne = false, stackedOne = false;
+            for (auto& [cb, b] : bodies)
+                if (cb != ca && touching (a, b))
                 {
-                    const int dist = std::abs (dc.y - b.getY());
-                    if (! best || dist < best->dist) best = Seam { false, b.getY(), a, dist };
+                    const bool beside = std::abs (a.getRight() - b.getX()) <= 2 || std::abs (b.getRight() - a.getX()) <= 2;
+                    (beside ? besideOne : stackedOne) = true;
                 }
+            for (const bool row : { true, false })
+            {
+                // the end of a row takes windows beside it, the end of a column above or below it; a lone
+                // window takes them beside it (they join by their tops)
+                if (row ? (stackedOne && ! besideOne) : ! stackedOne) continue;
+                if (! level (a, row)) continue;
+                const auto sa = along (a, row), sd = along (D, row), sc = along (area, row);
+                const int mouse = row ? pointer.x : pointer.y;
+                bool freeAfter = true, freeBefore = true;                    // nobody glued to that end
+                for (auto& [cb, b] : bodies)
+                    if (cb != ca && touching (a, b))
+                    {
+                        if (std::abs (along (b, row).lo - sa.hi) <= 2) freeAfter = false;
+                        if (std::abs (along (b, row).hi - sa.lo) <= 2) freeBefore = false;
+                    }
+                // pushed against the edge of the screen, with the mouse past the window's middle: it is meant
+                // for that end, and there is less room there than it needs
+                if (freeAfter && sc.hi - sd.hi <= 3 && sc.hi - sa.hi < sd.size() && mouse >= sa.mid())
+                    offer ({ row, sa.hi, a, atEnd, juce::jmax (0, sa.hi - sd.lo) });
+                if (freeBefore && sd.lo - sc.lo <= 3 && sa.lo - sc.lo < sd.size() && mouse <= sa.mid())
+                    offer ({ row, sa.lo, a, atStart, juce::jmax (0, sd.hi - sa.lo) });
             }
         }
     if (! best) return false;
+    const bool row = best->row;
 
     // the group the seam belongs to (by the start positions)
     std::vector<size_t> grp;
@@ -266,56 +307,93 @@ bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
     }
     // split the group at the seam; a window straddling the seam means there is no clean slot
     std::vector<size_t> after, before;
+    juce::Rectangle<int> all;
+    bool resizable = true;
     for (auto i : grp)
     {
         const auto& b = bodies[i].second;
-        const int lo = best->vertical ? b.getX() : b.getY(), hi = best->vertical ? b.getRight() : b.getBottom();
-        if (lo >= best->pos - 2) after.push_back (i);
-        else if (hi <= best->pos + 2) before.push_back (i);
+        const auto s = along (b, row);
+        if (s.lo >= best->pos - 2) after.push_back (i);
+        else if (s.hi <= best->pos + 2) before.push_back (i);
         else return false;
+        all = all.isEmpty() ? b : all.getUnion (b);
+        resizable = resizable && ! (bool) bodies[i].first->getProperties().getWithDefault ("vhzFixedSize", false);
     }
+
     // it slots into the row with the row's height (into a column with the column's width)
-    const auto minBody = minBodyOf (*members.front().first);
-    if (best->vertical) D.setHeight (juce::jmax (minBody.y, best->a.getHeight()));
-    else                D.setWidth  (juce::jmax (minBody.x, best->a.getWidth()));
-    const int gap = best->vertical ? D.getWidth() : D.getHeight();
+    auto* pc = members.front().first;
+    const auto minBody = minBodyOf (*pc);
+    if (row) D.setHeight (juce::jmax (minBody.y, best->a.getHeight()));
+    else     D.setWidth  (juce::jmax (minBody.x, best->a.getWidth()));
+    const int gap = along (D, row).size();
     const auto area = screenAreaFor (best->a);
-    auto unionOf = [&] (const std::vector<size_t>& v)
+    if (! area.isEmpty() && ! area.expanded (2).contains (all)) return false;      // a group across two monitors stays as it is
+    const auto screen = along (area, row), whole = along (all, row);
+    const auto dir = row ? juce::Point<int> (1, 0) : juce::Point<int> (0, 1);
+    auto place = [&] (juce::Rectangle<int> r, int lo, int hi)
     {
-        juce::Rectangle<int> u;
-        for (auto i : v) { const auto& b = bodies[i].second; u = u.isEmpty() ? b : u.getUnion (b); }
-        return u;
+        return row ? juce::Rectangle<int>::leftTopRightBottom (lo, r.getY(), hi, r.getBottom())
+                   : juce::Rectangle<int>::leftTopRightBottom (r.getX(), lo, r.getRight(), hi);
     };
-    // both sides move apart by half the gap each; a side that meets the screen edge moves less
-    // and the other side makes up the rest
-    const auto ua = unionOf (after), ub = unionOf (before);
-    const int roomAfter  = area.isEmpty() ? gap : (best->vertical ? area.getRight() - ua.getRight()  : area.getBottom() - ua.getBottom());
-    const int roomBefore = area.isEmpty() ? gap : (best->vertical ? ub.getX() - area.getX()          : ub.getY() - area.getY());
-    if (roomAfter + roomBefore < gap) return false;
-    const int moveAfter  = juce::jlimit (gap - roomBefore, roomAfter, gap / 2);
-    const int moveBefore = gap - moveAfter;
-    const auto dir = best->vertical ? juce::Point<int> (1, 0) : juce::Point<int> (0, 1);
-    const auto slot = best->vertical ? juce::Rectangle<int> (best->pos - moveBefore, best->a.getY(), D.getWidth(), D.getHeight())
-                                     : juce::Rectangle<int> (best->a.getX(), best->pos - moveBefore, D.getWidth(), D.getHeight());
+    const auto level0 = row ? D.withY (best->a.getY()) : D.withX (best->a.getX());
+
+    std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> moved;         // the others' new bodies
+    juce::Rectangle<int> slot;
+    if (area.isEmpty() || whole.size() + gap <= screen.size())
+    {
+        // Both sides move apart by half the gap each; a side that meets the screen edge moves less and the other
+        // side makes up the rest.  At an end there is only one side, and the room beyond it is used first.
+        int moveAfter = 0, moveBefore = 0;
+        if (best->side == atEnd)        moveBefore = juce::jmax (0, gap - (screen.hi - best->pos));
+        else if (best->side == atStart) moveAfter  = juce::jmax (0, gap - (best->pos - screen.lo));
+        else
+        {
+            const int roomAfter  = area.isEmpty() ? gap : screen.hi - whole.hi;
+            const int roomBefore = area.isEmpty() ? gap : whole.lo - screen.lo;
+            moveAfter  = juce::jlimit (gap - roomBefore, juce::jmax (gap - roomBefore, roomAfter), gap / 2);
+            moveBefore = gap - moveAfter;
+        }
+        for (auto i : after)  moved.push_back ({ bodies[i].first, bodies[i].second + dir * moveAfter });
+        for (auto i : before) moved.push_back ({ bodies[i].first, bodies[i].second - dir * moveBefore });
+        const int lo = best->side == atStart ? best->pos + moveAfter - gap : best->pos - moveBefore;
+        slot = place (level0, lo, lo + gap);
+    }
+    else
+    {
+        // more windows than the screen is wide: all of them a little smaller, side by side from edge to edge
+        if (! resizable) return false;
+        const double k = (double) screen.size() / (double) (whole.size() + gap);
+        auto at = [&] (int distance) { return screen.lo + juce::roundToInt ((double) distance * k); };
+        auto shrunk = [&] (juce::Component& c, juce::Rectangle<int> b, int lo, int hi)
+        {
+            const auto r = place (b, at (lo), at (hi));
+            const auto least = minBodyOf (c);
+            return (row ? r.getWidth() >= least.x : r.getHeight() >= least.y) ? r : juce::Rectangle<int>();
+        };
+        for (auto i : grp)
+        {
+            const auto s = along (bodies[i].second, row);
+            const int shift = s.lo >= best->pos - 2 ? gap : 0;
+            const auto r = shrunk (*bodies[i].first, bodies[i].second, s.lo - whole.lo + shift, s.hi - whole.lo + shift);
+            if (r.isEmpty()) return false;                                        // too small to be useful
+            moved.push_back ({ bodies[i].first, r });
+        }
+        slot = shrunk (*pc, level0, best->pos - whole.lo, best->pos - whole.lo + gap);
+        if (slot.isEmpty()) return false;
+    }
     if (! area.isEmpty() && ! area.contains (slot)) return false;
 
     // the same plan as before: let the running animations finish
-    const auto plan = juce::String (best->vertical ? "v" : "h") + juce::String (best->pos) + ":" + juce::String (best->a.getY()) + ":" + juce::String (best->a.getX());
+    const auto plan = juce::String (row ? "r" : "c") + juce::String ((int) best->side) + ":" + slot.toString() + ":" + best->a.toString();
     if (inserting && plan == insertPlan) return true;
 
     undoInsert (false);
-    auto glide = [&] (juce::Component* c, juce::Rectangle<int> target)
+    for (auto& [c, body] : moved)
     {
-        WindowGlider::glide (c, target, 240.0);                                     // a short slide, easing into place
-    };
-    for (auto i : after)
-        for (auto& [o, start] : others)
-            if (o == bodies[i].first) { glide (o, start + dir * moveAfter); shifted.push_back (o); }
-    for (auto i : before)
-        for (auto& [o, start] : others)
-            if (o == bodies[i].first) { glide (o, start - dir * moveBefore); shifted.push_back (o); }
-    auto* pc = members.front().first;
-    glide (pc, slot.expanded (marginOf (*pc)));
+        WindowGlider::glide (c, body.expanded (marginOf (*c)), 240.0);            // a short slide, easing into place
+        shifted.push_back (c);
+    }
+    WindowGlider::glide (pc, slot.expanded (marginOf (*pc)), 240.0);
     insertPlan = plan;
     inserting = true;
     return true;
@@ -372,6 +450,7 @@ juce::Point<int> WindowGroupDrag::keepMoveOnScreen (juce::Point<int> move) const
 void WindowGroupDrag::drag (juce::Point<int> mouse)
 {
     if (primary == nullptr || members.empty()) return;
+    pointer = mouse;
     // the group is kept on the screen FIRST, and the magnet works from there: worked out from where the
     // mouse would have put it (above the top edge, say) the pull that was left for the release was added
     // after the clamp, and pushed a group that was against the top edge down

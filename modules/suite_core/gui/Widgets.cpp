@@ -215,13 +215,44 @@ void Segmented::setSelected (int index, juce::NotificationType n)
     if (n != juce::dontSendNotification && onChange) onChange (selected);
 }
 
+void Segmented::measure()
+{
+    ends.clear();
+    useShort = false;
+    if (items.isEmpty() || shortItems.size() != items.size()) return;
+
+    // each item as wide as its own name plus an equal share of what is left; the abbreviations only when the
+    // full names do not fit side by side
+    const auto font = labelFont (fontHeight(), true);
+    std::vector<float> widths;
+    float total = 0.0f;
+    for (auto* list : { &items, &shortItems })
+    {
+        useShort = list == &shortItems;
+        widths.clear();
+        total = 0.0f;
+        for (auto& s : *list)
+        {
+            widths.push_back (textWidth (font, s.toUpperCase()) + 10.0f);
+            total += widths.back();
+        }
+        if (total <= (float) getWidth()) break;
+    }
+    const float share = ((float) getWidth() - total) / (float) items.size();        // (negative when even those are too wide)
+    float x = 0.0f;
+    for (auto w : widths) ends.push_back (x += w + share);
+}
+
 juce::Rectangle<float> Segmented::itemBounds (int i) const
 {
     auto r = getLocalBounds().toFloat();
     if (items.isEmpty()) return {};
 
-    if (shortItems.size() == items.size())
-        return { r.getX() + r.getWidth() * (float) i / (float) items.size(), r.getY(), r.getWidth() / (float) items.size(), r.getHeight() };
+    if (ends.size() == (size_t) items.size())
+    {
+        const float x0 = i > 0 ? ends[(size_t) i - 1] : 0.0f;
+        return { x0, r.getY(), juce::jmax (1.0f, ends[(size_t) i] - x0), r.getHeight() };
+    }
 
     // width proportional to text length so short labels don't waste space
     float total = 0.0f;
@@ -242,7 +273,7 @@ int Segmented::indexAt (juce::Point<int> p) const
 void Segmented::paint (juce::Graphics& g)
 {
     const auto& t = theme();
-    const auto fontH = juce::jlimit (9.0f, 12.0f, (float) getHeight() * 0.42f);
+    const auto fontH = fontHeight();
 
     if (! tabStyle)
     {
@@ -278,10 +309,7 @@ void Segmented::paint (juce::Graphics& g)
 
         auto textCol = sel ? (tabStyle ? t[Role::label] : t[Role::accent].contrasting (0.9f))
                            : (hov ? t[Role::label] : t[Role::labelDim]);
-        auto text = items[i];
-        if (shortItems.size() == items.size() && textWidth (labelFont (fontH, sel), text.toUpperCase()) > r.getWidth() - 6.0f)
-            text = shortItems[i];
-        draw::label (g, text, r, textCol, fontH, juce::Justification::centred, sel);
+        draw::label (g, useShort ? shortItems[i] : items[i], r, textCol, fontH, juce::Justification::centred, sel);
 
         if (showShortcuts && getHeight() > 26)
             draw::label (g, juce::String (i + 1), r.withTrimmedTop (r.getHeight() * 0.62f), t[Role::labelDim].withAlpha (0.6f), 8.0f, juce::Justification::centred, false);

@@ -178,6 +178,7 @@ void MeterEngine::doReset() noexcept
     out.samplePeakMax = 0.0f;
     out.clipCount = 0;
     out.measuredSeconds = 0.0;
+    out.soundSeconds = 0.0;
 }
 
 void MeterEngine::process (const float* left, const float* right, int n) noexcept
@@ -351,6 +352,7 @@ void MeterEngine::finishSubBlock() noexcept
             ++intBlocks;
         }
         out.integrated.store (computeIntegrated(), std::memory_order_relaxed);
+        out.soundSeconds.store ((double) intBlocks * 0.1, std::memory_order_relaxed);
     }
 
     if (subCount >= 30 && subsSinceReset >= 30)

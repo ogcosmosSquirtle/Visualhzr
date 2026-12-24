@@ -83,7 +83,8 @@ public:
         std::atomic<float> correlation { 1 }, width { 0 }, balance { 0 };
         std::atomic<float> vuL { 0 }, vuR { 0 };                   // classic VU (300 ms ballistics), linear, AES17: a sine reads its peak
         std::atomic<uint32_t> clipCount { 0 };
-        std::atomic<double> measuredSeconds { 0 };                 // time integrated so far
+        std::atomic<double> measuredSeconds { 0 };                 // time since the reset
+        std::atomic<double> soundSeconds { 0 };                    // of which sound (above the -70 LUFS gate): what "integrated" is made of
         std::atomic<bool> silent { true };
         std::atomic<uint32_t> blockCounter { 0 };
     } out;

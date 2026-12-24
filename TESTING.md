@@ -15,10 +15,13 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] Abrir e fechar a janela **10×** seguidas, com o áudio a tocar.
 - [ ] Redimensionar a janela (canto inferior direito) para o mínimo e para ecrã inteiro.
 - [ ] Percorrer as 6 páginas (teclas 1–6), freeze (F), tema (T), definições (G), guia (H).
+- [ ] **Primeira vez** (a seguir a instalar): aparece o cartão por cima do botão da fonte. Sem som diz *PLAY SOMETHING*; com música passa a *SOUND IS COMING IN* e desaparece sozinho.
+- [ ] **Linha de baixo**: nos primeiros 20 s de som diz *MEASURING* e quanto falta; só depois diz se está dentro do alvo. Em silêncio os blocos mostram traços, não zeros.
 - [ ] **Painéis**: arrastar pela borda de cima, redimensionar pelas bordas/canto, duplo clique para maximizar, **+** para adicionar, **x** para remover. Mudar de página e voltar: a disposição mantém-se. Fechar e reabrir o projeto: idem.
 - [ ] **Grupos**: aproximar duas janelas destacadas → laterais deformam-se como líquido, fusão ao tocar (alinhadas pelo topo); arrastar uma move o grupo; **botão descolar** (ao lado do x) afasta-a do grupo; Shift+arrastar move só uma; Alt+arrastar move sem íman. Fechar e reabrir o projeto: o grupo mantém-se.
 - [ ] **REC**: o botão só aparece com o rato no canto superior direito do monitor; a gravar, fica só um ponto discreto.
 - [ ] **VU**: tocar um seno de 1 kHz a −18 dBFS RMS → ponteiro em 0 VU (referência −18). Mudar a referência no botão direito. Ponteiro sobe em ~0,3 s sem saltos.
+- [ ] **Janela na ponta de uma fila encostada à borda do ecrã**: largar mais uma janela na ponta (e no meio) → a fila afasta-se e ela fica nivelada, dentro do ecrã, no grupo.
 - [ ] **Stereometer**: ficheiro `04_left-only` → energia toda no raio **L**; `03_anti-phase` → nas zonas vermelhas (fora de fase); música normal → leque à volta de **M**.
 - [ ] **Temas com cena** (T → Hyperdrive, Comic Villain, Boi Burro): página Free (monitor Art) → a cena reage (batidas, agudos, clip); parar o play no Boi Burro → cai a noite e os animais adormecem. Ver a carga da UI no overlay (D) com e sem cena.
 - [ ] **Destacar**: botão com a seta num painel → abre janela própria (sem moldura). Movê-la para outro monitor, redimensionar, fechar (volta à página). Fechar a janela do plugin com janelas destacadas abertas: continuam a funcionar.
@@ -36,6 +39,8 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] **No DAW**: "DAW track" reage só à pista/bus onde o plugin está.
 - [ ] **No DAW → System audio**: tocar um vídeo no browser → o Visualhzr reage a esse som (sem precisar de tocar no DAW).
 - [ ] **Standalone**: arranca em "System audio"; **nunca** se ouve o microfone nas colunas. Mudar para "Audio input" → reage ao microfone mas continua sem o reproduzir.
+- [ ] **Escolher a entrada**: menu da fonte → *Choose the input* → outro microfone ou interface: os medidores seguem logo. *Channels and sample rate...* mostra só entradas. Fechar e abrir a app: lembra-se da entrada.
+- [ ] **Microfone e fluidez**: com "Audio input" escolhido, abrir o seletor de temas (T) e mudar de página: continua fluido.
 - [ ] Mudar o dispositivo de saída do Windows enquanto captura: segue o novo dispositivo em ~1 s.
 
 - [ ] **Gravar**: botão REC num monitor (ou numa janela destacada num canto do ecrã) a ouvir um podcast em "System audio" → parar → arrastar o clip para uma pista do DAW. O ficheiro fica em `Música/Visualhzr Recordings`.

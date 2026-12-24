@@ -158,12 +158,14 @@ void VUDisplay::drawFace (juce::Graphics& g, juce::Rectangle<float> r, const juc
         arc.addCentredArc (geo.pivot.x, geo.pivot.y, R * 0.70f, R * 0.70f, 0.0f, vu::angleFor (0.0f), vu::angleFor (vu::position (0.0f)), true);
         g.setColour (pal.print.withAlpha (0.75f));
         g.strokePath (arc, juce::PathStrokeType (juce::jmax (0.7f, h * 0.005f)));
+        // small print only where it can be read: a small meter is cleaner without it
+        const bool numbers = fs * 0.62f >= 6.5f;
         g.setFont (sans (fs * 0.62f, false));
         for (int pc = 0; pc <= 100; pc += 20)
         {
             const auto a = vu::angleFor (pc / 100.0f * vu::position (0.0f));
             g.drawLine ({ geo.at (a, R * 0.70f), geo.at (a, R * 0.73f) }, juce::jmax (0.7f, h * 0.005f));
-            g.drawText (juce::String (pc), juce::Rectangle<float> (fs * 2.0f, fs).withCentre (geo.at (a, R * 0.655f)), juce::Justification::centred, false);
+            if (numbers) g.drawText (juce::String (pc), juce::Rectangle<float> (fs * 2.0f, fs).withCentre (geo.at (a, R * 0.655f)), juce::Justification::centred, false);
         }
     }
 
@@ -171,11 +173,15 @@ void VUDisplay::drawFace (juce::Graphics& g, juce::Rectangle<float> r, const juc
     g.setColour (pal.print);
     g.setFont (sans (fs * 1.7f, true));
     g.drawText ("VU", juce::Rectangle<float> (r.getWidth(), fs * 2.0f).withCentre ({ r.getCentreX(), r.getY() + h * 0.70f }), juce::Justification::centred, false);
-    g.setFont (sans (fs * 0.72f, false));
-    g.setColour (pal.print.withAlpha (0.8f));
-    g.drawText (label, r.reduced (h * 0.06f, h * 0.05f).removeFromBottom (fs), juce::Justification::bottomLeft, false);
-    g.drawText ("0 VU = " + juce::String (settings.getFloat (id::vuRef), 0) + " dBFS",
-                r.reduced (h * 0.06f, h * 0.05f).removeFromBottom (fs), juce::Justification::bottomRight, false);
+    const float smallPrint = juce::jmax (8.0f, fs * 0.72f);
+    const auto printRow = r.reduced (h * 0.06f, h * 0.05f).removeFromBottom (smallPrint * 1.2f);
+    g.setFont (sans (smallPrint, false));
+    g.setColour (pal.print.withAlpha (0.9f));
+    g.drawText (label, printRow, juce::Justification::bottomLeft, false);
+    // the reference beside the hood that hides the needle's pivot (left out where it does not fit there)
+    const auto refText = "0 VU = " + juce::String (settings.getFloat (id::vuRef), 0) + " dBFS";
+    if (suite::textWidth (g.getCurrentFont(), refText) < printRow.getRight() - r.getCentreX() - h * 0.32f)
+        g.drawText (refText, printRow, juce::Justification::bottomRight, false);
 
     // edge shadow (the face sits behind a window)
     g.setColour (juce::Colours::black.withAlpha (0.35f));
@@ -354,7 +360,6 @@ void StereometerDisplay::frame()
     const auto k = suite::Ballistics::coeffFor (120.0f, dt);
     corrShown  += (m.correlation - corrShown) * k;
     balShown   += (m.balanceDb - balShown) * k;
-    widthShown += (m.width - widthShown) * k;
     repaint();
 }
 
@@ -362,9 +367,29 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
 {
     const auto& t = theme();
     const int mode = settings.getInt (id::stMode);
+    const float fs = smallText();
+    const bool sound = ! an.isStandby();              // silence has no correlation, balance or width
     auto area = r.reduced (8.0f).withTrimmedTop (12.0f);
-    auto bars = area.removeFromBottom (juce::jlimit (34.0f, 48.0f, area.getHeight() * 0.17f));
-    area.removeFromBottom (2.0f);
+    juce::Rectangle<float> bars, widthText;
+    // a wide, low window (a strip along the top of the screen): the bars go beside the half-disc, which gets
+    // the whole height
+    const bool beside = area.getHeight() < 170.0f && area.getWidth() > area.getHeight() * 2.1f;
+    if (beside)
+    {
+        const float discW = juce::jmin (area.getWidth() - 112.0f, (area.getHeight() - 14.0f) * 2.0f + 34.0f);
+        const float barsW = juce::jlimit (100.0f, 240.0f, area.getWidth() - discW - 12.0f);
+        area = area.withSizeKeepingCentre (juce::jmin (area.getWidth(), discW + 12.0f + barsW), area.getHeight());
+        const auto column = area.removeFromRight (barsW);
+        area = area.withWidth (discW);
+        bars = column.withSizeKeepingCentre (barsW, juce::jmin (column.getHeight(), 66.0f));
+        widthText = bars.removeFromTop (juce::jmin (18.0f, bars.getHeight() * 0.27f)).withHeight (14.0f);
+    }
+    else
+    {
+        bars = area.removeFromBottom (juce::jlimit (42.0f, 52.0f, area.getHeight() * 0.17f));
+        area.removeFromBottom (2.0f);
+        widthText = area.withHeight (14.0f);
+    }
 
     // ---- polar half-disc: as big as the area allows (the labels sit just outside it) -------------
     const float radius = juce::jmax (10.0f, juce::jmin (area.getWidth() * 0.5f - 16.0f, area.getHeight() - 14.0f));
@@ -387,7 +412,7 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
         g.fillPath (zone);
     }
     // grid: level arcs + direction rays
-    g.setFont (suite::mono (8.0f));
+    float labelledAt = -1000.0f;
     for (float db : { -6.0f, -12.0f, -24.0f, -36.0f, -48.0f })
     {
         juce::Path arc;
@@ -395,9 +420,13 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
         arc.addCentredArc (c.x, c.y, rr, rr, 0.0f, -hp, hp, true);
         g.setColour (t[Role::grid]);
         g.strokePath (arc, juce::PathStrokeType (db > -7.0f ? 1.0f : 0.6f));
-        // its level, on the M axis (dBFS)
-        g.setColour (t[Role::screenText].withAlpha (0.4f));
-        g.drawText (juce::String ((int) db), juce::Rectangle<float> (26.0f, 10.0f).withCentre ({ c.x + 14.0f, c.y - rr + 6.0f }), juce::Justification::centredLeft, false);
+        // its level, on the M axis (dBFS), where the arcs are far enough apart
+        const float y = c.y - rr + 6.0f;
+        if (y - labelledAt < fs + 1.0f || y > c.y - 6.0f) continue;
+        labelledAt = y;
+        g.setFont (suite::mono (fs - 1.0f));
+        g.setColour (t.axis());
+        g.drawText (juce::String ((int) db), juce::Rectangle<float> (26.0f, 12.0f).withCentre ({ c.x + 16.0f, y }), juce::Justification::centredLeft, false);
     }
     {
         juce::Path outer;
@@ -411,8 +440,8 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
         // the angle convention: + is left; pointAt mirrors so left is drawn on the left
         g.setColour (ray.centre ? gridStrong : t[Role::grid]);
         g.drawLine ({ c, pointAt (ray.a, radius) }, ray.centre ? 1.0f : 0.7f);
-        suite::draw::label (g, ray.name, juce::Rectangle<float> (26.0f, 12.0f).withCentre (pointAt (ray.a, radius + 9.0f)),
-                            std::abs (ray.a) > q + 0.01f ? t[Role::bad].withAlpha (0.8f) : t[Role::screenText].withAlpha (0.7f), 9.0f, juce::Justification::centred);
+        suite::draw::label (g, ray.name, juce::Rectangle<float> (26.0f, 14.0f).withCentre (pointAt (ray.a, radius + 9.0f)),
+                            std::abs (ray.a) > q + 0.01f ? suite::draw::readable (t[Role::bad], t[Role::screen]) : t.caption(), fs, juce::Justification::centred);
     }
 
     // polar level envelope
@@ -451,33 +480,41 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
     auto drawBar = [&] (juce::Rectangle<float> row, const juce::String& left, const juce::String& right, const juce::String& name,
                         float pos /* 0..1 */, juce::Colour col, const juce::String& value)
     {
+        // the name and value above the track, never on it
+        auto text = row.removeFromTop (juce::jmin (13.0f, row.getHeight() * 0.55f));
         auto labelL = row.removeFromLeft (26.0f), labelR = row.removeFromRight (26.0f);
-        suite::draw::label (g, left, labelL, t[Role::screenText].withAlpha (0.6f), 9.0f, juce::Justification::centred);
-        suite::draw::label (g, right, labelR, t[Role::screenText].withAlpha (0.6f), 9.0f, juce::Justification::centred);
+        suite::draw::label (g, left, labelL, t.axis(), fs, juce::Justification::centred);
+        suite::draw::label (g, right, labelR, t.axis(), fs, juce::Justification::centred);
         auto track = row.withSizeKeepingCentre (row.getWidth(), 6.0f);
         g.setColour (t[Role::grid]);
         g.fillRoundedRectangle (track, 3.0f);
         g.setColour (gridStrong);
-        g.fillRect (track.getCentreX() - 0.5f, track.getY() - 3.0f, 1.0f, track.getHeight() + 6.0f);
-        const auto x = track.getX() + pos * track.getWidth();
-        const auto from = juce::jmin (x, track.getCentreX()), to = juce::jmax (x, track.getCentreX());
-        g.setColour (col.withAlpha (0.55f));
-        g.fillRect (from, track.getY(), to - from, track.getHeight());
-        g.setColour (col);
-        g.fillRoundedRectangle (juce::Rectangle<float> (4.0f, 14.0f).withCentre ({ x, track.getCentreY() }), 1.5f);
-        suite::draw::label (g, name + "  " + value, row.withTrimmedTop (row.getHeight() * 0.5f + 4.0f), t[Role::screenText].withAlpha (0.75f), 9.0f, juce::Justification::centredTop);
+        g.fillRect (track.getCentreX() - 0.5f, track.getY() - 2.0f, 1.0f, track.getHeight() + 4.0f);
+        if (sound)
+        {
+            const auto x = track.getX() + pos * track.getWidth();
+            const auto from = juce::jmin (x, track.getCentreX()), to = juce::jmax (x, track.getCentreX());
+            g.setColour (col.withAlpha (0.55f));
+            g.fillRect (from, track.getY(), to - from, track.getHeight());
+            g.setColour (col);
+            g.fillRoundedRectangle (juce::Rectangle<float> (4.0f, juce::jmin (12.0f, row.getHeight())).withCentre ({ x, track.getCentreY() }), 1.5f);
+        }
+        suite::draw::label (g, name + "  " + (sound ? value : juce::String ("--")), text, t.caption(), fs, juce::Justification::centred);
     };
 
     auto row1 = bars.removeFromTop (bars.getHeight() * 0.5f);
-    const auto corrCol = corrShown < 0.0f ? t[Role::bad] : (corrShown < 0.3f ? t[Role::warn] : t[Role::good]);
-    drawBar (row1, "-1", "+1", "CORRELATION", (corrShown + 1.0f) * 0.5f, corrCol, juce::String (corrShown, 2));
+    // the bars glide, the numbers are the measured ones: the same as in the blocks, the X-Y and the mini bar
+    const auto& m = an.meters;
+    const auto corrCol = m.correlation < 0.0f ? t[Role::bad] : (m.correlation < 0.3f ? t[Role::warn] : t[Role::good]);
+    drawBar (row1, "-1", "+1", "CORRELATION", (corrShown + 1.0f) * 0.5f, corrCol, (m.correlation >= 0.0f ? "+" : "") + juce::String (m.correlation, 2));
     const auto bal = juce::jlimit (-12.0f, 12.0f, balShown);
     drawBar (bars, "L", "R", "BALANCE", 0.5f + bal / 24.0f, std::abs (bal) > 3.0f ? t[Role::warn] : t[Role::beam],
-             (std::abs (balShown) < 0.05f ? juce::String ("0.0") : juce::String (std::abs (balShown), 1) + (balShown < 0 ? " L" : " R")) + " dB");
+             (std::abs (m.balanceDb) < 0.05f ? juce::String ("0.0") : juce::String (std::abs (m.balanceDb), 1) + (m.balanceDb < 0 ? " L" : " R")) + " dB");
 
-    // width readout (top right of the disc area)
-    suite::draw::label (g, "WIDTH " + juce::String (juce::roundToInt (widthShown * 100.0f)) + "%",
-                        area.removeFromTop (14.0f), t[Role::screenText].withAlpha (0.8f), 9.5f, juce::Justification::centredRight);
+    // width readout (top right of the disc area, or over the bars beside it)
+    if (sound)
+        suite::draw::label (g, "WIDTH " + juce::String (juce::roundToInt (m.width * 100.0f)) + "%",
+                            widthText, t.caption(), fs, beside ? juce::Justification::centred : juce::Justification::centredRight);
 }
 
 //==============================================================================
@@ -641,6 +678,25 @@ void TempoKeyDisplay::setOn (bool on)
     repaint();
 }
 
+TempoKeyDisplay::Tempo TempoKeyDisplay::tempo() const
+{
+    // in a DAW the project tempo is known exactly: when what is heard agrees with it (or with its half
+    // or double), the DAW's own figure is shown; when it does not (a reference track at its own tempo),
+    // what is heard is shown, and the project tempo beside it
+    if (! isOn() || shown.bpm <= 0.0f) return {};
+    Tempo r { shown.bpm, shown.altBpm, false };
+    if (const double host = proc.hostBpm.load (std::memory_order_relaxed); host > 0.0)
+        for (double f : { 1.0, 0.5, 2.0 })
+            if (std::abs (shown.bpm / (host * f) - 1.0) < 0.012)
+            {
+                r.bpm = host * f;
+                if (r.alt > 0.0) r.alt = r.bpm * (r.alt > r.bpm ? 2.0 : 0.5);
+                r.fromHost = true;
+                break;
+            }
+    return r;
+}
+
 void TempoKeyDisplay::frame()
 {
     // the analysis only exists while this panel is switched on
@@ -650,6 +706,9 @@ void TempoKeyDisplay::frame()
     if (now - lastPaintMs < 33.0) return;            // ~30 fps is plenty (the beat light)
     lastPaintMs = now;
     if (analyzer != nullptr) shown = analyzer->latest();
+    // other parts of the app that name the tempo (the terminal scene) say this one, or nothing
+    const auto heard = tempo();
+    proc.heardBpm.store (heard.bpm > 0.0 && (heard.fromHost || shown.confidence >= 0.25f) ? heard.bpm : 0.0, std::memory_order_relaxed);
     repaint();
 }
 
@@ -673,8 +732,9 @@ void TempoKeyDisplay::mouseDoubleClick (const juce::MouseEvent& e)
 void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto& t = theme();
-    const auto text = t[Role::screenText], dim = t[Role::screenText].withAlpha (0.5f);
+    const auto text = t[Role::screenText], dim = t.axis();
     const auto beamC = t[Role::beam], accent = t[Role::accent];
+    const float fs = smallText();
     auto area = r.reduced (10.0f, 8.0f);
 
     // the display's title on the first row; the on/off switch opens the second, before the status
@@ -684,28 +744,33 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     auto top = area.removeFromTop (16.0f);
     switchArea = top.removeFromLeft (46.0f);
     top.removeFromLeft (8.0f);
-    g.setColour (isOn() ? accent.withAlpha (0.85f) : dim.withAlpha (0.25f));
+    const auto pill = t[Role::screen].overlaidWith (isOn() ? accent.withAlpha (0.85f) : dim.withAlpha (0.25f));
+    g.setColour (pill);
     g.fillRoundedRectangle (switchArea, 8.0f);
-    g.setColour (isOn() ? t[Role::screen] : text);
-    g.setFont (suite::labelFont (9.0f, true));
+    g.setColour (suite::draw::readable (isOn() ? t[Role::screen] : text, pill));
+    g.setFont (suite::labelFont (fs, true));
     g.drawText (isOn() ? "ON" : "OFF", switchArea, juce::Justification::centred);
 
+    // every line here has shorter wordings for a small window: a sentence is never cut in the middle
     const auto res = shown;
+    const auto lineFont = suite::labelFont (fs, true);
+    auto line1 = [&] (std::initializer_list<juce::String> wordings) { return suite::draw::fitting (lineFont, wordings, top.getWidth()); };
+    const auto secs = juce::String (juce::roundToInt (res.secondsHeard)) + " s";
     juce::String status;
-    if (! isOn())                                  status = "ANALYSIS OFF  -  click the switch to start (it runs only while on)";
-    else if (res.secondsHeard < 4.0f)              status = "LISTENING...  " + juce::String (juce::roundToInt (res.secondsHeard)) + " s of sound";
-    else if (an.isStandby())                       status = "PAUSED  -  silence (keeps the last reading)";
+    if (! isOn())                                  status = line1 ({ "ANALYSIS OFF  -  click the switch to start (it runs only while on)", "OFF  -  click the switch to start", "CLICK TO START" });
+    else if (res.secondsHeard < 4.0f)              status = line1 ({ "LISTENING...  " + secs + " of sound", "LISTENING  " + secs, secs });
+    else if (an.isStandby())                       status = line1 ({ "PAUSED  -  silence (keeps the last reading)", "PAUSED  -  silence", "PAUSED" });
     else
     {
-        status = "LIVE  -  " + juce::String (juce::roundToInt (res.secondsHeard)) + " s analysed";
         // the music's tuning, when it is not the usual A = 440 Hz (432 Hz, an old recording, a detuned synth...)
-        if (res.key >= 0 && std::abs (res.tuningCents) >= 8.0f)
-            status << "  -  tuned A = " << juce::String (440.0 * std::pow (2.0, res.tuningCents / 1200.0), 1) << " Hz";
-        status << "  -  double-click: new song";
+        const auto tuned = res.key >= 0 && std::abs (res.tuningCents) >= 8.0f
+                             ? "  -  tuned A = " + juce::String (440.0 * std::pow (2.0, res.tuningCents / 1200.0), 1) + " Hz" : juce::String();
+        const auto live = "LIVE  -  " + secs + " analysed";
+        status = line1 ({ live + tuned + "  -  double-click: new song", live + tuned, live, "LIVE  " + secs, "LIVE" });
     }
     g.setColour (dim);
-    g.setFont (suite::labelFont (8.5f, true));
-    g.drawFittedText (status, top.toNearestInt(), juce::Justification::centredLeft, 1, 0.7f);
+    g.setFont (lineFont);
+    g.drawText (status, top, juce::Justification::centredLeft, false);
     area.removeFromTop (6.0f);
 
     const bool wide = area.getWidth() > area.getHeight() * 1.3f;
@@ -715,13 +780,17 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 
     auto confBar = [&] (juce::Rectangle<float> b, float c, const juce::String& label)
     {
+        const auto font = suite::labelFont (juce::jmin (fs, 9.5f), true);
+        const auto name = suite::draw::fitting (font, { label, label.substring (0, 4) + "." }, b.getWidth() - 40.0f);      // the bar keeps its room
+        const float nameW = name.isEmpty() ? 0.0f : suite::textWidth (font, name) + 8.0f;
+        const auto bar = b.withTrimmedLeft (nameW);
         g.setColour (dim.withAlpha (0.2f));
-        g.fillRoundedRectangle (b.withTrimmedLeft (64.0f), 2.0f);
+        g.fillRoundedRectangle (bar, 2.0f);
         g.setColour (c >= 0.5f ? t[Role::good] : (c >= 0.25f ? t[Role::warn] : t[Role::bad]));
-        g.fillRoundedRectangle (b.withTrimmedLeft (64.0f).withWidth ((b.getWidth() - 64.0f) * juce::jlimit (0.0f, 1.0f, c)), 2.0f);
+        g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, c)), 2.0f);
         g.setColour (dim);
-        g.setFont (suite::labelFont (8.0f, true));
-        g.drawText (label, b.withWidth (62.0f), juce::Justification::centredLeft);
+        g.setFont (font);
+        g.drawText (name, b.withWidth (nameW).expanded (0.0f, 3.0f), juce::Justification::centredLeft, false);
     };
 
     // ---- tempo
@@ -740,32 +809,20 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         }
         g.setColour (accent.withAlpha (0.15f + 0.85f * glow));
         g.fillEllipse (light);
-        // in a DAW the project tempo is known exactly: when what is heard agrees with it (or with its half
-        // or double), the DAW's own figure is shown; when it does not (a reference track at its own tempo),
-        // what is heard is shown, and the project tempo beside it
         const double host = proc.hostBpm.load (std::memory_order_relaxed);
-        double bpmShown = res.bpm, altShown = res.altBpm;
-        bool fromHost = false;
-        if (has && host > 0.0)
-            for (double f : { 1.0, 0.5, 2.0 })
-                if (std::abs (res.bpm / (host * f) - 1.0) < 0.012)
-                {
-                    bpmShown = host * f;
-                    if (altShown > 0.0) altShown = bpmShown * (altShown > bpmShown ? 2.0 : 0.5);
-                    fromHost = true;
-                    break;
-                }
+        const auto [bpmShown, altShown, fromHost] = tempo();
         auto big = b.removeFromTop (b.getHeight() * 0.62f);
         const float size = juce::jlimit (16.0f, 64.0f, juce::jmin (big.getHeight() * 0.85f, big.getWidth() * 0.28f));
         g.setFont (suite::mono (size, true));
         g.setColour (has ? (unsure && ! fromHost ? dim : beamC) : dim.withAlpha (0.4f));
         g.drawFittedText (has ? juce::String (bpmShown, 1) : "---.-", big.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
         auto line = b.removeFromTop (14.0f);
-        g.setFont (suite::labelFont (9.0f, true));
+        g.setFont (lineFont);
         g.setColour (text);
-        juce::String note = has && altShown > 0.0 ? "   or " + juce::String (altShown, 1) + " (half/double)" : juce::String();
-        if (host > 0.0) note << (fromHost ? "   = DAW tempo" : "   DAW " + juce::String (host, 1));
-        g.drawFittedText ("BPM" + note, line.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+        const auto other = has && altShown > 0.0 ? "   or " + juce::String (altShown, 1) : juce::String();
+        const auto daw = host > 0.0 ? (fromHost ? juce::String ("   = DAW tempo") : "   DAW " + juce::String (host, 1)) : juce::String();
+        g.drawText (suite::draw::fitting (lineFont, { "BPM" + other + (other.isEmpty() ? "" : " (half/double)") + daw, "BPM" + other + daw, "BPM" + (daw.isEmpty() ? other : daw), "BPM" }, line.getWidth()),
+                    line, juce::Justification::centredLeft, false);
         b.removeFromTop (4.0f);
         if (has) confBar (b.removeFromTop (8.0f), res.confidence, unsure ? "UNSURE" : "CONFIDENCE");
     }
@@ -775,35 +832,46 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         auto b = keyArea;
         const bool has = res.key >= 0 && isOn();
         const bool unsure = has && res.keyConfidence < 0.25f;
-        auto big = b.removeFromTop (b.getHeight() * 0.36f);
+        // without room for the notes below, the name takes it: as large as the tempo beside it
+        const bool showNotes = b.getHeight() * 0.64f - 32.0f > 24.0f;
+        auto big = b.removeFromTop (b.getHeight() * (showNotes || ! wide ? 0.36f : 0.62f));
         const float size = juce::jlimit (14.0f, 44.0f, juce::jmin (big.getHeight() * 0.8f, big.getWidth() * 0.16f));
         g.setFont (suite::mono (size, true));
         g.setColour (has ? (unsure ? dim : beamC) : dim.withAlpha (0.4f));
         g.drawFittedText (has ? TempoKeyCore::keyName (res.key, res.minor) : "--", big.toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
         auto line = b.removeFromTop (14.0f);
-        g.setFont (suite::labelFont (9.0f, true));
+        g.setFont (lineFont);
         g.setColour (text);
-        const int rel = has ? (res.minor ? (res.key + 3) % 12 : (res.key + 9) % 12) : -1;
-        // the relative major/minor has the same notes: when it fits about as well, say so
-        // and the same for the other mode on the same tonic (F# minor / F# major)
-        g.drawFittedText (has ? "KEY   CAMELOT " + TempoKeyCore::camelot (res.key, res.minor) + "   relative " + TempoKeyCore::keyName (rel, ! res.minor)
-                                    + (res.relativeAsLikely ? juce::String ("  (as likely)") : juce::String())
-                                    + (res.parallelAsLikely ? "   or " + TempoKeyCore::keyName (res.key, ! res.minor) + " (as likely)" : juce::String())
-                              : juce::String ("KEY"),
-                          line.toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
+        juce::String note = "KEY";
+        if (has)
+        {
+            // the relative major/minor has the same notes: when it fits about as well, say so
+            // and the same for the other mode on the same tonic (F# minor / F# major)
+            const int rel = res.minor ? (res.key + 3) % 12 : (res.key + 9) % 12;
+            const auto wheel = TempoKeyCore::camelot (res.key, res.minor);
+            const auto relative = TempoKeyCore::keyName (rel, ! res.minor), parallel = TempoKeyCore::keyName (res.key, ! res.minor);
+            const auto also = res.relativeAsLikely ? "   or " + relative : (res.parallelAsLikely ? "   or " + parallel : juce::String());
+            const auto more = also.isNotEmpty() ? also : "   relative " + relative;
+            note = suite::draw::fitting (lineFont, { "KEY   CAMELOT " + wheel + "   relative " + relative + (res.relativeAsLikely ? "  (as likely)" : "")
+                                                         + (res.parallelAsLikely ? "   or " + parallel + " (as likely)" : juce::String()),
+                                                     "KEY   CAMELOT " + wheel + more, "CAMELOT " + wheel + more, wheel + more, "KEY   CAMELOT " + wheel, "CAMELOT " + wheel, wheel }, line.getWidth());
+        }
+        g.drawText (note, line, juce::Justification::centredLeft, false);
         b.removeFromTop (4.0f);
         if (has) confBar (b.removeFromTop (8.0f), res.keyConfidence, unsure ? "UNSURE" : "CONFIDENCE");
         b.removeFromTop (6.0f);
 
         // the 12 pitch classes heard, the notes of the key's scale lit
-        if (b.getHeight() > 24.0f)
+        if (showNotes && b.getHeight() > 24.0f)
         {
             static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
             static const int majorScale[] = { 0, 2, 4, 5, 7, 9, 11 }, minorScale[] = { 0, 2, 3, 5, 7, 8, 10 };
             std::array<bool, 12> inScale {};
             if (has) for (int d : (res.minor ? minorScale : majorScale)) inScale[(size_t) ((res.key + d) % 12)] = true;
-            auto labels = b.removeFromBottom (11.0f);
+            auto labels = b.removeFromBottom (12.0f);
             const float bw = b.getWidth() / 12.0f;
+            const auto noteFont = suite::labelFont (juce::jlimit (8.5f, juce::jmax (8.5f, fs), bw * 0.62f), true);
+            const bool sharpsFit = suite::textWidth (noteFont, "C#") < bw;      // narrow: only C D E F G A B (and the key's own note)
             for (int i = 0; i < 12; ++i)
             {
                 const auto col = b.withX (b.getX() + (float) i * bw).withWidth (bw).reduced (1.5f, 0.0f);
@@ -812,9 +880,10 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
                 g.fillRect (col);
                 g.setColour ((inScale[(size_t) i] ? beamC : dim).withAlpha (isOn() ? 0.9f : 0.3f));
                 g.fillRect (col.withTop (col.getBottom() - col.getHeight() * v));
-                g.setColour (i == res.key && has ? accent : (inScale[(size_t) i] ? text : dim));
-                g.setFont (suite::labelFont (7.5f, true));
-                g.drawText (names[i], labels.withX (labels.getX() + (float) i * bw).withWidth (bw), juce::Justification::centred);
+                g.setColour (i == res.key && has ? suite::draw::readable (accent, t[Role::screen]) : (inScale[(size_t) i] ? text : dim));
+                g.setFont (noteFont);
+                if (sharpsFit || names[i][1] == 0)
+                    g.drawText (names[i], labels.withX (labels.getX() + (float) i * bw).withWidth (bw).expanded (2.0f, 0.0f), juce::Justification::centred, false);
             }
         }
     }

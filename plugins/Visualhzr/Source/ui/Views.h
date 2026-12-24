@@ -33,6 +33,10 @@ public:
     std::function<void (ViewType)> onSwitch;               // "show another display here"
     /** Darken + "standby" text when there is no audio (the Art scene has its own night mode). */
     virtual bool dimsInStandby() const   { return true; }
+    /** "03 // SPECTRUM" in the corner.  Not on the Art monitor: a picture has its own captions there
+        (its name is in the header that appears with the mouse). */
+    virtual bool showsTitle() const      { return true; }
+    virtual bool traceCanCoverTitle() const   { return false; }       // then the title gets a plate behind it
     std::function<void (juce::PopupMenu&)> extendMenu;     // owner adds detach / remove ...
 
 protected:
@@ -45,6 +49,14 @@ protected:
         per line, the font shrinking if it must; the box always stays whole inside this display. */
     void drawHint (juce::Graphics&, juce::Rectangle<float> area, const juce::StringArray& lines);
     void drawHint (juce::Graphics& g, juce::Rectangle<float> area, const juce::String& text)   { drawHint (g, area, juce::StringArray (text)); }
+    /** The usable glass for this size and theme (what paintScreen gets), known before the first paint. */
+    juce::Rectangle<float> glass() const;
+    /** Size of the small text inside this display: a step smaller in a small window. */
+    float smallText() const   { return getWidth() >= 230 && getHeight() >= 130 ? 10.5f : 9.5f; }
+    /** Where the title in the corner ends (x). */
+    float titleRight() const;
+    /** What the display says while nothing sounds: the reason, in a few words. */
+    juce::String standbyText() const;
     /** No "right-click for options" tooltip on top of a read-out. */
     juce::String getTooltip() override   { return hintVisible ? juce::String() : juce::SettableTooltipClient::getTooltip(); }
     bool hintVisible = false;
@@ -76,6 +88,7 @@ class ScopeDisplay : public Display
 public:
     using Display::Display;
     ViewType type() const override { return ViewType::scope; }
+    bool traceCanCoverTitle() const override   { return true; }
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 protected:
     void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
@@ -95,6 +108,9 @@ protected:
     void fillMenu (juce::PopupMenu&) override;
     void layoutChanged() override   { phosphor = {}; }
 private:
+    /** The circle: centre, radius, and the area it was fitted into (the afterglow picture covers it). */
+    struct Geometry { juce::Rectangle<float> plot; juce::Point<float> c; float radius; };
+    Geometry geometry() const;
     juce::Image phosphor;
     float gain = 1.0f, pixelScale = 1.0f;
     uint64_t lastFrame = 0;
@@ -134,6 +150,7 @@ protected:
     void layoutChanged() override   { lut.clear(); recolour = true; }   // keeps the history (theme change, resize)
 private:
     void buildLut();
+    juce::Rectangle<float> pictureArea() const;     // right of the scale, below the title
     juce::Image image;
     std::vector<uint8_t> history;          // the spectrogram as data (0..255 per pixel): survives theme changes
     int histW = 0, histH = 0;
@@ -205,7 +222,7 @@ private:
     std::array<float, bins> energy {};            // smoothed polar level per angle
     std::array<float, bins> peak {};              // slower peak envelope
     std::vector<juce::Point<float>> dots;         // recent samples (polar)
-    float corrShown = 1.0f, balShown = 0.0f, widthShown = 0.0f;
+    float corrShown = 1.0f, balShown = 0.0f;       // the bars, gliding (the numbers are the measured ones)
     uint64_t lastFrame = 0;
 };
 
@@ -215,7 +232,7 @@ class TempoKeyDisplay : public Display
 {
 public:
     explicit TempoKeyDisplay (VisualhzrProcessor& p) : Display (p) {}
-    ~TempoKeyDisplay() override   { analyzer.reset(); }
+    ~TempoKeyDisplay() override   { analyzer.reset(); proc.heardBpm.store (0.0, std::memory_order_relaxed); }
     ViewType type() const override { return ViewType::tempo; }
     bool dimsInStandby() const override   { return false; }
     void frame() override;
@@ -227,6 +244,9 @@ protected:
 private:
     bool isOn() const   { return settings.getBool (id::tempoOn); }
     void setOn (bool on);
+    /** The tempo to show: what is heard, or the DAW's own figure when what is heard agrees with it. */
+    struct Tempo { double bpm = 0.0, alt = 0.0; bool fromHost = false; };
+    Tempo tempo() const;
     std::unique_ptr<TempoKeyAnalyzer> analyzer;
     TempoKeyCore::Result shown;
     juce::Rectangle<float> switchArea;
@@ -241,6 +261,7 @@ public:
     ~ArtDisplay() override;
     ViewType type() const override { return ViewType::art; }
     bool dimsInStandby() const override   { return false; }
+    bool showsTitle() const override      { return false; }
     void frame() override;
 protected:
     void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;

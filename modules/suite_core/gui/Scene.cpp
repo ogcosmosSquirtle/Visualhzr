@@ -844,6 +844,27 @@ namespace
         }
     };
 
+    /** A caption inside a scene: the first of the wordings (longest first) that fits `area` whole - none if none
+        does - on a plate when `behind` is given, so that it reads over the picture. */
+    void sceneText (juce::Graphics& g, std::initializer_list<juce::String> wordings, Rectangle<float> area, const juce::Font& f,
+                    Colour c, juce::Justification j, Colour behind = Colour())
+    {
+        for (auto& text : wordings)
+        {
+            const float w = textWidth (f, text);
+            if (w > area.getWidth()) continue;
+            if (! behind.isTransparent())
+            {
+                g.setColour (behind);
+                g.fillRect (j.appliedToRectangle (Rectangle<float> (w, f.getHeight()), area).expanded (3.0f, 1.0f));
+            }
+            g.setColour (c);
+            g.setFont (f);
+            g.drawText (text, area, j, false);
+            return;
+        }
+    }
+
     void hudText (juce::Graphics& g, const juce::String& text, Rectangle<float> r, Colour c, float size, juce::Justification j)
     {
         g.setFont (mono (size, true));
@@ -1017,38 +1038,57 @@ namespace
             g.drawLine (fpm.x + 1.7f * u, fpm.y, fpm.x + 5.0f * u, fpm.y, 1.4f);
             g.drawLine (fpm.x, fpm.y - 1.7f * u, fpm.x, fpm.y - 3.6f * u, 1.4f);
         }
+        // the figures keep a readable size in any shape of window (a strip along the top, a column at the
+        // side), on dark plates: over the terrain green on olive could not be read
+        const float ts = juce::jlimit (10.5f, 15.0f, 3.4f * u);
+        const auto dark = scr.withAlpha (0.66f);
+        const auto figures = mono (ts, true), small = mono (ts * 0.88f, true);
         // heading tape
         {
             const float heading = std::fmod (360.0f + t0 * 3.0f + st.roll * 40.0f, 360.0f);
-            auto tape = Rectangle<float> (r.getWidth() * 0.4f, 6.0f * u).withCentre ({ r.getCentreX(), r.getY() + 6.0f * u });
+            const float tapeW = juce::jmin (r.getWidth() * 0.8f, juce::jmax (r.getWidth() * 0.4f, ts * 14.0f));
+            const auto tape = Rectangle<float> (tapeW, ts * 1.9f).withPosition (r.getCentreX() - tapeW * 0.5f, r.getY() + 5.0f);
+            const float tick = ts * 0.55f;
             for (int d = -30; d <= 30; d += 5)
             {
                 const float hd = std::floor (heading / 5.0f) * 5.0f + (float) d;
                 const float x = tape.getCentreX() + (hd - heading) / 30.0f * tape.getWidth() * 0.5f;
                 if (x < tape.getX() || x > tape.getRight()) continue;
                 const bool major = std::fmod (hd + 360.0f, 10.0f) < 0.5f;
-                g.fillRect (x, tape.getBottom() - (major ? 2.4f : 1.4f) * u, 1.0f, (major ? 2.4f : 1.4f) * u);
-                if (major) hudText (g, juce::String (((int) hd + 360) % 360 / 10).paddedLeft ('0', 2), Rectangle<float> (20.0f, 10.0f).withCentre ({ x, tape.getY() + 1.2f * u }), hudCol, 8.5f, juce::Justification::centred);
+                g.setColour (hudCol);
+                g.fillRect (x, tape.getBottom() - (major ? tick : tick * 0.6f), 1.0f, major ? tick : tick * 0.6f);
+                if (major && x > tape.getX() + ts * 0.7f && x < tape.getRight() - ts * 0.7f)
+                    hudText (g, juce::String (((int) hd + 360) % 360 / 10).paddedLeft ('0', 2), Rectangle<float> (ts * 2.0f, ts * 1.2f).withCentre ({ x, tape.getY() + ts * 0.6f }), hudCol, ts * 0.88f, juce::Justification::centred);
             }
-            g.drawRect (Rectangle<float> (7.0f * u, 3.6f * u).withCentre ({ tape.getCentreX(), tape.getBottom() + 3.0f * u }), 1.0f);
-            hudText (g, juce::String ((int) heading).paddedLeft ('0', 3), Rectangle<float> (7.0f * u, 3.6f * u).withCentre ({ tape.getCentreX(), tape.getBottom() + 3.0f * u }), hudCol, 9.0f, juce::Justification::centred);
+            const auto now = Rectangle<float> (ts * 2.7f, ts * 1.4f).withPosition (tape.getCentreX() - ts * 1.35f, tape.getBottom() + 2.0f);
+            g.setColour (dark);
+            g.fillRect (now);
+            g.setColour (hudCol);
+            g.drawRect (now, 1.0f);
+            hudText (g, juce::String ((int) heading).paddedLeft ('0', 3), now, hudCol, ts, juce::Justification::centred);
         }
-        // speed (level) and altitude (bass) boxes
+        // speed (level) and altitude (bass) boxes, G on the beats
         {
             const int kts = 320 + (int) (in.level * 560.0f);
             const int alt = 1200 + (int) (in.low * 9000.0f);
+            const float bw = juce::jmax (13.0f * u, ts * 3.9f), bh = juce::jmax (4.4f * u, ts * 1.45f);
+            const float inset = juce::jmax (r.getWidth() * 0.16f, bw * 0.5f + 6.0f);
             auto box = [&] (const juce::String& label, const juce::String& value, float x)
             {
-                const auto b = Rectangle<float> (13.0f * u, 4.4f * u).withCentre ({ x, bore.y });
+                const auto b = Rectangle<float> (bw, bh).withCentre ({ x, bore.y });
+                g.setColour (dark);
+                g.fillRect (b);
                 g.setColour (hudCol);
                 g.drawRect (b, 1.0f);
-                hudText (g, value, b, hudCol, 10.0f, juce::Justification::centred);
-                hudText (g, label, b.translated (0.0f, -4.6f * u), hud.withAlpha (0.7f), 8.0f, juce::Justification::centred);
+                hudText (g, value, b, hudCol, ts, juce::Justification::centred);
+                sceneText (g, { label }, b.translated (0.0f, -bh * 0.5f - ts * 0.72f).withSizeKeepingCentre (bw, ts), small, hud, juce::Justification::centred, dark);
             };
-            box ("SPD", juce::String (kts), r.getX() + r.getWidth() * 0.16f);
-            box ("ALT", juce::String (alt), r.getRight() - r.getWidth() * 0.16f);
-            hudText (g, "G " + juce::String (1.0f + 6.5f * in.beat, 1), Rectangle<float> (14.0f * u, 4.0f * u).withPosition (r.getX() + r.getWidth() * 0.09f, r.getBottom() - 12.0f * u), hudCol, 10.0f, juce::Justification::centredLeft);
-            hudText (g, in.silent ? juce::String ("AUTOPILOT") : juce::String ("MASTER ARM"), Rectangle<float> (24.0f * u, 4.0f * u).withPosition (r.getRight() - r.getWidth() * 0.09f - 24.0f * u, r.getBottom() - 12.0f * u), hudCol, 9.0f, juce::Justification::centredRight);
+            box ("SPD", juce::String (kts), r.getX() + inset);
+            box ("ALT", juce::String (alt), r.getRight() - inset);
+            const auto foot = Rectangle<float> (r.getX() + juce::jmax (8.0f, r.getWidth() * 0.06f), r.getBottom() - ts * 2.0f,
+                                                r.getWidth() - 2.0f * juce::jmax (8.0f, r.getWidth() * 0.06f), ts * 1.2f);
+            sceneText (g, { "G " + juce::String (1.0f + 6.5f * in.beat, 1) }, foot, figures, hud, juce::Justification::centredLeft, dark);
+            sceneText (g, { in.silent ? "AUTOPILOT" : "MASTER ARM" }, foot.withTrimmedLeft (ts * 5.0f), figures, hud, juce::Justification::centredRight, dark);
         }
         // clipping: PULL UP
         if (in.clip || in.seconds - st.lastClip < 0.9)
@@ -1056,12 +1096,16 @@ namespace
             if (in.clip) st.lastClip = in.seconds;
             if (std::fmod (in.seconds * 6.0, 1.0) < 0.6)
             {
-                const auto b = Rectangle<float> (30.0f * u, 7.0f * u).withCentre ({ bore.x, bore.y + 16.0f * u });
+                const float size = juce::jlimit (14.0f, 26.0f, 5.0f * u);
+                const auto b = Rectangle<float> (textWidth (mono (size, true), "PULL UP") + size * 1.6f, size * 1.5f)
+                                   .withCentre ({ bore.x, juce::jmin (bore.y + 16.0f * u, r.getBottom() - size * 1.6f) });
+                g.setColour (dark);
+                g.fillRect (b);
                 g.setColour (warn.withAlpha (0.25f));
                 g.fillRect (b);
                 g.setColour (warn);
                 g.drawRect (b, 2.0f);
-                hudText (g, "PULL UP", b, warn, 14.0f, juce::Justification::centred);
+                hudText (g, "PULL UP", b, warn.brighter (0.25f), size, juce::Justification::centred);
             }
         }
         juce::ignoreUnused (bg);
@@ -1563,8 +1607,10 @@ namespace
             g.drawEllipse (Rectangle<float> (cone * 1.4f, cone * 1.4f).withCentre (c), 1.6f);
             if (pump > 0.45f)
             {
-                const auto f = comicFont (juce::jmax (12.0f, box.getHeight() * 0.28f));
-                extrudedText (g, "WUB!", Rectangle<float> (box.getWidth() * 0.5f, f.getHeight() * 1.2f).withPosition (box.getRight() - box.getWidth() * 0.5f, box.getY() + 4.0f),
+                // as big as the panel is wide (in a tall panel it was sized by the height, and shown as "...")
+                const auto f = comicFont (juce::jmax (12.0f, juce::jmin (box.getHeight() * 0.28f, box.getWidth() * 0.32f)));
+                const float w = juce::jmin (box.getWidth() - 6.0f, textWidth (f, "WUB!") + 10.0f);
+                extrudedText (g, "WUB!", Rectangle<float> (w, f.getHeight() * 1.2f).withPosition (box.getRight() - w - 3.0f, box.getY() + 4.0f),
                               f, t[Role::warn], ink, ink, 2.0f, { 1.0f, 1.0f });
             }
         }
@@ -1810,7 +1856,7 @@ namespace
             const float textW = suite::textWidth (f, caption);
             const int lines = juce::jlimit (1, 3, (int) std::ceil (textW / juce::jmax (1.0f, maxW - 14.0f)));
             const float w = lines == 1 ? textW + 16.0f : maxW;
-            auto box = Rectangle<float> (w, f.getHeight() * (float) lines * 1.05f + 10.0f).withPosition (r.getX() + 8.0f, r.getY() + 22.0f);
+            auto box = Rectangle<float> (w, f.getHeight() * (float) lines * 1.05f + 10.0f).withPosition (r.getX() + 9.0f, r.getY() + 9.0f);
             g.setColour (yellow);
             g.fillRect (box);
             g.setColour (ink);
@@ -3864,8 +3910,9 @@ namespace
             g.drawLine ({ c + d * (R * 0.15f), c + d * (R * 0.95f) }, juce::jmax (1.2f, R * 0.12f));
         }
         g.setColour (ink);
-        g.setFont (labelFont (juce::jmax (7.0f, R * 0.5f)));
-        g.drawText (label, Rectangle<float> (R * 4.0f, R * 0.7f).withCentre (c.translated (0.0f, R * 1.85f)), juce::Justification::centred, false);
+        const float size = juce::jmax (8.5f, R * 0.5f);
+        g.setFont (labelFont (size));
+        g.drawText (label, Rectangle<float> (juce::jmax (R * 4.0f, 60.0f), size + 2.0f).withCentre (c.translated (0.0f, R * 1.35f + size * 0.75f)), juce::Justification::centred, false);
     }
 
     void paintVectorScope (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
@@ -3900,7 +3947,13 @@ namespace
         const auto knobArea = inner.withTrimmedBottom (side ? inner.getHeight() * 0.18f : 0.0f);
         const float cellW = knobArea.getWidth() / (float) colsN, cellH = knobArea.getHeight() / (float) rowsN;
         const float kr = juce::jmin (cellW * 0.28f, cellH * 0.26f, 22.0f);
-        const char* names[] = { "INTENSITY", "FOCUS", "VOLTS/DIV", "TIME/DIV", "POSITION", "LEVEL" };
+        // the knobs' names: whole if they fit side by side, else all six short, else none (never one over another)
+        const char* fullNames[]  = { "INTENSITY", "FOCUS", "VOLTS/DIV", "TIME/DIV", "POSITION", "LEVEL" };
+        const char* shortNames[] = { "INT", "FOC", "V/D", "T/D", "POS", "LVL" };
+        const auto nameFont = labelFont (juce::jmax (8.5f, kr * 0.5f));
+        const bool fullFit = textWidth (nameFont, "INTENSITY") < cellW - 2.0f, shortFit = textWidth (nameFont, "FOC") < cellW - 2.0f;
+        const char* names[6];
+        for (int i = 0; i < 6; ++i) names[i] = fullFit ? fullNames[i] : (shortFit ? shortNames[i] : "");
         auto knobCentre = [&] (int i)
         {
             const int cx = i % colsN, cy = i / colsN;
@@ -3911,7 +3964,7 @@ namespace
         };
         const auto lampStrip = inner.withTrimmedTop (inner.getHeight() * 0.84f);
         const Point<float> lampAt[] = { { lampStrip.getX() + lampStrip.getWidth() * 0.15f, lampStrip.getY() + kr * 0.3f },
-                                        { lampStrip.getX() + lampStrip.getWidth() * 0.4f,  lampStrip.getY() + kr * 0.3f } };
+                                        { lampStrip.getX() + lampStrip.getWidth() * 0.42f, lampStrip.getY() + kr * 0.3f } };
         const Colour lampCol[] = { Colour (0xff4dff7a), Colour (0xffffc040) };
 
         // everything that stands still - panel, bezel, tube, glow, graticule, knob faces, lamps (off), inputs -
@@ -3970,25 +4023,27 @@ namespace
                         scopeKnob (sg, knobCentre (i), kr, 0.0f, names[i], t, lightPanel, true, false);
                     if (side)
                     {
+                        // the four names share the strip's width: as large as they fit, 8 to 10 px
+                        const float lampText = juce::jlimit (8.0f, 10.0f, 9.0f * lampStrip.getWidth() / juce::jmax (1.0f, 4.0f * textWidth (labelFont (9.0f), "TRIG'D")));
                         const char* lampNames[] = { "TRIG'D", "READY" };
                         for (int k = 0; k < 2; ++k)
                         {
                             sg.setColour (lampCol[k].darker (0.8f).withAlpha (0.6f));
                             sg.fillEllipse (Rectangle<float> (kr * 0.45f, kr * 0.45f).withCentre (lampAt[k]));
                             sg.setColour (t[Role::labelDim]);
-                            sg.setFont (labelFont (juce::jmax (6.5f, kr * 0.38f)));
-                            sg.drawText (lampNames[k], Rectangle<float> (kr * 3.0f, kr * 0.5f).withCentre (lampAt[k].translated (0.0f, kr * 0.6f)), juce::Justification::centred, false);
+                            sg.setFont (labelFont (lampText));
+                            sg.drawText (lampNames[k], Rectangle<float> (60.0f, lampText + 2.0f).withCentre (lampAt[k].translated (0.0f, kr * 0.3f + lampText * 0.7f)), juce::Justification::centred, false);
                         }
                         for (int k = 0; k < 2; ++k)          // the BNC inputs
                         {
-                            const auto p = Point<float> (lampStrip.getX() + lampStrip.getWidth() * (0.68f + 0.22f * (float) k), lampStrip.getY() + kr * 0.3f);
+                            const auto p = Point<float> (lampStrip.getX() + lampStrip.getWidth() * (0.67f + 0.23f * (float) k), lampStrip.getY() + kr * 0.3f);
                             sg.setColour (Colour (0xffb8bcc2));
                             sg.fillEllipse (Rectangle<float> (kr * 0.9f, kr * 0.9f).withCentre (p));
                             sg.setColour (Colour (0xff2a2d31));
                             sg.fillEllipse (Rectangle<float> (kr * 0.4f, kr * 0.4f).withCentre (p));
                             sg.setColour (t[Role::labelDim]);
-                            sg.setFont (labelFont (juce::jmax (6.5f, kr * 0.38f)));
-                            sg.drawText (k == 0 ? "CH 1" : "CH 2", Rectangle<float> (kr * 3.0f, kr * 0.5f).withCentre (p.translated (0.0f, kr * 0.75f)), juce::Justification::centred, false);
+                            sg.setFont (labelFont (lampText));
+                            sg.drawText (k == 0 ? "CH 1" : "CH 2", Rectangle<float> (60.0f, lampText + 2.0f).withCentre ({ p.x, lampAt[0].y + kr * 0.3f + lampText * 0.7f }), juce::Justification::centred, false);
                         }
                     }
                 }
@@ -4519,8 +4574,9 @@ namespace
             const float a = -pi * 0.75f + pi * 1.5f * juce::jlimit (0.0f, 1.0f, st.morph);
             g.setColour (t[Role::label]);
             g.drawLine ({ gc, gc + Point<float> (std::sin (a), -std::cos (a)) * (gr * 0.8f) }, 1.8f);
-            g.setFont (sans (juce::jmax (7.0f, gr * 0.28f)));
-            g.drawText ("PSI", Rectangle<float> (gr, gr * 0.4f).withCentre (gc.translated (0.0f, gr * 0.45f)), juce::Justification::centred, false);
+            if (gr > 18.0f)
+                sceneText (g, { "PSI" }, Rectangle<float> (gr * 1.2f, 12.0f).withCentre (gc.translated (0.0f, gr * 0.48f)),
+                           sans (juce::jmax (9.5f, gr * 0.28f)), t[Role::label], juce::Justification::centred);
         }
         dosimeter (g, r, t, in, st, unit, sh);
     }
@@ -4564,9 +4620,8 @@ namespace
         g.setColour (oliveDark);
         g.drawRoundedRectangle (box.reduced (0.5f), 5.0f, 1.5f);
         auto in2 = box.reduced (w * 0.06f, h * 0.07f);
-        g.setColour (Colour (0xffd9d4b8).withAlpha (0.8f));
-        g.setFont (mono (juce::jmax (7.0f, w * 0.07f), true));
-        g.drawText (juce::CharPointer_UTF8 ("\xd0\x94\xd0\x9f-5\xd0\x92  DOSIMETER"), in2.removeFromTop (h * 0.13f), juce::Justification::centredLeft, false);
+        sceneText (g, { juce::String (juce::CharPointer_UTF8 ("\xd0\x94\xd0\x9f-5\xd0\x92  DOSIMETER")), "DOSIMETER" },
+                   in2.removeFromTop (h * 0.15f), mono (juce::jmax (9.5f, w * 0.075f), true), Colour (0xffe6e1c6), juce::Justification::centredLeft);
 
         // analogue scale 0 .. 3.6 in a cream window
         auto dial = in2.removeFromTop (in2.getHeight() * 0.56f);
@@ -4600,28 +4655,32 @@ namespace
 
         // digital readout with the trefoil
         auto lcd = in2.reduced (0.0f, in2.getHeight() * 0.08f);
-        g.setColour (Colour (0xff141811));
+        // off the scale the window itself flashes: the figure stays readable all the time
+        const auto alarm = t[Role::bad];
+        const auto glassCol = crisis ? (blink ? alarm.interpolatedWith (juce::Colours::black, 0.45f) : alarm.interpolatedWith (juce::Colours::black, 0.8f)) : Colour (0xff141811);
+        g.setColour (glassCol);
         g.fillRoundedRectangle (lcd, 2.0f);
         const auto tre = lcd.removeFromLeft (lcd.getHeight()).reduced (lcd.getHeight() * 0.14f);
-        const auto hazard = crisis ? (blink ? t[Role::bad] : t[Role::bad].darker (0.6f)) : Colour (0xffe8c547).withAlpha (pinned ? 1.0f : 0.55f);
-        g.setColour (hazard);
+        g.setColour (Colour (0xffe8c547).withAlpha (pinned || crisis ? 1.0f : 0.55f));
         g.fillPath (trefoil (tre.getCentre(), tre.getWidth() * 0.5f));
-        g.setFont (mono (juce::jmax (8.0f, lcd.getHeight() * 0.62f), true));
-        g.setColour (crisis ? (blink ? t[Role::bad] : t[Role::bad].withAlpha (0.35f)) : Colour (0xffb8f08a));
-        g.drawFittedText (crisis ? juce::String ("15 000 R/h") : juce::String (reading, 1) + " R/h", lcd.toNearestInt().reduced (3, 0),
-                          juce::Justification::centredRight, 1, 0.6f);
+        {
+            const juce::String figure = crisis ? juce::String ("15 000 R/h") : juce::String (reading, 1) + " R/h";
+            const auto room = lcd.reduced (4.0f, 0.0f);
+            float size = juce::jmax (10.0f, lcd.getHeight() * 0.7f);
+            while (size > 9.5f && textWidth (mono (size, true), figure) > room.getWidth()) size -= 0.5f;
+            sceneText (g, { figure }, room, mono (size, true), crisis ? Colour (0xfffff3da) : Colour (0xffb8f08a), juce::Justification::centredRight);
+        }
 
-        // the verdict, under the case
+        // the verdict, on a tag above the case
         if (pinned || crisis)
         {
-            const auto cap = Rectangle<float> (box.getX() - w * 0.4f, box.getY() - h * 0.24f, w * 1.4f, h * 0.2f);
-            g.setFont (mono (juce::jmax (7.5f, h * 0.13f), true));
-            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            const auto font = mono (juce::jmax (10.5f, h * 0.15f), true);
             const juce::String verdict = crisis ? "OFF SCALE" : "MAX DOSE";
-            g.fillRect (cap.withSizeKeepingCentre (juce::jmin (cap.getWidth(), textWidth (g.getCurrentFont(), verdict) + 10.0f), cap.getHeight()).withRightX (box.getRight()));
-            g.setColour (crisis ? t[Role::bad] : Colour (0xffd9d4b8));
-            g.drawFittedText (verdict, cap.toNearestInt().withRightX ((int) box.getRight()).reduced (4, 0),
-                              juce::Justification::centredRight, 1, 0.6f);
+            const auto tag = Rectangle<float> (textWidth (font, verdict) + 12.0f, font.getHeight() + 3.0f);
+            const auto cap = tag.withPosition (box.getRight() - tag.getWidth(), box.getY() - tag.getHeight() - 3.0f);
+            g.setColour (crisis ? alarm.interpolatedWith (juce::Colours::black, 0.45f) : Colour (0xff14160f));
+            g.fillRoundedRectangle (cap, 2.0f);
+            sceneText (g, { verdict }, cap, font, crisis ? Colour (0xfffff3da) : Colour (0xffe6e1c6), juce::Justification::centred);
         }
     }
 
@@ -4640,21 +4699,22 @@ namespace
         g.setColour (ink.withAlpha (0.25f));
         g.drawRoundedRectangle (card, 4.0f, 1.0f);
         auto inner = card.reduced (juce::jmin (8.0f, card.getWidth() * 0.06f), juce::jmin (6.0f, card.getHeight() * 0.07f));
-        g.setFont (labelFont (juce::jlimit (7.0f, 10.0f, inner.getHeight() * 0.17f)));
+        const auto font = labelFont (juce::jlimit (8.5f, 11.0f, inner.getHeight() * 0.18f));
         // the loudest band, as a frequency (24 bands, log spaced: x4 every 5.75 bands from ~40 Hz)
         int top = 0;
         for (int b = 1; b < 24; ++b) if (in.bands[(size_t) b] > in.bands[(size_t) top]) top = b;
         const float f = 40.0f * std::pow (4.0f, (float) top / 5.75f);
-        g.setColour (ink.withAlpha (0.75f));
-        g.drawText (in.silent ? juce::String ("PEAK BAND  --") : "PEAK BAND  ~" + (f >= 1000.0f ? juce::String (f / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (f)) + " Hz"),
-                    inner.removeFromTop (inner.getHeight() * 0.28f), juce::Justification::centredLeft, false);
+        const auto value = in.silent ? juce::String ("--") : "~" + (f >= 1000.0f ? juce::String (f / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (f)) + " Hz");
+        sceneText (g, { "PEAK BAND  " + value, "PEAK " + value, value }, inner.removeFromTop (inner.getHeight() * 0.28f), font, ink.withAlpha (0.75f), juce::Justification::centredLeft);
         const char* names[] = { "LOW", "MID", "HIGH" };
         const float vals[] = { in.low, in.mid, in.high };
+        const float nameW = juce::jmax (inner.getWidth() * 0.24f, textWidth (font, "HIGH") + 6.0f);
+        g.setFont (font);
         for (int i = 0; i < 3; ++i)
         {
             auto row = inner.removeFromTop (inner.getHeight() / (float) (3 - i));
             g.setColour (ink.withAlpha (0.6f));
-            g.drawText (names[i], row.removeFromLeft (row.getWidth() * 0.24f), juce::Justification::centredLeft, false);
+            g.drawText (names[i], row.removeFromLeft (nameW), juce::Justification::centredLeft, false);
             auto bar = row.reduced (0.0f, row.getHeight() * 0.28f);
             g.setColour (ink.withAlpha (0.1f));
             g.fillRect (bar);
@@ -4668,7 +4728,7 @@ namespace
         spin forever about the dB axis, telling nothing about the chart.)  Directions are on screen; TIME
         points back into the history. */
     template <typename Heat>
-    void labCreamGizmo (juce::Graphics& g, Point<float> c, float len, const Theme& t, const Input& in,
+    void labCreamGizmo (juce::Graphics& g, Rectangle<float> bounds, Point<float> c, float len, const Theme& t, const Input& in,
                         Point<float> dFreq, Point<float> dTime, Point<float> dDb, Heat&& heat)
     {
         const auto ink = t[Role::screenText];
@@ -4678,15 +4738,17 @@ namespace
         const Point<float> dirs[] = { unit (dFreq), unit (dTime), unit (dDb) };
         g.setColour (ink.withAlpha (0.12f));
         g.fillEllipse (Rectangle<float> (len * 2.6f, len * 1.0f).withCentre (c.translated (0.0f, len * 0.15f)));
-        g.setFont (labelFont (juce::jlimit (7.0f, 10.0f, len * 0.22f)));
+        const auto font = labelFont (juce::jlimit (9.5f, 12.0f, len * 0.22f));
         for (int i = 0; i < 3; ++i)
         {
             const float grow = i == 2 ? 0.6f + 0.6f * juce::jlimit (0.0f, 1.0f, in.level) : 1.0f;
             const auto e = c + dirs[i] * (len * grow);
             g.setColour (cols[i]);
             g.drawArrow ({ c, e }, juce::jmin (2.0f, len * 0.05f + 0.8f), juce::jmin (7.0f, len * 0.2f + 2.0f), juce::jmin (7.0f, len * 0.2f + 2.0f));
-            g.setColour (ink.withAlpha (0.8f));
-            g.drawText (labels[i], Rectangle<float> (40.0f, 12.0f).withCentre (c + dirs[i] * (len * grow * 1.35f + 6.0f)), juce::Justification::centred, false);
+            // beside the arrow's tip, always whole inside the window
+            const float w = textWidth (font, labels[i]) + 2.0f, h = font.getHeight();
+            const auto at = c + Point<float> (dirs[i].x * (len * grow + 5.0f + w * 0.5f), dirs[i].y * (len * grow + 4.0f + h * 0.5f));
+            sceneText (g, { labels[i] }, Rectangle<float> (w, h).withCentre (at).constrainedWithin (bounds.reduced (2.0f)), font, t.caption(), juce::Justification::centred);
         }
         g.setColour (ink);
         g.fillEllipse (Rectangle<float> (5.0f, 5.0f).withCentre (c));
@@ -4699,7 +4761,7 @@ namespace
         const float u = juce::jmin (r.getWidth(), r.getHeight());
         labCreamCard (g, Rectangle<float> (u * 0.36f, u * 0.25f).withPosition (r.getX() + 12.0f, r.getY() + 28.0f), t, in, heat);
         // the iso field: bands run right-down, the history goes back right-up, the level stands up
-        labCreamGizmo (g, { r.getRight() - u * 0.16f, r.getY() + u * 0.2f }, u * 0.1f, t, in,
+        labCreamGizmo (g, r, { r.getRight() - u * 0.16f, r.getY() + u * 0.2f }, u * 0.1f, t, in,
                        { 1.0f, slope }, { 1.0f, -slope }, { 0.0f, -1.0f }, heat);
     }
 
@@ -4817,7 +4879,7 @@ namespace
         }
         if (bg) return;
         g.setColour (ink.withAlpha (0.7f));
-        g.setFont (labelFont (juce::jlimit (7.0f, 10.0f, W * 0.05f)));
+        g.setFont (labelFont (juce::jlimit (9.5f, 11.0f, W * 0.05f)));
         const char* marks[] = { "40", "160", "630", "2.5k", "10k" };
         for (int k = 0; k < 5; ++k)
         {
@@ -4831,7 +4893,7 @@ namespace
             labCreamCard (g, head.removeFromLeft (head.getWidth() * 0.62f), t, in, heat);
             const float gl = juce::jmin (head.getWidth() * 0.3f, head.getHeight() * 0.3f);
             // the tall field: bands stack up, the level grows to the right, the history steps back up-right
-            labCreamGizmo (g, head.getCentre().translated (-gl * 0.2f, gl * 0.35f), gl, t, in, { 0.0f, -1.0f }, { dX, -dY }, { 1.0f, 0.0f }, heat);
+            labCreamGizmo (g, r, head.getCentre().translated (-gl * 0.2f, gl * 0.35f), gl, t, in, { 0.0f, -1.0f }, { dX, -dY }, { 1.0f, 0.0f }, heat);
         }
     }
 
@@ -4853,8 +4915,6 @@ namespace
         if (sides)
         {
             cardArea = field.removeFromLeft (juce::jmin (field.getWidth() * 0.2f, r.getHeight() * 1.9f)).reduced (0.0f, r.getHeight() * 0.16f);
-            // below the monitor's own label ("09 // ART" sits in the top left corner of the screen)
-            cardArea.setTop (juce::jmax (cardArea.getY(), r.getY() + 20.0f));
             field.removeFromLeft (10.0f);
             gizmoArea = field.removeFromRight (juce::jmin (field.getWidth() * 0.13f, r.getHeight() * 1.1f));
             field.removeFromRight (6.0f);
@@ -4914,7 +4974,7 @@ namespace
         }
         if (bg) return;
         g.setColour (ink.withAlpha (0.7f));
-        g.setFont (labelFont (juce::jlimit (7.0f, 10.0f, H * 0.075f)));
+        g.setFont (labelFont (juce::jlimit (9.5f, 11.0f, H * 0.075f)));
         const char* marks[] = { "40", "160", "630", "2.5k", "10k" };
         for (int k = 0; k < 5; ++k)
         {
@@ -4926,7 +4986,7 @@ namespace
             labCreamCard (g, cardArea, t, in, heat);
             const float len = juce::jmin (gizmoArea.getWidth() * 0.32f, gizmoArea.getHeight() * 0.3f);
             // the strip seen from the front: bands to the right, the level up, the history back up-right
-            labCreamGizmo (g, gizmoArea.getCentre().translated (-len * 0.3f, len * 0.35f), len, t, in, { 1.0f, 0.0f }, { dX, -dY }, { 0.0f, -1.0f }, heat);
+            labCreamGizmo (g, r, gizmoArea.getCentre().translated (-len * 0.3f, len * 0.35f), len, t, in, { 1.0f, 0.0f }, { dX, -dY }, { 0.0f, -1.0f }, heat);
         }
     }
 
@@ -5016,7 +5076,7 @@ namespace
         if (bg) return;
         // labels: a clean information-design touch
         g.setColour (ink.withAlpha (0.7f));
-        g.setFont (labelFont (juce::jmax (8.0f, r.getHeight() * 0.03f)));
+        g.setFont (labelFont (juce::jlimit (9.5f, 13.0f, r.getHeight() * 0.03f)));
         const char* marks[] = { "40", "160", "630", "2.5k", "10k" };
         for (int k = 0; k < 5; ++k)
         {
@@ -5828,7 +5888,8 @@ namespace
                     }
                     bk.setColour (tickC.withAlpha (0.8f));
                     bk.setFont (sans (juce::jmax (7.0f, gr * 0.18f), false));
-                    bk.drawText (gi == 0 ? "VU L" : "VU R", Rectangle<float> (gr * 1.4f, gr * 0.3f).withCentre (c.translated (0.0f, gr * 0.3f)), juce::Justification::centred, false);
+                    if (gr > 20.0f)
+                        bk.drawText (gi == 0 ? "VU L" : "VU R", Rectangle<float> (gr * 1.4f, gr * 0.3f).withCentre (c.translated (0.0f, gr * 0.3f)), juce::Justification::centred, false);
                 }
                 // the radio's frame
                 bk.setColour (Colour (0xff050608));
@@ -5889,28 +5950,20 @@ namespace
             // peak lamp
             g.setColour (vu > 2.0f ? Colour (0xffff3030) : Colour (0xff3a1010));
             g.fillEllipse (Rectangle<float> (gr * 0.12f, gr * 0.12f).withCentre (c.translated (gr * 0.45f, -gr * 0.45f)));
-            g.setColour (glowC);
-            g.setFont (sans (juce::jmax (8.0f, gr * 0.26f)));
-            g.drawText (readout, Rectangle<float> (gr * 1.5f, gr * 0.36f).withCentre (c.translated (0.0f, gr * 0.62f)), juce::Justification::centred, false);
+            // the figure in the dial, or beside it where the dial is too small to hold it (a strip along the top)
+            if (gr > 28.0f)
+                sceneText (g, { readout, readout.upToFirstOccurrenceOf (" ", false, false) }, Rectangle<float> (gr * 1.5f, gr * 0.36f).withCentre (c.translated (0.0f, gr * 0.62f)),
+                           sans (juce::jmax (8.0f, gr * 0.26f)), glowC, juce::Justification::centred);
+            else
+            {
+                const bool leftDial = c.x < X + W * 0.34f;             // away from the wheel, between the two
+                sceneText (g, { readout }, Rectangle<float> (80.0f, 16.0f).withPosition (leftDial ? c.x - gr * 1.25f - 83.0f : c.x + gr * 1.25f + 3.0f, c.y - 8.0f),
+                           sans (12.0f), glowC, leftDial ? juce::Justification::centredRight : juce::Justification::centredLeft);
+            }
         };
         const float kmh = st.speed * 3.6f;
         gauge (cA, in.vuL, st.needleL, juce::String (juce::roundToInt (kmh)) + " km/h");
         gauge (cB, in.vuR, st.needleR, "D" + juce::String (st.carGear));
-        // shift lights over the cluster: they fill with the revs and flash at the limit
-        {
-            const int n = 7;
-            const bool limit = st.rpm > 6.4f || in.clip;
-            for (int i = 0; i < n; ++i)
-            {
-                const float on = juce::jlimit (0.0f, 1.0f, (st.rpm - 2.5f - (float) i * 0.55f) * 2.0f);
-                const auto col = i < 3 ? Colour (0xff35ff6a) : (i < 5 ? Colour (0xffffc21a) : Colour (0xffff2a2a));
-                const bool flash = limit && std::fmod (draw::animClock (in.seconds) * 10.0f, 1.0f) < 0.5f;
-                const auto p = Point<float> (X + W * (0.27f + 0.025f * (float) i), Y + H * 0.735f);
-                g.setColour (col.withAlpha (flash ? 1.0f : 0.12f + 0.88f * on));
-                g.fillEllipse (Rectangle<float> (H * 0.016f, H * 0.016f).withCentre (p));
-            }
-        }
-
         // car radio: the music on its little screen
         {
             const auto screen = radio;                     // its frame is in the still picture
@@ -5928,8 +5981,9 @@ namespace
 
         // steering wheel (we drive on the left), turning with the lane changes
         {
-            const auto c = Point<float> (X + W * 0.34f, Y + H * 1.2f);
-            const float R = H * 0.44f, th = H * 0.05f;
+            // its rim passes above the dials, which are seen through it (smaller, it ran across their scales)
+            const auto c = Point<float> (X + W * 0.34f, Y + H * 1.28f);
+            const float R = H * 0.585f, th = H * 0.05f;
             juce::Graphics::ScopedSaveState s (g);
             g.addTransform (juce::AffineTransform::rotation (st.steer * 0.9f, c.x, c.y));
             Path ring;
@@ -5939,6 +5993,24 @@ namespace
             g.setColour (Colour (0xff3a3d45));
             g.strokePath (ring, juce::PathStrokeType (th * 0.18f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
                           juce::AffineTransform::translation (0.0f, -th * 0.3f));
+            // shift lights in the top of the rim: they fill with the revs and flash at the limit
+            {
+                const int n = 7;
+                const bool limit = st.rpm > 6.4f || in.clip;
+                const float size = juce::jmax (2.5f, H * 0.017f);
+                for (int i = 0; i < n; ++i)
+                {
+                    const float on = juce::jlimit (0.0f, 1.0f, (st.rpm - 2.5f - (float) i * 0.55f) * 2.0f);
+                    const auto col = i < 3 ? Colour (0xff35ff6a) : (i < 5 ? Colour (0xffffc21a) : Colour (0xffff2a2a));
+                    const bool flash = limit && std::fmod (draw::animClock (in.seconds) * 10.0f, 1.0f) < 0.5f;
+                    const float a = ((float) i - 3.0f) * 0.065f;
+                    const auto p = c + Point<float> (std::sin (a), -std::cos (a)) * R;
+                    g.setColour (Colour (0xff050507));
+                    g.fillEllipse (Rectangle<float> (size * 1.5f, size * 1.5f).withCentre (p));
+                    g.setColour (col.withAlpha (flash ? 1.0f : 0.14f + 0.86f * on));
+                    g.fillEllipse (Rectangle<float> (size, size).withCentre (p));
+                }
+            }
             // spokes and hub
             for (float a : { -1.25f, 1.25f })
             {
@@ -6363,9 +6435,13 @@ namespace
         g.setColour (t[Role::accent].withAlpha (0.25f + 0.5f * in.beat));
         g.drawEllipse (Rectangle<float> (R * 3.0f, R * 3.0f * std::sin (tilt) * 0.6f + 1.0f).withCentre (c), 1.0f);
         if (bg) return;
-        g.setColour (t[Role::labelDim]);
-        g.setFont (labelFont (juce::jmax (8.0f, r.getHeight() * 0.028f)));
-        g.drawText ("SPECTRAL SPHERE  /  BASS S - HIGHS N", r.reduced (10.0f, 8.0f).removeFromTop (14.0f), juce::Justification::centredLeft, false);
+        const auto f = labelFont (juce::jlimit (10.5f, 15.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.03f));
+        auto rows = r.reduced (10.0f, 8.0f);
+        const auto line = rows.removeFromTop (f.getHeight() * 1.2f);
+        const juce::String full = "SPECTRAL SPHERE  /  BASS S - HIGHS N";
+        sceneText (g, { full, "SPECTRAL SPHERE" }, line, f, t.caption(), juce::Justification::centredLeft);
+        if (textWidth (f, full) > line.getWidth())          // a narrow window: the key on a line of its own
+            sceneText (g, { "BASS S - HIGHS N" }, rows.removeFromTop (f.getHeight() * 1.2f), f, t.axis(), juce::Justification::centredLeft);
     }
 
     //==========================================================================
@@ -6498,20 +6574,27 @@ namespace
         const auto phos = t[Role::beam];
         g.setColour (t[Role::screen].darker (0.4f));
         g.fillRect (r);
-        const float fs = juce::jlimit (8.0f, 15.0f, r.getHeight() / 22.0f);
+        const float fs = juce::jlimit (11.0f, 15.0f, r.getHeight() / 22.0f);
         const auto font = mono (fs);
         const float lineH = fs * 1.25f;
         const float charW = textWidth (font, "M");
 
-        // tempo from the beat intervals
+        // the log and the spectrum side by side; in a wide strip the spectrum takes the room the log does not
+        // need, in a tall window it goes underneath, so the log's lines are never cut
+        const auto screen = r.reduced (juce::jmax (8.0f, juce::jmin (r.getWidth() * 0.03f, 18.0f)), juce::jmax (6.0f, juce::jmin (r.getHeight() * 0.04f, 16.0f)));
+        auto textArea = screen;
+        Rectangle<float> ascii;
+        if (! bg)
+        {
+            const float log = charW * 44.0f;
+            if (r.getHeight() > r.getWidth())             ascii = textArea.removeFromBottom (screen.getHeight() * 0.34f);
+            else if (screen.getWidth() > log * 1.6f)      ascii = textArea.removeFromRight (screen.getWidth() - log);
+            else                                          ascii = textArea.removeFromRight (screen.getWidth() * 0.32f);
+        }
+        const int cols = juce::jmax (10, (int) (textArea.getWidth() / charW));
+
         const bool hit = in.beat > 0.95f && st.hwBeat <= 0.95f;
         st.hwBeat = in.beat;
-        if (hit && ! in.silent)
-        {
-            const double gap = in.seconds - st.termLastBeat;
-            if (gap > 0.25 && gap < 1.6) st.termBpm = smooth (st.termBpm <= 0.0f ? (float) (60.0 / gap) : st.termBpm, (float) (60.0 / gap), 1.0f, 3000.0f);
-            st.termLastBeat = in.seconds;
-        }
         // new lines: faster when it is loud; a beat prints an event
         st.termAcc += st.dt * (in.silent ? 0.6f : 3.0f + 14.0f * in.level);
         auto hex2 = [] (int v) { return juce::String::toHexString (juce::jlimit (0, 255, v)).paddedLeft ('0', 2).toUpperCase(); };
@@ -6520,10 +6603,23 @@ namespace
             st.termLines.add (l);
             while (st.termLines.size() > 60) st.termLines.remove (0);
         };
+        // the longest of the wordings that fits the window's width
+        auto fitted = [cols] (std::initializer_list<juce::String> wordings)
+        {
+            juce::String best;
+            for (auto& w : wordings) { best = w; if (w.length() <= cols) break; }
+            return best;
+        };
         if (hit && ! in.silent)
-            addLine ("[BEAT] kick @ " + juce::String (in.seconds - std::floor (in.seconds / 1000.0) * 1000.0, 2) + "s   tempo ~"
-                     + (st.termBpm > 0.0f ? juce::String (juce::roundToInt (st.termBpm)) : juce::String ("---")) + " BPM");
-        if (in.clip) addLine ("!! CLIP  -- signal over 0 dBFS --");
+        {
+            // the tempo only if it has been measured (the BPM & Key monitor, or the DAW's own): the gaps between
+            // hits, printed here before, jumped between wrong figures
+            const auto at = juce::String (in.seconds - std::floor (in.seconds / 1000.0) * 1000.0, 2) + "s";
+            const auto tempo = in.bpm > 0.0f ? juce::String (in.bpm, 1) + " BPM" : juce::String();
+            addLine (tempo.isEmpty() ? fitted ({ "[BEAT] kick @ " + at + "   low " + juce::String (in.low, 2), "[BEAT] kick @ " + at })
+                                     : fitted ({ "[BEAT] kick @ " + at + "   tempo " + tempo, "[BEAT] " + at + "  " + tempo, "[BEAT] " + tempo }));
+        }
+        if (in.clip) addLine (fitted ({ "!! CLIP  -- signal at 0 dBFS --", "!! CLIP at 0 dBFS" }));
         while (st.termAcc >= 1.0f)
         {
             st.termAcc -= 1.0f;
@@ -6534,21 +6630,24 @@ namespace
                 case 0:
                 {
                     juce::String l = juce::String::toHexString (st.termCount * 16).paddedLeft ('0', 4).toUpperCase() + ": ";
-                    for (int b = 0; b < 12; ++b) l << hex2 ((int) (in.bands[(size_t) (b * 2)] * 255.0f)) << " ";
-                    addLine (l);
+                    const int n = juce::jlimit (4, 12, (cols - 5) / 3);
+                    for (int b = 0; b < n; ++b) l << hex2 ((int) (in.bands[(size_t) (b * 24 / n)] * 255.0f)) << " ";
+                    addLine (l.trimEnd());
                     break;
                 }
                 case 1:
                 {
                     juce::String bar;
-                    const int nBar = juce::roundToInt (in.level * 24.0f);
-                    for (int k = 0; k < 24; ++k) bar << (k < nBar ? juce::String (juce::CharPointer_UTF8 ("\xe2\x96\x88")) : juce::String ("."));
+                    const int len = juce::jlimit (6, 24, cols - 10);
+                    const int nBar = juce::roundToInt (in.level * (float) len);
+                    for (int k = 0; k < len; ++k) bar << (k < nBar ? juce::String (juce::CharPointer_UTF8 ("\xe2\x96\x88")) : juce::String ("."));
                     addLine ("lvl " + bar + "  " + juce::String (juce::roundToInt (in.level * 100.0f)) + "%");
                     break;
                 }
                 case 2:
-                    addLine ("lo " + juce::String (in.low, 2) + "  mid " + juce::String (in.mid, 2) + "  hi " + juce::String (in.high, 2)
-                             + "  bal " + juce::String (in.balance, 2));
+                    addLine (fitted ({ "lo " + juce::String (in.low, 2) + "  mid " + juce::String (in.mid, 2) + "  hi " + juce::String (in.high, 2)
+                                           + "  bal " + juce::String (in.balance, 2),
+                                       "lo " + juce::String (in.low, 2) + "  mid " + juce::String (in.mid, 2) + "  hi " + juce::String (in.high, 2) }));
                     break;
                 default:
                     addLine ("> analyze --band " + juce::String (st.termCount % 24).paddedLeft ('0', 2) + "  ok  "
@@ -6557,17 +6656,13 @@ namespace
             }
         }
 
-        // below the monitor's own title chip ("09 // ART", top left)
-        const auto screen = r.reduced (r.getWidth() * 0.03f, r.getHeight() * 0.04f).withTrimmedTop (bg ? 0.0f : 14.0f);
-        auto textArea = screen;
-        auto ascii = bg ? Rectangle<float>() : textArea.removeFromRight (juce::jmin (screen.getWidth() * 0.32f, charW * 26.0f));
         g.setFont (font);
         // the log, newest at the bottom above the prompt
         const int rows = juce::jmax (1, (int) (textArea.getHeight() / lineH) - 1);
         const int firstLine = juce::jmax (0, st.termLines.size() - rows);
         for (int i = firstLine, row = 0; i < st.termLines.size(); ++i, ++row)
         {
-            const auto& l = st.termLines[i];
+            const auto l = st.termLines[i].substring (0, cols);        // (lines from before the window got narrower)
             const bool event = l.startsWith ("[BEAT]") || l.startsWith ("!!");
             const auto pos = Rectangle<float> (textArea.getX(), textArea.getY() + (float) row * lineH, textArea.getWidth(), lineH);
             g.setColour (phos.withAlpha (0.25f));
@@ -6590,7 +6685,7 @@ namespace
             g.setColour (phos.withAlpha (0.35f));
             g.drawRect (ascii.reduced (2.0f), 1.0f);
             const int colsN = juce::jmax (4, (int) ((ascii.getWidth() - 8.0f) / charW));
-            const int rowsN = juce::jmax (4, (int) ((ascii.getHeight() - 8.0f) / lineH));
+            const int rowsN = juce::jmax (3, (int) ((ascii.getHeight() - 8.0f) / lineH));
             for (int c = 0; c < colsN; ++c)
             {
                 const int b = juce::jlimit (0, 23, c * 24 / colsN);
@@ -6620,22 +6715,31 @@ namespace
         g.setColour (t[Role::screen].darker (0.5f));
         g.fillRect (r);
         const auto c = r.getCentre();
-        const float R = juce::jmin (r.getWidth(), r.getHeight()) * 0.46f;
+        // the circle leaves room for the numbers around it
+        const auto numbers = mono (juce::jlimit (9.0f, 14.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.03f));
+        const float numW = textWidth (numbers, "000"), numH = numbers.getHeight();
+        const float R = bg ? juce::jmin (r.getWidth(), r.getHeight()) * 0.46f
+                           : juce::jmax (20.0f, juce::jmin (r.getWidth() * 0.5f - numW - 5.0f, r.getHeight() * 0.5f - numH - 2.0f));
 
         // rings, bearing ticks and numbers
         g.setColour (amber.withAlpha (0.25f));
         for (int k = 1; k <= 4; ++k) g.drawEllipse (Rectangle<float> (R * 0.5f * (float) k, R * 0.5f * (float) k).withCentre (c), 1.0f);
         g.drawLine (c.x - R, c.y, c.x + R, c.y, 0.8f);
         g.drawLine (c.x, c.y - R, c.x, c.y + R, 0.8f);
-        g.setFont (mono (juce::jmax (7.5f, R * 0.06f)));
+        g.setFont (numbers);
+        const int numberStep = R > 90.0f ? 30 : 90;             // a small scope: only the four main bearings
         for (int deg = 0; deg < 360; deg += 10)
         {
             const float a = (float) deg / 180.0f * pi;
             const auto d = Point<float> (std::sin (a), -std::cos (a));
             g.setColour (amber.withAlpha (deg % 30 == 0 ? 0.6f : 0.3f));
             g.drawLine ({ c + d * (R * (deg % 30 == 0 ? 0.93f : 0.96f)), c + d * R }, 1.0f);
-            if (deg % 30 == 0 && ! bg)
-                g.drawText (juce::String (deg).paddedLeft ('0', 3), Rectangle<float> (R * 0.2f, R * 0.08f).withCentre (c + d * (R * 1.06f)), juce::Justification::centred, false);
+            if (deg % numberStep == 0 && ! bg)
+            {
+                g.setColour (amber.withAlpha (0.85f));
+                g.drawText (juce::String (deg).paddedLeft ('0', 3),
+                            Rectangle<float> (numW + 2.0f, numH).withCentre (c + Point<float> (d.x * (R + 2.0f + numW * 0.55f), d.y * (R + 1.0f + numH * 0.5f))), juce::Justification::centred, false);
+            }
         }
 
         // the sweep: about one turn every 3 s, faster with the music
@@ -6699,27 +6803,27 @@ namespace
             {
                 g.setColour (amber.withAlpha (a));
                 g.drawRect (Rectangle<float> (sz * 4.0f, sz * 4.0f).withCentre (p), 1.0f);
-                g.setFont (mono (juce::jmax (7.0f, R * 0.05f)));
-                g.drawText ("TGT " + juce::String ((int) (b.x / (2.0f * pi) * 24.0f) % 24).paddedLeft ('0', 2),
-                            Rectangle<float> (R * 0.3f, R * 0.07f).withPosition (p.translated (sz * 2.2f, -sz * 2.2f)), juce::Justification::centredLeft, false);
+                if (R > 90.0f)
+                    sceneText (g, { "TGT " + juce::String ((int) (b.x / (2.0f * pi) * 24.0f) % 24).paddedLeft ('0', 2) },
+                               Rectangle<float> (80.0f, numH).withPosition (p.translated (sz * 2.2f, -sz * 2.2f)), numbers, amber.withAlpha (a), juce::Justification::centredLeft);
             }
         }
         st.notes.erase (std::remove_if (st.notes.begin(), st.notes.end(), [&] (const State::Note& b) { return (float) (in.seconds - b.start) > persist; }), st.notes.end());
 
         if (bg) return;
-        g.setColour (amber.withAlpha (0.8f));
-        g.setFont (mono (juce::jmax (8.0f, r.getHeight() * 0.03f)));
-        auto info = r.reduced (10.0f, 8.0f).withTrimmedTop (16.0f);       // below the monitor's title chip
-        const auto sweepTxt = "SWEEP " + juce::String ((1.8f + 2.5f * in.level) * 60.0f / (2.0f * pi), 1) + " RPM";
-        g.drawText ("RANGE  40 NM", info, juce::Justification::topLeft, false);
-        if (r.getWidth() > 260.0f) g.drawText (sweepTxt, info, juce::Justification::topRight, false);
-        else g.drawText (sweepTxt, info.withTrimmedTop (r.getHeight() * 0.035f + 4.0f), juce::Justification::topLeft, false);
-        g.drawText ("CONTACTS " + juce::String ((int) st.notes.size()), info, juce::Justification::bottomLeft, false);
+        const auto f = mono (juce::jlimit (11.0f, 15.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.035f));
+        const auto info = r.reduced (10.0f, 8.0f);
+        const float fh = f.getHeight() * 1.2f;
+        const auto topRow = info.withHeight (fh), footRow = info.withTop (info.getBottom() - fh);
+        const auto text = amber.withAlpha (0.9f);
+        const auto sweepTxt = juce::String ((1.8f + 2.5f * in.level) * 60.0f / (2.0f * pi), 1) + " RPM";
+        const float range = textWidth (f, "RANGE  40 NM") + 16.0f;
+        sceneText (g, { "RANGE  40 NM" }, topRow, f, text, juce::Justification::centredLeft);
+        sceneText (g, { "SWEEP " + sweepTxt, sweepTxt }, topRow.withTrimmedLeft (range), f, text, juce::Justification::centredRight);
+        const auto contacts = "CONTACTS " + juce::String ((int) st.notes.size());
+        sceneText (g, { contacts }, footRow, f, text, juce::Justification::centredLeft);
         if (in.clip && std::fmod (draw::animClock (in.seconds) * 4.0f, 1.0f) < 0.5f)
-        {
-            g.setColour (t[Role::bad]);
-            g.drawText ("WARNING  OVERLOAD", info, juce::Justification::bottomRight, false);
-        }
+            sceneText (g, { "WARNING  OVERLOAD", "OVERLOAD" }, footRow.withTrimmedLeft (textWidth (f, contacts) + 16.0f), f, t[Role::bad].brighter (0.2f), juce::Justification::centredRight);
         // CRT scanlines
         crtDarken (g, st, r, 3, 0x28, 0);
     }
@@ -6911,24 +7015,32 @@ namespace
             g.drawLine (tb.getCentreX(), tb.getBottom() + 4.0f, tb.getCentreX(), tb.getBottom() - box * 0.5f, 1.2f);
             const float dash[] = { 4.0f, 3.0f };
             g.drawDashedLine ({ c, target }, dash, 2, 1.0f);           // the laser from the reticle
-            g.setFont (mono (juce::jmax (7.0f, unit * 0.035f)));
+            const auto f = mono (juce::jlimit (10.0f, 14.0f, unit * 0.035f), true);
             const int range = 800 + (int) (target.getDistanceFrom (c) / unit * 1400.0f);
-            g.drawText ("TRACK " + juce::String ((int) (st.lastFlight * 10.0) % 100).paddedLeft ('0', 2) + "  LASE " + juce::String (range) + "M",
-                        Rectangle<float> (unit * 0.6f, unit * 0.05f).withPosition (tb.getRight() + 3.0f, tb.getY() - unit * 0.05f), juce::Justification::centredLeft, false);
+            const auto track = "TRACK " + juce::String ((int) (st.lastFlight * 10.0) % 100).paddedLeft ('0', 2);
+            // beside the box, on the side that has the room
+            const float roomRight = r.getRight() - tb.getRight() - 10.0f, roomLeft = tb.getX() - r.getX() - 10.0f;
+            const bool right = roomRight >= roomLeft;
+            const auto row = Rectangle<float> (juce::jmax (0.0f, right ? roomRight : roomLeft), f.getHeight() * 1.2f)
+                                 .withPosition (right ? tb.getRight() + 5.0f : r.getX() + 5.0f, juce::jmax (r.getY() + 2.0f, tb.getY() - f.getHeight() * 1.2f));
+            sceneText (g, { track + "  LASE " + juce::String (range) + "M", track }, row, f, juce::Colours::white.withAlpha (juce::jmin (1.0f, a * 1.5f)),
+                       right ? juce::Justification::centredLeft : juce::Justification::centredRight, juce::Colours::black.withAlpha (0.55f * juce::jmin (1.0f, a * 1.5f)));
         }
-        g.setColour (hudC);
-        g.setFont (mono (juce::jmax (7.5f, unit * 0.035f)));
-        auto info = r.reduced (8.0f, 6.0f);
-        g.drawText ("IR  WHT-HOT", info, juce::Justification::topLeft, false);
-        g.drawText ("ALT " + juce::String (1200 + juce::roundToInt (in.low * 300.0f)) + " FT", info, juce::Justification::topRight, false);
-        g.drawText ("HDG " + juce::String (juce::roundToInt (std::fmod (st.spin * 57.3f + 360.0f, 360.0f))).paddedLeft ('0', 3), info, juce::Justification::bottomLeft, false);
-        g.drawText ("ZOOM x" + juce::String (4.0f * (1.0f + 0.06f * in.beat), 1), info, juce::Justification::bottomRight, false);
-        if (in.seconds - std::floor (in.seconds) < 0.5 && ! in.silent)
         {
-            g.setColour (t[Role::bad]);
-            g.fillEllipse (Rectangle<float> (6.0f, 6.0f).withCentre ({ r.getCentreX() - 22.0f, r.getY() + 13.0f }));
-            g.setColour (hudC);
-            g.drawText ("REC", Rectangle<float> (40.0f, 12.0f).withCentre ({ r.getCentreX() + 2.0f, r.getY() + 13.0f }), juce::Justification::centred, false);
+            // telemetry in the corners, on dark plates: the picture under it is as bright as the text
+            const auto f = mono (juce::jlimit (10.5f, 14.0f, unit * 0.035f));
+            const auto info = r.reduced (9.0f, 7.0f);
+            const float fh = f.getHeight() * 1.15f;
+            const auto top = info.withHeight (fh), foot = info.withTop (info.getBottom() - fh);
+            const auto under = juce::Colours::black.withAlpha (0.55f);
+            const auto white = juce::Colours::white.withAlpha (0.95f);
+            const auto alt = juce::String (1200 + juce::roundToInt (in.low * 300.0f)) + " FT";
+            const float half = info.getWidth() * 0.5f - 8.0f;
+            sceneText (g, { "IR  WHT-HOT", "IR" }, top.withWidth (half), f, white, juce::Justification::centredLeft, under);
+            sceneText (g, { "ALT " + alt, alt }, top.withLeft (top.getRight() - half), f, white, juce::Justification::centredRight, under);
+            sceneText (g, { "HDG " + juce::String (juce::roundToInt (std::fmod (st.spin * 57.3f + 360.0f, 360.0f))).paddedLeft ('0', 3) },
+                       foot.withWidth (half), f, white, juce::Justification::centredLeft, under);
+            sceneText (g, { "ZOOM x" + juce::String (4.0f * (1.0f + 0.06f * in.beat), 1) }, foot.withLeft (foot.getRight() - half), f, white, juce::Justification::centredRight, under);
         }
     }
 

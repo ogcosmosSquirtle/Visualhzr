@@ -68,6 +68,7 @@ private:
     std::unique_ptr<suite::ThemeEditor> themeEditor;
     std::unique_ptr<SettingsPanel> settingsPanel;
     std::unique_ptr<HelpOverlay> help;
+    std::unique_ptr<FirstSteps> firstSteps;    // the first time only
     std::unique_ptr<SplashOverlay> splash;     // waiting screen until the panels are ready
     bool updateSplash (double nowMs);           // true while the content is not built yet
 

@@ -81,6 +81,7 @@ public:
 
     std::atomic<bool> hostIsPlaying { false };
     std::atomic<double> hostBpm { 0.0 };          // the DAW's project tempo, when it gives one (0 = none: standalone)
+    std::atomic<double> heardBpm { 0.0 };             // the tempo the BPM & Key monitor shows (0: none, off, or unsure)
 
     //==========================================================================
     /** Panels pulled out of the plugin window into their own windows (anywhere on
@@ -125,8 +126,16 @@ public:
     static juce::String sourceName (Source);
     /** Device / capture status for the UI ("Listening to: Speakers (48 kHz)", errors...). */
     juce::String getSourceStatus() const;
-    /** Opens the standalone audio device dialog (input device choice). */
-    void showAudioDeviceSettings();
+    /** The standalone's audio inputs (microphones, interfaces), by name, and the one listened to when
+        "Audio input" is the source. */
+    juce::StringArray getInputDevices() const;
+    juce::String getInputDevice() const;
+    /** Listens to this input from now on. */
+    void useInputDevice (const juce::String& name);
+    /** Opens the input's options (channels, sample rate): nothing about outputs or MIDI, which are never used. */
+    void showInputSettings();
+    /** Where this system keeps the permission a source needs, as something that can be opened (empty if none). */
+    static juce::String privacySettings (Source);
 
     //==========================================================================
     // Diagnostics (for testing in real sessions and for bug reports)
@@ -146,7 +155,7 @@ private:
     void prepareEngine (double sampleRate, int channels);
     void applySource (Source);
     Source resolveSource (int stored) const;
-    void setDeviceInputEnabled (bool);
+    void setDeviceInputEnabled (bool shouldEnable, const juce::String& device = {});   // empty: the last one used
 
     /** While the standalone listens to an audio input: reopens it if its sound stops arriving (a device
         that went away, or an audio thread that stopped working), and gives up with a message after a few tries. */

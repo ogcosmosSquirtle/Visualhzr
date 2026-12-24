@@ -165,13 +165,14 @@ void SuiteLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w,
     auto track = juce::Rectangle<float> ((float) x, (float) y + (float) h * 0.5f - 2.0f, (float) w, 4.0f);
     g.setColour (t[Role::chassisEdge]);
     g.fillRoundedRectangle (track, 2.0f);
-    g.setColour (t[Role::accent]);
+    const auto active = s.isEnabled() ? t[Role::accent] : t[Role::labelDim].withAlpha (0.6f);      // switched off: grey, still readable
+    g.setColour (active);
     g.fillRoundedRectangle (track.withRight (pos), 2.0f);
 
     auto thumb = juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ pos, track.getCentreY() });
     g.setColour (t[Role::chassis].brighter (0.2f));
     g.fillEllipse (thumb);
-    g.setColour (t[Role::accent]);
+    g.setColour (active.withAlpha (1.0f));
     g.drawEllipse (thumb.reduced (0.5f), 2.0f);
 }
 

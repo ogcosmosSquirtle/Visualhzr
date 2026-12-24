@@ -52,6 +52,7 @@ void ThemeManager::setCurrent (const Theme& t)
 {
     if (t == theme) return;
     theme = t;
+    shownValid = false;
     dirty = true;
     ticksSinceChange = 0;
     sendChangeMessage();
@@ -95,6 +96,7 @@ void ThemeManager::reloadFromDiskIfChanged()
     if (! (loaded == theme))
     {
         theme = loaded;
+        shownValid = false;
         sendChangeMessage();
     }
 }

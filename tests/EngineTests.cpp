@@ -176,6 +176,63 @@ static int tempoPrecision()
     return 0;
 }
 
+/** Small text must read in every theme: at least 4.5 : 1 against the surface it is drawn on, measured here on
+    panels and displays of real sizes (the median pixel where the text goes, not what the theme asked for). */
+static void legibility (bool table)
+{
+    using suite::Role;
+    using suite::Theme;
+    auto drawn = [] (int w, int h, auto&& paint)
+    {
+        juce::Image img (juce::Image::RGB, w, h, true, juce::SoftwareImageType());
+        { juce::Graphics g (img); paint (g); }
+        return img;
+    };
+    auto median = [] (const juce::Image& img, juce::Rectangle<int> area)
+    {
+        std::vector<juce::Colour> px;
+        const juce::Image::BitmapData bd (img, juce::Image::BitmapData::readOnly);
+        for (int y = area.getY(); y < area.getBottom(); ++y)
+            for (int x = area.getX(); x < area.getRight(); ++x) px.push_back (bd.getPixelColour (x, y));
+        std::nth_element (px.begin(), px.begin() + (std::ptrdiff_t) px.size() / 2, px.end(),
+                          [] (juce::Colour a, juce::Colour b) { return a.getPerceivedBrightness() < b.getPerceivedBrightness(); });
+        return px[px.size() / 2];
+    };
+
+    if (table) std::printf ("%-15s %23s %23s %23s\n", "theme", "names, units (before)", "scales (before)", "titles (before)");
+    for (const auto& raw : Theme::factoryPresets())
+    {
+        const auto t = raw.legible();
+        const auto card = drawn (204, 138, [&] (juce::Graphics& g) { g.fillAll (raw[Role::chassis]); suite::draw::card (g, { 1.0f, 1.0f, 202.0f, 136.0f }, raw); });
+        const auto body = drawn (1240, 760, [&] (juce::Graphics& g) { suite::draw::chassis (g, { 0.0f, 0.0f, 1240.0f, 760.0f }, raw); });
+        const auto disp = drawn (700, 420, [&] (juce::Graphics& g)
+        {
+            g.fillAll (raw[Role::chassis]);
+            suite::draw::screenOverlay (g, suite::draw::screen (g, { 1.0f, 1.0f, 698.0f, 418.0f }, raw), raw);
+        });
+        const juce::Colour onCard[]    = { median (card, { 12, 8, 100, 12 }), median (card, { 12, 112, 100, 12 }), median (body, { 200, 14, 300, 14 }), median (body, { 60, 736, 300, 14 }) };
+        const juce::Colour onDisplay[] = { median (disp, { 14, 10, 110, 12 }), median (disp, { 60, 398, 560, 12 }), median (disp, { 670, 60, 24, 280 }) };
+
+        auto least = [] (juce::Colour text, auto& surfaces)
+        {
+            float k = 99.0f;
+            for (auto s : surfaces) k = juce::jmin (k, suite::draw::contrast (s.overlaidWith (text), s));
+            return k;
+        };
+        const float names  = least (t[Role::labelDim], onCard),    namesWas  = least (raw[Role::labelDim], onCard);
+        const float scales = least (t.axis(), onDisplay),          scalesWas = least (raw[Role::screenText].withAlpha (0.45f), onDisplay);
+        const float titles = least (t.caption(), onDisplay),       titlesWas = least (raw[Role::screenText].withAlpha (0.6f), onDisplay);
+        if (table)
+            std::printf ("%-15s %14.1f (%4.1f) %16.1f (%4.1f) %16.1f (%4.1f)\n", raw.name.toRawUTF8(), names, namesWas, scales, scalesWas, titles, titlesWas);
+        else
+            check (("readable text, " + raw.name + ": least contrast (4.5 or more)").toRawUTF8(),
+                   juce::jmin (4.5f, juce::jmin (names, scales, titles)), 4.5, 0.001);
+        // the theme itself is untouched: what is saved, compared and edited stays the user's
+        if (! (t == [&] { auto same = raw; same[Role::label] = t[Role::label]; same[Role::labelDim] = t[Role::labelDim]; return same; }()))
+            check (("legible() changes only text colours: " + raw.name).toRawUTF8(), 0.0, 1.0, 0.0);
+    }
+}
+
 int main (int argc, char** argv)
 {
     // unbuffered: if anything ever crashes, the log still shows how far it got
@@ -184,6 +241,7 @@ int main (int argc, char** argv)
     // (Windows threads only have 1 MB of stack)
     if (argc > 2 && juce::String (argv[1]) == "--keyscan") return keyScan (argc, argv);
     if (argc > 1 && juce::String (argv[1]) == "--tempo-precision") return tempoPrecision();
+    if (argc > 1 && juce::String (argv[1]) == "--legibility") { legibility (true); return 0; }
     if (argc > 1) return analyseFiles (argc, argv);
 
     const double twoPi = juce::MathConstants<double>::twoPi;
@@ -664,6 +722,31 @@ int main (int argc, char** argv)
         for (int b = 0; b < blocks; ++b) e.process (l.data(), r.data(), 512);
         const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
         std::printf ("\nCPU: 60 s of stereo 48 kHz audio processed in %.1f ms  ->  %.3f %% of one core\n", ms, ms / 600.0);
+    }
+
+    std::printf ("\n--- readable text in every theme ---\n");
+    legibility (false);
+
+    // "seconds of sound", what every verdict waits for: silence and a level under the -70 LUFS gate do not
+    // count, a pause does not start it again, a reset does
+    {
+        std::printf ("\n--- seconds of sound ---\n");
+        const double fs = 48000.0;
+        auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
+        auto tone = [&] (double db) { const auto a = db < -200.0 ? 0.0f : dbToGain (db);
+                                      return [a, fs, twoPi] (int64_t i, float& l, float& r) { l = r = a * (float) std::sin (twoPi * 1000.0 * (double) i / fs); }; };
+        run (e, fs, 5.0, tone (-300.0));
+        check ("silence: seconds of sound", e.out.soundSeconds.load(), 0.0, 0.001);
+        run (e, fs, 10.0, tone (-23.0));
+        check ("after 10 s of sound", e.out.soundSeconds.load(), 10.0, 0.5);
+        run (e, fs, 4.0, tone (-300.0));
+        run (e, fs, 4.0, tone (-80.0));
+        check ("a pause and a level under the gate do not count", e.out.soundSeconds.load(), 10.0, 0.8);
+        run (e, fs, 5.0, tone (-23.0));
+        check ("it goes on after the pause", e.out.soundSeconds.load(), 15.0, 1.0);
+        e.requestReset();
+        run (e, fs, 1.0, tone (-300.0));
+        check ("a reset starts it again", e.out.soundSeconds.load(), 0.0, 0.5);
     }
 
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL TESTS PASSED" : "SOME TESTS FAILED", failures, failures == 1 ? "" : "s");
