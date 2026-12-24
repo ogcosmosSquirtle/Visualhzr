@@ -81,12 +81,13 @@ public:
     static constexpr int preferredWidth = 330;
 
 private:
-    void themeChanged() override   { sendLookAndFeelChange(); repaint(); }
+    void themeChanged() override   { body.invalidate(); sendLookAndFeelChange(); repaint(); }
     void parentHierarchyChanged() override   { sendLookAndFeelChange(); }       // (the sliders' number boxes take the window's look)
 
     struct Row { juce::String label; juce::Component* comp; int height; juce::String section; };
 
     VisualhzrProcessor& proc;
+    suite::draw::ChassisCache body;          // (behind every control that lights up under the mouse)
     suite::IconButton closeButton { suite::Icon::close, "Close settings (G)" };
 
     juce::ComboBox target;
@@ -100,6 +101,7 @@ private:
     juce::TextButton resetMeters { "RESET METERS" }, defaults { "DEFAULTS" };
     juce::Label version;
     juce::ToggleButton diag { "Performance overlay (D)" };
+    juce::ToggleButton gpuTest { "Night Drive by the graphics card" };
     juce::TextButton copyDiag { "COPY DIAGNOSTICS" };
 
     /** Click, then press the new shortcut (Esc cancels, right-click restores the default). */

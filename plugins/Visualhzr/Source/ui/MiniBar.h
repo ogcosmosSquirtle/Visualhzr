@@ -31,7 +31,7 @@ public:
 private:
     GhostFollower ghost { *this };
 
-    void themeChanged() override   { repaint(); }
+    void themeChanged() override   { body.invalidate(); glass.invalidate(); repaint(); }
     void onFrame();
     void snapToEdges();
     void showMenu();
@@ -39,6 +39,8 @@ private:
 
     VisualhzrProcessor& proc;
     suite::SuiteLookAndFeel lnf;
+    suite::draw::ChassisCache body;       // its materials, painted once: it is redrawn with every frame
+    suite::draw::DrawingCache glass;
     WindowGroupDrag groupDrag;
     juce::VBlankAttachment vblank;
     uint32_t topCheck = 0;

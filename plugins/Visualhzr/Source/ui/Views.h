@@ -288,6 +288,11 @@ private:
     double lastQualityChangeMs = 0.0, probeEveryMs = 20000.0;
     bool probing = false;
     void adapt (float ms, bool fast);
+
+    // TEST: Night Drive's road drawn by the graphics card (Settings, off by default)
+    std::unique_ptr<suite::gpu::RoadRenderer> road;
+    double roadSince = 0.0;
+    void paintRoadStatus (juce::Graphics&, juce::Rectangle<float>);
 };
 
 } // namespace visualhzr

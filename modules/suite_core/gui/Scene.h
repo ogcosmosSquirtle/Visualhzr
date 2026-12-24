@@ -137,6 +137,7 @@ struct State
     int myLane = 2, carGear = 3, carSeed = 0;
     double lastLane = -10.0, shiftAt = -10.0;
     juce::Image skyline;
+    juce::Image world;                         // night drive: the road as the graphics card drew it (a test; else null)
 
     // fractals: a Mandelbrot dive rendered on a background thread
     std::shared_ptr<FractalDive> dive;
@@ -206,6 +207,10 @@ struct State
     `characters`: false = only the landscape (when an Art monitor already shows the characters). */
 void paint (juce::Graphics&, juce::Rectangle<float> area, const Theme&, const Input&, State&, int kind, bool asBackground,
             bool characters = true);
+
+/** Night Drive as painted last into `area` with this state, ready for the graphics card (gpu::RoadRenderer):
+    the same traffic and the same camera. */
+gpu::RoadFrame roadFrame (juce::Rectangle<float> area, const Theme&, const Input&, const State&, int width, int height);
 
 /**
     Boi Burro beyond its frame.

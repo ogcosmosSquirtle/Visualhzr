@@ -538,6 +538,9 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
 void ArtDisplay::fillMenu (juce::PopupMenu& m)
 {
     addToggle (m, "Animate the background behind the panels too", id::sceneAnim);
+    if (theme().artKind() == suite::scene::highway)
+        m.addItem ("TEST: draw this road with the graphics card (until the program closes)", true, suite::gpu::nightDriveTest.load(),
+                   [] { suite::gpu::nightDriveTest = ! suite::gpu::nightDriveTest.load(); });
     m.addItem ("Showing: " + suite::scene::names()[theme().artKind()] + "  (change it in the theme editor, T)", false, false, [] {});
 }
 
@@ -652,6 +655,27 @@ void ArtDisplay::adapt (float ms, bool fast)
     }
 }
 
+/** The test's own figures: which card, how long a picture takes.  Shown for a few seconds, then while the mouse is over. */
+void ArtDisplay::paintRoadStatus (juce::Graphics& g, juce::Rectangle<float> r)
+{
+    using S = suite::gpu::RoadRenderer::Status::State;
+    const auto s = road->status();
+    if (s.state == S::running && ! isMouseOver (true) && juce::Time::getMillisecondCounterHiRes() - roadSince > 12000.0) return;
+    const auto& t = theme();
+    const auto f = suite::mono (smallText());
+    const auto figures = juce::String (s.ms, 1) + " ms  detail " + juce::String (juce::roundToInt (s.detail * 100.0f)) + "%";
+    auto line = r.reduced (8.0f, 0.0f).withTrimmedTop (24.0f).withHeight (18.0f);
+    const auto text = s.state == S::starting ? suite::draw::fitting (f, { "GPU TEST: starting the graphics card...", "GPU TEST: starting" }, line.getWidth() - 12.0f)
+                    : s.state == S::running  ? suite::draw::fitting (f, { "GPU TEST  " + s.card + "  " + figures, "GPU TEST  " + figures, figures }, line.getWidth() - 12.0f)
+                                             : suite::draw::fitting (f, { "GPU TEST not possible: " + s.why, "GPU TEST not possible here", "GPU TEST: no" }, line.getWidth() - 12.0f);
+    if (text.isEmpty()) return;
+    const auto plate = line.withWidth (juce::GlyphArrangement::getStringWidth (f, text) + 12.0f);
+    suite::draw::plate (g, plate, t);
+    g.setFont (f);
+    g.setColour (s.state == S::unavailable ? t[Role::warn] : t[Role::screenText]);
+    g.drawText (text, plate, juce::Justification::centred, false);
+}
+
 void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
     const auto& t = theme();
@@ -668,6 +692,13 @@ void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     const int ih = juce::jlimit (1, 1600, juce::roundToInt (r.getHeight() * k));
     if (! buffer.isValid() || buffer.getWidth() != iw || buffer.getHeight() != ih)
         buffer = juce::Image (juce::Image::RGB, iw, ih, false, juce::SoftwareImageType());
+    const bool byCard = kind == suite::scene::highway && suite::gpu::nightDriveTest.load();
+    if (byCard != (road != nullptr))
+    {
+        road = byCard ? std::make_unique<suite::gpu::RoadRenderer>() : nullptr;
+        roadSince = t0;
+    }
+    state.world = byCard ? road->latest() : juce::Image();        // (null until the card is ready, or if it cannot: the usual road)
     {
         juce::Graphics bg (buffer);
         const auto xf = juce::AffineTransform::translation (-r.getX(), -r.getY()).scaled ((float) iw / r.getWidth(), (float) ih / r.getHeight());
@@ -677,8 +708,10 @@ void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         suite::scene::paint (bg, r, t, an.scene, state, kind, false);
         state.target = nullptr;
     }
+    if (byCard) road->submit (suite::scene::roadFrame (r, t, an.scene, state, iw, ih));      // shown with the next frame
     g.setOpacity (1.0f);             // images take the alpha of the current colour: never a faint one
     g.drawImage (buffer, r);
+    if (byCard) paintRoadStatus (g, r);
     if (! an.isStandby())
         adapt ((float) (juce::Time::getMillisecondCounterHiRes() - t0), suite::scene::wantsFullRate (kind));
 }

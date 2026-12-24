@@ -32,25 +32,129 @@ namespace
     };
 }
 
+static constexpr int contentMargin = 14, scrollBarWidth = 6;
+
 //==============================================================================
 namespace detail
 {
-    /** Small pictures of each theme's Art scene for the preset cards, made once and kept while
-        any card is alive (shared): rendered by the CPU with a few frames of simulated music. */
-    struct ThemeThumbCache
+    /** Small pictures of each theme's Art scene for the preset cards, kept while any card or window is alive
+        (shared): drawn by the CPU, with a few frames of simulated music, on a thread of their own.  The interface
+        never waits for one: it asks, shows what it has, and is told when the picture is there. */
+    struct ThemeThumbCache : private juce::Thread, private juce::AsyncUpdater
     {
-        std::map<juce::String, juce::Image> images;
-
-        juce::Image get (const Theme& t, int w, int h)
+        ThemeThumbCache() : juce::Thread ("Theme pictures") {}
+        ~ThemeThumbCache() override
         {
-            juce::String key = t.name + "|" + juce::String (w) + "x" + juce::String (h) + "|" + juce::String (t.artKind());
-            for (auto c : t.colours) key << "|" << juce::String::toHexString ((int) c.getARGB());
-            if (auto it = images.find (key); it != images.end()) return it->second;
-            if (images.size() > 96) images.clear();     // editing colours makes new keys: keep it bounded
+            cancelPendingUpdate();
+            stopThread (4000);
+        }
 
+        struct Listener
+        {
+            virtual ~Listener() = default;
+            virtual void themePictureReady (const juce::String& slot) = 0;
+        };
+        juce::ListenerList<Listener> listeners;
+
+        /** Where a theme's picture is kept: a user theme may have the name of one of ours. */
+        static juce::String slotOf (const Theme& t, bool isUser)     { return (isUser ? "u:" : "f:") + t.name; }
+
+        /** The picture; while the right one is being made, the last one there was, or none.
+            `now`: it is on screen (these are made first). */
+        juce::Image get (const juce::String& slot, const Theme& t, int w, int h, bool now)
+        {
+            JUCE_ASSERT_MESSAGE_THREAD
+            const auto key = slot + "|" + juce::String (w) + "x" + juce::String (h);
+            auto& e = entries[key];
+            e.used = ++clock;
+            const bool right = e.image.isValid() && e.colours == t.colours && e.art == t.artKind();
+            const auto image = e.image;
+            if (! right) request ({ key, slot, t, juce::jmax (1, w), juce::jmax (1, h), now });
+            return image;
+        }
+
+    private:
+        struct Entry { juce::Image image; decltype (Theme::colours) colours {}; int art = -1; juce::uint32 used = 0; };
+        struct Job   { juce::String key, slot; Theme theme; int w = 1, h = 1; bool now = false; juce::Image result {}; };
+
+        void request (Job j)
+        {
+            {
+                const juce::ScopedLock sl (lock);
+                auto same = [&j] (const Job& o) { return o.key == j.key && o.theme.colours == j.theme.colours && o.theme.artKind() == j.theme.artKind(); };
+                if (busy && same (current)) return;
+                for (auto& d : done) if (same (d)) return;
+                for (auto it = jobs.begin(); it != jobs.end(); ++it)
+                    if (it->key == j.key)
+                    {
+                        // a colour being edited asks again and again: only its latest state is made
+                        j.now = j.now || it->now;
+                        if (same (*it)) { it->now = j.now; return; }
+                        jobs.erase (it);
+                        break;
+                    }
+                jobs.push_back (std::move (j));
+            }
+            if (! isThreadRunning()) startThread (juce::Thread::Priority::low);
+            notify();
+        }
+
+        void run() override
+        {
+            while (! threadShouldExit())
+            {
+                {
+                    const juce::ScopedLock sl (lock);
+                    busy = ! jobs.empty();
+                    if (busy)
+                    {
+                        auto next = std::find_if (jobs.begin(), jobs.end(), [] (const Job& j) { return j.now; });
+                        if (next == jobs.end()) next = jobs.begin();
+                        current = std::move (*next);
+                        jobs.erase (next);
+                    }
+                }
+                if (! busy) { wait (-1); continue; }
+                auto picture = draw (current);
+                if (threadShouldExit()) return;
+                {
+                    const juce::ScopedLock sl (lock);
+                    current.result = std::move (picture);
+                    done.push_back (std::move (current));
+                    current = {};
+                    busy = false;
+                }
+                triggerAsyncUpdate();
+            }
+        }
+
+        void handleAsyncUpdate() override
+        {
+            std::vector<Job> ready;
+            {
+                const juce::ScopedLock sl (lock);
+                ready.swap (done);
+            }
+            for (auto& j : ready)
+            {
+                auto& e = entries[j.key];
+                // kept in the renderer's own image type: on the GPU renderer (Windows) a CPU image was sent to the
+                // graphics card again every time a card was drawn
+                e.image = juce::NativeImageType().convert (j.result);
+                e.colours = j.theme.colours;
+                e.art = j.theme.artKind();
+            }
+            while (entries.size() > 240)            // (windows of many widths, themes come and gone)
+                entries.erase (std::min_element (entries.begin(), entries.end(), [] (const auto& a, const auto& b) { return a.second.used < b.second.used; }));
+            for (auto& j : ready)
+                listeners.call ([&j] (Listener& l) { l.themePictureReady (j.slot); });
+        }
+
+        juce::Image draw (const Job& j) const
+        {
             // drawn on a big canvas, then reduced: a miniature of the real Art (labels stay small)
-            const float up = juce::jmax (1.0f, 360.0f / (float) juce::jmax (1, w));
-            const int bw = juce::roundToInt ((float) w * up), bh = juce::roundToInt ((float) h * up);
+            const float up = juce::jmax (1.0f, 360.0f / (float) j.w);
+            const int bw = juce::roundToInt ((float) j.w * up), bh = juce::roundToInt ((float) j.h * up);
             juce::Image img (juce::Image::RGB, juce::jmax (1, bw), juce::jmax (1, bh), true, juce::SoftwareImageType());
             scene::State st;
             st.softwareImages = true;
@@ -62,19 +166,24 @@ namespace detail
             for (size_t k = 0; k < in.left.size(); ++k) { in.left[k] = 0.7f * std::sin ((float) k * 0.15f); in.right[k] = 0.6f * std::sin ((float) k * 0.1f + 0.6f); }
             in.vuL = -6.0f; in.vuR = -7.0f;
             const auto area = img.getBounds().toFloat();
-            for (int f = 0; f < 24; ++f)          // let the scene settle (smoothing, things in motion)
+            for (int f = 0; f < 24 && ! threadShouldExit(); ++f)          // let the scene settle (smoothing, things in motion)
             {
                 in.seconds = 12.0 + f / 30.0;
                 in.beat = (f % 12 == 0) ? 1.0f : in.beat * 0.8f;
                 juce::Graphics g (img);
-                scene::paint (g, area, t, in, st, t.artKind(), false, true);
+                scene::paint (g, area, j.theme, in, st, j.theme.artKind(), false, true);
             }
-            // kept in the renderer's own image type: on the GPU renderer (Windows) a CPU image was sent to the
-            // graphics card again every time a card was drawn
-            auto small = juce::NativeImageType().convert (img.rescaled (juce::jmax (1, w), juce::jmax (1, h), juce::Graphics::highResamplingQuality));
-            images[key] = small;
-            return small;
+            return img.rescaled (j.w, j.h, juce::Graphics::highResamplingQuality);
         }
+
+        std::map<juce::String, Entry> entries;      // the interface's thread only
+        juce::uint32 clock = 0;
+
+        juce::CriticalSection lock;                 // guards the rest
+        std::deque<Job> jobs;
+        std::vector<Job> done;
+        Job current;
+        bool busy = false;
     };
 }
 
@@ -91,7 +200,17 @@ public:
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
         setTooltip (isUser ? "Click to load this theme. Right-click to delete." : "Click to load this theme");
         knobSeed = (float) (preview.name.hashCode() & 0xffff) / 65535.0f;
+        slot = detail::ThemeThumbCache::slotOf (preview, isUser);
     }
+
+    /** The size of the picture of a theme's Art on a card this wide, in the screen's own pixels. */
+    static juce::Point<int> pictureSize (bool tall, int cardWidth, float scale)
+    {
+        const auto d = layout (tall ? 1.0f : 0.0f, (float) cardWidth).display;
+        return { juce::roundToInt (d.getWidth() * scale), juce::roundToInt (d.getHeight() * scale) };
+    }
+
+    juce::String slot;      // where its picture is kept
 
     std::function<void (const Theme&)> onPick;
     std::function<void (const Theme&)> onDelete;
@@ -105,6 +224,13 @@ public:
         const auto& p = preview;
         const auto r = getLocalBounds().toFloat();
         const auto metal = p[Role::chassis].interpolatedWith (juce::Colour (0xff8d9098), 0.3f);
+        const float scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+        if (! juce::exactlyEqual (scale, facesScale) || getWidth() != facesWidth)
+        {
+            facesScale = scale; facesWidth = getWidth();
+            for (auto& f : faces) f = {};
+            for (auto& d : displays) d = {};
+        }
 
         // the ears, bolted to the rails: one screw per unit of height
         for (auto e : { r.withWidth (ear), r.withLeft (r.getRight() - ear) })
@@ -120,9 +246,25 @@ public:
                 screw (g, { e.getCentreX(), r.getY() + r.getHeight() * ((float) k + 0.5f) / (float) screws }, 3.3f, metal);
         }
 
-        // the front panel, in the theme's own material and corners
+        // the front panel, in the theme's own material and corners: a picture, made once.  While the unit opens or
+        // closes: the top of the tall one, then its bottom edge
         const auto body = r.withTrimmedLeft (ear - 1.0f).withTrimmedRight (ear - 1.0f);
-        draw::card (g, body, p, active, p[Role::accent]);
+        g.setOpacity (1.0f);
+        if (juce::exactlyEqual (open, active ? 1.0f : 0.0f))
+            g.drawImage (face (active, active), body);
+        else
+        {
+            const auto& tall = face (true, active);
+            const float edge = 20.0f;
+            {
+                juce::Graphics::ScopedSaveState ss (g);
+                g.reduceClipRegion (body.withTrimmedBottom (edge).toNearestInt());
+                g.drawImage (tall, body.withHeight (openH));
+            }
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (body.withTop (body.getBottom() - edge).toNearestInt());
+            g.drawImage (tall, body.withTop (body.getBottom() - openH));
+        }
 
         const auto L = layout (open);
         // power LED and the name engraved on the panel
@@ -147,15 +289,17 @@ public:
             knob (g, L.knobs[(size_t) k], 5.2f + 1.3f * open, -2.2f + 4.4f * std::fmod (knobSeed * (3.0f + (float) k * 5.0f), 1.0f) + 0.7f * lit, p);
 
         // the display: the theme's own Art
-        const auto inner = draw::screen (g, L.display, p);
+        const bool tallDisplay = open > 0.5f;                  // two fixed sizes: the pictures are always at hand
+        g.setOpacity (1.0f);
+        g.drawImage (display (tallDisplay), L.display);
+        const auto inner = draw::screenInner (L.display, p);
         {
             juce::Graphics::ScopedSaveState ss (g);
             g.reduceClipRegion (inner.toNearestInt());
-            const float k = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
-            const auto target = layout (open > 0.5f ? 1.0f : 0.0f).display;      // fixed sizes: the cache stays warm
-            const auto img = thumbs->get (p, juce::roundToInt (target.getWidth() * k), juce::roundToInt (target.getHeight() * k));
+            auto img = picture (tallDisplay, true);
+            if (img.isNull()) img = picture (! tallDisplay, false);
             g.setOpacity (0.6f + 0.4f * lit);
-            g.drawImage (img, inner, juce::RectanglePlacement::fillDestination);
+            if (img.isValid()) g.drawImage (img, inner, juce::RectanglePlacement::fillDestination);
             g.setOpacity (1.0f);
             if (lit > 0.03f && lit < 0.97f)
             {
@@ -194,9 +338,11 @@ private:
     struct Layout { juce::Point<float> led; juce::Rectangle<float> name, info, display; std::array<juce::Point<float>, 2> knobs; };
 
     /** Where everything sits on the front panel, from 1U (0) to 2U (1). */
-    Layout layout (float o) const
+    Layout layout (float o) const        { return layout (o, (float) getWidth()); }
+
+    static Layout layout (float o, float cardWidth)
     {
-        const float W = (float) getWidth() - 2.0f * ear, H = unitH + (openH - unitH) * o;
+        const float W = cardWidth - 2.0f * ear, H = unitH + (openH - unitH) * o;
         const float x0 = ear + 8.0f;
         Layout L;
         const float row = juce::jmin (unitH, H) * 0.5f;              // middle of the first unit
@@ -213,7 +359,7 @@ private:
         if (o > 0.0f && o < 1.0f)
         {
             // glide between the two places
-            const auto a = layout (0.0f), b = layout (1.0f);
+            const auto a = layout (0.0f, cardWidth), b = layout (1.0f, cardWidth);
             for (int k = 0; k < 2; ++k)
                 L.knobs[(size_t) k] = a.knobs[(size_t) k] + (b.knobs[(size_t) k] - a.knobs[(size_t) k]) * o;
         }
@@ -242,7 +388,50 @@ private:
         g.drawLine ({ c, c + juce::Point<float> (std::sin (angle), -std::cos (angle)) * rad * 0.8f }, 1.3f);
     }
 
+    /** The front panel at 1U or 2U, with its outline lit or not. */
+    const juce::Image& face (bool tall, bool lighted)
+    {
+        auto& f = faces[(tall ? 2u : 0u) + (lighted ? 1u : 0u)];
+        if (! f.isValid())
+        {
+            const juce::Rectangle<float> body (0.0f, 0.0f, (float) getWidth() - 2.0f * (ear - 1.0f), tall ? openH : unitH);
+            f = made (body, [&] (juce::Graphics& ig) { draw::card (ig, body, preview, lighted, preview[Role::accent]); });
+        }
+        return f;
+    }
+
+    /** The display's glass and bezel, dark. */
+    const juce::Image& display (bool tall)
+    {
+        auto& d = displays[tall ? 1u : 0u];
+        if (! d.isValid())
+        {
+            const auto area = layout (tall ? 1.0f : 0.0f).display.withZeroOrigin();
+            d = made (area, [&] (juce::Graphics& ig) { draw::screen (ig, area, preview); });
+        }
+        return d;
+    }
+
+    juce::Image made (juce::Rectangle<float> area, const std::function<void (juce::Graphics&)>& paintIt) const
+    {
+        auto img = draw::cacheImage (*this, juce::Image::ARGB, juce::roundToInt (area.getWidth() * facesScale), juce::roundToInt (area.getHeight() * facesScale), true);
+        juce::Graphics ig (img);
+        ig.addTransform (juce::AffineTransform::scale ((float) img.getWidth() / area.getWidth(), (float) img.getHeight() / area.getHeight()));
+        paintIt (ig);
+        return img;
+    }
+
+    juce::Image picture (bool tall, bool now)
+    {
+        const auto size = pictureSize (tall, getWidth(), facesScale);
+        return thumbs->get (slot, preview, size.x, size.y, now);
+    }
+
     juce::SharedResourcePointer<detail::ThemeThumbCache> thumbs;
+    std::array<juce::Image, 4> faces;
+    std::array<juce::Image, 2> displays;
+    float facesScale = 0.0f;
+    int facesWidth = 0;
     Theme preview;
     bool isUser = false;
     float knobSeed = 0.0f;
@@ -295,11 +484,14 @@ private:
 };
 
 //==============================================================================
-class ThemeEditor::Content : public juce::Component, private juce::Timer
+class ThemeEditor::Content : public juce::Component, private juce::Timer, private detail::ThemeThumbCache::Listener
 {
 public:
+    ~Content() override     { thumbs->listeners.remove (this); }
+
     explicit Content (ThemeEditor& o) : owner (o)
     {
+        thumbs->listeners.add (this);
         auto setupSlider = [this] (juce::Slider& s, double lo, double hi, double step, const juce::String& tip)
         {
             s.setSliderStyle (juce::Slider::LinearHorizontal);
@@ -500,7 +692,7 @@ public:
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (14, 0);
+        auto r = getLocalBounds().reduced (contentMargin, 0);
         int y = 0;
 
         sections.clear();
@@ -514,13 +706,15 @@ public:
         // the rack: one unit per theme, stacked on two rails
         rack = { r.getX(), y, r.getWidth(), 0 };
         y += 3;
+        // (the edges are rounded, not the heights: while one unit opens as another closes, only those between them move)
+        float top = (float) y;
         for (auto* c : cards)
         {
-            const int h = juce::roundToInt (PresetCard::unitH + (PresetCard::openH - PresetCard::unitH) * c->open);
-            c->setBounds (r.getX(), y, r.getWidth(), h);
-            y += h + 2;
+            const float bottom = top + PresetCard::unitH + (PresetCard::openH - PresetCard::unitH) * c->open;
+            c->setBounds (r.getX(), juce::roundToInt (top), r.getWidth(), juce::roundToInt (bottom) - juce::roundToInt (top));
+            top = bottom + 2.0f;
         }
-        y += 1;
+        y = juce::roundToInt (top) + 1;
         rack.setBottom (y);
         y += 12;
 
@@ -582,7 +776,8 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto& t = manager->current();
-        if (! rack.isEmpty())
+        const auto clip = g.getClipBounds().toFloat();          // (one card that lights up: only what is behind it)
+        if (! rack.isEmpty() && clip.intersects (rack.toFloat()))
         {
             // the rack: dark depth between two rails punched with square holes (three per unit)
             const auto rr = rack.toFloat();
@@ -598,11 +793,12 @@ public:
                 g.fillRect (e.withWidth (1.0f));
                 g.setColour (juce::Colours::black.withAlpha (0.55f));
                 for (float yy = rr.getY() + 5.0f; yy < rr.getBottom() - 3.0f; yy += 10.0f)
-                    g.fillRect (juce::Rectangle<float> (3.6f, 3.6f).withCentre ({ e.getCentreX(), yy }));
+                    if (yy > clip.getY() - 4.0f && yy < clip.getBottom() + 4.0f) g.fillRect (juce::Rectangle<float> (3.6f, 3.6f).withCentre ({ e.getCentreX(), yy }));
             }
         }
         for (auto& s : sections)
         {
+            if (! clip.intersects (s.area.toFloat())) continue;
             draw::label (g, s.title, s.area.toFloat(), t[Role::labelDim], 10.0f, juce::Justification::centredLeft);
             g.setColour (t[Role::chassisEdge].withAlpha (0.6f));
             g.fillRect (s.area.toFloat().withTop ((float) s.area.getBottom() - 4.0f).withHeight (1.0f)
@@ -620,6 +816,11 @@ public:
     }
 
 private:
+    void themePictureReady (const juce::String& slot) override
+    {
+        for (auto* c : cards) if (c->slot == slot) c->repaint();
+    }
+
     void pushStyle()
     {
         auto t = manager->current();
@@ -645,6 +846,7 @@ private:
 
     ThemeEditor& owner;
     juce::SharedResourcePointer<ThemeManager> manager;
+    juce::SharedResourcePointer<detail::ThemeThumbCache> thumbs;
     juce::OwnedArray<PresetCard> cards;
     juce::Rectangle<int> rack;
     bool snapNext = true;
@@ -661,6 +863,24 @@ private:
 ThemeThumbnailKeeper::ThemeThumbnailKeeper() : cache (std::make_unique<juce::SharedResourcePointer<detail::ThemeThumbCache>>()) {}
 ThemeThumbnailKeeper::~ThemeThumbnailKeeper() = default;
 
+void ThemeThumbnailKeeper::prepare (int editorWidth, float scale)
+{
+    // the card's width in a selector this wide: see resized() here and in Content
+    const int cardWidth = editorWidth - 6 - scrollBarWidth - 2 * contentMargin;
+    if (cardWidth < 60) return;
+    juce::SharedResourcePointer<ThemeManager> manager;
+    auto ask = [&] (const Theme& t, bool isUser)
+    {
+        for (const bool tall : { false, true })
+        {
+            const auto size = ThemeEditor::PresetCard::pictureSize (tall, cardWidth, juce::jlimit (1.0f, 2.0f, scale));
+            (*cache)->get (detail::ThemeThumbCache::slotOf (t, isUser), t, size.x, size.y, false);
+        }
+    };
+    for (auto& t : Theme::factoryPresets())    ask (t, false);
+    for (auto& t : manager->getUserThemes())   ask (t, true);
+}
+
 static constexpr int messageHeight = 38;      // room for two lines
 static const char* const saveTip = "Save as a user theme (available in every plugin of the suite)";
 
@@ -672,7 +892,7 @@ ThemeEditor::ThemeEditor()
     content = std::make_unique<Content> (*this);
     viewport.setViewedComponent (content.get(), false);
     viewport.setScrollBarsShown (true, false);
-    viewport.setScrollBarThickness (6);
+    viewport.setScrollBarThickness (scrollBarWidth);
     addAndMakeVisible (viewport);
 
     nameField.setFont (mono (12.0f));
@@ -711,7 +931,7 @@ void ThemeEditor::rebuild()
 
 void ThemeEditor::themeChanged()
 {
-
+    body.invalidate();
     const auto count = (int) themeManager().getAllThemes().size();
     if (count != lastThemeCount)
     {
@@ -740,7 +960,7 @@ void ThemeEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colours::black.withAlpha (0.25f));
     g.fillRect (r.removeFromLeft (6.0f));
-    draw::chassis (g, r, t);
+    body.draw (g, r, t, *this);         // (behind every card that lights up or moves)
     g.setColour (t[Role::chassisEdge]);
     g.fillRect (r.getX(), r.getY(), 1.0f, r.getHeight());
 

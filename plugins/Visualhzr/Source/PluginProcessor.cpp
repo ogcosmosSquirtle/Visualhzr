@@ -657,6 +657,8 @@ juce::String VisualhzrProcessor::getDiagnostics() const
       << "Source: " << sourceName (getSource()) << " - " << getSourceStatus() << "\n"
       << "Recording: " << (recorder.isRecording() ? "yes, " + juce::String (recorder.getSeconds(), 1) + " s" : juce::String ("no"))
       << "  folder " << ClipRecorder::getFolder().getFullPathName() << "\n"
+      << "GPU test: " << (suite::gpu::nightDriveTest.load() ? "on" : "off")
+      << (suite::gpu::RoadRenderer::report().isNotEmpty() ? " (" + suite::gpu::RoadRenderer::report() + ")" : juce::String()) << "\n"
       << "Mini bar: " << (isMiniBarVisible() ? "open" : "closed") << ", floating panels: " << (int) floating.size() << "\n"
       << "Settings: " << settings.tree.toXmlString (juce::XmlElement::TextFormat().singleLine().withoutHeader()) << "\n";
     return d;

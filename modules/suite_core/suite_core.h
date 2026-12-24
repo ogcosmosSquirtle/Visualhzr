@@ -22,6 +22,7 @@
 #include <atomic>
 #include <array>
 #include <cmath>
+#include <deque>
 #include <functional>
 
 #include "realtime/Realtime.h"
@@ -29,6 +30,7 @@
 #include "theme/ThemeManager.h"
 #include "gui/Fonts.h"
 #include "gui/Draw.h"
+#include "gui/GpuScene.h"
 #include "gui/Scene.h"
 #include "gui/SuiteLookAndFeel.h"
 #include "gui/Widgets.h"

@@ -73,6 +73,8 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] **REC num grupo**: juntar 2–3 janelas destacadas → só a da direita mostra o REC (rato no canto); separar → cada uma volta a ter o seu.
 - [ ] **Boi Burro fora da moldura**: tema Boi Burro, destacar o monitor Art e juntar-lhe outras janelas lado a lado. Com música, ao fim de uns segundos o boi ou o burro vai a uma janela vizinha e volta; os pássaros voam para as outras janelas. Mover o grupo enquanto andam: acompanham. Separar o grupo ou mudar de tema: voltam logo para casa.
 - [ ] **Night Drive / Fractal**: monitor Art com música e em silêncio (o trânsito desaparece em silêncio); ver a carga de CPU no overlay (D).
+- [ ] **Seletor de temas**: abrir, percorrer a lista e escolher vários temas seguidos, com som a tocar: sem paragens. (As imagens dos temas preparam-se sozinhas logo depois de a app abrir.)
+- [ ] **TESTE — Night Drive pela placa gráfica** (desligado por defeito; liga-se em Definições **G** → *Test*, ou com o botão direito no monitor Art do Night Drive; vale até fechar o programa e só para o monitor **Art**, não para o fundo da página Free). Com o rato sobre o Art aparece o nome da placa, o tempo por imagem (ms) e o detalhe (%): apontar os três em janela pequena, em faixa no topo e em grande. Comparar com ele desligado: fluidez, imagem, ventoinhas. Se a placa não servir, a app diz porquê e mantém a estrada de sempre.
 
 ### Particularidades por DAW
 | DAW | O que testar especificamente |

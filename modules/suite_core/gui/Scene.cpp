@@ -5304,16 +5304,44 @@ namespace
         return img;
     }
 
-    void paintHighway (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
+    struct RoadLens { bool tallView; float horizon, f, cx; };
+    RoadLens roadLens (Rectangle<float> r, bool bg)
     {
-        stepTraffic (in, st);
         // a tall window: the lens follows the width (by the height it zoomed into a wall of asphalt),
         // the horizon a little lower, so the road runs off into the distance under a big night sky
         const bool tallView = ! bg && r.getHeight() > r.getWidth() * 1.3f;
-        const float horizon = r.getY() + r.getHeight() * (bg ? 0.46f : (tallView ? 0.5f : 0.43f));
-        const float f = tallView ? juce::jmin (r.getHeight() * 0.95f, r.getWidth() * 1.45f) : r.getHeight() * (bg ? 0.8f : 0.95f);
+        return { tallView,
+                 r.getY() + r.getHeight() * (bg ? 0.46f : (tallView ? 0.5f : 0.43f)),
+                 tallView ? juce::jmin (r.getHeight() * 0.95f, r.getWidth() * 1.45f) : r.getHeight() * (bg ? 0.8f : 0.95f),
+                 r.getCentreX() + (bg ? 0.0f : -r.getWidth() * 0.06f) };           // we sit on the left (LHD)
+    }
+
+    /** The road as the graphics card drew it: copied straight into the target when their pixels match. */
+    void showWorld (juce::Graphics& g, Rectangle<float> r, const State& st)
+    {
+        const auto& from = st.world;
+        if (st.target != nullptr && st.target->getBounds() == from.getBounds() && st.target->getFormat() == juce::Image::RGB)
+        {
+            const juce::Image::BitmapData a (from, juce::Image::BitmapData::readOnly);
+            juce::Image::BitmapData b (*st.target, juce::Image::BitmapData::writeOnly);
+            for (int y = 0; y < a.height; ++y)
+            {
+                auto* s = reinterpret_cast<const juce::PixelARGB*> (a.getLinePointer (y));
+                auto* d = b.getLinePointer (y);
+                for (int x = 0; x < a.width; ++x, d += b.pixelStride) reinterpret_cast<juce::PixelRGB*> (d)->set (s[x]);
+            }
+            return;
+        }
+        g.setOpacity (1.0f);
+        g.drawImage (from, r);
+    }
+
+    void paintHighway (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
+    {
+        stepTraffic (in, st);
+        if (! bg && st.world.isValid()) { showWorld (g, r, st); return; }
+        const auto [tallView, horizon, f, cx] = roadLens (r, bg);
         const float camH = 1.25f;
-        const float cx = r.getCentreX() + (bg ? 0.0f : -r.getWidth() * 0.06f);     // we sit on the left (LHD)
         const float nearZ = tallView ? 0.55f : 1.3f, farZ = 300.0f;     // a tall view sees the road right up to the bonnet
         auto P = [&] (float x, float y, float z) { return Point<float> (cx + (x - st.camX) * f / z, horizon + (camH - y) * f / z); };
         const auto fogC = Colour (0xff1a1424).interpolatedWith (t[Role::beam], 0.08f);
@@ -6429,11 +6457,9 @@ namespace
             g.setColour (lit.withAlpha (0.3f + 0.7f * front));
             g.fillEllipse (Rectangle<float> (sz, sz).withCentre (p.p));
         }
-        // equator and a thin orbit ring
+        // the equator
         g.setColour (t[Role::label].withAlpha (0.12f));
         g.drawEllipse (Rectangle<float> (R * 2.0f, R * 2.0f * std::sin (tilt) + 1.0f).withCentre (c), 1.0f);
-        g.setColour (t[Role::accent].withAlpha (0.25f + 0.5f * in.beat));
-        g.drawEllipse (Rectangle<float> (R * 3.0f, R * 3.0f * std::sin (tilt) * 0.6f + 1.0f).withCentre (c), 1.0f);
         if (bg) return;
         const auto f = labelFont (juce::jlimit (10.5f, 15.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.03f));
         auto rows = r.reduced (10.0f, 8.0f);
@@ -7277,6 +7303,38 @@ namespace
 
 
 } // namespace
+
+//==============================================================================
+gpu::RoadFrame roadFrame (juce::Rectangle<float> r, const Theme& t, const Input& in, const State& st, int width, int height)
+{
+    const auto lens = roadLens (r, false);
+    const float H = r.getHeight();
+    gpu::RoadFrame f;
+    f.width = width; f.height = height;
+    f.centreX = (lens.cx - r.getX()) / H;
+    f.horizon = (lens.horizon - r.getY()) / H;
+    f.focal = lens.f / H;
+    f.pivotY = f.horizon + 0.3f;
+    f.lean = st.lean; f.camX = st.camX; f.travelled = st.travelled; f.speed = st.speed;
+    f.seconds = draw::animClock (in.seconds);
+    f.level = in.silent ? 0.0f : in.level; f.low = in.low; f.high = in.high; f.beat = in.beat;
+    f.bands = in.bands;
+    f.beam = t[Role::beam]; f.accent = t[Role::accent];
+    // the moon stands where the tall view always had it; in a wide one, over the right-hand side
+    f.moonSize = lens.tallView ? r.getWidth() * 0.075f / lens.f : 0.036f;
+    f.moon = lens.tallView ? juce::Point<float> ((r.getX() + r.getWidth() * 0.7f - lens.cx) / lens.f, (lens.horizon - r.getY()) * 0.78f / lens.f)
+                           : juce::Point<float> (0.42f, 0.25f);
+    // the nearest ones, if there are ever more than the card is told about
+    std::vector<const State::Car*> order;
+    for (auto& c : st.cars) order.push_back (&c);
+    std::sort (order.begin(), order.end(), [] (auto* a, auto* b) { return a->z < b->z; });
+    for (auto* c : order)
+    {
+        if (f.numCars >= gpu::RoadFrame::maxCars) break;
+        f.cars[(size_t) f.numCars++] = { c->x, c->z, c->brake, c->seed % 5 == 2, c->seed, carColour (c->seed) };
+    }
+    return f;
+}
 
 //==============================================================================
 void paint (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, const Input& in, State& st, int kind, bool asBackground, bool characters)

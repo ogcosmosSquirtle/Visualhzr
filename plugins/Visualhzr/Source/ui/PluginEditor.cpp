@@ -104,6 +104,11 @@ bool VisualhzrEditor::updateSplash (double now)
         removeChildComponent (splash.get());
         splash.reset();
         splashSeenThisSession = true;
+        // once the window is up and running: the theme selector's pictures, in the background, so that it opens with them
+        juce::Timer::callAfterDelay (1500, [sp = juce::Component::SafePointer<VisualhzrEditor> (this)]
+        {
+            if (sp != nullptr) sp->themeThumbnails.prepare (sp->sidePanelWidth (suite::ThemeEditor::preferredWidth), juce::Component::getApproximateScaleFactorForComponent (sp));
+        });
         return false;
     }
     splash->setAlpha (a);
@@ -235,8 +240,8 @@ void VisualhzrEditor::layoutOverlay()
     // a side panel (themes, settings) sits BESIDE the meters, which make room for it: over them, it had to be
     // drawn again with every frame of every meter under it - on Windows' GPU renderer the whole app slowed down
     auto r = getLocalBounds().withTrimmedTop (topBar.getHeight()).withTrimmedBottom (statusBar.getHeight());
-    if (themeEditor)   themeEditor->setBounds (r.removeFromRight (juce::jmin (suite::ThemeEditor::preferredWidth + 6, getWidth() / 2 + 60)));
-    if (settingsPanel) settingsPanel->setBounds (r.removeFromRight (juce::jmin (SettingsPanel::preferredWidth + 6, getWidth() / 2 + 60)));
+    if (themeEditor)   themeEditor->setBounds (r.removeFromRight (sidePanelWidth (suite::ThemeEditor::preferredWidth)));
+    if (settingsPanel) settingsPanel->setBounds (r.removeFromRight (sidePanelWidth (SettingsPanel::preferredWidth)));
     workspace.setBounds (r);
     if (help)          help->setBounds (getLocalBounds());
     if (firstSteps)    firstSteps->place (r, statusBar.sourceChip() + statusBar.getPosition());

@@ -184,7 +184,59 @@ public:
             return i >= 0 && i + 1 < args.size() ? args[i + 1].unquoted() : def;
         };
 
+        auto tmTheme = [] (const juce::String& name)
+        {
+            for (auto& t : suite::Theme::factoryPresets()) if (t.name == name) return t;
+            return suite::Theme::factoryPresets().front();
+        };
         juce::Desktop::setMousePosition ({ 4000, 4000 });   // no hover/tooltips in screenshots
+        if (auto out = arg ("--gpu-stills"); out.isNotEmpty())         // the GPU road on its own: a set scene, one picture per moment
+        {
+            suite::gpu::RoadRenderer::allowSoftware = args.contains ("--gpu-any");
+            const auto wh = juce::StringArray::fromTokens (arg ("--size", "640x420"), "x", "");
+            const int w = wh[0].getIntValue(), h = wh[1].getIntValue();
+            suite::gpu::RoadRenderer road;
+            const auto t = tmTheme ("Night Drive");
+            suite::scene::Input in;
+            in.silent = false; in.level = 0.6f; in.low = 0.6f; in.mid = 0.5f; in.high = 0.4f;
+            for (size_t b = 0; b < in.bands.size(); ++b) in.bands[b] = 0.8f - 0.5f * (float) b / 24.0f + 0.15f * std::sin ((float) b * 1.7f);
+            suite::scene::State st;
+            st.camX = 1.8f; st.speed = 38.0f;
+            const float z[] = { 1.5f, 6.0f, 9.0f, 17.0f, 26.0f, 40.0f, 60.0f, 85.0f, 120.0f }, x[] = { 5.4f, -1.8f, 1.8f, 5.4f, -5.4f, 1.8f, -1.8f, 5.4f, 1.8f };
+            const int stills = juce::jmax (1, arg ("--stills", "4").getIntValue());
+            for (int k = 0; k < stills; ++k)
+            {
+                st.cars.clear();
+                for (int i = 0; i < 9; ++i)
+                {
+                    suite::scene::State::Car c;
+                    c.x = x[(i + k) % 9]; c.z = z[i]; c.seed = i * 3 + k; c.brake = i == 2 && k % 2 == 1 ? 1.0f : 0.0f;
+                    if (std::abs (c.x - st.camX) < 1.0f && c.z < 7.0f) c.x += 3.6f;
+                    st.cars.push_back (c);
+                }
+                in.seconds = 100.0 + 7.3 * k;
+                st.travelled = 1000.0f + 61.7f * (float) k;
+                const auto before = road.latest();
+                road.submit (suite::scene::roadFrame ({ 0.0f, 0.0f, (float) w, (float) h }, t, in, st, w, h));
+                for (int n = 0; n < 900 && road.status().state != suite::gpu::RoadRenderer::Status::State::unavailable
+                                && (road.latest().isNull() || road.latest() == before); ++n) juce::Thread::sleep (50);
+                const auto s = road.status();
+                std::printf ("GPU still %d: %s %s, %.1f ms\n", k, s.card.toRawUTF8(), s.why.isEmpty() ? "ok" : s.why.toRawUTF8(), s.ms);
+                if (road.latest().isNull()) break;
+                juce::File f (juce::File::getCurrentWorkingDirectory().getChildFile (out + juce::String (k) + ".png"));
+                f.deleteFile();
+                if (auto os = f.createOutputStream()) juce::PNGImageFormat().writeImageToStream (road.latest(), *os);
+            }
+            std::printf ("GPU report: %s\n", suite::gpu::RoadRenderer::report().toRawUTF8());
+            std::fflush (stdout);
+            quit();
+            return;
+        }
+        if (args.contains ("--gpu-test"))                   // Night Drive by the graphics card (--gpu-any: also by a processor pretending)
+        {
+            suite::gpu::nightDriveTest = true;
+            suite::gpu::RoadRenderer::allowSoftware = args.contains ("--gpu-any");
+        }
         juce::SharedResourcePointer<suite::ThemeManager> tm;
         juce::SharedResourcePointer<suite::Fonts> fontsKeepAlive;   // as the plugin does
         tm->getSuiteSettings().setValue ("guideSeen3", ! args.contains ("--first-run"));
@@ -511,12 +563,17 @@ public:
             }
         // a virtual X server may never send a refresh signal: drive the frames ourselves
         // ...and paint offscreen (a headless X server may not flush repaints), so animations advance like on screen
-        const bool benchUi = args.contains ("--bench-ui") || args.contains ("--soak");
+        const bool benchUi = args.contains ("--bench-ui") || args.contains ("--soak") || args.contains ("--selector-test");
         frameDriver = std::make_unique<FrameDriver> ([this, benchUi]
         {
             if (auto* e = dynamic_cast<visualhzr::VisualhzrEditor*> (editor.get()))
             {
                 const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                if (selectorPhase.isNotEmpty())
+                {
+                    if (selectorLast > 0.0) selectorGaps.push_back (t0 - selectorLast);
+                    selectorLast = t0;
+                }
                 e->driveFrame();
                 if (benchUi)
                 {
@@ -570,7 +627,7 @@ public:
             soakTotal = secs;
             soakTimer->startTimer (every * 1000);
         }
-        else if (benchUi)
+        else if (benchUi && ! args.contains ("--selector-test"))
         {
             // whole interface (every panel + the background) per frame, after a 2 s warm-up
             benchStart = juce::Time::getMillisecondCounterHiRes() + 2000.0;
@@ -973,6 +1030,8 @@ public:
                     });
                 });
         }
+
+        if (args.contains ("--selector-test")) startSelectorTest();
 
         if (args.contains ("--insert-test"))
         {
@@ -1386,6 +1445,120 @@ private:
     std::unique_ptr<AudioPump> pump;
     std::unique_ptr<juce::DocumentWindow> window;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
+    //==============================================================================
+    /** The theme selector as a person uses it: opened, the mouse over the themes, scrolled, five themes chosen.
+        Prints, for each of these, how many frames a second were drawn and the longest pause between two. */
+    void startSelectorTest()
+    {
+        auto phase = [this] (const juce::String& name)
+        {
+            if (selectorPhase.isNotEmpty() && ! selectorGaps.empty())
+            {
+                double sum = 0.0, worst = 0.0; int slow = 0;
+                for (auto x : selectorGaps) { sum += x; worst = juce::jmax (worst, x); if (x > 34.0) ++slow; }
+                std::printf ("SELECTOR %-22s %5.1f frames/s   longest pause %4.0f ms   pauses over 34 ms: %d\n",
+                             selectorPhase.toRawUTF8(), 1000.0 * (double) selectorGaps.size() / sum, worst, slow);
+                std::fflush (stdout);
+            }
+            selectorPhase = name; selectorGaps.clear(); selectorLast = 0.0;
+        };
+        auto cards = [this]
+        {
+            std::vector<juce::Component*> out;
+            if (auto* vp = selectorViewport())
+                for (auto* c : vp->getViewedComponent()->getChildren())
+                    if (auto* tip = dynamic_cast<juce::SettableTooltipClient*> (c))
+                        if (tip->getTooltip().startsWith ("Click to load this theme")) out.push_back (c);
+            return out;
+        };
+        auto event = [] (juce::Component* c)
+        {
+            const juce::Point<float> p (40.0f, 12.0f);
+            const auto now = juce::Time::getCurrentTime();
+            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys::leftButtonModifier,
+                                     juce::MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f, c, c, now, p, now, 1, false);
+        };
+        auto at = [this] (double seconds, std::function<void()> f)
+        {
+            juce::Timer::callAfterDelay ((int) (seconds * 1000.0), std::move (f));
+        };
+
+        at (2.5, [this, phase]
+        {
+            if (auto* peer = editor->getPeer())
+                std::printf ("SELECTOR renderer: %s, scale %.2f\n", peer->getAvailableRenderingEngines()[peer->getCurrentRenderingEngine()].toRawUTF8(), peer->getPlatformScaleFactor());
+            phase ("closed");
+        });
+        at (4.5, [this, phase]
+        {
+            phase ("opening");
+            selectorLast = juce::Time::getMillisecondCounterHiRes();
+            if (auto* e = dynamic_cast<visualhzr::VisualhzrEditor*> (editor.get())) e->keyPressed (juce::KeyPress ('t', {}, 't'));
+        });
+        at (5.5, [phase] { phase ("open, nothing moving"); });
+        at (7.5, [this, phase, cards, event]
+        {
+            phase ("mouse over the themes");
+            selectorStep = 0;
+            selectorTimer = std::make_unique<LambdaTimer> ([this, cards, event]
+            {
+                const auto all = cards();
+                const auto view = selectorViewport()->getViewArea();
+                std::vector<juce::Component*> seen;
+                for (auto* c : all) if (view.contains (c->getBounds())) seen.push_back (c);
+                if (seen.empty()) return;
+                const auto n = seen.size();
+                seen[(size_t) selectorStep % n]->mouseExit (event (seen[(size_t) selectorStep % n]));
+                ++selectorStep;
+                seen[(size_t) selectorStep % n]->mouseEnter (event (seen[(size_t) selectorStep % n]));
+            });
+            selectorTimer->startTimer (120);
+        });
+        at (9.5, [this, phase]
+        {
+            phase ("scrolling");
+            selectorTimer = std::make_unique<LambdaTimer> ([this]
+            {
+                auto* vp = selectorViewport();
+                vp->setViewPosition (0, vp->getViewPositionY() + 9);
+            });
+            selectorTimer->startTimer (16);
+        });
+        at (12.0, [this, phase, cards, event]
+        {
+            phase ("choosing five themes");
+            selectorStep = 0;
+            auto pick = [this, cards, event]
+            {
+                const auto all = cards();
+                if (all.empty() || selectorStep >= 5) return;
+                auto* c = all[(size_t) (selectorStep * 3 + 2) % all.size()];
+                selectorViewport()->setViewPosition (0, juce::jmax (0, c->getY() - 120));
+                ++selectorStep;
+                c->mouseUp (event (c));
+            };
+            selectorTimer = std::make_unique<LambdaTimer> (pick);
+            pick();
+            selectorTimer->startTimer (800);
+        });
+        at (16.2, [this, phase] { selectorTimer.reset(); phase ({}); quit(); });
+    }
+
+    juce::Viewport* selectorViewport()
+    {
+        for (auto* c : editor->getChildren())
+            if (auto* t = dynamic_cast<suite::ThemeEditor*> (c))
+                for (auto* v : t->getChildren())
+                    if (auto* vp = dynamic_cast<juce::Viewport*> (v)) return vp;
+        return nullptr;
+    }
+
+    juce::String selectorPhase;
+    double selectorLast = 0.0;
+    std::vector<double> selectorGaps;
+    int selectorStep = 0;
+    std::unique_ptr<LambdaTimer> selectorTimer;
+
     std::unique_ptr<FrameDriver> frameDriver;
     uint32_t drivenFrames = 0;
 };

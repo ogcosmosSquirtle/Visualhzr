@@ -50,6 +50,7 @@ private:
     juce::Rectangle<int> diagBounds() const;
 
     void themeChanged() override   { chassisCache = {}; repaint(); }
+    int sidePanelWidth (int preferred) const    { return juce::jmin (preferred + 6, getWidth() / 2 + 60); }
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
     void handleAsyncUpdate() override;
 

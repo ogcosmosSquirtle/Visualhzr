@@ -316,6 +316,70 @@ static void themeFiles()
     folder.deleteRecursively();
 }
 
+/** The graphics-card test of Night Drive: it either draws the road, or says why it cannot and nothing breaks. */
+static void gpuRoad()
+{
+    using namespace suite;
+    using S = gpu::RoadRenderer::Status::State;
+    std::printf ("\n--- the road by the graphics card ---\n");
+    juce::ScopedJuceInitialiser_GUI gui;
+    juce::SharedResourcePointer<Fonts> fonts;
+    auto expect = [] (const char* what, bool ok) { std::printf ("%-52s %s\n", what, ok ? "ok" : "FAILED"); if (! ok) ++failures; };
+
+    Theme theme = Theme::factoryPresets().front();
+    for (auto& t : Theme::factoryPresets()) if (t.name == "Night Drive") theme = t;
+    scene::Input in;
+    in.silent = false; in.level = in.low = 0.6f; in.seconds = 50.0;
+    in.bands.fill (0.5f);
+    scene::State st;
+    st.speed = 35.0f; st.travelled = 990.0f;
+    scene::State::Car car;
+    car.x = st.camX; car.z = 9.0f; car.seed = 3; car.brake = 1.0f;
+    st.cars.push_back (car);
+
+    // without a real card (a virtual machine) the program itself refuses; here the slow stand-in is welcome
+    for (bool any : { false, true })
+    {
+        gpu::RoadRenderer::allowSoftware = any;
+        gpu::RoadRenderer road;
+        juce::Image last;
+        bool sizes = true;
+        for (auto size : { juce::Point<int> (400, 260), juce::Point<int> (160, 400), juce::Point<int> (900, 120) })
+        {
+            const auto give = juce::Time::getMillisecondCounterHiRes() + 90000.0;
+            road.submit (scene::roadFrame ({ 0.0f, 0.0f, (float) size.x, (float) size.y }, theme, in, st, size.x, size.y));
+            while (juce::Time::getMillisecondCounterHiRes() < give && road.status().state != S::unavailable
+                    && (road.latest().getWidth() != size.x || road.latest().getHeight() != size.y)) juce::Thread::sleep (5);
+            if (road.status().state != S::running) break;
+            sizes = sizes && road.latest().getWidth() == size.x && road.latest().getHeight() == size.y;
+            if (size.x == 400) last = road.latest();
+        }
+        const auto s = road.status();
+        std::printf ("%s: %s\n", any ? "any OpenGL 3.2" : "a real card only", gpu::RoadRenderer::report().toRawUTF8());
+        expect ("it draws, or says why not", s.state == S::running || (s.state == S::unavailable && s.why.isNotEmpty() && road.latest().isNull()));
+        if (s.state != S::running) continue;
+        expect ("every size asked for", sizes);
+        // a night picture the right way up: the sky dark, the brake lights of the car ahead red, below the horizon
+        float sky = 0.0f; int redAbove = 0, redBelow = 0;
+        bool opaque = true;
+        for (int y = 0; y < last.getHeight(); ++y)
+            for (int x = 0; x < last.getWidth(); ++x)
+            {
+                const auto c = last.getPixelAt (x, y);
+                opaque = opaque && c.getAlpha() == 255;
+                if (y < 40) sky += c.getBrightness() / (40.0f * (float) last.getWidth());
+                if (c.getRed() > 170 && c.getGreen() < 110) ++(y < last.getHeight() / 3 ? redAbove : redBelow);
+            }
+        expect ("opaque", opaque);
+        expect ("a dark sky", sky > 0.01f && sky < 0.45f);
+        expect ("the brake lights where they belong", redBelow > 20 && redAbove < 5);
+    }
+    gpu::RoadRenderer::allowSoftware = false;
+    // opened and closed at once, again and again (a window that only flashes by)
+    for (int i = 0; i < 6; ++i) { gpu::RoadRenderer r; juce::Thread::sleep (i * 7); }
+    expect ("opened and closed in a hurry", true);
+}
+
 int main (int argc, char** argv)
 {
     // unbuffered: if anything ever crashes, the log still shows how far it got
@@ -325,6 +389,7 @@ int main (int argc, char** argv)
     if (argc > 2 && juce::String (argv[1]) == "--keyscan") return keyScan (argc, argv);
     if (argc > 1 && juce::String (argv[1]) == "--tempo-precision") return tempoPrecision();
     if (argc > 1 && juce::String (argv[1]) == "--legibility") { legibility (true); return 0; }
+    if (argc > 1 && juce::String (argv[1]) == "--gpu") { gpuRoad(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--themes") { themeFiles(); return failures == 0 ? 0 : 1; }
     if (argc > 1) return analyseFiles (argc, argv);
 
@@ -918,6 +983,7 @@ int main (int argc, char** argv)
         check ("and it has to last again to be said", secondsSaid (loud, 1.9, true, true, true), 0.0, 0.0);
     }
 
+    gpuRoad();
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL TESTS PASSED" : "SOME TESTS FAILED", failures, failures == 1 ? "" : "s");
     return failures == 0 ? 0 : 1;
 }

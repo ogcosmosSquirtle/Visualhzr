@@ -441,6 +441,9 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
     version.setTooltip ("Include this when you report a bug");
     diag.setTooltip ("Shows frame rate, UI cost, DSP load, host, format and audio settings over the display");
     diag.onClick = [this] { proc.settings.set (id::diag, diag.getToggleState()); if (auto* parent = getParentComponent()) parent->repaint(); };
+    gpuTest.setTooltip ("A test: in the Night Drive theme, the road of the ART display is drawn by the graphics card, with more detail. "
+                        "The first seconds show the card's name and its time per picture. Off again whenever the program starts");
+    gpuTest.onClick = [this] { suite::gpu::nightDriveTest = gpuTest.getToggleState(); };
     copyDiag.setTooltip ("Copies a technical report (version, DAW, format, OS, sample rate, block size, load, settings) to paste into a bug report");
     copyDiag.onClick = [this]
     {
@@ -469,6 +472,7 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
         { "Frame rate",    &fps,           26, "" },
         { "See-through",   &ghostKey,      28, "Floating windows" },
         { "",              &ghostNow,      26, "" },
+        { "",              &gpuTest,       26, "Test" },
         { "",              &resetMeters,   28, "Actions" },
         { "",              &defaults,      28, "" },
         { "",              &version,       22, "About" },
@@ -506,6 +510,7 @@ void SettingsPanel::syncFromSettings()
     smoothing.setSelected (s.getInt (id::specSmoothing), juce::dontSendNotification);
     fps.setSelected (s.getInt (id::fps) <= 30 ? 0 : 1, juce::dontSendNotification);
     diag.setToggleState (s.getBool (id::diag), juce::dontSendNotification);
+    gpuTest.setToggleState (suite::gpu::nightDriveTest.load(), juce::dontSendNotification);
     {
         juce::SharedResourcePointer<GhostMode> g;
         ghostNow.setToggleState (g->isActive(), juce::dontSendNotification);
@@ -540,7 +545,7 @@ void SettingsPanel::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat();
     g.setColour (juce::Colours::black.withAlpha (0.25f));
     g.fillRect (r.removeFromLeft (6.0f));
-    suite::draw::chassis (g, r, t);
+    body.draw (g, r, t, *this);
     g.setColour (t[Role::chassisEdge]);
     g.fillRect (r.getX(), r.getY(), 1.0f, r.getHeight());
     suite::draw::label (g, "Settings", r.removeFromTop (44.0f).reduced (14.0f, 0.0f), t[Role::label], 13.0f);
