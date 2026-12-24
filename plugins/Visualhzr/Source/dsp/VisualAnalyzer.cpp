@@ -352,11 +352,12 @@ void VisualAnalyzer::updateAlerts (float dt)
     const auto ceiling = s.ceiling();
     const bool live = ! m.silent;
 
-    // 1. true peak over the ceiling (instant, stays visible 2.5 s)
+    // 1. true peak over the ceiling (instant, stays visible 2.5 s).  Said as what is going on now: the card named
+    //    "True peak" shows the highest since the reset, which may be another number
     const auto tpNow = juce::jmax (m.truePeakDb[0], m.truePeakDb[1]);
     if (tpNow > ceiling + 0.05f && live) { lastTpOverMs = now; lastTpOverDb = juce::jmax (lastTpOverDb, tpNow); }
     if (now - lastTpOverMs < 2500.0)
-        alerts.push_back ({ Alert::Kind::truePeak, 2, "True peak " + suite::draw::db (lastTpOverDb, 1) + " dBTP",
+        alerts.push_back ({ Alert::Kind::truePeak, 2, "Peaking at " + suite::draw::db (lastTpOverDb, 1) + " dBTP",
                             "Over your " + juce::String (ceiling, 1) + " dBTP ceiling: risk of distortion after encoding.",
                             ViewType::waveform, 3, "Over your " + juce::String (ceiling, 1) + " dBTP ceiling." });
     else
@@ -364,7 +365,7 @@ void VisualAnalyzer::updateAlerts (float dt)
 
     // 2. phase problems
     if (phaseFor.update (live, m.correlation < -0.1f, m.correlation < 0.0f, dt))
-        alerts.push_back ({ Alert::Kind::phase, m.correlation < -0.3f ? 2 : 1, "Phase " + juce::String (m.correlation, 2),
+        alerts.push_back ({ Alert::Kind::phase, m.correlation < -0.3f ? 2 : 1, "Correlation " + juce::String (m.correlation, 2),
                             "Left and right are cancelling: this part will lose energy in mono.", ViewType::xy, 5, "Cancels in mono." });
 
     // 3. louder than the target
@@ -401,7 +402,7 @@ void VisualAnalyzer::updateAlerts (float dt)
         alerts.push_back ({ Alert::Kind::balance, oneSide ? 2 : 1,
                             oneSide ? "Only " + side + " channel" : "Leans " + side + " " + juce::String (std::abs (m.balanceDb), 1) + " dB",
                             oneSide ? "The other channel is silent: check panning, routing or a mono source on one side."
-                                    : "One side is consistently louder than the other.", ViewType::xy, 5,
+                                    : "One side is consistently louder than the other.", ViewType::xy, -1,      // (no card shows the balance)
                             oneSide ? "The other channel is silent." : "One side is louder." });
     }
 

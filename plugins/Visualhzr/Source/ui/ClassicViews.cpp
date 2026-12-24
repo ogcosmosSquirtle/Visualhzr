@@ -152,8 +152,11 @@ void VUDisplay::drawFace (juce::Graphics& g, juce::Rectangle<float> r, const juc
         if (*mk.text != 0 && (! simple || end || std::abs (mk.vu) < 0.1f))
         {
             const auto p = geo.at (a, R * (simple ? 0.965f : 0.95f));
-            g.setFont (sans (fs, true));
-            g.drawText (simple && end ? (mk.vu < 0.0f ? "-20" : "+3") : mk.text, juce::Rectangle<float> (fs * 2.2f, fs * 1.2f).withCentre (p), juce::Justification::centred, false);
+            const auto font = sans (fs, true);
+            const juce::String text = simple && end ? (mk.vu < 0.0f ? "-20" : "+3") : mk.text;
+            g.setFont (font);
+            // (at the ends of a small scale the face's edge is near: the number moves in, it is never cut)
+            g.drawText (text, juce::Rectangle<float> (juce::jmax (fs * 1.6f, suite::textWidth (font, text) + 2.0f), fs * 1.2f).withCentre (p).constrainedWithin (r.reduced (1.0f)), juce::Justification::centred, false);
         }
     }
     if (! simple)
@@ -193,10 +196,6 @@ void VUDisplay::drawFace (juce::Graphics& g, juce::Rectangle<float> r, const juc
     g.setFont (sans (smallPrint, false));
     g.setColour (pal.print.withAlpha (0.9f));
     g.drawText (label, printRow, juce::Justification::bottomLeft, false);
-    // the reference beside the hood that hides the needle's pivot (left out where it does not fit there)
-    const auto refText = "0 VU = " + juce::String (settings.getFloat (id::vuRef), 0) + " dBFS";
-    if (! simple && suite::textWidth (g.getCurrentFont(), refText) < printRow.getRight() - r.getCentreX() - vu::hood (r) * 1.6f)
-        g.drawText (refText, printRow, juce::Justification::bottomRight, false);
 
     // edge shadow (the face sits behind a window)
     g.setColour (juce::Colours::black.withAlpha (0.35f));
@@ -285,6 +284,16 @@ void VUDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         else pt = juce::jmax (0.0f, pt - dt);
     }
 
+    // what the scale means, on the title's row: there it can be read at every size (the word FROZEN takes its place);
+    // in a window too narrow for it, the mouse tells
+    const auto ref = juce::String (settings.getFloat (id::vuRef), 0) + " dBFS";
+    const auto row = r.reduced (12.0f, 7.0f).removeFromTop (14.0f).withLeft (titleRight() + 10.0f);
+    const auto written = an.frozen ? juce::String() : suite::draw::fitting (suite::mono (smallText()), { "0 VU = " + ref, "0 = " + ref }, row.getWidth());
+    g.setFont (suite::mono (smallText()));
+    g.setColour (theme().axis());
+    g.drawText (written, row, juce::Justification::centredRight, false);
+    auto explain = [&] { if (written.isEmpty() && hovering && mousePos.has_value()) drawHint (g, r, "0 VU = " + ref); };
+
     auto area = compact() ? r.reduced (6.0f).withTrimmedTop (15.0f) : r.reduced (12.0f).withTrimmedTop (14.0f);
     const bool mono = settings.getBool (id::vuMono);
     const float aspect = 1.62f;
@@ -299,6 +308,7 @@ void VUDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     {
         const auto sum = suite::gainToDb (0.5f * (juce::Decibels::decibelsToGain (m.vuDbfs[0], -120.0f) + juce::Decibels::decibelsToGain (m.vuDbfs[1], -120.0f)));
         paintMeter (g, fit (area), sum, needles[0], peakTimer[0] > 0.0f || peakTimer[1] > 0.0f, "L+R");
+        explain();
         return;
     }
 
@@ -308,6 +318,7 @@ void VUDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     else            { a = area.withTrimmedBottom (area.getHeight() * 0.5f + 5.0f); b = area.withTrimmedTop (area.getHeight() * 0.5f + 5.0f); }
     paintMeter (g, fit (a), m.vuDbfs[0], needles[0], peakTimer[0] > 0.0f, "L");
     paintMeter (g, fit (b), m.vuDbfs[1], needles[1], peakTimer[1] > 0.0f, "R");
+    explain();
 }
 
 //==============================================================================

@@ -721,7 +721,9 @@ void Workspace::frame (bool fullRate)
         if (f->spec.kind == PanelKind::display && f->spec.type == (int) ViewType::art) pageHasArt = true;
     const float cost = stage->lastMs();
     sceneCost = sceneCost <= 0.0f ? cost : sceneCost + (cost - sceneCost) * 0.1f;
-    const float most = pageHasArt ? 7.0f : 11.0f;
+    // (with cores to spare the scene has one to itself: every picture that fits between two frames of the screen)
+    static const int cores = juce::SystemStats::getNumCpus();
+    const float most = cores >= 8 ? 14.0f : (cores < 4 && pageHasArt ? 7.0f : 11.0f);
     if (sceneCost > most)         sceneHeavy = true;
     if (sceneCost < most * 0.7f)  sceneHeavy = false;
     const bool half = proc.settings.getInt (id::fps) <= 30 || sceneHeavy;

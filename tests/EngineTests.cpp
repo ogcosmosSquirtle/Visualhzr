@@ -180,6 +180,23 @@ static int tempoPrecision()
 
 /** Small text must read in every theme: at least 4.5 : 1 against the surface it is drawn on, measured here on
     panels and displays of real sizes (the median pixel where the text goes, not what the theme asked for). */
+/** Night Drive: the speed and the gear stand clear of everything else, whole, in a window of any size. */
+static void dashboardFigures()
+{
+    int sizes = 0, bad = 0;
+    juce::String first;
+    for (int w = 140; w <= 2000; w += 7)
+        for (int h = 60; h <= 1100; h += 13)
+        {
+            ++sizes;
+            const auto faults = suite::scene::dashboardFaults ((float) w, (float) h);
+            if (faults.isEmpty()) continue;
+            if (bad++ == 0) first = juce::String (w) + "x" + juce::String (h) + ": " + faults.joinIntoString (", ");
+        }
+    std::cout << "dashboard figures: " << sizes << " window sizes, " << bad << " with one on top of something" << (bad > 0 ? " (first " + first + ")" : juce::String()) << std::endl;
+    if (bad > 0) ++failures;
+}
+
 static void legibility (bool table)
 {
     using suite::Role;
@@ -509,7 +526,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--tempo-precision") return tempoPrecision();
     if (argc > 1 && juce::String (argv[1]) == "--legibility") { legibility (true); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--renderer") { bool ok = true; RendererTests::run (ok, argc > 2 ? juce::String (argv[2]).getDoubleValue() : 1.0); return ok ? 0 : 1; }
-    if (argc > 1 && juce::String (argv[1]) == "--figures") { figuresAndUnits(); return failures == 0 ? 0 : 1; }
+    if (argc > 1 && juce::String (argv[1]) == "--figures") { figuresAndUnits(); dashboardFigures(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--rhythm") { framePacing(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--gpu") { gpuRoad(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--themes") { themeFiles(); return failures == 0 ? 0 : 1; }
@@ -1106,6 +1123,7 @@ int main (int argc, char** argv)
     }
 
     figuresAndUnits();
+    dashboardFigures();
     framePacing();
     gpuRoad();
     { bool ok = true; RendererTests::run (ok); if (! ok) ++failures; }

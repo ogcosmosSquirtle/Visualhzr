@@ -209,6 +209,10 @@ void paint (juce::Graphics&, juce::Rectangle<float> area, const Theme&, const In
     the same traffic and the same camera. */
 gpu::RoadFrame roadFrame (juce::Rectangle<float> area, const Theme&, const Input&, const State&, int width, int height);
 
+/** Night Drive's dashboard in a window of this size: what of its figures and its radio falls on one another, on the
+    dials or out of the window.  Nothing, at any size (for the tests). */
+juce::StringArray dashboardFaults (float width, float height);
+
 /**
     Boi Burro beyond its frame.
 

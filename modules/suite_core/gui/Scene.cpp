@@ -5773,7 +5773,8 @@ namespace
         Rectangle<float> dash;                  // a tall window: wider than the window, the radio side runs off it
         Point<float> dials[2], wheel;
         float dial = 0.0f, rim = 0.0f;          // radii
-        bool beside = false;                    // dials too small to hold a figure: it stands on a little display beside them
+        bool inside = false;                    // dials big enough to hold a figure
+        bool beside = false;                    // smaller ones: it stands on a little display beside them, if there is room for one
         Rectangle<float> figures[2], radio, mirror;
         Point<float> hang, die[2];              // the dice: where they hang from, and each one's middle
         float dieAngle[2] {}, dieSize = 0.0f;
@@ -5800,7 +5801,9 @@ namespace
         auto at = [&] (float x, float y) { return Point<float> (d.getX() + x * h, d.getY() + y * h); };
         const float apart = juce::jmin (0.1f * wide, 0.215f);
         c.dial = 0.095f * h;
-        c.beside = c.dial < 28.0f;
+        c.inside = c.dial >= 28.0f;
+        // the little displays need room between the window's edge, the dials and the radio's vent: all of it, or no figures
+        c.beside = ! c.inside && 0.34f * wide - 1.08f > 0.052f * wide + 0.08f && 0.34f * wide + 1.10f < 0.62f * wide - 0.18f;
         for (int i = 0; i < 2; ++i)
         {
             const float side = i == 0 ? -1.0f : 1.0f;
@@ -5993,10 +5996,13 @@ namespace
             if (major && gr > 22.0f)
                 g.drawText (m > 0 ? "+" + juce::String (m) : juce::String (m), Rectangle<float> (gr * 0.44f, gr * 0.22f).withCentre (c + dir * (gr * 0.56f)), juce::Justification::centred, false);
         }
-        if (gr <= 20.0f) return;
+        // its name, between the two ends of the scale when they are written too
+        const auto font = sans (juce::jmax (7.0f, gr * 0.18f), false);
+        const float ends = std::abs (std::cos (vuAngle (-20.0f))) * gr * 0.56f - suite::textWidth (sans (juce::jmax (6.5f, gr * 0.16f), false), "-20") * 0.5f;
+        const juce::String side = left ? "L" : "R", name = gr <= 20.0f ? juce::String() : draw::fitting (font, { "VU " + side, side }, gr > 22.0f ? ends * 2.0f - 5.0f : gr * 1.2f);
         g.setColour (ink.withAlpha (0.8f));
-        g.setFont (sans (juce::jmax (7.0f, gr * 0.18f), false));
-        g.drawText (left ? "VU L" : "VU R", Rectangle<float> (gr * 1.4f, gr * 0.3f).withCentre (c.translated (0.0f, gr * 0.3f)), juce::Justification::centred, false);
+        g.setFont (font);
+        g.drawText (name, Rectangle<float> (gr * 1.4f, gr * 0.3f).withCentre (c.translated (0.0f, gr * 0.3f)), juce::Justification::centred, false);
     }
 
     /** Leather and soft plastic: every point a little lighter or darker than its neighbour, only where something is drawn. */
@@ -6235,10 +6241,10 @@ namespace
             g.setColour (vu > 2.0f ? Colour (0xffff3030) : Colour (0xff3a1010));
             g.fillEllipse (Rectangle<float> (gr * 0.12f, gr * 0.12f).withCentre (c.translated (gr * 0.45f, -gr * 0.45f)));
             // the figure in the dial, or on the little display beside it where the dial is too small to hold it
-            if (! cab.beside)
+            if (cab.inside)
                 sceneText (g, { figures[i], figures[i].upToFirstOccurrenceOf (" ", false, false) }, Rectangle<float> (gr * 1.5f, gr * 0.36f).withCentre (c.translated (0.0f, gr * 0.62f)),
                            sans (juce::jmax (8.0f, gr * 0.26f)), glowC, juce::Justification::centred);
-            else
+            else if (cab.beside)
                 sceneText (g, { figures[i] }, cab.figures[i], sans (juce::jlimit (11.0f, 18.0f, cab.figures[i].getHeight() * 0.78f)), glowC, juce::Justification::centred);
         }
 
@@ -6247,14 +6253,17 @@ namespace
         {
             const auto screen = cab.radio.reduced (H * 0.008f, H * 0.006f);
             const float bw = screen.getWidth() / 24.0f, gap = juce::jlimit (0.6f, 2.0f, bw * 0.22f);
+            // the station over the bars, never on them; on a very low screen only the bars
+            const float nameH = screen.getHeight() < 14.0f ? 0.0f : juce::jmax (9.0f, H * 0.032f);
+            const float most = juce::jmin (screen.getHeight() * 0.68f, screen.getHeight() - nameH);
             for (size_t b = 0; b < in.bands.size(); ++b)
             {
-                const float h = screen.getHeight() * 0.68f * juce::jlimit (0.02f, 1.0f, in.bands[b]);
+                const float h = most * juce::jlimit (0.02f, 1.0f, in.bands[b]);
                 g.setColour (t[Role::beamAlt].interpolatedWith (glowC, (float) b / 24.0f).withAlpha (0.9f));
                 g.fillRect (screen.getX() + (float) b * bw + gap * 0.5f, screen.getBottom() - h, bw - gap, h);
             }
-            sceneText (g, { in.silent ? "RADIO  --.-" : "RADIO  98.4 FM", in.silent ? "--.-" : "98.4 FM" }, screen.withHeight (juce::jmax (9.0f, H * 0.032f)),
-                       sans (juce::jmax (8.0f, H * 0.028f)), tickC.withAlpha (0.9f), juce::Justification::centred);
+            if (nameH > 0.0f)
+                sceneText (g, { in.silent ? "RADIO  --.-" : "RADIO  98.4 FM", in.silent ? "--.-" : "98.4 FM" }, screen.withHeight (nameH), sans (juce::jmax (8.0f, H * 0.028f)), tickC.withAlpha (0.9f), juce::Justification::centred);
         }
         if (card) return;
 
@@ -7976,6 +7985,35 @@ void Roam::paint (juce::Graphics& g, Rectangle<float> body) const
         const auto p = O + f.pos;
         bird (g, p, birdScale, f.phase, f.stage != 2, f.dir, sceneArea.contains (p) ? Colour (0xff2b2420) : Colour (0xffeee3cc));
     }
+}
+
+juce::StringArray dashboardFaults (float width, float height)
+{
+    const Rectangle<float> window (width, height);
+    const auto cab = cabinOf (window, State());
+    const float h = cab.dash.getHeight(), wide = cab.dash.getWidth() / h;
+    // what stands on the dashboard, with its frame
+    struct Part { juce::String name; Rectangle<float> area; };
+    std::vector<Part> parts;
+    for (int i = 0; i < 2; ++i)
+        parts.push_back ({ i == 0 ? "left dial" : "right dial", Rectangle<float> (cab.dial * 2.32f, cab.dial * 2.32f).withCentre (cab.dials[i]) });
+    parts.push_back ({ "radio", cab.radio.expanded (0.012f * h) });
+    for (float side : { -1.0f, 1.0f })
+    {
+        parts.push_back ({ "vent", Rectangle<float> (0.152f * h, 0.132f * h).withCentre ({ cab.radio.getCentreX() + side * (cab.radio.getWidth() * 0.5f + 0.105f * h), cab.radio.getCentreY() }) });
+        parts.push_back ({ "round vent", Rectangle<float> (0.134f * h, 0.134f * h).withCentre ({ cab.dash.getX() + (side < 0.0f ? 0.052f : 0.950f) * wide * h, cab.dash.getY() + 0.872f * h }) });
+    }
+    juce::StringArray faults;
+    if (cab.beside)
+        for (int i = 0; i < 2; ++i)
+        {
+            const juce::String name = i == 0 ? "speed" : "gear";
+            const auto f = cab.figures[i].expanded (0.012f * h);
+            if (! window.contains (f)) faults.add (name + " cut by the window's edge");
+            for (auto& p : parts)
+                if (p.area.intersects (f)) faults.add (name + " on the " + p.name);
+        }
+    return faults;
 }
 
 } // namespace suite::scene

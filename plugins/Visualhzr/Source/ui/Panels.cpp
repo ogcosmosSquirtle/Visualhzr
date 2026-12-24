@@ -255,8 +255,9 @@ void StatusBar::paint (juce::Graphics& g)
     left.removeFromLeft (16.0f);
     g.setFont (suite::labelFont (11.0f, true));
     g.setColour (t[Role::label]);
-    const auto tw = suite::textWidth (g.getCurrentFont(), now.title.toUpperCase()) + 12.0f;
-    g.drawText (now.title.toUpperCase(), left.removeFromLeft (tw), juce::Justification::centredLeft);
+    const auto titleText = suite::draw::capitals (now.title);
+    const auto tw = suite::textWidth (g.getCurrentFont(), titleText) + 12.0f;
+    g.drawText (titleText, left.removeFromLeft (tw), juce::Justification::centredLeft);
     {
         // the most complete wording that fits on one line; if none does, the full one on two small lines
         const auto font = suite::mono (12.0f), small = suite::mono (10.5f);

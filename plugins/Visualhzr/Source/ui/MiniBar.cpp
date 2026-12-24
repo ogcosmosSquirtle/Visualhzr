@@ -113,7 +113,7 @@ void MiniBar::paint (juce::Graphics& g)
             g.reduceClipRegion (b.withRight (xFor (rmsDb)).toNearestInt());
             g.setGradientFill (grad); g.fillRect (b);
         }
-        if (holdDb > -60.0f) { g.setColour (t[Role::label]); g.fillRect (xFor (holdDb) - 1.0f, b.getY(), 2.0f, b.getHeight()); }
+        if (holdDb > -60.0f) { g.setColour (suite::draw::readable (t[Role::label], t[Role::screen])); g.fillRect (xFor (holdDb) - 1.0f, b.getY(), 2.0f, b.getHeight()); }
     };
     auto barH = (bars.getHeight() - 6.0f) / 2.0f;
     drawBar (bars.removeFromTop (barH), m.peakDb[0], m.rmsDb[0], m.holdDb[0], m.clip[0], "L");

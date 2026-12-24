@@ -315,7 +315,7 @@ void LevelsPanel::drawBar (juce::Graphics& g, juce::Rectangle<float> r, float pe
 
     if (holdDb > minDb)
     {
-        g.setColour (holdDb >= 0.0f ? t[Role::bad] : t[Role::label]);
+        g.setColour (holdDb >= 0.0f ? t[Role::bad] : suite::draw::readable (t[Role::label], t[Role::screen]));
         g.fillRect (r.getX(), yFor (holdDb, r) - 1.0f, r.getWidth(), 2.0f);
     }
 

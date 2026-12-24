@@ -573,6 +573,15 @@ void XYDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     const auto corrText = "correlation " + juce::String (corr >= 0.0f ? "+" : "") + juce::String (corr, 2);
     const auto widthText = "width " + juce::String (juce::roundToInt (an.meters.width * 100.0f)) + "%";
     const auto levelText = "circle " + juce::String (juce::Decibels::gainToDecibels (1.0f / gain), 1) + " dBFS";
+    // a strip has room beside the circle: the channels' letters, and the read-outs where they fit whole
+    const float beside = c.x - radius - r.getX() - 14.0f;
+    if (small && beside > 14.0f)
+    {
+        g.setColour (t.caption());
+        g.setFont (suite::labelFont (fs));
+        for (int side = -1; side < 2; side += 2)
+            g.drawText (side < 0 ? "L" : "R", juce::Rectangle<float> (14.0f, 12.0f).withCentre ({ c.x + (float) side * (d + 11.0f), juce::jmax (c.y - d, r.getY() + 28.0f) }), juce::Justification::centred, false);
+    }
 
     // correlation bar (empty while nothing sounds: silence has no correlation)
     if (! correlationElsewhere)
@@ -599,6 +608,26 @@ void XYDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     }
 
     // the amplitude scale: the circle is this level (auto gain zooms in on quiet signals)
+    if (sound && small)
+    {
+        const auto font = suite::mono (fs);
+        const auto row = [&] (int up) { return r.reduced (9.0f, 1.0f).removeFromBottom (12.0f).translated (0.0f, -13.0f * (float) up); };
+        // a column has its room under the circle: there the read-outs have the whole width
+        const bool under = r.getBottom() - (c.y + radius) > 44.0f && beside < 60.0f;
+        auto put = [&] (std::initializer_list<juce::String> texts, int up, juce::Justification j)
+        {
+            g.setFont (font);
+            g.setColour (t.axis());
+            g.drawText (suite::draw::fitting (font, texts, under ? r.getWidth() - 18.0f : beside), row (up), j, false);
+        };
+        const auto left = juce::Justification::centredLeft, right = under ? left : juce::Justification::centredRight;
+        put ({ levelText }, under ? 2 : 0, left);
+        if (! correlationElsewhere)
+        {
+            put ({ corrText, "corr. " + corrText.fromLastOccurrenceOf (" ", false, false) }, 0, right);     // over its bar
+            put ({ widthText }, 1, right);
+        }
+    }
     if (sound && small && hovering && mousePos.has_value())
         drawHint (g, r, juce::StringArray { levelText, corrText, widthText });
     if (sound && ! small)
@@ -1036,14 +1065,22 @@ void LoudnessDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 
     // integrated: its tag sits over its line, like the target's; in a narrow display they would share the same
     // place when the two are close, so the lower one goes under its line
-    const auto iy = yFor (m.integrated);
+    const auto iy = juce::jmax (plot.getY() + 0.5f, yFor (m.integrated));       // (over the scale: at its top, clear of the title's row)
     const auto font = suite::mono (fs, true);
     const auto text = "I " + juce::String (m.integrated, 1);
     const float w = suite::textWidth (font, text) + 8.0f;
     const bool hasIntegrated = m.integrated > -70.0f && w < plot.getRight() - r.getX();
     auto tag = juce::Rectangle<float> (plot.getRight() - w, iy - 16.0f, w, 14.0f);
+    // (near the top there is no room over a line either: the title's row, with the names of the traces, is there)
+    for (auto* a : { &tag, &targetArea })
+        if (a->getY() < plot.getY() - 2.0f) a->translate (0.0f, 18.0f);
     if (hasIntegrated && tag.expanded (4.0f, 0.0f).intersects (targetArea.withWidth (suite::textWidth (suite::labelFont (fs), targetText))))
-        (iy >= ty - 4.0f ? tag : targetArea).translate (0.0f, 18.0f);
+    {
+        auto& lower = iy >= ty - 4.0f ? tag : targetArea;
+        const auto& upper = &lower == &tag ? targetArea : tag;
+        lower.translate (0.0f, 18.0f);
+        if (lower.intersects (upper.withX (lower.getX()))) lower.setY (upper.getBottom() + 2.0f);
+    }
 
     suite::draw::label (g, targetText, targetArea, suite::draw::readable (t[Role::accent], t[Role::screen]), fs);
     if (hasIntegrated)
