@@ -71,6 +71,7 @@ void VisualAnalyzer::tick()
     updateAlerts (frameMs);
 
     if (frozen) return;
+    shown = meters;
 
     proc.ring.copyLatest (latestL.data(), latestR.data(), latestSize);
     if (now < spectrumWantedUntil)

@@ -65,7 +65,7 @@ valor real do silêncio.
 * Botão direito em qualquer ecrã → opções desse ecrã e “mostrar aqui” outro ecrã.
 * **Primeira utilização**: um cartão por cima do botão da fonte diz se já está a chegar som e onde se escolhe o que ele ouve; desaparece sozinho. O guia (`H`) tem dez dicas curtas e os atalhos; tooltips em tudo.
 * **Janelas pequenas**: os nomes encurtam para formas conhecidas (INTEGRATED → INT) e os números ficam; nenhum texto é cortado a meio.
-* Freeze, janela redimensionável (guarda o tamanho), página "Lock layout" para não mover nada sem querer.
+* Freeze (para todos os ecrãs, incluindo VU, Loudness e BPM & Key; os cartões, os níveis e a mini bar continuam ao vivo), janela redimensionável (guarda o tamanho), página "Lock layout" para não mover nada sem querer.
 * Atalhos: `1‑6` páginas · `A` adicionar painel · `L` menu da página · `F` freeze · `R` reset · `M` mini bar · `W` arrumar / conjuntos de janelas destacadas · `T` tema · `G` definições · `H` guia · `D` diagnóstico · `Esc`.
 
 ### Precisão (verificado automaticamente — `tests/EngineTests.cpp`)

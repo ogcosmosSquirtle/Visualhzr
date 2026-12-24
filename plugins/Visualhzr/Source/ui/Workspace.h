@@ -161,6 +161,9 @@ private:
     double lastSceneMs = 0.0;
     float sceneCost = 0.0f;                          // what a picture of it takes, smoothed (ms)
     bool sceneHeavy = false;                         // too long for one with every frame of the screen
+    double heavySinceMs = 0.0;
+    int scenePictures = 0, sceneOf = -1;             // pictures since this scene, at this size, began
+    juce::Point<int> sceneSize;
     juce::Point<int> scenePicture;                   // the size it was last asked for (pixels)
     bool sceneActive() const;
     std::vector<juce::Line<float>> guides;      // snapping guides while dragging

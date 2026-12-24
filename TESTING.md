@@ -14,6 +14,7 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] Inserir o Visualhzr no **master**, carregar play: medidores e ecrãs reagem.
 - [ ] Abrir e fechar a janela **10×** seguidas, com o áudio a tocar.
 - [ ] Redimensionar a janela (canto inferior direito) para o mínimo e para ecrã inteiro.
+- [ ] **Freeze** (F) com música a tocar, na página All: todos os ecrãs com a palavra FROZEN ficam parados; os cartões em baixo continuam.
 - [ ] Percorrer as 6 páginas (teclas 1–6), freeze (F), tema (T), definições (G), guia (H).
 - [ ] **Primeira vez** (a seguir a instalar): aparece o cartão por cima do botão da fonte. Sem som diz *PLAY SOMETHING*; com música passa a *SOUND IS COMING IN* e desaparece sozinho.
 - [ ] **Linha de baixo**: nos primeiros 20 s de som diz *MEASURING* e quanto falta; só depois diz se está dentro do alvo. Em silêncio, loudness, dinâmica e correlação mostram traços (True peak e níveis: `-inf`), não zeros.

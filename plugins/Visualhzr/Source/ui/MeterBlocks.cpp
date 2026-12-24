@@ -180,8 +180,12 @@ void MeterBlock::paint (juce::Graphics& g)
     const float fs = small || content.getWidth() < 110.0f ? 9.5f : 10.5f;
 
     auto top = content.removeFromTop (12.0f);
-    suite::draw::label (g, blockTitle (kind, suite::labelFont (fs), top.getWidth() - 10.0f), top, t[Role::labelDim], fs);
-    suite::draw::led (g, { top.getRight() - 4.0f, top.getCentreY() }, 3.2f, status, status != t[Role::labelDim], t);
+    // (a card too narrow for both keeps its name: the bar has the light's colour as well)
+    auto name = blockTitle (kind, suite::labelFont (fs), top.getWidth() - 10.0f);
+    const bool light = name.isNotEmpty();
+    if (! light) name = blockTitle (kind, suite::labelFont (fs), top.getWidth());
+    suite::draw::label (g, name, top, t[Role::labelDim], fs);
+    if (light) suite::draw::led (g, { top.getRight() - 4.0f, top.getCentreY() }, 3.2f, status, status != t[Role::labelDim], t);
 
     auto footArea = content.removeFromBottom (small ? 10.0f : 12.0f);
     auto barArea = content.removeFromBottom (small ? 6.0f : 8.0f).reduced (0, small ? 1.0f : 2.0f);

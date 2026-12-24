@@ -66,6 +66,7 @@ protected:
     bool correlationElsewhere = false;
     /** Where the title in the corner ends (x). */
     float titleRight() const;
+    float frozenTag() const;                 // the width the word FROZEN takes at the end of the title's row (0: not frozen)
     /** What the display says while nothing sounds: the reason, in a few words. */
     juce::String standbyText() const;
     /** No "right-click for options" tooltip on top of a read-out. */
@@ -182,6 +183,7 @@ protected:
     void fillMenu (juce::PopupMenu&) override;
 private:
     std::vector<LoudnessPoint> points;
+    int got = 0;                          // of which there are already
 };
 
 class WaveformDisplay : public Display
@@ -189,12 +191,14 @@ class WaveformDisplay : public Display
 public:
     using Display::Display;
     ViewType type() const override { return ViewType::waveform; }
+    bool traceCanCoverTitle() const override   { return true; }
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 protected:
     void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
     void fillMenu (juce::PopupMenu&) override;
 private:
     std::vector<WavePoint> points;
+    int got = 0;                          // of which there are already
 };
 
 //==============================================================================
@@ -260,6 +264,7 @@ private:
     Tempo tempo() const;
     std::unique_ptr<TempoKeyAnalyzer> analyzer;
     TempoKeyCore::Result shown;
+    double host = 0.0;                    // the DAW's tempo, as shown
     juce::Rectangle<float> switchArea;
     double lastPaintMs = 0.0;
 };

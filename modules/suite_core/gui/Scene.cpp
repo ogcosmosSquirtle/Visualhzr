@@ -6262,8 +6262,11 @@ namespace
                 g.setColour (t[Role::beamAlt].interpolatedWith (glowC, (float) b / 24.0f).withAlpha (0.9f));
                 g.fillRect (screen.getX() + (float) b * bw + gap * 0.5f, screen.getBottom() - h, bw - gap, h);
             }
+            // (what the wheel hides of the screen is no place for it)
+            const float fromHub = cab.wheel.y - (screen.getY() + nameH * 0.5f), outer = cab.rim * 1.05f;
+            const float seen = juce::jlimit (screen.getX(), screen.getRight(), fromHub < outer ? cab.wheel.x + std::sqrt (juce::jmax (0.0f, outer * outer - fromHub * fromHub)) + 3.0f : screen.getX());
             if (nameH > 0.0f)
-                sceneText (g, { in.silent ? "RADIO  --.-" : "RADIO  98.4 FM", in.silent ? "--.-" : "98.4 FM" }, screen.withHeight (nameH), sans (juce::jmax (8.0f, H * 0.028f)), tickC.withAlpha (0.9f), juce::Justification::centred);
+                sceneText (g, { in.silent ? "RADIO  --.-" : "RADIO  98.4 FM", in.silent ? "--.-" : "98.4 FM" }, screen.withLeft (seen).withHeight (nameH), sans (juce::jmax (8.0f, H * 0.028f)), tickC.withAlpha (0.9f), juce::Justification::centred);
         }
         if (card) return;
 

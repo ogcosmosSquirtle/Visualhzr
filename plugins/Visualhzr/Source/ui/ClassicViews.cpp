@@ -140,6 +140,7 @@ void VUDisplay::drawFace (juce::Graphics& g, juce::Rectangle<float> r, const juc
                            { -7, "7", true }, { -6, "", false }, { -5, "5", true }, { -4, "", false }, { -3, "3", true },
                            { -2, "2", true }, { -1, "1", true }, { -0.5f, "", false }, { 0, "0", true }, { 0.5f, "", false },
                            { 1, "1", true }, { 1.5f, "", false }, { 2, "2", true }, { 2.5f, "", false }, { 3, "3", true } };
+    const auto zero = juce::Rectangle<float> (fs * 1.6f, fs * 1.2f).withCentre (geo.at (vu::angleFor (vu::position (0.0f)), R * 0.965f));
     for (const auto& mk : marks)
     {
         const bool end = mk.vu < -19.0f || mk.vu > 2.9f;
@@ -156,7 +157,11 @@ void VUDisplay::drawFace (juce::Graphics& g, juce::Rectangle<float> r, const juc
             const juce::String text = simple && end ? (mk.vu < 0.0f ? "-20" : "+3") : mk.text;
             g.setFont (font);
             // (at the ends of a small scale the face's edge is near: the number moves in, it is never cut)
-            g.drawText (text, juce::Rectangle<float> (juce::jmax (fs * 1.6f, suite::textWidth (font, text) + 2.0f), fs * 1.2f).withCentre (p).constrainedWithin (r.reduced (1.0f)), juce::Justification::centred, false);
+            const auto wanted = juce::Rectangle<float> (juce::jmax (fs * 1.6f, suite::textWidth (font, text) + 2.0f), fs * 1.2f).withCentre (p);
+            const auto box = wanted.constrainedWithin (r.reduced (1.0f));
+            // a face too small for it: the scale's zero alone, never one number on another
+            if (simple && end && (h < 44.0f || box.intersects (zero) || std::abs (box.getX() - wanted.getX()) > fs * 0.5f)) continue;
+            g.drawText (text, box, juce::Justification::centred, false);
         }
     }
     if (! simple)
@@ -272,7 +277,7 @@ void VUDisplay::paintMeter (juce::Graphics& g, juce::Rectangle<float> face, floa
 
 void VUDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
-    const auto& m = an.meters;
+    const auto& m = an.shown;
     const auto now = juce::Time::getMillisecondCounterHiRes();
     const float dt = lastMs > 0.0 ? (float) juce::jlimit (0.0, 200.0, now - lastMs) : 16.0f;
     lastMs = now;
@@ -281,7 +286,7 @@ void VUDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     {
         auto& pt = peakTimer[(size_t) c];
         if (m.peakDb[(size_t) c] > -3.0f) pt = 600.0f;
-        else pt = juce::jmax (0.0f, pt - dt);
+        else if (! an.frozen) pt = juce::jmax (0.0f, pt - dt);
     }
 
     // what the scale means, on the title's row: there it can be read at every size (the word FROZEN takes its place);
@@ -373,7 +378,7 @@ void StereometerDisplay::frame()
     }
     juce::ignoreUnused (total);
 
-    const auto& m = an.meters;
+    const auto& m = an.shown;
     const auto k = suite::Ballistics::coeffFor (120.0f, dt);
     corrShown  += (m.correlation - corrShown) * k;
     balShown   += (m.balanceDb - balShown) * k;
@@ -385,7 +390,7 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
     const auto& t = theme();
     const int mode = settings.getInt (id::stMode);
     const float fs = smallText();
-    const bool sound = ! an.isStandby();              // silence has no correlation, balance or width
+    const bool sound = ! an.shownStandby();           // silence has no correlation, balance or width
     auto area = r.reduced (8.0f).withTrimmedTop (12.0f);
     juce::Rectangle<float> bars, widthText;
     // a wide, low window (a strip along the top of the screen): the bars go beside the half-disc, which gets
@@ -538,7 +543,7 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
 
     auto row1 = slim ? bars : (says ? bars.removeFromTop (bars.getHeight() * 0.5f) : juce::Rectangle<float>());
     // the bars glide, the numbers are the measured ones: the same as in the blocks, the X-Y and the mini bar
-    const auto& m = an.meters;
+    const auto& m = an.shown;
     const auto corrCol = m.correlation < 0.0f ? t[Role::bad] : (m.correlation < 0.3f ? t[Role::warn] : t[Role::good]);
     const auto corrText = (m.correlation >= 0.0f ? "+" : "") + juce::String (m.correlation, 2);
     const auto balText = (std::abs (m.balanceDb) < 0.05f ? juce::String ("0.0") : (m.balanceDb < 0 ? "L " : "R ") + juce::String (std::abs (m.balanceDb), 1)) + " dB";
@@ -825,7 +830,7 @@ TempoKeyDisplay::Tempo TempoKeyDisplay::tempo() const
     // what is heard is shown, and the project tempo beside it
     if (! isOn() || shown.bpm <= 0.0f) return {};
     Tempo r { shown.bpm, shown.altBpm, false };
-    if (const double host = proc.hostBpm.load (std::memory_order_relaxed); host > 0.0)
+    if (host > 0.0)
         for (double f : { 1.0, 0.5, 2.0 })
             if (std::abs (shown.bpm / (host * f) - 1.0) < 0.012)
             {
@@ -845,7 +850,11 @@ void TempoKeyDisplay::frame()
     const auto now = juce::Time::getMillisecondCounterHiRes();
     if (now - lastPaintMs < 33.0) return;            // ~30 fps is plenty (the beat light)
     lastPaintMs = now;
-    if (analyzer != nullptr) shown = analyzer->latest();
+    if (! an.frozen || shown.secondsHeard <= 0.0f)      // (frozen: the last reading stays)
+    {
+        if (analyzer != nullptr) shown = analyzer->latest();
+        host = proc.hostBpm.load (std::memory_order_relaxed);
+    }
     // other parts of the app that name the tempo (the terminal scene) say this one, or nothing
     const auto heard = tempo();
     proc.heardBpm.store (heard.bpm > 0.0 && (heard.fromHost || shown.confidence >= 0.25f) ? heard.bpm : 0.0, std::memory_order_relaxed);
@@ -898,6 +907,7 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     const auto secs = juce::String (juce::roundToInt (res.secondsHeard)) + " s";
     juce::String status;
     if (! isOn())                                  status = line1 ({ "ANALYSIS OFF  -  click the switch to start (it runs only while on)", "OFF  -  click the switch to start", "CLICK TO START" });
+    else if (an.frozen)                            status = line1 ({ "HELD  -  freeze is on (F)", "HELD" });
     else if (res.secondsHeard < 4.0f)              status = line1 ({ "LISTENING...  " + secs + " of sound", "LISTENING  " + secs, secs });
     else if (an.isStandby())                       status = line1 ({ "PAUSED  -  silence (keeps the last reading)", "PAUSED  -  silence", "PAUSED" });
     else
@@ -941,7 +951,7 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         // the beat light, on the estimated beats
         auto light = b.removeFromLeft (juce::jmin (26.0f, b.getHeight() * 0.3f)).withSizeKeepingCentre (14.0f, 14.0f).translated (0.0f, -b.getHeight() * 0.12f);
         float glow = 0.0f;
-        if (has && ! an.isStandby())
+        if (has && ! an.frozen && ! an.isStandby())
         {
             const double period = 60.0 / res.bpm;
             const double ph = std::fmod (juce::Time::getMillisecondCounterHiRes() / 1000.0 - res.lastBeatSeconds, period) / period;
@@ -949,7 +959,6 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         }
         g.setColour (accent.withAlpha (0.15f + 0.85f * glow));
         g.fillEllipse (light);
-        const double host = proc.hostBpm.load (std::memory_order_relaxed);
         const auto [bpmShown, altShown, fromHost] = tempo();
         auto big = b.removeFromTop (b.getHeight() * 0.62f);
         const float size = juce::jlimit (16.0f, 64.0f, juce::jmin (big.getHeight() * 0.85f, big.getWidth() * 0.28f));

@@ -711,7 +711,10 @@ void Workspace::frame (bool fullRate)
         if (f->isVisible() && f->isOpaque()) gaps.subtract (f->getBounds());
     // a new picture is ready: show it where the background shows
     if (stage->takeNewPicture())
+    {
+        ++scenePictures;
         for (auto& r : gaps) repaint (r);
+    }
 
     // ask for the next one with every frame of the screen; every 2nd (~30 a second) at the 30 fps setting, or
     // when a picture takes this machine too long (sooner when the page's Art monitor has a scene to draw as well);
@@ -719,15 +722,24 @@ void Workspace::frame (bool fullRate)
     bool pageHasArt = false;
     for (auto* f : frames)
         if (f->spec.kind == PanelKind::display && f->spec.type == (int) ViewType::art) pageHasArt = true;
-    const float cost = stage->lastMs();
-    sceneCost = sceneCost <= 0.0f ? cost : sceneCost + (cost - sceneCost) * 0.1f;
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (sceneOf != theme().scene || sceneSize != juce::Point<int> (getWidth(), getHeight()))
+    {
+        sceneOf = theme().scene;
+        sceneSize = { getWidth(), getHeight() };
+        scenePictures = 0;
+        sceneCost = 0.0f;
+        sceneHeavy = false;
+    }
+    // (its first pictures take longer, while its still parts are made: they say nothing about the rest)
+    if (const float cost = stage->lastMs(); scenePictures > 20)
+        sceneCost = sceneCost <= 0.0f ? cost : sceneCost + (cost - sceneCost) * 0.1f;
     // (with cores to spare the scene has one to itself: every picture that fits between two frames of the screen)
     static const int cores = juce::SystemStats::getNumCpus();
     const float most = cores >= 8 ? 14.0f : (cores < 4 && pageHasArt ? 7.0f : 11.0f);
-    if (sceneCost > most)         sceneHeavy = true;
-    if (sceneCost < most * 0.7f)  sceneHeavy = false;
+    if (sceneCost > most && ! sceneHeavy) { sceneHeavy = true; heavySinceMs = now; }
+    if (sceneCost < most * 0.9f && now - heavySinceMs > 3000.0) sceneHeavy = false;
     const bool half = proc.settings.getInt (id::fps) <= 30 || sceneHeavy;
-    const auto now = juce::Time::getMillisecondCounterHiRes();
     if (now - lastSceneMs < (proc.analyzer.isStandby() ? 90.0 : (half ? 25.0 : 8.0))) return;
     int64_t visible = 0;
     for (auto& r : gaps) visible += (int64_t) r.getWidth() * r.getHeight();

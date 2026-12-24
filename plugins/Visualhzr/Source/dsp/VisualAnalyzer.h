@@ -61,7 +61,9 @@ public:
 
     bool frozen = false;
 
-    MeterSnapshot meters;
+    MeterSnapshot meters;                               // always the live ones (cards, levels, mini bar)
+    MeterSnapshot shown;                                // what the displays show: the same, held while frozen
+    bool shownStandby() const noexcept                  { return shown.silent || shown.hostIdle; }
     std::vector<Alert> alerts;                          // sorted, most important first
     const Alert* topAlert() const noexcept              { return alerts.empty() ? nullptr : &alerts.front(); }
     /** Seconds of sound before the integrated loudness is judged against the target. */

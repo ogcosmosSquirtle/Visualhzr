@@ -583,6 +583,7 @@ public:
         if (auto w = arg ("--wav"); w.isNotEmpty())
             signal.loadFile (juce::File::getCurrentWorkingDirectory().getChildFile (w));
         signal.hot = args.contains ("--hot");
+        if (args.contains ("--frozen")) juce::Timer::callAfterDelay (3000, [this] { proc->analyzer.frozen = true; });
         signal.phaseIssue = args.contains ("--phase");
         pump = std::make_unique<AudioPump> (*proc, signal);
 
@@ -1147,6 +1148,7 @@ public:
         }
 
         if (args.contains ("--selector-test")) startSelectorTest();
+        if (args.contains ("--freeze-test")) startFreezeTest();
 
         if (args.contains ("--insert-test"))
         {
@@ -1565,6 +1567,54 @@ private:
     //==============================================================================
     /** The theme selector as a person uses it: opened, the mouse over the themes, scrolled, five themes chosen.
         Prints, for each of these, how many frames a second were drawn and the longest pause between two. */
+    /** Every display that says FROZEN is: its picture one second after freezing and four seconds after are the same
+        (and, before freezing, two pictures a second apart are not). */
+    void startFreezeTest()
+    {
+        auto pictures = [this]
+        {
+            std::map<juce::String, juce::Image> all;
+            std::function<void (juce::Component&)> visit = [&] (juce::Component& c)
+            {
+                if (auto* d = dynamic_cast<visualhzr::Display*> (&c); d != nullptr && d->isShowing())
+                    all[visualhzr::viewNames()[(int) d->type()]] = d->createComponentSnapshot (d->getLocalBounds(), true, 1.0f, juce::SoftwareImageType());
+                for (auto* child : c.getChildren()) visit (*child);
+            };
+            visit (*editor);
+            return all;
+        };
+        auto differ = [] (const juce::Image& x, const juce::Image& y)
+        {
+            int n = 0;
+            const juce::Image::BitmapData px (x, juce::Image::BitmapData::readOnly), py (y, juce::Image::BitmapData::readOnly);
+            for (int j = 0; j < px.height; ++j)
+                for (int i = 0; i < px.width; ++i)
+                {
+                    const auto p = px.getPixelColour (i, j), q = py.getPixelColour (i, j);
+                    if (std::abs (p.getRed() - q.getRed()) + std::abs (p.getGreen() - q.getGreen()) + std::abs (p.getBlue() - q.getBlue()) > 12) ++n;
+                }
+            return n;
+        };
+        juce::Timer::callAfterDelay (4000, [this, pictures] { frozenPictures[0] = pictures(); });
+        juce::Timer::callAfterDelay (5000, [this, pictures] { frozenPictures[1] = pictures(); proc->analyzer.frozen = true; });
+        juce::Timer::callAfterDelay (6500, [this, pictures] { frozenPictures[2] = pictures(); });
+        juce::Timer::callAfterDelay (9500, [this, pictures, differ]
+        {
+            const auto last = pictures();
+            bool ok = last.size() > 3;
+            for (auto& [name, image] : last)
+            {
+                const int live = differ (frozenPictures[0][name], frozenPictures[1][name]), held = differ (frozenPictures[2][name], image);
+                std::printf ("%-14s live: %6d points change in 1 s   frozen: %6d in 3 s   %s\n", name.toRawUTF8(), live, held, held == 0 ? "ok" : "STILL MOVES");
+                ok = ok && held == 0;
+            }
+            std::printf ("freeze-test: %s\n", ok ? "all ok" : "FAILED");
+            std::fflush (stdout);
+            quit();
+        });
+    }
+    std::map<juce::String, juce::Image> frozenPictures[3];
+
     void startSelectorTest()
     {
         auto phase = [this] (const juce::String& name)
