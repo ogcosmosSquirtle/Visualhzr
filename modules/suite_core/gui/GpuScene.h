@@ -36,11 +36,11 @@ struct RoadFrame
 
 /** Draws RoadFrames on the graphics card, on a thread of its own with an off-screen picture: it works the same
     in every window (detached and see-through ones too), and the interface never waits for the card. */
-class RoadRenderer : private juce::Thread
+class RoadRenderer
 {
 public:
     explicit RoadRenderer (const juce::String& wantedCard = {});      // message thread
-    ~RoadRenderer() override;
+    ~RoadRenderer();                        // never waits for a busy driver: what it is doing ends on its own
 
     void submit (const RoadFrame&);         // the newest frame wins; returns at once
     juce::Image latest() const;             // the last finished picture (null until there is one)
@@ -62,8 +62,8 @@ public:
     static inline bool allowSoftware = false;
 
 private:
-    void run() override;
     struct Impl;
+    struct Leaving;
     std::unique_ptr<Impl> impl;
     JUCE_DECLARE_NON_COPYABLE (RoadRenderer)
 };

@@ -374,6 +374,27 @@ static void gpuRoad()
     car.x = st.camX; car.z = 9.0f; car.seed = 3; car.brake = 1.0f;
     st.cars.push_back (car);
 
+    // closed, or another card chosen, while the driver is still busy: the window never waits for it
+    // (first of all: a driver is slow over the scene the first time only)
+    gpu::RoadRenderer::allowSoftware = true;
+    {
+        double longest = 0.0;
+       #if JUCE_MAC
+        for (int after : { 300 })           // (Apple's stand-in stays busy for minutes: one is enough)
+       #else
+        for (int after : { 60, 300, 700, 1100 })
+       #endif
+        {
+            auto road = std::make_unique<gpu::RoadRenderer>();
+            road->submit (scene::roadFrame ({ 0.0f, 0.0f, 400.0f, 260.0f }, theme, in, st, 400, 260));
+            juce::Thread::sleep (after);
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            road = nullptr;
+            longest = juce::jmax (longest, juce::Time::getMillisecondCounterHiRes() - t0);
+        }
+        std::printf ("closing while the driver is busy: %.0f ms at most\n", longest);
+        expect ("closing never waits for the driver", longest < 400.0);
+    }
     // without a real card (a virtual machine) the program itself refuses; here the slow stand-in is welcome
     for (bool any : { false, true })
     {
@@ -382,8 +403,8 @@ static void gpuRoad()
         juce::Image last;
         bool sizes = true;
        #if JUCE_MAC
-        constexpr int part = 2;             // (Apple's stand-in needs minutes for the scene: smaller pictures, more patience)
-        constexpr double patience = 420000.0;
+        constexpr int part = 2;             // (Apple's stand-in was still at its first picture after seven minutes)
+        constexpr double patience = 60000.0;
        #else
         constexpr int part = 1;
         constexpr double patience = 90000.0;

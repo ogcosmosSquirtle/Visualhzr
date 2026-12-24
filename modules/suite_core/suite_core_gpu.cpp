@@ -20,8 +20,11 @@ namespace suite::gpu
 {
 
 //==============================================================================
-struct RoadRenderer::Impl
+struct RoadRenderer::Impl final : juce::Thread
 {
+    Impl() : juce::Thread ("Visualhzr graphics card") {}
+    void run() override;
+
     mutable juce::CriticalSection lock;         // guards what the two threads share, never held while drawing
     RoadFrame next;
     bool waiting = false;
@@ -65,18 +68,45 @@ struct RoadRenderer::Impl
     }
 };
 
-RoadRenderer::RoadRenderer (const juce::String& wantedCard) : juce::Thread ("Visualhzr graphics card"), impl (std::make_unique<Impl>())
+/** Renderers nobody looks at any more whose thread is still inside the graphics driver (the first time, a driver may
+    take seconds over the scene).  They end on their own; whatever is left when the last window of the program or of the
+    plugin has gone is waited for then, because its code may be unloaded right after. */
+struct RoadRenderer::Leaving final : private juce::DeletedAtShutdown
+{
+    ~Leaving() override
+    {
+        const juce::ScopedLock sl (lock());
+        for (auto& r : renderers) r->stopThread (20000);
+        current() = nullptr;
+    }
+
+    static void add (std::unique_ptr<Impl> r)
+    {
+        const juce::ScopedLock sl (lock());
+        if (current() == nullptr) current() = new Leaving();
+        auto& all = current()->renderers;
+        all.erase (std::remove_if (all.begin(), all.end(), [] (const auto& old) { return ! old->isThreadRunning(); }), all.end());
+        all.push_back (std::move (r));
+    }
+
+private:
+    static juce::CriticalSection& lock()    { static juce::CriticalSection l; return l; }
+    static Leaving*& current()              { static Leaving* c = nullptr; return c; }
+    std::vector<std::unique_ptr<Impl>> renderers;
+};
+
+RoadRenderer::RoadRenderer (const juce::String& wantedCard) : impl (std::make_unique<Impl>())
 {
     impl->wanted = wantedCard;
     impl->signs = Impl::drawSigns();
-    startThread (juce::Thread::Priority::normal);
+    impl->startThread (juce::Thread::Priority::normal);
 }
 
 RoadRenderer::~RoadRenderer()
 {
-    signalThreadShouldExit();
-    notify();
-    stopThread (20000);         // (a driver may take seconds to prepare the scene the first time)
+    impl->signalThreadShouldExit();
+    impl->notify();
+    if (! impl->waitForThreadToExit (60)) Leaving::add (std::move (impl));
 }
 
 void RoadRenderer::submit (const RoadFrame& f)
@@ -86,7 +116,7 @@ void RoadRenderer::submit (const RoadFrame& f)
         impl->next = f;
         impl->waiting = true;
     }
-    notify();
+    impl->notify();
 }
 
 static juce::CriticalSection& reportLock()      { static juce::CriticalSection l; return l; }
@@ -134,29 +164,29 @@ static void fill (float (&u)[Device::numNumbers][4], const RoadFrame& f, int w, 
     for (size_t i = 0; i < f.cabin.size(); ++i) std::copy (f.cabin[i].begin(), f.cabin[i].end(), &u[46 + i][0]);
 }
 
-void RoadRenderer::run()
+void RoadRenderer::Impl::run()
 {
     std::string why;
     juce::String card;
     auto fail = [&] (const juce::String& reason)
     {
-        const juce::ScopedLock sl (impl->lock);
-        impl->status.state = Status::State::unavailable;
-        impl->status.card = card;
-        impl->status.why = reason;
-        impl->shown = {};
-        setReport ((card.isEmpty() ? juce::String() : card + ": ") + "not possible, " + reason);
+        const juce::ScopedLock sl (lock);
+        status.state = Status::State::unavailable;
+        status.card = card;
+        status.why = reason;
+        shown = {};
+        if (! threadShouldExit()) setReport ((card.isEmpty() ? juce::String() : card + ": ") + "not possible, " + reason);
     };
 
-    const auto device = openDevice (impl->wanted.toStdString(), allowSoftware, why);
+    const auto device = openDevice (wanted.toStdString(), allowSoftware, why);
     if (device == nullptr) { fail (juce::String::fromUTF8 (why.c_str())); return; }
     card = juce::String::fromUTF8 (device->card.c_str());
 
-    enum Picture { signs, picture, glowA, glowB, wideA, wideB, result };
+    enum Picture { plates, picture, glowA, glowB, wideA, wideB, result };
     const auto opened = juce::Time::getMillisecondCounterHiRes();
     for (int pass = 0; pass < numPasses; ++pass)
     {
-        // (the first time, a driver may take seconds over each part: a window closed meanwhile waits for one part only)
+        // (the first time, a driver may take seconds over each part: a window closed meanwhile: no more than this part)
         if (threadShouldExit()) return;
         setReport (card + ", preparing the scene, part " + juce::String (pass + 1) + " of " + juce::String (numPasses));
         if (device->prepare (pass, why)) continue;
@@ -164,8 +194,8 @@ void RoadRenderer::run()
         return;
     }
     {
-        const juce::Image::BitmapData px (impl->signs, juce::Image::BitmapData::readOnly);
-        if (! device->load (signs, px.data, px.lineStride, px.width, px.height)) { fail ("the graphics driver reported an error"); return; }
+        const juce::Image::BitmapData px (signs, juce::Image::BitmapData::readOnly);
+        if (! device->load (plates, px.data, px.lineStride, px.width, px.height)) { fail ("the graphics driver reported an error"); return; }
     }
 
     // how many pixels are drawn per pixel shown: more on a fast card (smooth edges), fewer on a slow one
@@ -179,9 +209,9 @@ void RoadRenderer::run()
         RoadFrame f;
         bool go = false;
         {
-            const juce::ScopedLock sl (impl->lock);
-            std::swap (go, impl->waiting);
-            if (go) f = impl->next;
+            const juce::ScopedLock sl (lock);
+            std::swap (go, waiting);
+            if (go) f = next;
         }
         device->idle();
         if (! go || f.width < 2 || f.height < 2) { wait (250); continue; }
@@ -197,7 +227,7 @@ void RoadRenderer::run()
         // 1. the world
         float u[Device::numNumbers][4] {};
         fill (u, f, w, h);
-        device->draw (world, picture, { signs }, u);
+        device->draw (world, picture, { plates }, u);
 
         // 2. what is bright, blurred: near and far
         auto put = [&u] (int i, float a, float b, float c, float d) { u[i][0] = a; u[i][1] = b; u[i][2] = c; u[i][3] = d; };
@@ -227,7 +257,7 @@ void RoadRenderer::run()
         put (1, f.speed / 90.0f, 1.55f, f.seconds, f.beat);
         device->draw (film, result, { picture, glowA, wideA }, u);
 
-        auto image = impl->freeImage (f.width, f.height);
+        auto image = freeImage (f.width, f.height);
         bool ok = false;
         {
             const juce::Image::BitmapData px (image, juce::Image::BitmapData::writeOnly);
@@ -238,9 +268,9 @@ void RoadRenderer::run()
         const auto took = (float) (juce::Time::getMillisecondCounterHiRes() - t0);
         ms = ms <= 0.0f || sinceChange < 2 ? took : ms + (took - ms) * 0.1f;
         {
-            const juce::ScopedLock sl (impl->lock);
-            impl->shown = image;
-            impl->status = { Status::State::running, card, {}, ms, k };
+            const juce::ScopedLock sl (lock);
+            shown = image;
+            status = { Status::State::running, card, {}, ms, k };
         }
         if (prepared <= 0.0f) prepared = (float) (juce::Time::getMillisecondCounterHiRes() - opened) * 0.001f;
         if (reportIn-- <= 0)
