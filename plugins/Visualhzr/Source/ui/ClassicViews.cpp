@@ -374,6 +374,7 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
     // a wide, low window (a strip along the top of the screen): the bars go beside the half-disc, which gets
     // the whole height
     const bool beside = area.getHeight() < 170.0f && area.getWidth() > area.getHeight() * 2.1f;
+    const bool tiny = ! beside && area.getHeight() < 84.0f;      // the correlation alone: the half-disc needs the rest
     if (beside)
     {
         const float discW = juce::jmin (area.getWidth() - 112.0f, (area.getHeight() - 14.0f) * 2.0f + 34.0f);
@@ -386,7 +387,7 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
     }
     else
     {
-        bars = area.removeFromBottom (juce::jlimit (42.0f, 52.0f, area.getHeight() * 0.17f));
+        bars = area.removeFromBottom (tiny ? 21.0f : juce::jlimit (42.0f, 52.0f, area.getHeight() * 0.17f));
         area.removeFromBottom (2.0f);
         widthText = area.withHeight (14.0f);
     }
@@ -434,6 +435,7 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
         g.setColour (gridStrong);
         g.strokePath (outer, juce::PathStrokeType (1.0f));
     }
+    auto letterBox = [&] (float angle) { return juce::Rectangle<float> (12.0f, 12.0f).withCentre (pointAt (angle, radius + 9.0f)); };
     struct Ray { float a; const char* name; bool centre; };
     for (const auto& ray : { Ray { hp, "-S", false }, Ray { q, "L", false }, Ray { 0.0f, "M", true }, Ray { -q, "R", false }, Ray { -hp, "+S", false } })
     {
@@ -477,14 +479,17 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
     }
 
     // ---- bars: correlation + balance --------------------------------------
-    auto drawBar = [&] (juce::Rectangle<float> row, const juce::String& left, const juce::String& right, const juce::String& name,
+    auto drawBar = [&] (juce::Rectangle<float> row, const juce::String& left, const juce::String& right, const juce::String& name, const juce::String& shortName,
                         float pos /* 0..1 */, juce::Colour col, const juce::String& value)
     {
         // the name and value above the track, never on it
         auto text = row.removeFromTop (juce::jmin (13.0f, row.getHeight() * 0.55f));
-        auto labelL = row.removeFromLeft (26.0f), labelR = row.removeFromRight (26.0f);
-        suite::draw::label (g, left, labelL, t.axis(), fs, juce::Justification::centred);
-        suite::draw::label (g, right, labelR, t.axis(), fs, juce::Justification::centred);
+        if (row.getWidth() > 90.0f)
+        {
+            auto labelL = row.removeFromLeft (26.0f), labelR = row.removeFromRight (26.0f);
+            suite::draw::label (g, left, labelL, t.axis(), fs, juce::Justification::centred);
+            suite::draw::label (g, right, labelR, t.axis(), fs, juce::Justification::centred);
+        }
         auto track = row.withSizeKeepingCentre (row.getWidth(), 6.0f);
         g.setColour (t[Role::grid]);
         g.fillRoundedRectangle (track, 3.0f);
@@ -499,22 +504,32 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
             g.setColour (col);
             g.fillRoundedRectangle (juce::Rectangle<float> (4.0f, juce::jmin (12.0f, row.getHeight())).withCentre ({ x, track.getCentreY() }), 1.5f);
         }
-        suite::draw::label (g, name + "  " + (sound ? value : juce::String ("--")), text, t.caption(), fs, juce::Justification::centred);
+        // the value is always whole: where there is no room, the name gives way
+        const auto now = (sound ? value : juce::String ("--")).toUpperCase();
+        suite::draw::label (g, suite::draw::fitting (suite::labelFont (fs), { name + "  " + now, shortName + "  " + now, now }, text.getWidth()),
+                            text, t.caption(), fs, juce::Justification::centred);
     };
 
-    auto row1 = bars.removeFromTop (bars.getHeight() * 0.5f);
+    auto row1 = tiny ? bars : bars.removeFromTop (bars.getHeight() * 0.5f);
     // the bars glide, the numbers are the measured ones: the same as in the blocks, the X-Y and the mini bar
     const auto& m = an.meters;
     const auto corrCol = m.correlation < 0.0f ? t[Role::bad] : (m.correlation < 0.3f ? t[Role::warn] : t[Role::good]);
-    drawBar (row1, "-1", "+1", "CORRELATION", (corrShown + 1.0f) * 0.5f, corrCol, (m.correlation >= 0.0f ? "+" : "") + juce::String (m.correlation, 2));
+    drawBar (row1, "-1", "+1", "CORRELATION", "CORR", (corrShown + 1.0f) * 0.5f, corrCol, (m.correlation >= 0.0f ? "+" : "") + juce::String (m.correlation, 2));
+    if (tiny) return;
     const auto bal = juce::jlimit (-12.0f, 12.0f, balShown);
-    drawBar (bars, "L", "R", "BALANCE", 0.5f + bal / 24.0f, std::abs (bal) > 3.0f ? t[Role::warn] : t[Role::beam],
+    drawBar (bars, "L", "R", "BALANCE", "BAL", 0.5f + bal / 24.0f, std::abs (bal) > 3.0f ? t[Role::warn] : t[Role::beam],
              (std::abs (m.balanceDb) < 0.05f ? juce::String ("0.0") : (m.balanceDb < 0 ? "L " : "R ") + juce::String (std::abs (m.balanceDb), 1)) + " dB");
 
     // width readout (top right of the disc area, or over the bars beside it)
     if (sound)
-        suite::draw::label (g, "WIDTH " + juce::String (juce::roundToInt (m.width * 100.0f)) + "%",
-                            widthText, t.caption(), fs, beside ? juce::Justification::centred : juce::Justification::centredRight);
+    {
+        const auto text = suite::draw::fitting (suite::labelFont (fs), { "WIDTH " + juce::String (juce::roundToInt (m.width * 100.0f)) + "%" }, widthText.getWidth());
+        const juce::Justification place = beside ? juce::Justification::centred : juce::Justification::centredRight;
+        const auto box = place.appliedToRectangle (juce::Rectangle<float> (suite::textWidth (suite::labelFont (fs), text), fs), widthText);
+        // in a small window the half-disc's letters may be on the same row
+        const bool free = beside || ! (box.intersects (letterBox (0.0f)) || box.intersects (letterBox (-q)));
+        if (free) suite::draw::label (g, text, widthText, t.caption(), fs, place);
+    }
 }
 
 //==============================================================================

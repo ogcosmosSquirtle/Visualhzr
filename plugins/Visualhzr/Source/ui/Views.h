@@ -36,6 +36,7 @@ public:
     /** "03 // SPECTRUM" in the corner.  Not on the Art monitor: a picture has its own captions there
         (its name is in the header that appears with the mouse). */
     virtual bool showsTitle() const      { return true; }
+    juce::String title() const;          // "03 // SPECTRUM", or as much of it as there is room for
     virtual bool traceCanCoverTitle() const   { return false; }       // then the title gets a plate behind it
     std::function<void (juce::PopupMenu&)> extendMenu;     // owner adds detach / remove ...
 

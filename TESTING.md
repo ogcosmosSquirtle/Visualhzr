@@ -45,6 +45,7 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] **Escolher a entrada**: menu da fonte → *Choose the input* → outro microfone ou interface: os medidores seguem logo. *Channels and sample rate...* mostra só entradas. Fechar e abrir a app: lembra-se da entrada.
 - [ ] **Entrada desligada a meio**: com um microfone USB ou uma interface escolhida, desligá-la: a linha de baixo diz "... is not connected: listening to ... instead". Voltar a ligá-la: a app volta a ela sozinha em poucos segundos. Abrir a app sem ela ligada: diz o mesmo e não esquece a escolha.
 - [ ] **Ficheiros de tema** (T): mudar uma cor e SAVE → aparece na lista com nome próprio, e o painel diz que guardou. EXPORT para o ambiente de trabalho; mudar outra cor, SAVE e IMPORT do ficheiro exportado → entra como "Nome 2" e o teu fica igual. IMPORT de um ficheiro qualquer (`.json` que não seja um tema) → diz que não é um tema. SAVE com o nome de outro tema teu, e DELETE → pedem um segundo clique; o apagado está no lixo do computador.
+- [ ] **Números sempre inteiros**: encolher a janela até ao mínimo, com o painel de temas aberto e fechado, e uma janela destacada até ao mínimo. Um valor aparece inteiro ou não aparece; nunca cortado ("+0." em vez de "+0.97").
 - [ ] **Microfone e fluidez**: com "Audio input" escolhido, abrir o seletor de temas (T) e mudar de página: continua fluido.
 - [ ] Mudar o dispositivo de saída do Windows enquanto captura: segue o novo dispositivo em ~1 s.
 

@@ -19,10 +19,12 @@ struct ScaleText
     ScaleText (juce::Graphics& gr, juce::Font f, float gapX = 5.0f, float gapY = 1.0f)
         : g (gr), font (std::move (f)), dx (gapX), dy (gapY) {}
 
-    /** `over`: a plate in this theme's colours behind it, for a text that sits on a trace. */
+    /** `over`: a plate in this theme's colours behind it, for a text that sits on a trace.
+        A number is there whole or not at all: cut, "-1.0" would read "0". */
     bool draw (const juce::String& text, juce::Rectangle<float> area, juce::Justification j, const suite::Theme* over = nullptr)
     {
         const auto box = j.appliedToRectangle (juce::Rectangle<float> (suite::textWidth (font, text), font.getHeight() * 0.8f), area);
+        if (box.getWidth() > area.getWidth() + 1.0f) return false;
         for (auto& t : taken) if (t.intersects (box)) return false;
         taken.push_back (box.expanded (dx, dy));
         if (over != nullptr)
@@ -71,11 +73,15 @@ juce::Rectangle<float> Display::glass() const
     return suite::draw::screenInner (getLocalBounds().toFloat().reduced (1.0f), theme());
 }
 
-static juce::String titleOf (ViewType v)   { return juce::String ((int) v + 1).paddedLeft ('0', 2) + " // " + viewNames()[(int) v]; }
+juce::String Display::title() const
+{
+    const auto number = juce::String ((int) type() + 1).paddedLeft ('0', 2), name = viewNames()[(int) type()].toUpperCase();
+    return suite::draw::fitting (suite::labelFont (smallText()), { number + " // " + name, name, number }, glass().getWidth() - 24.0f);
+}
 
 float Display::titleRight() const
 {
-    return glass().getX() + 12.0f + suite::textWidth (suite::labelFont (smallText()), titleOf (type()).toUpperCase());
+    return glass().getX() + 12.0f + suite::textWidth (suite::labelFont (smallText()), title());
 }
 
 juce::String Display::standbyText() const
@@ -197,7 +203,7 @@ void Display::paint (juce::Graphics& g)
     {
         if (traceCanCoverTitle())
             suite::draw::plate (g, titleArea.withRight (titleRight()).expanded (4.0f, 1.0f), t, 0.72f);
-        suite::draw::label (g, titleOf (type()), titleArea, t.caption(), smallText());
+        suite::draw::label (g, title(), titleArea, t.caption(), smallText());
     }
 
     if (an.frozen)
@@ -699,10 +705,12 @@ void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         for (float f : { 100.f, 1000.f, 10000.f, 20.f, 20000.f, 500.f, 5000.f, 50.f, 200.f, 2000.f })
         {
             const auto w = suite::textWidth (hz.font, hzText (f));
+            if (w + 3.0f > plot.getWidth()) continue;
             auto lr = juce::Rectangle<float> (w, 15.0f).withCentre ({ xForFreq (f, plot), plot.getBottom() + 9.0f });
             lr.setX (juce::jlimit (plot.getX() + 3.0f, juce::jmax (plot.getX() + 3.0f, plot.getRight() - w), lr.getX()));
             hz.draw (hzText (f), lr, juce::Justification::centred);
         }
+        gg.setFont (hz.font);
         float labelStep = step;
         while (plot.getHeight() * labelStep / (6.0f - floor) < fs + 2.0f && labelStep < 60.0f) labelStep *= 2.0f;
         for (float db = 0.0f; db >= floor; db -= labelStep)
@@ -759,9 +767,10 @@ void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         const auto tilt = juce::String (slope > 0 ? "+" : "") + juce::String (slope, 1);
         const auto row = plot.reduced (6.0f, 3.0f).removeFromTop (14.0f);
         auto text = "SLOPE " + tilt + " dB/OCT @ 1K";
-        if (suite::textWidth (font, text) > row.getWidth() * 0.8f) text = tilt + " dB/OCT";
+        if (suite::textWidth (font, text) > row.getWidth() * 0.8f) text = suite::draw::fitting (font, { tilt + " dB/OCT" }, row.getWidth());
         // on a plate: the grid's vertical lines ran through the letters
-        suite::draw::plate (g, row.withLeft (row.getRight() - suite::textWidth (font, text)).expanded (3.0f, 0.0f), t, 0.8f);
+        if (text.isNotEmpty())
+            suite::draw::plate (g, row.withLeft (row.getRight() - suite::textWidth (font, text)).expanded (3.0f, 0.0f), t, 0.8f);
         g.setFont (font);
         g.setColour (t.axis());
         g.drawText (text, row, juce::Justification::centredRight);
@@ -988,6 +997,10 @@ void LoudnessDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 
     if (got - first > 1)
     {
+        // (a value below the scale stays inside it: the line used to run over the time axis)
+        juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (plot.expanded (3.0f, 2.0f).toNearestInt());
+
         juce::Path st, mo, stLine;
         const auto dx = plot.getWidth() / (float) n;
         const auto x0 = plot.getRight() - dx * (float) got;
@@ -1018,18 +1031,18 @@ void LoudnessDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     g.setColour (t[Role::accent]);
     const float dash[] = { 5.0f, 4.0f };
     g.drawDashedLine (juce::Line<float> (plot.getX(), ty, plot.getRight(), ty), dash, 2, 1.2f);
-    const auto targetText = "target " + juce::String (target, 0);
     auto targetArea = juce::Rectangle<float> (plot.getX() + 6.0f, ty - 16.0f, 120.0f, 14.0f);
+    const auto targetText = suite::draw::fitting (suite::labelFont (fs), { "TARGET " + juce::String (target, 0), juce::String (target, 0) }, plot.getRight() - targetArea.getX());
 
     // integrated: its tag sits over its line, like the target's; in a narrow display they would share the same
     // place when the two are close, so the lower one goes under its line
-    const bool hasIntegrated = m.integrated > -70.0f;
     const auto iy = yFor (m.integrated);
     const auto font = suite::mono (fs, true);
     const auto text = "I " + juce::String (m.integrated, 1);
     const float w = suite::textWidth (font, text) + 8.0f;
+    const bool hasIntegrated = m.integrated > -70.0f && w < plot.getRight() - r.getX();
     auto tag = juce::Rectangle<float> (plot.getRight() - w, iy - 16.0f, w, 14.0f);
-    if (hasIntegrated && tag.expanded (4.0f, 0.0f).intersects (targetArea.withWidth (suite::textWidth (suite::labelFont (fs), targetText.toUpperCase()))))
+    if (hasIntegrated && tag.expanded (4.0f, 0.0f).intersects (targetArea.withWidth (suite::textWidth (suite::labelFont (fs), targetText))))
         (iy >= ty - 4.0f ? tag : targetArea).translate (0.0f, 18.0f);
 
     suite::draw::label (g, targetText, targetArea, suite::draw::readable (t[Role::accent], t[Role::screen]), fs);
@@ -1100,6 +1113,7 @@ void WaveformDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         {
             const float w = suite::textWidth (suite::mono (fs), text) + 6.0f;
             const auto box = juce::Rectangle<float> (fromRight ? topLeft.x - w : topLeft.x, topLeft.y, w, 13.0f);
+            if (box.getX() < r.getX() || box.getRight() > r.getRight()) return;       // whole, or not there
             suite::draw::plate (g, box, t, 0.7f);
             g.setColour (c);
             g.drawText (text, box, juce::Justification::centred, false);
