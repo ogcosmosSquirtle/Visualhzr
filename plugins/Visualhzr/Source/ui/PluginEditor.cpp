@@ -124,11 +124,11 @@ void VisualhzrEditor::onFrame()
     // the real work only happens on frames that are drawn
     const bool standby = settings.getBool (id::standby) && an.peekStandby();
 
-    // frame pacing by time, not by vblank count: a 144 Hz screen must not cost 144 paints/s
+    // a whole number of refreshes from one picture to the next: a 165 Hz screen neither costs 165 paints a
+    // second nor gets them unevenly
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
-    const auto interval = standby ? 90.0 : (settings.getInt (id::fps) <= 30 ? 28.0 : 12.0);   // vblank-jitter tolerant
-    if (! (standby != wasStandby) && t0 - lastDrawnMs < interval) return;
-    lastDrawnMs = t0;
+    pacer.follow (*this);
+    if (! pacer.due (t0, standby ? 11.0 : (settings.getInt (id::fps) <= 30 ? 30.0 : 60.0)) && standby == wasStandby) return;
     wasStandby = standby;
     ++frameIndex;
     const auto divider = 1u;
@@ -262,7 +262,7 @@ void VisualhzrEditor::paint (juce::Graphics& g)
 juce::Rectangle<int> VisualhzrEditor::diagBounds() const
 {
     const auto area = workspace.getBounds();
-    return { area.getX() + 14, area.getBottom() - 78, juce::jmin (450, area.getWidth() - 28), 64 };
+    return { area.getX() + 14, area.getBottom() - 112, juce::jmin (450, area.getWidth() - 28), 98 };
 }
 
 void VisualhzrEditor::paintOverChildren (juce::Graphics& g)
@@ -289,7 +289,9 @@ void VisualhzrEditor::paintOverChildren (juce::Graphics& g)
     g.setFont (suite::mono (11.0f));
     g.setColour (t[Role::screenText]);
     auto text = r.reduced (12.0f, 6.0f);
-    for (auto* line : { &l1, &l2, &l3 })
+    const auto scenes = suite::scene::Stage::report();
+    juce::String l4 = scenes.isEmpty() ? juce::String ("scenes: none") : scenes[0], l5 = scenes[1];
+    for (auto* line : { &l1, &l2, &l3, &l4, &l5 })
         g.drawText (*line, text.removeFromTop (17.0f), juce::Justification::centredLeft, true);
 }
 

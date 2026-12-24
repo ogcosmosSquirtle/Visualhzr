@@ -4,6 +4,7 @@
 #include <dsp/MeterEngine.h>
 #include <dsp/TempoKey.h>
 #include <cstdio>
+#include "RendererTests.h"
 
 using visualhzr::MeterEngine;
 
@@ -317,6 +318,42 @@ static void themeFiles()
 }
 
 /** The graphics-card test of Night Drive: it either draws the road, or says why it cannot and nothing breaks. */
+/** Pictures evenly apart on every kind of screen: refreshes that arrive up to 1.5 ms late, two minutes of each. */
+static void framePacing()
+{
+    std::printf ("\n--- rhythm of the pictures ---\n");
+    juce::Random random (7);
+    for (const bool told : { true, false })
+    for (const double hz : { 50.0, 59.94, 60.0, 75.0, 90.0, 100.0, 120.0, 144.0, 165.0, 180.0, 240.0, 360.0 })
+    {
+        suite::draw::FramePacer pacer;
+        if (told) pacer.setScreenHz (hz);
+        const double late = juce::jmin (1.5, 400.0 / hz);       // (up to 0.4 of a refresh on the fastest screens)
+        std::map<int, int> apart;               // refreshes from one picture to the next -> how often
+        const int refreshes = (int) (hz * 120.0);
+        int last = -1, pictures = 0;
+        for (int i = 0; i < refreshes; ++i)
+            if (pacer.due (1000.0 * i / hz + late * random.nextDouble(), 60.0) && i > 2 * (int) hz)
+            {
+                if (last >= 0) { ++apart[i - last]; ++pictures; }
+                last = i;
+            }
+        int most = 0;
+        for (const auto& [n, times] : apart) most = juce::jmax (most, times);
+        const auto name = juce::String (told ? "told " : "measured ") + juce::String (hz) + " Hz: " + juce::String (pictures / 118.0, 1) + " a second";
+        check (name.toRawUTF8(), 100.0 * (pictures - most) / juce::jmax (1, pictures), 0.0, 0.0);      // % out of rhythm
+        check ("   between 50 and 90 a second", pictures / 118.0, 70.0, 20.5);
+    }
+    // a busy computer: four refreshes in ten never arrive; the screen's rate is still found
+    for (const double hz : { 60.0, 120.0 })
+    {
+        suite::draw::FramePacer pacer;
+        for (int i = 0; i < (int) hz * 20; ++i)
+            if (random.nextDouble() > 0.4) pacer.due (1000.0 * i / hz + 1.0 * random.nextDouble(), 60.0);
+        check ("a busy computer: the screen's rate", pacer.hz(), hz, hz * 0.07);
+    }
+}
+
 static void gpuRoad()
 {
     using namespace suite;
@@ -355,7 +392,7 @@ static void gpuRoad()
             if (size.x == 400) last = road.latest();
         }
         const auto s = road.status();
-        std::printf ("%s: %s\n", any ? "any OpenGL 3.2" : "a real card only", gpu::RoadRenderer::report().toRawUTF8());
+        std::printf ("%s: %s\n", any ? "any, a pretend one too" : "a real card only", gpu::RoadRenderer::report().toRawUTF8());
         expect ("it draws, or says why not", s.state == S::running || (s.state == S::unavailable && s.why.isNotEmpty() && road.latest().isNull()));
         if (s.state != S::running) continue;
         expect ("every size asked for", sizes);
@@ -374,6 +411,20 @@ static void gpuRoad()
         expect ("a dark sky", sky > 0.01f && sky < 0.45f);
         expect ("the brake lights where they belong", redBelow > 20 && redAbove < 5);
     }
+    // a card that is no longer there (another computer, an external one unplugged): the first one is used instead
+    {
+        const auto cards = gpu::cards();
+        std::printf ("cards to choose from: %s\n", cards.isEmpty() ? "the system decides" : cards.joinIntoString (", ").toRawUTF8());
+        gpu::RoadRenderer road ("A card nobody has"), asked (cards.isEmpty() ? juce::String() : cards[cards.size() - 1]);
+        const auto until = juce::Time::getMillisecondCounterHiRes() + 60000.0;
+        for (auto* r : { &road, &asked })
+        {
+            r->submit (scene::roadFrame ({ 0.0f, 0.0f, 200.0f, 120.0f }, theme, in, st, 200, 120));
+            while (r->status().state == S::starting && juce::Time::getMillisecondCounterHiRes() < until) juce::Thread::sleep (5);
+        }
+        expect ("a missing card: another one, or says why not", road.status().state == S::running || road.status().why.isNotEmpty());
+        expect ("the card asked for is the one used", cards.isEmpty() || asked.status().card == cards[cards.size() - 1] || asked.status().state == S::unavailable);
+    }
     gpu::RoadRenderer::allowSoftware = false;
     // opened and closed at once, again and again (a window that only flashes by)
     for (int i = 0; i < 6; ++i) { gpu::RoadRenderer r; juce::Thread::sleep (i * 7); }
@@ -389,6 +440,8 @@ int main (int argc, char** argv)
     if (argc > 2 && juce::String (argv[1]) == "--keyscan") return keyScan (argc, argv);
     if (argc > 1 && juce::String (argv[1]) == "--tempo-precision") return tempoPrecision();
     if (argc > 1 && juce::String (argv[1]) == "--legibility") { legibility (true); return 0; }
+    if (argc > 1 && juce::String (argv[1]) == "--renderer") { bool ok = true; RendererTests::run (ok, argc > 2 ? juce::String (argv[2]).getDoubleValue() : 1.0); return ok ? 0 : 1; }
+    if (argc > 1 && juce::String (argv[1]) == "--rhythm") { framePacing(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--gpu") { gpuRoad(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--themes") { themeFiles(); return failures == 0 ? 0 : 1; }
     if (argc > 1) return analyseFiles (argc, argv);
@@ -983,7 +1036,9 @@ int main (int argc, char** argv)
         check ("and it has to last again to be said", secondsSaid (loud, 1.9, true, true, true), 0.0, 0.0);
     }
 
+    framePacing();
     gpuRoad();
+    { bool ok = true; RendererTests::run (ok); if (! ok) ++failures; }
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL TESTS PASSED" : "SOME TESTS FAILED", failures, failures == 1 ? "" : "s");
     return failures == 0 ? 0 : 1;
 }

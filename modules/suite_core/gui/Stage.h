@@ -1,0 +1,84 @@
+// A scene drawn on a thread of its own, so that a heavy one never holds up the meters.
+#pragma once
+
+namespace suite::gpu { class RoadRenderer; }
+
+namespace suite::scene
+{
+
+/**
+    A picture to draw into, on any thread.
+
+    JUCE's software renderer keeps one glyph cache for the whole program that is not made for two threads; here
+    every letter comes straight from its typeface instead (those have their own locks).
+*/
+class Canvas
+{
+public:
+    explicit Canvas (const juce::Image&);
+    std::unique_ptr<juce::LowLevelGraphicsContext> context;
+    juce::Graphics g;
+    JUCE_DECLARE_NON_COPYABLE (Canvas)
+};
+
+/**
+    Draws a theme's scene on its own thread.  The interface posts what to draw (the sound, the theme, the size)
+    with every frame and shows the latest finished picture; while a picture is being drawn, the newest job waits
+    and starts right after it.
+*/
+class Stage : private juce::Thread
+{
+public:
+    struct Job
+    {
+        Theme theme;
+        Input in;
+        int kind = 0;
+        juce::Rectangle<float> area;            // the scene's own coordinates
+        int width = 1, height = 1;              // pixels it is drawn at
+        int shownWidth = 0, shownHeight = 0;    // the finished picture's size (0: as drawn)
+        juce::Colour veil;                      // laid over it
+        juce::Image overlay;                    // ...and this (a software image), from its pixel `overlayAt` on: a display's glass
+        juce::Point<int> overlayAt;
+        bool background = false, characters = true;
+        bool argb = false;                      // the finished picture as ARGB (still opaque): what the graphics card takes as it is
+        std::shared_ptr<gpu::RoadRenderer> road;      // Night Drive's road by the graphics card
+    };
+
+    explicit Stage (const juce::String& name);
+    ~Stage() override;
+
+    void post (Job);                            // returns at once
+    /** Draws on the calling thread, once the picture under way is done: `with` gets the scene's state first. */
+    juce::Image paintNow (const Job&, const std::function<void (State&)>& with);
+    void withState (const std::function<void (State&)>&);      // between two pictures
+    void restart();                             // the scene starts over (a new size, another theme)
+
+    juce::Image latest (int* kind = nullptr) const;
+    bool takeNewPicture() noexcept              { return fresh.exchange (false); }
+    float lastMs() const noexcept               { return pictureMs.load(); }        // time the last picture took
+
+    /** For the diagnostics: what every stage of this program is doing, e.g. "art 940x150: 58 per second, 4.1 ms each". */
+    static juce::StringArray report();
+
+private:
+    void run() override;
+    juce::Image draw (const Job&);
+
+    juce::CriticalSection lock;                 // the job and the finished picture
+    juce::CriticalSection drawing;              // the state: one picture at a time
+    Job job;
+    bool hasJob = false;
+    juce::Image work, front, back;
+    int frontKind = -1;
+    State state;
+    std::atomic<bool> fresh { false }, resetRequested { false };
+    std::atomic<float> pictureMs { 0.0f };
+
+    // the last second, for the report
+    double windowStart = 0.0, windowMs = 0.0;
+    int windowCount = 0;
+    juce::String speed;                         // (guarded by `lock`)
+};
+
+} // namespace suite::scene

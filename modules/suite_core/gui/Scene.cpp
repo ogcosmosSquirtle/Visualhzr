@@ -291,7 +291,7 @@ namespace
     juce::Image gradientImage (const State& st, Rectangle<int> size, Colour top, Colour bottom, float bottomAt)
     {
         auto img = newImage (st, juce::Image::RGB, size, false);
-        juce::Graphics g (img);
+        Canvas gCanvas (img); auto& g = gCanvas.g;
         g.setGradientFill (juce::ColourGradient (top, 0.0f, 0.0f, bottom, 0.0f, (float) size.getHeight() * bottomAt, false));
         g.fillAll();
         return img;
@@ -977,7 +977,7 @@ namespace
             if (st.layer.getWidth() != lw || st.layer.getHeight() != lh)
                 st.layer = juce::Image (juce::Image::RGB, lw, lh, false, juce::SoftwareImageType());
             {
-                juce::Graphics lg (st.layer);
+                Canvas lgCanvas (st.layer); auto& lg = lgCanvas.g;
                 lg.addTransform (juce::AffineTransform::translation (-layerArea.getPosition()).scaled (hx, hy));
                 renderFighterWorld (lg, r, in, st, t, horizon, centre, ext, bg);
             }
@@ -985,7 +985,7 @@ namespace
             if (st.layer2.getWidth() != rw || st.layer2.getHeight() != rh)
                 st.layer2 = juce::Image (juce::Image::RGB, rw, rh, false, juce::SoftwareImageType());
             {
-                juce::Graphics rg (st.layer2);
+                Canvas rgCanvas (st.layer2); auto& rg = rgCanvas.g;
                 rg.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
                 rg.drawImageTransformed (st.layer, juce::AffineTransform::scale (1.0f / hx, 1.0f / hy)
                                                        .translated (layerArea.getPosition())
@@ -1006,7 +1006,7 @@ namespace
             if (st.layer.getWidth() != lw || st.layer.getHeight() != lh)
                 st.layer = juce::Image (juce::Image::RGB, lw, lh, false, juce::SoftwareImageType());
             {
-                juce::Graphics lg (st.layer);
+                Canvas lgCanvas (st.layer); auto& lg = lgCanvas.g;
                 lg.addTransform (juce::AffineTransform::translation (-layerArea.getPosition().toFloat()).scaled (k));
                 renderFighterWorld (lg, r, in, st, t, horizon, centre, ext, bg);
             }
@@ -1148,7 +1148,7 @@ namespace
         {
             st.bakedC = c;
             st.sky = newImage (st, juce::Image::RGB, r.toNearestInt(), false);
-            juce::Graphics bg2 (st.sky);
+            Canvas bg2Canvas (st.sky); auto& bg2 = bg2Canvas.g;
             bg2.fillAll (scr);
             bg2.setColour (c.withAlpha (0.045f));
             juce::RectangleList<float> dots;
@@ -1254,7 +1254,7 @@ namespace
     void makeHalftone (State& st, Rectangle<int> size, const Theme& t)
     {
         st.halftone = newImage (st, juce::Image::RGB, size, false);
-        juce::Graphics g (st.halftone);
+        Canvas gCanvas (st.halftone); auto& g = gCanvas.g;
         g.fillAll (t[Role::chassis]);
         const auto dot = t[Role::beamAlt].withAlpha (0.55f);
         const auto dot2 = t[Role::accent].withAlpha (0.45f);
@@ -2128,7 +2128,7 @@ namespace
             st.intruderImg = newImage (st, juce::Image::ARGB, sz, true);
         st.intruderImg.clear (sz);
         {
-            juce::Graphics lg (st.intruderImg);
+            Canvas lgCanvas (st.intruderImg); auto& lg = lgCanvas.g;
             lg.addTransform (juce::AffineTransform::translation (-r.getX(), -r.getY()));
             if (donkey)
             {
@@ -2213,7 +2213,7 @@ namespace
     void makeHills (State& st, Rectangle<int> size)
     {
         st.hills = newImage (st, juce::Image::ARGB, size, true);
-        juce::Graphics g (st.hills);
+        Canvas gCanvas (st.hills); auto& g = gCanvas.g;
         r3d::Camera cam;
         cam.view = size.withZeroOrigin().toFloat();
         if (size.getHeight() > size.getWidth())
@@ -3036,7 +3036,7 @@ namespace
         {
             st.towerGlowC = glowC;
             st.sky = gradientImage (st, r.toNearestInt(), deep, deep.interpolatedWith (glowC, 0.18f), 1.0f);
-            juce::Graphics gg (st.sky);
+            Canvas ggCanvas (st.sky); auto& gg = ggCanvas.g;
             const auto lr = st.sky.getBounds().toFloat();
             gg.setGradientFill (juce::ColourGradient (glowC.withAlpha (0.18f), lr.getCentreX(), lr.getHeight() * 0.62f,
                                                       glowC.withAlpha (0.0f), 0.0f, lr.getBottom(), true));
@@ -3185,7 +3185,7 @@ namespace
                 {
                     st.towerFog = newImage (st, juce::Image::ARGB, sz, true);
                     st.towerFogC = glowC;
-                    juce::Graphics fg (st.towerFog);
+                    Canvas fgCanvas (st.towerFog); auto& fg = fgCanvas.g;
                     const auto fr = sz.toFloat();
                     fg.setGradientFill (juce::ColourGradient (mist.withAlpha (0.0f), 0.0f, fr.getHeight() * 0.35f,
                                                               mist.withAlpha (0.34f), 0.0f, fr.getBottom(), false));
@@ -3212,7 +3212,7 @@ namespace
                     const float h = unit * (0.12f + 0.1f * hash (i * 9));
                     const float iw = bw * sx, ih = h * sy;
                     auto img = newImage (st, juce::Image::ARGB, Rectangle<float> (iw, ih).getSmallestIntegerContainer(), true);
-                    juce::Graphics bgfx (img);
+                    Canvas bgfxCanvas (img); auto& bgfx = bgfxCanvas.g;
                     const float cx = iw * 0.5f, cy = ih * 0.5f;
                     bgfx.setGradientFill (juce::ColourGradient (mist, cx, cy, mist.withAlpha (0.0f), cx, cy - ih * 0.5f, true));
                     bgfx.addTransform (juce::AffineTransform::scale (iw / ih, 1.0f, cx, cy));     // the round fade stretched flat
@@ -3979,7 +3979,7 @@ namespace
                 st.scopeFor = key;
                 st.scopeC = ckey;
                 st.scopeImg = juce::Image (juce::Image::RGB, juce::jmax (1, (int) key.getWidth()), juce::jmax (1, (int) key.getHeight()), true, juce::SoftwareImageType());
-                juce::Graphics sg (st.scopeImg);
+                Canvas sgCanvas (st.scopeImg); auto& sg = sgCanvas.g;
                 Baked::prepare (sg, st, r, key, bg);
                 if (! bg)
                 {
@@ -4330,7 +4330,7 @@ namespace
         {
             st.bakedC = t[Role::chassisEdge].interpolatedWith (hot, 0.5f);
             st.sky = gradientImage (st, r.toNearestInt(), dark.darker (0.4f), dark.interpolatedWith (hot, 0.08f), 1.0f);
-            juce::Graphics wg (st.sky);
+            Canvas wgCanvas (st.sky); auto& wg = wgCanvas.g;
             Path hex;
             const float hs = unit * 0.07f;
             const float hw = hs * 1.732f;
@@ -5028,7 +5028,7 @@ namespace
             for (int j = 0; j <= depth; ++j) grid.push_back ({ iso (0, (float) j, 0), iso ((float) bands, (float) j, 0) });
             g.setColour (ink.withAlpha (0.12f));
             fillSegments (g, grid, 0.8f);
-            juce::Graphics sg (st.sky);
+            Canvas sgCanvas (st.sky); auto& sg = sgCanvas.g;
             sg.addTransform (juce::AffineTransform::translation (-r.getX(), -r.getY()));
             sg.setColour (ink.withAlpha (0.12f));
             fillSegments (sg, grid, 0.8f);
@@ -5278,7 +5278,7 @@ namespace
     juce::Image makeSkyline (const State& st, int w, int h, Colour body, Colour lit)
     {
         auto img = newImage (st, juce::Image::ARGB, { w, h }, true);
-        juce::Graphics g (img);
+        Canvas gCanvas (img); auto& g = gCanvas.g;
         float x = 0.0f;
         for (int i = 0; x < (float) w; ++i)
         {
@@ -5688,369 +5688,540 @@ namespace
         juce::ignoreUnused (wide);
     }
 
-    /** The cockpit around the windscreen: pillars, mirror, dice, dashboard, gauges, wheel, radio. */
-    void paintDashboard (juce::Graphics&, Rectangle<float>, const Theme&, const Input&, State&, bool bg);
+    /** Where everything inside the car stands: one place, for what the graphics card draws and for what is drawn
+        here, so that the needles, the figures and the spectrum fall exactly on it either way.  In pixels; `y01` and
+        friends of the dashboard are in heights of its own picture (`dash`). */
+    struct Cabin
+    {
+        Rectangle<float> dash;                  // a tall window: wider than the window, the radio side runs off it
+        Point<float> dials[2], wheel;
+        float dial = 0.0f, rim = 0.0f;          // radii
+        bool beside = false;                    // dials too small to hold a figure: it stands on a little display beside them
+        Rectangle<float> figures[2], radio, mirror;
+        Point<float> hang, die[2];              // the dice: where they hang from, and each one's middle
+        float dieAngle[2] {}, dieSize = 0.0f;
+        bool bonnet = false;
+        Point<float> crown; float rise = 0.0f;  // the bonnet's front edge, and how far down to the dashboard
+        float lip = 0.0f;                       // the dashboard's lip in its middle
+    };
 
+    Cabin cabinOf (Rectangle<float> r, const State& st)
+    {
+        const float W = r.getWidth(), H = r.getHeight();
+        Cabin c;
+        c.dash = r;
+        c.bonnet = H > W * 0.8f;
+        if (c.bonnet)
+        {
+            // a tall window: the dashboard keeps its landscape shape, drawn wider than the window and centred on the
+            // dials and the wheel, so that they stay big enough to read
+            const float Wv = W / juce::jlimit (0.34f, 0.6f, 0.34f + (W / H - 0.2f) * 0.6f), Hv = Wv * 0.62f;
+            c.dash = { r.getX() + W * 0.5f - Wv * 0.34f, r.getBottom() - Hv, Wv, Hv };
+        }
+        const auto& d = c.dash;
+        const float h = d.getHeight(), wide = d.getWidth() / h;
+        auto at = [&] (float x, float y) { return Point<float> (d.getX() + x * h, d.getY() + y * h); };
+        const float apart = juce::jmin (0.1f * wide, 0.215f);
+        c.dial = 0.095f * h;
+        c.beside = c.dial < 28.0f;
+        for (int i = 0; i < 2; ++i)
+        {
+            const float side = i == 0 ? -1.0f : 1.0f;
+            c.dials[i] = at (0.34f * wide + side * apart, 0.860f);
+            c.figures[i] = Rectangle<float> (0.44f * h, 0.112f * h).withCentre (at (0.34f * wide + side * 0.86f, 0.860f));
+        }
+        c.radio = Rectangle<float> (0.2f * wide * h, 0.11f * h).withCentre (at (0.72f * wide, 0.868f));
+        c.wheel = at (0.34f * wide, 1.262f);
+        c.rim = 0.587f * h;
+        c.lip = at (0.0f, 0.750f).y;
+        // the mirror and the dice: sizes from a landscape height, so a tall window gets normal ones
+        const float Hs = juce::jmin (H, W * 0.75f);
+        c.mirror = Rectangle<float> (W * 0.2f, Hs * 0.075f).withCentre ({ r.getX() + W * 0.56f, r.getY() + H * 0.05f + Hs * 0.05f });
+        c.hang = { c.mirror.getCentreX() - W * 0.06f, c.mirror.getBottom() };
+        // in a tall window they hang lower and bigger, down into the view, instead of hiding at the top
+        const bool low = H > W * 1.3f;
+        const float len = low ? W * 0.34f : Hs * 0.12f;
+        c.dieSize = low ? W * 0.1f : Hs * 0.045f;
+        for (int i = 0; i < 2; ++i)
+        {
+            const float a = st.dice * (1.0f + 0.25f * (float) i) + (i == 0 ? -0.08f : 0.1f);
+            c.dieAngle[i] = a;
+            c.die[i] = c.hang + Point<float> (std::sin (a), std::cos (a)) * (len * (i == 0 ? 1.0f : 0.8f) + c.dieSize * 0.5f);
+        }
+        c.rise = juce::jmax (h * 0.07f, (H - h) * 0.17f);
+        c.crown = { r.getX() + W * 0.56f, at (0.0f, 0.7f).y - c.rise };
+        return c;
+    }
+
+    /** The shift lights flash at the limit. */
+    bool shiftFlash (const Input& in, const State& st)  { return (st.rpm > 6.4f || in.clip) && std::fmod (draw::animClock (in.seconds) * 10.0f, 1.0f) < 0.5f; }
+    /** How near the car behind us is, 0..1. */
+    float carBehind (const Input& in)                   { return 0.5f + 0.5f * std::sin (draw::animClock (in.seconds) * 0.3f); }
+
+    void paintDashboard (juce::Graphics&, Rectangle<float>, const Cabin&, const Theme&, const Input&, State&, bool card);
+
+    /** The cockpit around the windscreen: pillars, mirror, dice, dashboard, gauges, wheel, radio.  When the graphics
+        card drew the picture (`st.world`), everything solid is in it already: only the instruments are drawn here. */
     void paintCockpit (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st)
     {
+        const auto cab = cabinOf (r, st);
+        if (st.world.isValid())
+        {
+            paintDashboard (g, r, cab, t, in, st, true);
+            return;
+        }
         const float W = r.getWidth(), H = r.getHeight(), X = r.getX(), Y = r.getY();
         const auto trim = Colour (0xff0b0c0f), trimHi = Colour (0xff23252b);
 
         // roof and A-pillars
-        Path frame;
-        frame.addRectangle (X, Y, W, H * 0.05f);
-        frame.startNewSubPath (X, Y); frame.lineTo (X + W * 0.11f, Y); frame.lineTo (X + W * 0.025f, Y + H * 0.66f); frame.lineTo (X, Y + H * 0.66f); frame.closeSubPath();
-        frame.startNewSubPath (X + W, Y); frame.lineTo (X + W * 0.89f, Y); frame.lineTo (X + W * 0.975f, Y + H * 0.66f); frame.lineTo (X + W, Y + H * 0.66f); frame.closeSubPath();
-        g.setColour (trim);
-        g.fillPath (frame);
-        g.setColour (trimHi);
-        g.strokePath (frame, juce::PathStrokeType (1.0f));
+        {
+            const float in0 = W * 0.112f, in1 = W * 0.022f, foot = Y + H * 0.66f, top = Y + H * 0.05f, round_ = juce::jmin (W, H) * 0.05f;
+            Path glass;                 // the windscreen's opening; what is around it is the trim
+            glass.startNewSubPath (X + in1, foot);
+            glass.lineTo (X + in0 - (in0 - in1) * 0.10f, top + (foot - top) * 0.10f);
+            glass.quadraticTo (X + in0, top, X + in0 + round_, top);
+            glass.lineTo (X + W - in0 - round_, top);
+            glass.quadraticTo (X + W - in0, top, X + W - in0 + (in0 - in1) * 0.10f, top + (foot - top) * 0.10f);
+            glass.lineTo (X + W - in1, foot);
+            Path frame (glass);
+            frame.lineTo (X + W, foot); frame.lineTo (X + W, Y); frame.lineTo (X, Y); frame.lineTo (X, foot);
+            frame.closeSubPath();
+            g.setColour (trim);
+            g.fillPath (frame);
+            // the edge: soft, catching the lamps as they pass over
+            const float lamp = 0.5f + 0.5f * std::cos (st.travelled / 42.0f * juce::MathConstants<float>::twoPi);
+            g.setColour (trimHi.interpolatedWith (Colour (0xffc87a30), 0.10f + 0.25f * lamp * lamp * lamp));
+            g.strokePath (glass, juce::PathStrokeType (1.4f));
+        }
 
         // rear-view mirror: the road behind, with a car's headlights following us
-        // sizes from a landscape reference height, so a tall window gets a normal mirror and dice
-        const float Hs = juce::jmin (H, W * 0.75f);
-        const auto mirror = Rectangle<float> (W * 0.2f, Hs * 0.075f).withCentre ({ X + W * 0.56f, Y + H * 0.05f + Hs * 0.05f });
-        g.setColour (trim);
-        g.fillRect (Rectangle<float> (W * 0.012f, mirror.getY() - Y).withPosition (mirror.getCentreX() - W * 0.006f, Y));
-        g.fillRoundedRectangle (mirror.expanded (3.0f), Hs * 0.03f);
         {
+            const auto& mirror = cab.mirror;
+            const float mh = mirror.getHeight();
+            g.setColour (trim);
+            g.fillRect (Rectangle<float> (W * 0.012f, mirror.getY() - Y).withPosition (mirror.getCentreX() - W * 0.006f, Y));
+            g.fillRoundedRectangle (mirror.expanded (3.0f), mh * 0.4f);
+            {
+                juce::Graphics::ScopedSaveState s (g);
+                g.reduceClipRegion (mirror.toNearestInt());
+                g.setGradientFill (juce::ColourGradient (Colour (0xff141020), 0.0f, mirror.getY(), Colour (0xff050507), 0.0f, mirror.getBottom(), false));
+                g.fillRect (mirror);
+                const float follow = carBehind (in);
+                for (float side : { -1.0f, 1.0f })
+                {
+                    const auto p = Point<float> (mirror.getCentreX() + side * mirror.getWidth() * 0.07f * (0.6f + follow) + st.steer * 6.0f, mirror.getCentreY() + mh * 0.15f);
+                    const float rr = mh * (0.12f + 0.1f * follow);
+                    g.setGradientFill (juce::ColourGradient (Colour (0xfffff6e0), p, Colour (0x00fff6e0), p.translated (rr * 2.5f, 0.0f), true));
+                    g.fillEllipse (Rectangle<float> (rr * 5.0f, rr * 5.0f).withCentre (p));
+                }
+            }
+            g.setColour (trimHi);
+            g.drawRoundedRectangle (mirror.expanded (3.0f), mh * 0.4f, 1.2f);
+        }
+
+        // the dice hanging from it
+        for (int i = 0; i < 2; ++i)
+        {
+            const float a = cab.dieAngle[i], d = cab.dieSize;
+            const auto top = cab.die[i] - Point<float> (std::sin (a), std::cos (a)) * (d * 0.5f);
+            g.setColour (Colour (0xff111111));
+            g.drawLine ({ cab.hang, top }, 1.0f);
             juce::Graphics::ScopedSaveState s (g);
-            g.reduceClipRegion (mirror.toNearestInt());
-            g.setGradientFill (juce::ColourGradient (Colour (0xff141020), 0.0f, mirror.getY(), Colour (0xff050507), 0.0f, mirror.getBottom(), false));
-            g.fillRect (mirror);
-            const float follow = 0.5f + 0.5f * std::sin (draw::animClock (in.seconds) * 0.3f);
+            g.addTransform (juce::AffineTransform::rotation (-a * 0.7f + (float) i * 0.5f, cab.die[i].x, cab.die[i].y));
+            const auto die = Rectangle<float> (d, d).withCentre (cab.die[i]);
+            const auto fur = i == 0 ? t[Role::accent] : juce::Colour (0xfff2f2ee);
+            g.setColour (fur);
+            g.fillRoundedRectangle (die, d * 0.25f);
+            g.setColour (fur.darker (0.4f));
+            g.drawRoundedRectangle (die, d * 0.25f, 1.0f);
+            g.setColour (i == 0 ? juce::Colours::white : juce::Colours::black);
+            const float pr = d * 0.14f;
+            for (auto q : { Point<float> (0.25f, 0.25f), Point<float> (0.5f, 0.5f), Point<float> (0.75f, 0.75f), Point<float> (0.75f, 0.25f), Point<float> (0.25f, 0.75f) })
+                if (i == 0 || juce::exactlyEqual (q.x, q.y))
+                    g.fillEllipse (Rectangle<float> (pr, pr).withCentre ({ die.getX() + q.x * d, die.getY() + q.y * d }));
+        }
+
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (r.toNearestInt());
+        if (cab.bonnet)
+        {
+            // the bonnet, between the road and the dash: wide and nearly flat, its front edge a gentle
+            // curve, two ridges running to it, the street lights sliding over it towards us
+            const float rise = cab.rise, crownX = cab.crown.x, crownY = cab.crown.y, dashTop = crownY + rise, sideY = crownY + rise * 0.22f;
+            Path edge;
+            edge.startNewSubPath (X - 2.0f, sideY);
+            edge.quadraticTo (crownX, crownY - rise * 0.2f, X + W + 2.0f, sideY);
+            Path bon (edge);
+            bon.lineTo (X + W + 2.0f, Y + H);
+            bon.lineTo (X - 2.0f, Y + H);
+            bon.closeSubPath();
+            g.setColour (Colour (0xff0d0e13));
+            g.fillPath (bon);
+            juce::Graphics::ScopedSaveState sb (g);
+            g.reduceClipRegion (bon);
+            // the sky in the paint: a pale band just behind the front edge, fading down in steps
+            for (int k = 0; k < 4; ++k)
+            {
+                g.setColour (Colour (0xff272a36).withAlpha (0.55f - 0.12f * (float) k));
+                g.strokePath (edge, juce::PathStrokeType (rise * 0.08f + 1.0f), juce::AffineTransform::translation (0.0f, rise * (0.05f + 0.08f * (float) k)));
+            }
+            // two ridges from the windscreen to the front edge
             for (float side : { -1.0f, 1.0f })
             {
-                const auto p = Point<float> (mirror.getCentreX() + side * mirror.getWidth() * 0.07f * (0.6f + follow) + st.steer * 6.0f,
-                                             mirror.getCentreY() + mirror.getHeight() * 0.15f);
-                const float rr = mirror.getHeight() * (0.12f + 0.1f * follow);
-                g.setGradientFill (juce::ColourGradient (Colour (0xfffff6e0), p, Colour (0x00fff6e0), p.translated (rr * 2.5f, 0.0f), true));
-                g.fillEllipse (Rectangle<float> (rr * 5.0f, rr * 5.0f).withCentre (p));
+                Path ridge;
+                ridge.startNewSubPath (crownX + side * W * 0.34f, Y + H);
+                ridge.quadraticTo (crownX + side * W * 0.2f, dashTop - rise * 0.3f, crownX + side * W * 0.14f, crownY - rise * 0.02f);
+                g.setColour (Colour (0x22c8d0e6));
+                g.strokePath (ridge, juce::PathStrokeType (1.0f));
             }
-        }
-        g.setColour (trimHi);
-        g.drawRoundedRectangle (mirror.expanded (3.0f), Hs * 0.03f, 1.2f);
-
-        // fuzzy dice hanging from the mirror
-        {
-            const auto pivot = Point<float> (mirror.getCentreX() - mirror.getWidth() * 0.3f, mirror.getBottom() + 3.0f);
-            // in a tall window they hang lower and bigger, down into the view, instead of hiding at the top
-            const bool tallCab = H > W * 1.3f;
-            const float len = tallCab ? W * 0.34f : Hs * 0.12f, d = tallCab ? W * 0.1f : Hs * 0.045f;
-            for (int i = 0; i < 2; ++i)
+            // street lights: an orange streak sliding from the front edge down to the windscreen
+            for (int k = 0; k < 2; ++k)
             {
-                const float a = st.dice * (1.0f + 0.25f * (float) i) + (i == 0 ? -0.08f : 0.1f);
-                const auto end = pivot + Point<float> (std::sin (a), std::cos (a)) * (len * (i == 0 ? 1.0f : 0.8f));
-                g.setColour (Colour (0xff111111));
-                g.drawLine ({ pivot, end }, 1.0f);
-                juce::Graphics::ScopedSaveState s (g);
-                g.addTransform (juce::AffineTransform::rotation (a * 0.7f + (float) i * 0.5f, end.x, end.y + d * 0.5f));
-                const auto die = Rectangle<float> (d, d).withCentre (end.translated (0.0f, d * 0.5f));
-                const auto fur = i == 0 ? t[Role::accent] : juce::Colour (0xfff2f2ee);
-                g.setColour (fur);
-                g.fillRoundedRectangle (die, d * 0.25f);
-                g.setColour (fur.darker (0.4f));
-                g.drawRoundedRectangle (die, d * 0.25f, 1.0f);
-                g.setColour (i == 0 ? juce::Colours::white : juce::Colours::black);
-                const int pips = i == 0 ? 5 : 3;
-                const float pr = d * 0.14f;
-                std::vector<Point<float>> at;
-                if (pips == 5) at = { { 0.25f, 0.25f }, { 0.75f, 0.25f }, { 0.5f, 0.5f }, { 0.25f, 0.75f }, { 0.75f, 0.75f } };
-                else at = { { 0.25f, 0.25f }, { 0.5f, 0.5f }, { 0.75f, 0.75f } };
-                for (auto q : at) g.fillEllipse (Rectangle<float> (pr, pr).withCentre ({ die.getX() + q.x * d, die.getY() + q.y * d }));
+                const float ph = std::fmod (st.travelled / 32.0f + 0.5f * (float) k, 1.0f);
+                const float y = crownY + rise * (0.1f + 1.0f * ph);
+                const float a = std::sin (ph * juce::MathConstants<float>::pi) * 0.13f;
+                g.setColour (Colour (0xffffb45a).withAlpha (a));
+                g.fillRect (Rectangle<float> (W * (0.3f + 0.5f * ph), juce::jmax (1.0f, rise * 0.03f)).withCentre ({ crownX - st.steer * W * 0.05f, y }));
             }
+            // the front edge catching our own headlights
+            g.setColour (Colour (0x48d8dcea));
+            g.strokePath (edge, juce::PathStrokeType (1.2f));
         }
-
-        // a tall window: the dashboard keeps its landscape proportions, along the bottom
-        if (H > W * 0.8f)
-        {
-            // a tall window: the dashboard keeps its landscape shape, drawn wider than the window and
-            // centred on the instrument cluster and the wheel (the radio side is cropped), so the gauges
-            // stay big enough to read
-            const float Wv = W / juce::jlimit (0.34f, 0.6f, 0.34f + (W / H - 0.2f) * 0.6f), Hv = Wv * 0.62f;
-            const auto virt = Rectangle<float> (X + W * 0.5f - Wv * 0.34f, r.getBottom() - Hv, Wv, Hv);   // the cluster centred
-            juce::Graphics::ScopedSaveState ss (g);
-            g.reduceClipRegion (r.toNearestInt());
-            {
-                // the bonnet, between the road and the dash: wide and nearly flat, its front edge a gentle
-                // curve, two ridges running to it, the street lights sliding over it towards us
-                const float dashTop = virt.getY() + Hv * 0.7f;
-                const float rise = juce::jmax (Hv * 0.07f, (H - Hv) * 0.17f);
-                const float crownX = X + W * 0.56f, crownY = dashTop - rise, sideY = crownY + rise * 0.22f;
-                Path edge;
-                edge.startNewSubPath (X - 2.0f, sideY);
-                edge.quadraticTo (crownX, crownY - rise * 0.2f, X + W + 2.0f, sideY);
-                Path bon (edge);
-                bon.lineTo (X + W + 2.0f, Y + H);
-                bon.lineTo (X - 2.0f, Y + H);
-                bon.closeSubPath();
-                g.setColour (Colour (0xff0d0e13));
-                g.fillPath (bon);
-                juce::Graphics::ScopedSaveState sb (g);
-                g.reduceClipRegion (bon);
-                // the sky in the paint: a pale band just behind the front edge, fading down in steps
-                for (int k = 0; k < 4; ++k)
-                {
-                    g.setColour (Colour (0xff272a36).withAlpha (0.55f - 0.12f * (float) k));
-                    g.strokePath (edge, juce::PathStrokeType (rise * 0.08f + 1.0f), juce::AffineTransform::translation (0.0f, rise * (0.05f + 0.08f * (float) k)));
-                }
-                // two ridges from the windscreen to the front edge
-                for (float side : { -1.0f, 1.0f })
-                {
-                    Path ridge;
-                    ridge.startNewSubPath (crownX + side * W * 0.34f, Y + H);
-                    ridge.quadraticTo (crownX + side * W * 0.2f, dashTop - rise * 0.3f, crownX + side * W * 0.14f, crownY - rise * 0.02f);
-                    g.setColour (Colour (0x22c8d0e6));
-                    g.strokePath (ridge, juce::PathStrokeType (1.0f));
-                }
-                // street lights: an orange streak sliding from the front edge down to the windscreen
-                for (int k = 0; k < 2; ++k)
-                {
-                    const float ph = std::fmod (st.travelled / 32.0f + 0.5f * (float) k, 1.0f);
-                    const float y = crownY + rise * (0.1f + 1.0f * ph);
-                    const float a = std::sin (ph * juce::MathConstants<float>::pi) * 0.13f;
-                    g.setColour (Colour (0xffffb45a).withAlpha (a));
-                    g.fillRect (Rectangle<float> (W * (0.3f + 0.5f * ph), juce::jmax (1.0f, rise * 0.03f)).withCentre ({ crownX - st.steer * W * 0.05f, y }));
-                }
-                // the front edge catching our own headlights
-                g.setColour (Colour (0x48d8dcea));
-                g.strokePath (edge, juce::PathStrokeType (1.2f));
-            }
-            paintDashboard (g, virt, t, in, st, false);      // (the cockpit is never drawn in the background layer)
-        }
-        else
-            paintDashboard (g, r, t, in, st, false);
+        paintDashboard (g, r, cab, t, in, st, false);
     }
 
-    void paintDashboard (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
+    constexpr float vuFrom = pi * 0.8f, vuTo = pi * 2.2f;
+    float vuAngle (float vu)            // a real VU scale is linear in voltage
     {
-        const float W = r.getWidth(), H = r.getHeight(), X = r.getX(), Y = r.getY();
-        const auto glowC = t[Role::beam], needleC = t[Role::accent], tickC = t[Role::screenText];
-        const float dashTop = Y + H * 0.7f;
-        const float gr = H * 0.095f;
-        const float cx2 = X + W * 0.72f;
-        const auto cA = Point<float> (X + W * 0.24f, Y + H * 0.85f), cB = Point<float> (X + W * 0.44f, Y + H * 0.85f);
-        auto vuPos = [] (float vu)        // a real VU scale is linear in voltage
-        {
-            const float g0 = std::pow (10.0f, -20.0f / 20.0f), g1 = std::pow (10.0f, 3.0f / 20.0f);
-            return juce::jlimit (-0.03f, 1.03f, (std::pow (10.0f, vu / 20.0f) - g0) / (g1 - g0));
-        };
-        const float a0 = pi * 0.8f, a1 = pi * 2.2f;
-        auto angleOf = [&] (float v) { return a0 + (a1 - a0) * vuPos (v); };
-        const auto radio = Rectangle<float> (W * 0.2f, H * 0.12f).withCentre ({ X + W * 0.72f, Y + H * 0.84f });
+        const float g0 = std::pow (10.0f, -20.0f / 20.0f), g1 = std::pow (10.0f, 3.0f / 20.0f);
+        return vuFrom + (vuTo - vuFrom) * juce::jlimit (-0.03f, 1.03f, (std::pow (10.0f, vu / 20.0f) - g0) / (g1 - g0));
+    }
 
-        // the still parts (dash, stitching, vents, buttons, the dials' faces and the radio's frame) are made
-        // once per size and colours, at the pixels they are shown at: drawn every frame they were 40 % of
-        // this scene (the dash's gradient, the dashed stitching rebuilt each time, every tick and number)
+    /** The scale of one dial: the red arc over 0 .. +3, the ticks and the numbers. */
+    void paintDialScale (juce::Graphics& g, Point<float> c, float gr, Colour ink, bool left)
+    {
+        const Colour hot (0xffff3a30);
+        Path red;
+        red.addCentredArc (c.x, c.y, gr * 0.9f, gr * 0.9f, 0.0f, vuAngle (0.0f) + pi * 0.5f, vuAngle (3.0f) + pi * 0.5f, true);
+        g.setColour (hot.withAlpha (0.85f));
+        g.strokePath (red, juce::PathStrokeType (gr * 0.07f));
+        g.setFont (sans (juce::jmax (6.5f, gr * 0.16f), false));
+        for (int m : { -20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3 })
         {
-            const auto area = Rectangle<float> (X, Y + H * 0.6f, W, H * 0.4f);
+            const float a = vuAngle ((float) m);
+            const auto dir = Point<float> (std::cos (a), std::sin (a));
+            const bool major = m == -20 || m == -10 || m == -5 || m == 0 || m == 3;
+            g.setColour ((m > 0 ? hot : ink).withAlpha (major ? 0.95f : 0.6f));
+            g.drawLine ({ c + dir * (gr * (major ? 0.74f : 0.82f)), c + dir * (gr * 0.95f) }, major ? 1.5f : 1.0f);
+            if (major && gr > 22.0f)
+                g.drawText (m > 0 ? "+" + juce::String (m) : juce::String (m), Rectangle<float> (gr * 0.44f, gr * 0.22f).withCentre (c + dir * (gr * 0.56f)), juce::Justification::centred, false);
+        }
+        if (gr <= 20.0f) return;
+        g.setColour (ink.withAlpha (0.8f));
+        g.setFont (sans (juce::jmax (7.0f, gr * 0.18f), false));
+        g.drawText (left ? "VU L" : "VU R", Rectangle<float> (gr * 1.4f, gr * 0.3f).withCentre (c.translated (0.0f, gr * 0.3f)), juce::Justification::centred, false);
+    }
+
+    /** Leather and soft plastic: every point a little lighter or darker than its neighbour, only where something is drawn. */
+    void addGrain (juce::Image& img, float amount)
+    {
+        juce::Image::BitmapData px (img, juce::Image::BitmapData::readWrite);
+        for (int y = 0; y < px.height; ++y)
+        {
+            auto* p = reinterpret_cast<juce::PixelARGB*> (px.getLinePointer (y));
+            for (int x = 0; x < px.width; ++x, ++p)
+            {
+                if (p->getAlpha() == 0) continue;
+                const float k = 1.0f + amount * (hash (x * 7919 + y * 104729) - 0.5f + 0.7f * (hash ((x / 2) * 6151 + (y / 2) * 24593) - 0.5f));
+                const auto a = p->getAlpha();
+                auto part = [&] (juce::uint8 v) { return (juce::uint8) juce::jlimit (0, (int) a, juce::roundToInt ((float) v * k)); };
+                p->setARGB (a, part (p->getRed()), part (p->getGreen()), part (p->getBlue()));
+            }
+        }
+    }
+
+    /** The dashboard's solid parts, drawn once per size: the leather pad with its stitched lip, the metal strip with a
+        line of light under it, the hood over the dials, the console with its vents and knobs. */
+    void bakeDashboard (juce::Graphics& g, const Cabin& cab, Colour light)
+    {
+        const auto& d = cab.dash;
+        const float h = d.getHeight(), X = d.getX(), Y = d.getY(), W = d.getWidth(), wide = W / h;
+        auto at = [&] (float x, float y) { return Point<float> (X + x * h, Y + y * h); };
+        auto lipLine = [&] (float down)
+        {
+            Path p;
+            for (int i = 0; i <= 24; ++i)
+            {
+                const float u = (float) i / 24.0f, q = at (u * wide, 0.750f + 0.045f * (u - 0.5f) * (u - 0.5f) + down).y;
+                if (i == 0) p.startNewSubPath (X - 2.0f, q); else p.lineTo (X + W * u + (i == 24 ? 2.0f : 0.0f), q);
+            }
+            return p;
+        };
+        auto below = [&] (Path p) { p.lineTo (X + W + 2.0f, Y + h + 2.0f); p.lineTo (X - 2.0f, Y + h + 2.0f); p.closeSubPath(); return p; };
+        auto fade = [&] (Colour a, float ya, Colour b, float yb) { g.setGradientFill (juce::ColourGradient (a, 0.0f, Y + ya * h, b, 0.0f, Y + yb * h, false)); };
+        const float line = juce::jmax (1.0f, h * 0.003f);
+
+        // the pad: lit from the windscreen, darker towards us, its lip rounding down
+        g.saveState();
+        {
+            Path pad;
+            pad.addRectangle (X - 2.0f, Y + 0.688f * h, W + 4.0f, 0.4f * h);
+            fade (Colour (0xff2c282c), 0.688f, Colour (0xff17151a), 0.752f);
+            g.fillPath (pad);
+            // the slot along the windscreen that keeps it clear
+            g.setColour (Colour (0xff050506));
+            g.fillRoundedRectangle (X + W * 0.06f, Y + 0.6985f * h, W * 0.88f, juce::jmax (1.0f, 0.005f * h), 1.0f);
+            fade (Colour (0xff26232a), 0.752f, Colour (0xff0a090c), 0.800f);
+            g.fillPath (below (lipLine (0.006f)));
+            g.setColour (Colour (0x30d8c8d8));
+            g.strokePath (lipLine (0.006f), juce::PathStrokeType (line));
+        }
+        // two rows of stitches along it
+        for (float down : { 0.0150f, 0.0235f })
+        {
+            Path dashes;
+            const float on = juce::jmax (2.0f, 0.0105f * h), off = juce::jmax (1.5f, 0.0055f * h);
+            const float steps[] = { on, off };
+            juce::PathStrokeType (juce::jmax (1.0f, 0.0028f * h)).createDashedStroke (dashes, lipLine (down), steps, 2);
+            g.setColour (Colour (0xffc8b8b0).interpolatedWith (light, 0.45f).withAlpha (0.55f));
+            g.fillPath (dashes);
+        }
+        g.restoreState();
+
+        // the strip of brushed metal, the line of light, and the soft front below it
+        fade (Colour (0xff3a3c42), 0.782f, Colour (0xff17181c), 0.856f);
+        g.fillPath (below (lipLine (0.032f)));
+        g.setColour (Colour (0xff050506));
+        g.strokePath (lipLine (0.032f), juce::PathStrokeType (line * 1.6f));
+        for (int k = 0; k < 5; ++k)
+        {
+            g.setColour (light.withAlpha (k == 4 ? 0.85f : 0.055f));
+            g.strokePath (lipLine (0.0655f), juce::PathStrokeType (k == 4 ? line : 0.030f * h * (float) (4 - k) * 0.55f + line));
+        }
+        fade (Colour (0xff131418), 0.852f, Colour (0xff050507), 1.0f);
+        g.fillPath (below (lipLine (0.100f)));
+        g.setColour (Colour (0xff000000));
+        g.strokePath (lipLine (0.100f), juce::PathStrokeType (line));
+
+        auto ring = [&] (Point<float> c, float r0, float thick)          // brushed metal: light from above
+        {
+            Path p; p.addEllipse (Rectangle<float> (r0 * 2.0f, r0 * 2.0f).withCentre (c));
+            g.setGradientFill (juce::ColourGradient (Colour (0xff8a8d96), c.x, c.y - r0, Colour (0xff24252a), c.x, c.y + r0, false));
+            g.strokePath (p, juce::PathStrokeType (thick));
+        };
+        auto frame = [&] (Rectangle<float> r, float corner, Colour inside)
+        {
+            g.setGradientFill (juce::ColourGradient (Colour (0xff4a4c54), 0.0f, r.getY() - 0.012f * h, Colour (0xff141519), 0.0f, r.getBottom() + 0.012f * h, false));
+            g.fillRoundedRectangle (r.expanded (0.012f * h), corner + 0.010f * h);
+            g.setColour (inside);
+            g.fillRoundedRectangle (r, corner);
+        };
+
+        // the console: vents on both sides of the radio, a round one at each end, two knobs
+        for (float side : { -1.0f, 1.0f })
+        {
+            const auto vent = Rectangle<float> (0.128f * h, 0.108f * h).withCentre ({ cab.radio.getCentreX() + side * (cab.radio.getWidth() * 0.5f + 0.105f * h), cab.radio.getCentreY() });
+            frame (vent, 0.016f * h, Colour (0xff030304));
+            for (int i = 1; i < 5; ++i)
+            {
+                const float y = vent.getY() + vent.getHeight() * (float) i / 5.0f;
+                g.setGradientFill (juce::ColourGradient (Colour (0xff3c3e46), 0.0f, y - 0.004f * h, Colour (0xff101114), 0.0f, y + 0.006f * h, false));
+                g.fillRect (vent.getX() + 0.004f * h, y - 0.004f * h, vent.getWidth() - 0.008f * h, juce::jmax (1.5f, 0.010f * h));
+            }
+            const auto c = at ((side < 0.0f ? 0.052f : 0.950f) * wide, 0.872f);
+            g.setColour (Colour (0xff030304));
+            g.fillEllipse (Rectangle<float> (0.11f * h, 0.11f * h).withCentre (c));
+            for (int i = 0; i < 12; ++i)
+            {
+                const float a = juce::MathConstants<float>::twoPi * (float) i / 12.0f;
+                const auto dir = Point<float> (std::cos (a), std::sin (a));
+                g.setColour (Colour (0xff202228).interpolatedWith (Colour (0xff4a4d56), 0.5f - 0.5f * dir.y));
+                g.drawLine ({ c + dir * (0.012f * h), c + dir * (0.050f * h) }, line * 1.2f);
+            }
+            ring (c, 0.057f * h, 0.010f * h);
+            g.setGradientFill (juce::ColourGradient (Colour (0xff5a5d66), c.x, c.y - 0.014f * h, Colour (0xff131418), c.x, c.y + 0.014f * h, false));
+            g.fillEllipse (Rectangle<float> (0.028f * h, 0.028f * h).withCentre (c));
+
+            const auto knob = Point<float> (cab.radio.getCentreX() + side * W * 0.065f, Y + 0.968f * h);
+            g.setGradientFill (juce::ColourGradient (Colour (0xff6e717b), knob.x, knob.y - 0.026f * h, Colour (0xff1a1b20), knob.x, knob.y + 0.026f * h, false));
+            g.fillEllipse (Rectangle<float> (0.052f * h, 0.052f * h).withCentre (knob));
+            g.setGradientFill (juce::ColourGradient (Colour (0xff24262c), knob.x, knob.y - 0.020f * h, Colour (0xff3c3e46), knob.x, knob.y + 0.020f * h, false));
+            g.fillEllipse (Rectangle<float> (0.040f * h, 0.040f * h).withCentre (knob));
+        }
+        frame (cab.radio, 0.012f * h, Colour (0xff030406));
+
+        // the hood over the dials: a leather lip around a deep, dark plate
+        {
+            const float cx = (cab.dials[0].x + cab.dials[1].x) * 0.5f, half = (cab.dials[1].x - cab.dials[0].x) * 0.5f + cab.dial + 0.055f * h;
+            const auto mouth = Rectangle<float> (half * 2.0f, 0.330f * h).withCentre ({ cx, Y + 0.862f * h });
+            for (int k = 5; k > 0; --k)                         // its shadow on the dash
+            {
+                g.setColour (Colour (0x20000000));
+                g.fillRoundedRectangle (mouth.expanded ((0.020f + 0.007f * (float) k) * h), (0.125f + 0.027f * (float) k) * h);
+            }
+            g.setGradientFill (juce::ColourGradient (Colour (0xff3a343a), 0.0f, mouth.getY() - 0.022f * h, Colour (0xff100e12), 0.0f, mouth.getY() + 0.20f * h, false));
+            g.fillRoundedRectangle (mouth.expanded (0.022f * h), 0.145f * h);
+            g.setColour (Colour (0x38e8d8e8));
+            g.drawRoundedRectangle (mouth.expanded (0.020f * h), 0.143f * h, line);
+            g.setGradientFill (juce::ColourGradient (Colour (0xff010102), 0.0f, mouth.getY(), Colour (0xff101116), 0.0f, mouth.getBottom(), false));
+            g.fillRoundedRectangle (mouth, 0.125f * h);
+        }
+        for (auto c : cab.dials)
+        {
+            const float gr = cab.dial;
+            g.setGradientFill (juce::ColourGradient (light.withAlpha (0.24f), c, light.withAlpha (0.0f), c.translated (gr * 1.62f, 0.0f), true));
+            g.fillEllipse (Rectangle<float> (gr * 3.2f, gr * 3.2f).withCentre (c));
+            g.setGradientFill (juce::ColourGradient (Colour (0xff030304), c, light.interpolatedWith (Colour (0xff030304), 0.90f), c.translated (gr * 1.08f, 0.0f), true));
+            g.fillEllipse (Rectangle<float> (gr * 2.16f, gr * 2.16f).withCentre (c));
+            ring (c, gr * 1.16f, gr * 0.10f);
+            g.setColour (light.withAlpha (0.9f));
+            g.drawEllipse (Rectangle<float> (gr * 2.11f, gr * 2.11f).withCentre (c), juce::jmax (1.0f, gr * 0.035f));
+        }
+        if (cab.beside)
+            for (const auto& f : cab.figures) frame (f, 0.020f * h, Colour (0xff030406));
+    }
+
+    void paintDashboard (juce::Graphics& g, Rectangle<float> view, const Cabin& cab, const Theme& t, const Input& in, State& st, bool card)
+    {
+        const auto& d = cab.dash;
+        const float H = d.getHeight(), X = d.getX(), Y = d.getY(), W = d.getWidth(), gr = cab.dial;
+        const auto glowC = t[Role::beam], needleC = t[Role::accent], tickC = t[Role::screenText];
+
+        // the still parts are made once per size and colours, at the pixels they are shown at; with the card,
+        // only the dials' scales are left for here
+        {
+            const auto area = Rectangle<float> (X, Y + H * 0.66f, W, H * 0.34f).getIntersection (view.expanded (2.0f));
             const auto key = Baked::keyFor (st, area);
-            if (! st.dashImg.isValid() || st.dashFor != key || st.dashC != glowC.interpolatedWith (tickC, 0.5f))
+            const auto ink = glowC.interpolatedWith (tickC, 0.5f).withMultipliedAlpha (card ? 0.99f : 1.0f);
+            if (! st.dashImg.isValid() || st.dashFor != key || st.dashC != ink)
             {
                 st.dashFor = key;
-                st.dashC = glowC.interpolatedWith (tickC, 0.5f);
+                st.dashC = ink;
                 st.dashImg = Baked::make (st, key);
-                juce::Graphics bk (st.dashImg);
-                Baked::prepare (bk, st, area, key, bg);
-                Path dash;
-                dash.startNewSubPath (X, Y + H);
-                dash.lineTo (X, dashTop + H * 0.04f);
-                dash.quadraticTo (X + W * 0.33f, dashTop - H * 0.07f, X + W * 0.55f, dashTop + H * 0.015f);
-                dash.quadraticTo (X + W * 0.8f, dashTop + H * 0.05f, X + W, dashTop);
-                dash.lineTo (X + W, Y + H);
-                dash.closeSubPath();
-                bk.setGradientFill (juce::ColourGradient (Colour (0xff1a1b20), 0.0f, dashTop - H * 0.05f, Colour (0xff060608), 0.0f, Y + H, false));
-                bk.fillPath (dash);
-                bk.setColour (Colour (0xff34363d));
-                bk.strokePath (dash, juce::PathStrokeType (1.3f));
+                auto part = [&] (auto&& paint)
                 {
-                    // stitched leather along the top of the dash
-                    Path stitch;
-                    juce::PathStrokeType (1.0f).createDashedStroke (stitch, dash, std::array<float, 2> { 4.0f, 3.0f }.data(), 2,
-                                                                    juce::AffineTransform::translation (0.0f, H * 0.012f));
-                    bk.setColour (Colour (0x55c8a070));
-                    bk.fillPath (stitch);
-                }
-                // centre console: two air vents and the hazard button above the radio, climate knobs below
-                for (float side : { -1.0f, 1.0f })
+                    Canvas canvas (st.dashImg);
+                    Baked::prepare (canvas.g, st, area, key, false);      // (the cockpit is never drawn in the background layer)
+                    paint (canvas.g);
+                };
+                if (! card)
                 {
-                    const auto vent = Rectangle<float> (W * 0.075f, H * 0.045f).withCentre ({ cx2 + side * W * 0.055f, Y + H * 0.745f });
-                    bk.setColour (Colour (0xff08090b));
-                    bk.fillRoundedRectangle (vent, 3.0f);
-                    bk.setColour (Colour (0xff2c2e35));
-                    bk.drawRoundedRectangle (vent, 3.0f, 1.0f);
-                    const auto knob = Point<float> (cx2 + side * W * 0.065f, Y + H * 0.95f);
-                    const float kr = H * 0.03f;
-                    bk.setColour (Colour (0xff17181c));
-                    bk.fillEllipse (Rectangle<float> (kr * 2.0f, kr * 2.0f).withCentre (knob));
-                    bk.setColour (Colour (0xff34363d));
-                    bk.drawEllipse (Rectangle<float> (kr * 2.0f, kr * 2.0f).withCentre (knob), 1.0f);
+                    part ([&] (juce::Graphics& bk) { bakeDashboard (bk, cab, glowC); });
+                    addGrain (st.dashImg, 0.30f);
                 }
-                const auto hz = Rectangle<float> (H * 0.04f, H * 0.04f).withCentre ({ cx2, Y + H * 0.745f });
-                bk.setColour (Colour (0xff15161a));
-                bk.fillRoundedRectangle (hz, 2.0f);
-                // the dials' faces
-                for (int gi = 0; gi < 2; ++gi)
-                {
-                    const auto c = gi == 0 ? cA : cB;
-                    bk.setColour (Colour (0xff050507));
-                    bk.fillEllipse (Rectangle<float> (gr * 2.2f, gr * 2.2f).withCentre (c));
-                    bk.setColour (glowC.withAlpha (0.55f));
-                    bk.drawEllipse (Rectangle<float> (gr * 2.1f, gr * 2.1f).withCentre (c), 1.2f);
-                    Path red;          // red arc over 0 .. +3
-                    red.addCentredArc (c.x, c.y, gr * 0.9f, gr * 0.9f, 0.0f, angleOf (0.0f) + pi * 0.5f, angleOf (3.0f) + pi * 0.5f, true);
-                    bk.setColour (Colour (0xffff3030).withAlpha (0.85f));
-                    bk.strokePath (red, juce::PathStrokeType (gr * 0.07f));
-                    const int marks[] = { -20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3 };
-                    bk.setFont (sans (juce::jmax (6.5f, gr * 0.15f), false));
-                    for (int m : marks)
-                    {
-                        const float a = angleOf ((float) m);
-                        const auto dir = Point<float> (std::cos (a), std::sin (a));
-                        const bool major = m == -20 || m == -10 || m == -5 || m == 0 || m == 3;
-                        bk.setColour ((m > 0 ? Colour (0xffff3030) : tickC).withAlpha (major ? 0.95f : 0.6f));
-                        bk.drawLine ({ c + dir * (gr * (major ? 0.74f : 0.82f)), c + dir * (gr * 0.95f) }, major ? 1.5f : 1.0f);
-                        if (major && gr > 22.0f)
-                            bk.drawText (m > 0 ? "+" + juce::String (m) : juce::String (m),
-                                         Rectangle<float> (gr * 0.4f, gr * 0.2f).withCentre (c + dir * (gr * 0.58f)), juce::Justification::centred, false);
-                    }
-                    bk.setColour (tickC.withAlpha (0.8f));
-                    bk.setFont (sans (juce::jmax (7.0f, gr * 0.18f), false));
-                    if (gr > 20.0f)
-                        bk.drawText (gi == 0 ? "VU L" : "VU R", Rectangle<float> (gr * 1.4f, gr * 0.3f).withCentre (c.translated (0.0f, gr * 0.3f)), juce::Justification::centred, false);
-                }
-                // the radio's frame
-                bk.setColour (Colour (0xff050608));
-                bk.fillRoundedRectangle (radio.expanded (4.0f), 4.0f);
-                bk.setColour (Colour (0xff2a2c33));
-                bk.drawRoundedRectangle (radio.expanded (4.0f), 4.0f, 1.2f);
+                part ([&] (juce::Graphics& bk) { for (int i = 0; i < 2; ++i) paintDialScale (bk, cab.dials[i], gr, tickC, i == 0); });
             }
             Baked::draw (g, st, st.dashImg, area, key);
         }
-        // what moves: the vents' slats turn with the steering, the hazard lights up on clipping, the
-        // climate knobs follow the lows and the highs
-        for (float side : { -1.0f, 1.0f })
+
+        if (! card)
         {
-            const auto vent = Rectangle<float> (W * 0.075f, H * 0.045f).withCentre ({ cx2 + side * W * 0.055f, Y + H * 0.745f });
-            g.setColour (Colour (0xff2c2e35));
-            for (int i = 1; i < 4; ++i)
+            // the street lamps pass over: their light slides across the pad towards us
+            for (int k = 0; k < 2; ++k)
             {
-                const float y = vent.getY() + vent.getHeight() * (float) i / 4.0f;
-                g.drawLine (vent.getX() + 2.0f, y + st.steer * 1.5f, vent.getRight() - 2.0f, y - st.steer * 1.5f, 1.0f);
+                const float ph = std::fmod (st.travelled / 42.0f + 0.5f * (float) k, 1.0f), a = std::sin (ph * pi);
+                const auto spot = Rectangle<float> (H * (0.5f + 0.7f * ph), H * 0.030f).withCentre ({ X + W * (0.30f + 0.45f * (float) k), Y + H * (0.695f + 0.060f * ph) });
+                g.setGradientFill (juce::ColourGradient (Colour (0xffffa040).withAlpha (0.15f * a * a), spot.getCentre(), Colour (0x00ffa040), { spot.getX(), spot.getCentreY() }, true));
+                g.fillRect (spot);
             }
-            const auto knob = Point<float> (cx2 + side * W * 0.065f, Y + H * 0.95f);
-            const float kr = H * 0.03f;
-            const float ka = -2.2f + 1.6f * (side < 0 ? in.low : in.high) + 0.8f;
-            g.setColour (side < 0 ? Colour (0xff4fa8ff) : Colour (0xffff6a3a));
-            g.drawLine ({ knob, knob + Point<float> (std::sin (ka), -std::cos (ka)) * kr * 0.8f }, 1.5f);
-        }
-        {
-            const auto hz = Rectangle<float> (H * 0.04f, H * 0.04f).withCentre ({ cx2, Y + H * 0.745f });
-            Path tri;
-            tri.addTriangle (hz.getCentreX(), hz.getY() + hz.getHeight() * 0.2f, hz.getX() + hz.getWidth() * 0.2f, hz.getBottom() - hz.getHeight() * 0.22f,
-                             hz.getRight() - hz.getWidth() * 0.2f, hz.getBottom() - hz.getHeight() * 0.22f);
-            g.setColour (in.clip ? Colour (0xffff3a2a) : Colour (0xffb02a20));
-            g.strokePath (tri, juce::PathStrokeType (1.2f));
-        }
-        // the windscreen catches a faint reflection of the dash
-        {
-            Path refl;
-            refl.startNewSubPath (X + W * 0.15f, Y + H * 0.62f); refl.lineTo (X + W * 0.42f, Y + H * 0.62f);
-            refl.lineTo (X + W * 0.36f, Y + H * 0.5f); refl.lineTo (X + W * 0.19f, Y + H * 0.5f); refl.closeSubPath();
-            g.setColour (Colour (0x0affffff));
-            g.fillPath (refl);
+            // the climate knobs' marks follow the lows and the highs
+            for (float side : { -1.0f, 1.0f })
+            {
+                const auto knob = Point<float> (cab.radio.getCentreX() + side * W * 0.065f, Y + H * 0.968f);
+                const float ka = -2.2f + 1.6f * (side < 0 ? in.low : in.high) + 0.8f;
+                g.setColour (side < 0 ? Colour (0xff4fa8ff) : Colour (0xffff6a3a));
+                g.drawLine ({ knob, knob + Point<float> (std::sin (ka), -std::cos (ka)) * (H * 0.022f) }, 1.5f);
+            }
         }
 
-        // instrument cluster, seen through the wheel: its two needles are a stereo VU meter
-        // (VU ballistics, 0 VU = the reference of the VU monitor); speed and gear stay digital
+        // the dials, seen through the wheel: their two needles are a stereo VU meter (VU ballistics, 0 VU = the
+        // reference of the VU monitor); speed and gear stay digital
         st.needleL = smooth (st.needleL, juce::jlimit (-22.0f, 4.0f, in.vuL), st.dt, 300.0f);
         st.needleR = smooth (st.needleR, juce::jlimit (-22.0f, 4.0f, in.vuR), st.dt, 300.0f);
-        auto gauge = [&] (Point<float> c, float vu, float vuNow, const juce::String& readout)
+        const juce::String figures[] = { juce::String (juce::roundToInt (st.speed * 3.6f)) + " km/h", "D" + juce::String (st.carGear) };
+        for (int i = 0; i < 2; ++i)
         {
-            const float a = angleOf (vuNow);
-            const auto tip = c + Point<float> (std::cos (a), std::sin (a)) * (gr * 0.92f);
-            g.setColour (needleC.withAlpha (0.35f));
-            g.drawLine ({ c, tip }, 4.0f);
+            const auto c = cab.dials[i];
+            const float a = vuAngle (i == 0 ? st.needleL : st.needleR), vu = i == 0 ? in.vuL : in.vuR;
+            const auto dir = Point<float> (std::cos (a), std::sin (a));
+            const float thick = juce::jmax (1.6f, gr * 0.040f);
+            g.setColour (Colour (0x90000000));                                  // its shadow on the face
+            g.drawLine ({ c.translated (0.0f, gr * 0.05f), c + dir * (gr * 0.90f) + Point<float> (0.0f, gr * 0.05f) }, thick * 1.2f);
+            g.setColour (needleC.withAlpha (0.30f));
+            g.drawLine ({ c, c + dir * (gr * 0.92f) }, thick * 2.4f);
             g.setColour (needleC);
-            g.drawLine ({ c, tip }, 1.8f);
-            g.setColour (Colour (0xff202228));
-            g.fillEllipse (Rectangle<float> (gr * 0.22f, gr * 0.22f).withCentre (c));
+            g.drawLine ({ c, c + dir * (gr * 0.92f) }, thick);
+            const auto hub = Rectangle<float> (gr * 0.26f, gr * 0.26f).withCentre (c);
+            g.setGradientFill (juce::ColourGradient (Colour (0xff5c5f69), c.x, hub.getY(), Colour (0xff121317), c.x, hub.getBottom(), false));
+            g.fillEllipse (hub);
             // peak lamp
             g.setColour (vu > 2.0f ? Colour (0xffff3030) : Colour (0xff3a1010));
             g.fillEllipse (Rectangle<float> (gr * 0.12f, gr * 0.12f).withCentre (c.translated (gr * 0.45f, -gr * 0.45f)));
-            // the figure in the dial, or beside it where the dial is too small to hold it (a strip along the top)
-            if (gr > 28.0f)
-                sceneText (g, { readout, readout.upToFirstOccurrenceOf (" ", false, false) }, Rectangle<float> (gr * 1.5f, gr * 0.36f).withCentre (c.translated (0.0f, gr * 0.62f)),
+            // the figure in the dial, or on the little display beside it where the dial is too small to hold it
+            if (! cab.beside)
+                sceneText (g, { figures[i], figures[i].upToFirstOccurrenceOf (" ", false, false) }, Rectangle<float> (gr * 1.5f, gr * 0.36f).withCentre (c.translated (0.0f, gr * 0.62f)),
                            sans (juce::jmax (8.0f, gr * 0.26f)), glowC, juce::Justification::centred);
             else
-            {
-                const bool leftDial = c.x < X + W * 0.34f;             // away from the wheel, between the two
-                sceneText (g, { readout }, Rectangle<float> (80.0f, 16.0f).withPosition (leftDial ? c.x - gr * 1.25f - 83.0f : c.x + gr * 1.25f + 3.0f, c.y - 8.0f),
-                           sans (12.0f), glowC, leftDial ? juce::Justification::centredRight : juce::Justification::centredLeft);
-            }
-        };
-        const float kmh = st.speed * 3.6f;
-        gauge (cA, in.vuL, st.needleL, juce::String (juce::roundToInt (kmh)) + " km/h");
-        gauge (cB, in.vuR, st.needleR, "D" + juce::String (st.carGear));
-        // car radio: the music on its little screen
-        {
-            const auto screen = radio;                     // its frame is in the still picture
-            const float bw = screen.getWidth() / 24.0f;
-            for (size_t b = 0; b < in.bands.size(); ++b)
-            {
-                const float h = screen.getHeight() * 0.7f * juce::jlimit (0.02f, 1.0f, in.bands[b]);
-                g.setColour (t[Role::beamAlt].interpolatedWith (glowC, (float) b / 24.0f).withAlpha (0.9f));
-                g.fillRect (screen.getX() + (float) b * bw + 1.0f, screen.getBottom() - 2.0f - h, bw - 2.0f, h);
-            }
-            g.setColour (tickC.withAlpha (0.85f));
-            g.setFont (sans (juce::jmax (7.0f, H * 0.03f)));
-            g.drawText (in.silent ? "RADIO  --.-" : "RADIO  98.4 FM", screen.withHeight (H * 0.04f).translated (0.0f, 2.0f), juce::Justification::centred, false);
+                sceneText (g, { figures[i] }, cab.figures[i], sans (juce::jlimit (11.0f, 18.0f, cab.figures[i].getHeight() * 0.78f)), glowC, juce::Justification::centred);
         }
 
-        // steering wheel (we drive on the left), turning with the lane changes
+        // car radio: the music on its little screen
+        if (cab.radio.getX() < view.getRight())
         {
-            // its rim passes above the dials, which are seen through it (smaller, it ran across their scales)
-            const auto c = Point<float> (X + W * 0.34f, Y + H * 1.28f);
-            const float R = H * 0.585f, th = H * 0.05f;
-            juce::Graphics::ScopedSaveState s (g);
-            g.addTransform (juce::AffineTransform::rotation (st.steer * 0.9f, c.x, c.y));
-            Path ring;
-            ring.addCentredArc (c.x, c.y, R, R, 0.0f, -pi * 0.62f, pi * 0.62f, true);
-            g.setColour (Colour (0xff0e0f12));
-            g.strokePath (ring, juce::PathStrokeType (th, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            g.setColour (Colour (0xff3a3d45));
-            g.strokePath (ring, juce::PathStrokeType (th * 0.18f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
-                          juce::AffineTransform::translation (0.0f, -th * 0.3f));
-            // shift lights in the top of the rim: they fill with the revs and flash at the limit
+            const auto screen = cab.radio.reduced (H * 0.008f, H * 0.006f);
+            const float bw = screen.getWidth() / 24.0f, gap = juce::jlimit (0.6f, 2.0f, bw * 0.22f);
+            for (size_t b = 0; b < in.bands.size(); ++b)
             {
-                const int n = 7;
-                const bool limit = st.rpm > 6.4f || in.clip;
-                const float size = juce::jmax (2.5f, H * 0.017f);
-                for (int i = 0; i < n; ++i)
-                {
-                    const float on = juce::jlimit (0.0f, 1.0f, (st.rpm - 2.5f - (float) i * 0.55f) * 2.0f);
-                    const auto col = i < 3 ? Colour (0xff35ff6a) : (i < 5 ? Colour (0xffffc21a) : Colour (0xffff2a2a));
-                    const bool flash = limit && std::fmod (draw::animClock (in.seconds) * 10.0f, 1.0f) < 0.5f;
-                    const float a = ((float) i - 3.0f) * 0.065f;
-                    const auto p = c + Point<float> (std::sin (a), -std::cos (a)) * R;
-                    g.setColour (Colour (0xff050507));
-                    g.fillEllipse (Rectangle<float> (size * 1.5f, size * 1.5f).withCentre (p));
-                    g.setColour (col.withAlpha (flash ? 1.0f : 0.14f + 0.86f * on));
-                    g.fillEllipse (Rectangle<float> (size, size).withCentre (p));
-                }
+                const float h = screen.getHeight() * 0.68f * juce::jlimit (0.02f, 1.0f, in.bands[b]);
+                g.setColour (t[Role::beamAlt].interpolatedWith (glowC, (float) b / 24.0f).withAlpha (0.9f));
+                g.fillRect (screen.getX() + (float) b * bw + gap * 0.5f, screen.getBottom() - h, bw - gap, h);
             }
-            // spokes and hub
-            for (float a : { -1.25f, 1.25f })
+            sceneText (g, { in.silent ? "RADIO  --.-" : "RADIO  98.4 FM", in.silent ? "--.-" : "98.4 FM" }, screen.withHeight (juce::jmax (9.0f, H * 0.032f)),
+                       sans (juce::jmax (8.0f, H * 0.028f)), tickC.withAlpha (0.9f), juce::Justification::centred);
+        }
+        if (card) return;
+
+        // steering wheel (we drive on the left), turning with the lane changes; its rim passes above the dials,
+        // which are seen through it
+        const auto c = cab.wheel;
+        const float R = cab.rim, th = H * 0.043f;
+        juce::Graphics::ScopedSaveState s (g);
+        g.addTransform (juce::AffineTransform::rotation (st.steer * 0.9f, c.x, c.y));
+        auto arc = [&] (float radius, float from, float to) { Path p; p.addCentredArc (c.x, c.y, radius, radius, 0.0f, from, to, true); return p; };
+        auto stroke = [&] (const Path& p, Colour col, float w) { g.setColour (col); g.strokePath (p, juce::PathStrokeType (w, juce::PathStrokeType::curved, juce::PathStrokeType::butt)); };
+        // the pad in its middle and the spokes, below the horizontal: they never pass over the dials
+        {
+            const auto pad = Rectangle<float> (H * 0.33f, H * 0.636f).withCentre (c.translated (0.0f, H * 0.02f));
+            g.setGradientFill (juce::ColourGradient (Colour (0xff2b272c), 0.0f, pad.getY(), Colour (0xff0c0b0e), 0.0f, pad.getY() + H * 0.12f, false));
+            g.fillRoundedRectangle (pad, H * 0.12f);
+            g.setColour (needleC.withAlpha (0.8f));
+            g.drawEllipse (Rectangle<float> (H * 0.060f, H * 0.050f).withCentre (c.translated (0.0f, -H * 0.215f)), juce::jmax (1.2f, H * 0.004f));
+        }
+        const auto rimPath = arc (R, -pi * 0.62f, pi * 0.62f);
+        stroke (rimPath, Colour (0xff060607), th * 1.12f);
+        stroke (rimPath, Colour (0xff17151a), th * 0.92f);
+        for (float side : { -1.0f, 1.0f })                                       // thicker where the hands go
+            stroke (arc (R, side * 0.95f - 0.34f, side * 0.95f + 0.34f), Colour (0xff1c191f), th * 1.18f);
+        stroke (arc (R + th * 0.24f, -pi * 0.55f, pi * 0.55f), Colour (0xff3a353c), th * 0.20f);
+        stroke (arc (R + th * 0.32f, -pi * 0.45f, pi * 0.45f), Colour (0xff6a626c).withAlpha (0.8f), juce::jmax (0.8f, th * 0.05f));
+        // shift lights in the top of the rim: they fill with the revs and flash at the limit
+        const bool flash = shiftFlash (in, st);
+        const float size = juce::jmax (2.5f, H * 0.017f);
+        for (int i = 0; i < 7; ++i)
+        {
+            const float on = juce::jlimit (0.0f, 1.0f, (st.rpm - 2.5f - (float) i * 0.55f) * 2.0f);
+            const auto col = i < 3 ? Colour (0xff35ff6a) : (i < 5 ? Colour (0xffffc21a) : Colour (0xffff2a2a));
+            const float a = ((float) i - 3.0f) * 0.065f, bright = flash ? 1.0f : on;
+            const auto p = c + Point<float> (std::sin (a), -std::cos (a)) * R;
+            g.setColour (Colour (0xff030304));
+            g.fillEllipse (Rectangle<float> (size * 1.5f, size * 1.5f).withCentre (p));
+            if (bright > 0.05f)
             {
-                Path spoke;
-                spoke.startNewSubPath (c); spoke.lineTo (c + Point<float> (std::sin (a), -std::cos (a)) * R);
-                g.setColour (Colour (0xff121317));
-                g.strokePath (spoke, juce::PathStrokeType (th * 0.9f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.setColour (col.withAlpha (0.18f * bright));
+                g.fillEllipse (Rectangle<float> (size * 2.4f, size * 2.4f).withCentre (p));
             }
-            g.setColour (Colour (0xff15161a));
-            g.fillEllipse (Rectangle<float> (R * 0.55f, R * 0.55f).withCentre (c));
-            g.setColour (t[Role::accent].withAlpha (0.8f));
-            g.drawEllipse (Rectangle<float> (R * 0.16f, R * 0.12f).withCentre (c.translated (0.0f, -R * 0.12f)), 1.5f);
+            g.setColour (col.withAlpha (0.14f + 0.86f * bright));
+            g.fillEllipse (Rectangle<float> (size, size).withCentre (p));
         }
     }
 
@@ -6164,7 +6335,7 @@ namespace
         {
             st.diveFade = juce::Image (juce::Image::RGB, juce::jmax (1, (int) r.getWidth()), juce::jmax (1, (int) r.getHeight()), true, juce::SoftwareImageType());
             {
-                juce::Graphics fg (st.diveFade);
+                Canvas fgCanvas (st.diveFade); auto& fg = fgCanvas.g;
                 fg.fillAll (t[Role::screen].darker (0.5f));
                 drawFrame (fg, r.withZeroOrigin());
             }
@@ -6417,7 +6588,7 @@ namespace
         {
             st.sky = gradientImage (st, r.toNearestInt(), base.brighter (0.05f), base.darker (0.3f), 1.0f);
             // carbon weave, faint
-            juce::Graphics sg (st.sky);
+            Canvas sgCanvas (st.sky); auto& sg = sgCanvas.g;
             sg.setColour (juce::Colours::white.withAlpha (0.025f));
             for (int x = -st.sky.getHeight(); x < st.sky.getWidth(); x += 6)
                 sg.drawLine ((float) x, (float) st.sky.getHeight(), (float) (x + st.sky.getHeight()), 0.0f, 1.0f);
@@ -7324,6 +7495,36 @@ gpu::RoadFrame roadFrame (juce::Rectangle<float> r, const Theme& t, const Input&
     f.moonSize = lens.tallView ? r.getWidth() * 0.075f / lens.f : 0.036f;
     f.moon = lens.tallView ? juce::Point<float> ((r.getX() + r.getWidth() * 0.7f - lens.cx) / lens.f, (lens.horizon - r.getY()) * 0.78f / lens.f)
                            : juce::Point<float> (0.42f, 0.25f);
+    // the inside of the car
+    {
+        const auto cab = cabinOf (r, st);
+        const float h = cab.dash.getHeight(), wide = cab.dash.getWidth() / h;
+        auto X = [&] (float x) { return (x - r.getX()) / H; };
+        auto Yy = [&] (float y) { return (y - r.getY()) / H; };
+        auto x01 = [&] (float x) { return (x - cab.dash.getX()) / h; };
+        auto y01 = [&] (float y) { return (y - cab.dash.getY()) / h; };
+        const auto dials = (cab.dials[0] + cab.dials[1]) * 0.5f;
+        f.cabin[0] = { X (cab.dash.getX()), Yy (cab.dash.getY()), h / H, wide };
+        f.cabin[1] = { x01 (lens.cx), y01 (lens.horizon), juce::jmax (0.95f, 0.5f * wide), st.steer * 0.9f };
+        f.cabin[2] = { x01 (dials.x), (cab.dials[1].x - cab.dials[0].x) * 0.5f / h, cab.dial / h, cab.beside ? 1.0f : 0.0f };
+        f.cabin[3] = { x01 (cab.radio.getCentreX()), y01 (cab.radio.getCentreY()), cab.radio.getWidth() * 0.5f / h, cab.radio.getHeight() * 0.5f / h };
+        f.cabin[4] = { X (cab.mirror.getCentreX()), Yy (cab.mirror.getCentreY()), cab.mirror.getWidth() * 0.5f / H, cab.mirror.getHeight() * 0.5f / H };
+        f.cabin[5] = { X (cab.hang.x), Yy (cab.hang.y), cab.dieSize / H, 0.05f };
+        for (size_t i = 0; i < 2; ++i) f.cabin[6 + i] = { X (cab.die[i].x), Yy (cab.die[i].y), -cab.dieAngle[i], i == 0 ? -0.5f : 0.55f };
+        f.cabin[8] = { st.rpm, shiftFlash (in, st) ? 1.0f : 0.0f, carBehind (in), in.clip ? 1.0f : 0.0f };
+        // the tail lights ahead shine in: where most of that light comes from, and how much
+        float side = 0.0f, red = 0.0f;
+        for (auto& c : st.cars)
+            if (c.z > 1.0f)
+            {
+                const float e = (0.18f + 0.82f * juce::jlimit (0.0f, 1.0f, c.brake)) * 14.0f / (c.z * c.z + 14.0f) * juce::jmax (0.0f, 1.0f - std::abs (c.x - st.camX) * 0.11f);
+                side += e * juce::jlimit (-1.2f, 1.2f, (c.x - st.camX) / c.z); red += e;
+            }
+        side = red > 0.0001f ? side / red : 0.0f;
+        const float length = std::sqrt (side * side + 0.0025f + 1.0f);
+        f.cabin[9] = { side / length, 0.05f / length, 1.0f / length, juce::jmin (0.12f, 0.09f * red) };
+        if (cab.bonnet) f.cabin[10] = { X (cab.crown.x), Yy (cab.crown.y), cab.rise / H, 0.0f };
+    }
     // the nearest ones, if there are ever more than the card is told about
     std::vector<const State::Car*> order;
     for (auto& c : st.cars) order.push_back (&c);
@@ -7358,7 +7559,7 @@ void paint (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, cons
         case farm:       paintFarm (g, area, t, in, st, asBackground, characters); break;
         case highway:
             paintHighway (g, area, t, in, st, asBackground);
-            if (! asBackground && characters) paintCockpit (g, area, t, in, st);
+            if (! asBackground && characters) paintCockpit (g, area, t, in, st);      // (never in the background layer)
             break;
         case fractal:    paintFractal (g, area, t, in, st, asBackground); break;
         case alley:      paintAlley (g, area, t, in, st, asBackground); break;

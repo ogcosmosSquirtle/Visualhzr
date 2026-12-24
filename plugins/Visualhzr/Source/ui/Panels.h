@@ -102,6 +102,7 @@ private:
     juce::Label version;
     juce::ToggleButton diag { "Performance overlay (D)" };
     juce::ToggleButton gpuTest { "Night Drive by the graphics card" };
+    juce::ComboBox gpuCard;                  // (only where there is a choice)
     juce::TextButton copyDiag { "COPY DIAGNOSTICS" };
 
     /** Click, then press the new shortcut (Esc cancels, right-click restores the default). */

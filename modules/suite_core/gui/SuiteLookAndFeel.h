@@ -14,6 +14,12 @@ public:
 
     juce::Typeface::Ptr getTypefaceForFont (const juce::Font&) override;
 
+    /** The windows that the processor paints (all but the main one on Windows) use our faster renderer. */
+    std::unique_ptr<juce::LowLevelGraphicsContext> createGraphicsContext (const juce::Image& image, juce::Point<int> origin, const juce::RectangleList<int>& clip) override
+    {
+        return std::make_unique<draw::FastRenderer> (image, origin, clip, false);
+    }
+
     juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override;
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool highlighted, bool down) override;
     void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool highlighted, bool down) override;

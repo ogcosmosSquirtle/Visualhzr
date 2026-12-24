@@ -28,9 +28,6 @@ inline juce::StringArray names()   { return { "None", "Hyperdrive (3D terrain)",
                                               "Test card", "Terminal (green screen)", "Radar (amber PPI)", "Thermal drone",
                                               "Broadcast scopes", "Op art (black & white)" }; }
 
-/** Fast motion: this scene should be painted at the full frame rate (60 fps), not 30. */
-inline bool wantsFullRate (int kind)   { return kind == highway; }
-
 /** True if this scene uses the spectrum bands (the host then keeps the FFT running). */
 inline bool needsSpectrum (int kind)
 {

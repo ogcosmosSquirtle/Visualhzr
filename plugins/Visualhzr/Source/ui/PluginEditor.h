@@ -76,7 +76,7 @@ private:
     juce::Image chassisCache;
     juce::VBlankAttachment vblank;
     uint32_t frameIndex = 0;
-    double lastDrawnMs = 0.0;
+    suite::draw::FramePacer pacer;
     bool wasStandby = false, constructed = false, pagesDirty = false;
 
     // performance overlay (D)

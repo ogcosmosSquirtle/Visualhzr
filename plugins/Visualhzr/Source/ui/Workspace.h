@@ -156,10 +156,11 @@ private:
     juce::OwnedArray<PanelFrame> frames;
     juce::Image backdrop;
     bool built = false;
-    class SceneRenderer;                     // draws the theme's living scene on its own thread
-    std::unique_ptr<SceneRenderer> sceneRenderer;
+    std::unique_ptr<suite::scene::Stage> stage;     // draws the theme's living scene on its own thread
     double lastSceneMs = 0.0;
-    juce::Rectangle<int> scenePhysical;        // the size the scene thread was last asked for (physical pixels)
+    float sceneCost = 0.0f;                          // what a picture of it takes, smoothed (ms)
+    bool sceneHeavy = false;                         // too long for one with every frame of the screen
+    juce::Point<int> scenePicture;                   // the size it was last asked for (pixels)
     bool sceneActive() const;
     std::vector<juce::Line<float>> guides;      // snapping guides while dragging
     bool saving = false;
@@ -219,9 +220,10 @@ private:
     RecordControl rec { proc };             // appears when the mouse is in its corner
     std::unique_ptr<Chrome> chrome;
     std::unique_ptr<RoamLayer> roamLayer;   // the visiting animals, over the content
+    suite::draw::DrawingCache frame;        // the shadow and the body behind the content
     std::unique_ptr<juce::VBlankAttachment> vblank;
     uint32_t frameIndex = 0;
-    double lastDrawnMs = 0.0;
+    suite::draw::FramePacer pacer;
     bool hot = false, liquidWasMoving = false;
     uint32_t recCheck = 0;
 };

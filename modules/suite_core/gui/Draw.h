@@ -27,6 +27,9 @@ inline float animClock (double seconds)   { return (float) std::fmod (seconds, 1
 /** True if `c` lives in a window with per-pixel transparency (the detached monitors).  On Windows
     those are drawn through a different Direct2D path that cannot show GPU images made elsewhere. */
 bool inTransparentWindow (const juce::Component& c);
+/** True if the graphics card paints this component's window (Windows, all but the transparent ones): stretching a
+    picture costs nothing there, sending it over does.  Everywhere else the processor paints: the other way round. */
+bool paintedByCard (const juce::Component& c);
 
 /** An image for caching drawings that `c` will paint: a plain memory image in transparent windows,
     the platform's fastest kind everywhere else. */
@@ -81,12 +84,17 @@ void led (juce::Graphics& g, juce::Point<float> centre, float radius, juce::Colo
 /** Panel / card in the chassis colour family (shape, grit, edge, HUD brackets). */
 void card (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool highlighted = false, juce::Colour highlight = {});
 
+/** Shows a picture made for `at` at the screen's own scale, moved to the nearest whole pixel (less than half a
+    pixel): it is then copied, not resampled - several times faster in the windows the processor paints, and sharp.
+    A picture of another size is stretched over `at`. */
+void blit (juce::Graphics& g, const juce::Image& picture, juce::Rectangle<float> at, const juce::Component& owner);
+
 /** A drawing kept as a picture (per size + screen scale) and blitted afterwards.  Everything with grain,
     scratches, metal or wood goes through one of these: on Windows' GPU renderer painting a texture sends it
     to the graphics card again every time (a megabyte per panel, per frame). */
 struct DrawingCache
 {
-    /** Draws `paint` over `r`, in its owner's coordinates.  (In transparent windows it is painted live.) */
+    /** Draws `paint` over `r`, in its owner's coordinates. */
     void draw (juce::Graphics& g, juce::Rectangle<float> r, const juce::Component& owner, const std::function<void (juce::Graphics&)>& paint);
     void invalidate()   { image = {}; }
 private:

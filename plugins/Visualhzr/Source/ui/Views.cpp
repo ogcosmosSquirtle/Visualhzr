@@ -113,7 +113,8 @@ void Display::rebuildBackdrop()
         g.addTransform (juce::AffineTransform::scale (backdropScale));
         inner = suite::draw::screen (g, getLocalBounds().toFloat().reduced (1.0f), t);
     }
-    overlay = suite::draw::cacheImage (*this, juce::Image::ARGB, w, h, true);
+    overlay = overlayInPicture() ? juce::Image (juce::Image::ARGB, w, h, true, juce::SoftwareImageType())
+                                 : suite::draw::cacheImage (*this, juce::Image::ARGB, w, h, true);
     {
         juce::Graphics g (overlay);
         g.addTransform (juce::AffineTransform::scale (backdropScale));
@@ -127,14 +128,12 @@ void Display::paint (juce::Graphics& g)
     hintVisible = false;              // set again by drawHint if a read-out is shown this frame
     const auto& t = theme();
     const auto bounds = getLocalBounds().toFloat();
-    // detached (transparent) windows draw the bezel live: cached images went missing there on Windows
-    const bool live = suite::draw::inTransparentWindow (*this);
-    if (live)
-        inner = suite::draw::screen (g, bounds.reduced (1.0f), t);
-    else
+    if (! backdrop.isValid()) rebuildBackdrop();
     {
-        if (! backdrop.isValid()) rebuildBackdrop();
-        g.drawImage (backdrop, bounds);   // bezel, vignette, grime, HUD: one blit per frame
+        // bezel, vignette, grime, HUD: one copy per frame (only the bezel where a picture will cover the glass)
+        juce::Graphics::ScopedSaveState s (g);
+        if (coversGlass()) g.excludeClipRegion (inner.reduced (juce::jmax (t.cornerRadius, t.chamfer) + 2.0f).toNearestInt());
+        suite::draw::blit (g, backdrop, bounds, *this);
     }
 
     {
@@ -188,14 +187,8 @@ void Display::paint (juce::Graphics& g)
             }
         }
     }
-    if (live)
-    {
-        juce::Graphics::ScopedSaveState s (g);
-        g.reduceClipRegion (suite::draw::shape (inner, t));
-        suite::draw::screenOverlay (g, inner, t);
-    }
-    else
-        g.drawImage (overlay, bounds);    // glass + scanlines
+    if (! (overlayInPicture() && coversGlass()))
+        suite::draw::blit (g, overlay, bounds, *this);    // glass + scanlines
 
     // title: "03 // SPECTRUM"
     const auto titleArea = inner.reduced (12.0f, 7.0f).removeFromTop (14.0f);
@@ -680,7 +673,7 @@ void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     const float fs = smallText();
     auto plot = r.withTrimmedBottom (18.0f).withTrimmedRight (30.0f).withTrimmedTop (20.0f);
 
-    // grid: cached, or drawn live in detached (transparent) windows
+    // the grid and its numbers, kept as a picture
     auto drawGrid = [&] (juce::Graphics& gg)
     {
         const float freqs[] = { 20.f, 30.f, 40.f, 50.f, 60.f, 70.f, 80.f, 90.f, 100.f, 200.f, 300.f, 400.f, 500.f, 600.f, 700.f, 800.f, 900.f, 1000.f,
@@ -716,20 +709,8 @@ void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         for (float db = 0.0f; db >= floor; db -= labelStep)
             gg.drawText (juce::String ((int) db), juce::Rectangle<float> (plot.getRight() + 3.0f, yForDb (db, plot) - 7.0f, 27.0f, 14.0f), juce::Justification::centredLeft);
     };
-    if (suite::draw::inTransparentWindow (*this))
-        drawGrid (g);
-    else
-    {
-        const auto key = juce::String (getWidth()) + "x" + juce::String (getHeight()) + settings.get (id::specFloor).toString();
-        if (! grid.isValid() || key != gridKey)
-        {
-            gridKey = key;
-            grid = suite::draw::cacheImage (*this, juce::Image::ARGB, getWidth(), getHeight(), true);
-            juce::Graphics gg (grid);
-            drawGrid (gg);
-        }
-        g.drawImageAt (grid, 0, 0);
-    }
+    if (const auto floor = settings.getFloat (id::specFloor); ! juce::exactlyEqual (floor, gridFloor)) { gridFloor = floor; grid.invalidate(); }
+    grid.draw (g, getLocalBounds().toFloat(), *this, drawGrid);
 
     const auto peakPath = settings.getBool (id::peakHold) ? buildCurve (an.specPeak, plot, false) : juce::Path();
     const auto fill = buildCurve (an.specA, plot, true);

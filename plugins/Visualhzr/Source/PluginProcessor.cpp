@@ -4,6 +4,7 @@
 #include <thread>
 #include "ui/MiniBar.h"
 #include "ui/Workspace.h"
+#include "ui/GraphicsCard.h"
 
 #if JucePlugin_Build_Standalone
  #include <juce_audio_devices/juce_audio_devices.h>
@@ -657,6 +658,8 @@ juce::String VisualhzrProcessor::getDiagnostics() const
       << "Source: " << sourceName (getSource()) << " - " << getSourceStatus() << "\n"
       << "Recording: " << (recorder.isRecording() ? "yes, " + juce::String (recorder.getSeconds(), 1) + " s" : juce::String ("no"))
       << "  folder " << ClipRecorder::getFolder().getFullPathName() << "\n"
+      << "Graphics cards: " << (GraphicsCard::list().isEmpty() ? juce::String ("the system decides") : GraphicsCard::list().joinIntoString (", "))
+      << "; chosen: " << (GraphicsCard::chosen().isEmpty() ? juce::String ("automatic") : GraphicsCard::chosen()) << "\n"
       << "GPU test: " << (suite::gpu::nightDriveTest.load() ? "on" : "off")
       << (suite::gpu::RoadRenderer::report().isNotEmpty() ? " (" + suite::gpu::RoadRenderer::report() + ")" : juce::String()) << "\n"
       << "Mini bar: " << (isMiniBarVisible() ? "open" : "closed") << ", floating panels: " << (int) floating.size() << "\n"

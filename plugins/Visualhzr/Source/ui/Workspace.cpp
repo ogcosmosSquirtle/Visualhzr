@@ -622,117 +622,6 @@ void Workspace::resized()
     for (auto* f : frames) f->setBounds (boundsFor (f->spec));
 }
 
-//==============================================================================
-/**
-    The theme's scene behind the panels, drawn on its own thread so a heavy scene (a 3D flight over a
-    terrain...) never holds up the meters: the UI thread posts what to draw (the sound, the theme, the
-    size) about 24 times a second and shows the latest finished picture.
-
-    Text on this thread: JUCE's software renderer keeps one shared glyph cache that is not thread-safe,
-    but it only uses it when the drawing transform has no rotation; a rotation of a millionth of a
-    radian (invisible) makes every glyph come straight from the typeface instead.  The rest of the font
-    machinery (fonts, text layout) has its own locks.
-*/
-class Workspace::SceneRenderer : private juce::Thread
-{
-public:
-    struct Job
-    {
-        suite::Theme theme;
-        suite::scene::Input in;
-        int kind = 0, w = 1, h = 1;
-        float k = 0.5f;
-        bool characters = false;
-        juce::Colour veil;             // laid over the picture here, so the panels stay in front
-        int pw = 1, ph = 1;            // the finished picture's size: the workspace in physical pixels
-    };
-
-    SceneRenderer() : juce::Thread ("Visualhzr scene")   { startThread (juce::Thread::Priority::low); }
-    ~SceneRenderer() override                             { stopThread (3000); }
-
-    void post (Job j)
-    {
-        {
-            const juce::ScopedLock sl (lock);
-            job = std::move (j);
-            hasJob = true;
-        }
-        notify();
-    }
-    bool busy() const noexcept                { return working.load(); }
-    bool takeNewFrame() noexcept              { return fresh.exchange (false); }
-    float cost() const noexcept               { return costMs.load(); }
-    void restart() noexcept                   { resetRequested.store (true); }
-    juce::Image latest() const
-    {
-        const juce::ScopedLock sl (lock);
-        return front;
-    }
-
-private:
-    void run() override
-    {
-        while (! threadShouldExit())
-        {
-            wait (200);
-            Job j;
-            {
-                const juce::ScopedLock sl (lock);
-                if (! hasJob) continue;
-                j = job;
-                hasJob = false;
-            }
-            working.store (true);
-            if (resetRequested.exchange (false)) state = {};
-            state.softwareImages = true;
-            const auto t0 = juce::Time::getMillisecondCounterHiRes();
-            const int iw = juce::jmax (1, juce::roundToInt ((float) j.w * j.k)), ih = juce::jmax (1, juce::roundToInt ((float) j.h * j.k));
-            if (! work.isValid() || work.getWidth() != iw || work.getHeight() != ih)
-                work = juce::Image (juce::Image::RGB, iw, ih, true, juce::SoftwareImageType());
-            {
-                juce::Graphics g (work);
-                g.addTransform (juce::AffineTransform::scale ((float) iw / (float) j.w, (float) ih / (float) j.h).rotated (1.0e-6f));
-                // the scenes' cached pictures (skies, walls, glows) are smooth: in this scaled layer they are
-                // resampled without filtering, at half the cost (a backdrop behind the panels shows no difference)
-                g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
-                state.target = &work;
-                state.targetXf = juce::AffineTransform::scale ((float) iw / (float) j.w, (float) ih / (float) j.h);
-                suite::scene::paint (g, { 0.0f, 0.0f, (float) j.w, (float) j.h }, j.theme, j.in, state, j.kind, true, j.characters);
-                state.target = nullptr;
-            }
-            // the finished picture at the workspace's own size, veil included: the UI then only copies the
-            // pixels that show (scaling it up and veiling it on the UI thread cost ~15 ms a frame there).
-            // Two pictures take turns; one the UI still holds is never drawn into, and none is allocated
-            // per frame (a new 3 MB picture 24 times a second, for hours, only churned memory)
-            if (! back.isValid() || back.getWidth() != j.pw || back.getHeight() != j.ph || back.getReferenceCount() > 1)
-                back = juce::Image (juce::Image::RGB, juce::jmax (1, j.pw), juce::jmax (1, j.ph), false, juce::SoftwareImageType());
-            {
-                juce::Graphics fg (back);
-                fg.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
-                fg.drawImage (work, back.getBounds().toFloat());
-                fg.setColour (j.veil);
-                fg.fillAll();
-            }
-            {
-                const juce::ScopedLock sl (lock);
-                std::swap (front, back);
-            }
-            const auto ms = (float) (juce::Time::getMillisecondCounterHiRes() - t0);
-            costMs.store (costMs.load() + (ms - costMs.load()) * 0.2f);
-            fresh.store (true);
-            working.store (false);
-        }
-    }
-
-    juce::CriticalSection lock;
-    Job job;
-    bool hasJob = false;
-    juce::Image work, front, back;
-    suite::scene::State state;
-    std::atomic<bool> fresh { false }, working { false }, resetRequested { false };
-    std::atomic<float> costMs { 0.0f };
-};
-
 void Workspace::paint (juce::Graphics& g)
 {
     if (! backdrop.isValid() || backdrop.getWidth() < getWidth())
@@ -757,25 +646,17 @@ void Workspace::paint (juce::Graphics& g)
                 }
         }
     }
-    // the latest picture of the theme's scene (drawn, scaled and veiled on its own thread), only where it
-    // shows: JUCE clips away the opaque panels.  It covers the backdrop, which is then not drawn at all
+    // the latest picture of the theme's scene (drawn and veiled on its own thread), only where it shows: JUCE
+    // clips away the opaque panels.  It covers the backdrop, which is then not drawn at all
+    int kind = -1;
     juce::Image sceneImg;
-    if (sceneActive() && sceneRenderer != nullptr)
-        sceneImg = sceneRenderer->latest();
-    if (sceneImg.isValid() && sceneImg.getWidth() == scenePhysical.getWidth() && sceneImg.getHeight() == scenePhysical.getHeight())
-    {
-        // made at the screen's own pixel size: drawn over the workspace, it maps 1:1 onto the pixels
-        g.setOpacity (1.0f);
-        g.drawImage (sceneImg, getLocalBounds().toFloat());
-    }
-    else
-    {
+    if (sceneActive() && stage != nullptr) sceneImg = stage->latest (&kind);
+    if (kind != theme().scene) sceneImg = {};                           // another theme: its first picture is on its way
+    if (! sceneImg.isValid() || sceneImg.getBounds().getBottomRight() != scenePicture)
         g.drawImageAt (backdrop, 0, 0);
-        if (sceneImg.isValid())                                         // a resize: the last picture, stretched
-        {
-            g.setOpacity (1.0f);
-            g.drawImage (sceneImg, getLocalBounds().toFloat());
-        }
+    if (sceneImg.isValid())                                             // (while resizing: the last picture, stretched)
+    {
+        suite::draw::blit (g, sceneImg, getLocalBounds().toFloat(), *this);
     }
 
     if (frames.isEmpty())
@@ -806,44 +687,57 @@ void Workspace::frame (bool fullRate)
     for (auto* f : frames)
         if (f->isVisible()) f->frame (fullRate);
 
-    if (! sceneActive()) { sceneRenderer.reset(); return; }     // no scene: no thread
-    if (sceneRenderer == nullptr) sceneRenderer = std::make_unique<SceneRenderer>();
+    if (! sceneActive()) { stage.reset(); return; }             // no scene: no thread
+    if (stage == nullptr) stage = std::make_unique<suite::scene::Stage> ("Visualhzr scene");
 
     juce::RectangleList<int> gaps (getLocalBounds());
     for (auto* f : frames)
         if (f->isVisible() && f->isOpaque()) gaps.subtract (f->getBounds());
     // a new picture is ready: show it where the background shows
-    if (sceneRenderer->takeNewFrame())
+    if (stage->takeNewPicture())
         for (auto& r : gaps) repaint (r);
 
-    // ask for the next one at ~24 fps (10 in standby; slower if it is heavy on this machine, or when the
-    // page's Art monitor already shows the scene up front); a page packed with panels keeps a still picture
+    // ask for the next one with every frame of the screen; every 2nd (~30 a second) at the 30 fps setting, or
+    // when a picture takes this machine too long (sooner when the page's Art monitor has a scene to draw as well);
+    // ~10 a second in standby.  A page packed with panels keeps a still picture
     bool pageHasArt = false;
     for (auto* f : frames)
         if (f->spec.kind == PanelKind::display && f->spec.type == (int) ViewType::art) pageHasArt = true;
+    const float cost = stage->lastMs();
+    sceneCost = sceneCost <= 0.0f ? cost : sceneCost + (cost - sceneCost) * 0.1f;
+    const float most = pageHasArt ? 7.0f : 11.0f;
+    if (sceneCost > most)         sceneHeavy = true;
+    if (sceneCost < most * 0.7f)  sceneHeavy = false;
+    const bool half = proc.settings.getInt (id::fps) <= 30 || sceneHeavy;
     const auto now = juce::Time::getMillisecondCounterHiRes();
-    double interval = proc.analyzer.isStandby() ? 100.0 : 41.0;
-    if (pageHasArt) interval = juce::jmax (interval, 50.0);
-    if (sceneRenderer->cost() > 25.0f) interval = juce::jmax (interval, 66.0);
-    if (now - lastSceneMs < interval || sceneRenderer->busy()) return;
+    if (now - lastSceneMs < (proc.analyzer.isStandby() ? 90.0 : (half ? 25.0 : 8.0))) return;
     int64_t visible = 0;
     for (auto& r : gaps) visible += (int64_t) r.getWidth() * r.getHeight();
     if ((double) visible < 0.1 * (double) getWidth() * (double) getHeight()) return;
     lastSceneMs = now;
     if (suite::scene::needsSpectrum (theme().scene)) proc.analyzer.requestSpectrum();
-    SceneRenderer::Job j;
+    suite::scene::Stage::Job j;
     j.theme = theme();
     j.in = proc.analyzer.scene;
     j.kind = theme().scene;
-    j.w = getWidth(); j.h = getHeight();
-    j.k = pageHasArt ? 0.5f : 0.7f;              // characters (faces, words) keep more detail
+    j.area = getLocalBounds().toFloat();
+    const float k = pageHasArt ? 0.5f : 0.7f;     // characters (faces, words) keep more detail
+    j.width  = juce::roundToInt ((float) getWidth() * k);
+    j.height = juce::roundToInt ((float) getHeight() * k);
+    j.background = true;
     j.characters = ! pageHasArt;                // they live in the Art monitor when the page has one
-    j.veil = theme()[Role::chassis].withAlpha (0.18f);
+    j.veil = theme()[Role::chassis].withAlpha (0.18f);      // so the panels stay in front
+   #if JUCE_WINDOWS
+    // the graphics card stretches the picture for nothing: half the pixels to hand it with every frame, in its own format
+    j.argb = true;
+   #else
+    // at the window's own size in physical pixels, so that painting only copies the pixels that show
     const float phys = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
-    j.pw = juce::roundToInt ((float) getWidth() * phys);
-    j.ph = juce::roundToInt ((float) getHeight() * phys);
-    scenePhysical = { j.pw, j.ph };
-    sceneRenderer->post (std::move (j));
+    j.shownWidth  = juce::roundToInt ((float) getWidth() * phys);
+    j.shownHeight = juce::roundToInt ((float) getHeight() * phys);
+   #endif
+    scenePicture = j.shownWidth > 0 ? juce::Point<int> (j.shownWidth, j.shownHeight) : juce::Point<int> (j.width, j.height);
+    stage->post (std::move (j));
 }
 
 //==============================================================================
@@ -1539,15 +1433,19 @@ bool FloatingPanel::hitTest (int x, int y)
 void FloatingPanel::paint (juce::Graphics& g)
 {
     const auto& t = theme();
-    // soft shadow around the body (the window itself has no frame)
-    juce::DropShadow (juce::Colours::black.withAlpha (0.45f), margin, { 0, 2 }).drawForRectangle (g, body());
-    g.setColour (t[Role::chassis]);
-    g.fillPath (suite::draw::shape (body().toFloat(), t));
+    // soft shadow around the body (the window itself has no frame), kept as a picture
+    frame.draw (g, getLocalBounds().toFloat(), *this, [&] (juce::Graphics& fg)
+    {
+        juce::DropShadow (juce::Colours::black.withAlpha (0.45f), margin, { 0, 2 }).drawForRectangle (fg, body());
+        fg.setColour (t[Role::chassis]);
+        fg.fillPath (suite::draw::shape (body().toFloat(), t));
+    });
     proc.liquid.paint (g, *this, t);      // the liquid sides, in the margin
 }
 
 void FloatingPanel::themeChanged()
 {
+    frame.invalidate();
     repaint();
 }
 
@@ -1603,10 +1501,11 @@ void FloatingPanel::onFrame()
     const bool liquidMoving = proc.liquid.isAnimating (this);
     const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby() && ! liquidMoving;
     const auto now = juce::Time::getMillisecondCounterHiRes();
-    if (now - lastDrawnMs < (standby ? 90.0 : 12.0)) return;
+    pacer.follow (*this);
+    // (moving liquid keeps the full rate, also at the 30 fps setting)
+    if (! pacer.due (now, standby ? 11.0 : (proc.settings.getInt (id::fps) <= 30 && ! liquidMoving ? 30.0 : 60.0))) return;
     if (liquidMoving || liquidWasMoving) repaint();   // keep the liquid smooth (and clear it when done)
     liquidWasMoving = liquidMoving;
-    lastDrawnMs = now;
     ++frameIndex;
     proc.analyzer.tick();
     if (content.frame) content.frame (frameIndex % 2 == 0);

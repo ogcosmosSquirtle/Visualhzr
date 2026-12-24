@@ -1,5 +1,6 @@
 #include "Views.h"
 #include "Workspace.h"
+#include "GraphicsCard.h"
 
 namespace visualhzr
 {
@@ -195,20 +196,12 @@ void VUDisplay::paintMeter (juce::Graphics& g, juce::Rectangle<float> face, floa
     const auto pal = vu::palette (t, classic);
     const int idx = label == "R" ? 1 : 0;
 
-    if (suite::draw::inTransparentWindow (*this))
-    {
-        juce::Graphics::ScopedSaveState ss (g);       // detached window: draw the face live
-        g.setOrigin (face.getPosition().toInt());
-        drawFace (g, face.withZeroOrigin(), label);
-    }
-    else
     {
         auto& img = faces[(size_t) idx];
         const float scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
         if (! img.isValid() || img.getWidth() != juce::roundToInt (face.getWidth() * scale) || img.getHeight() != juce::roundToInt (face.getHeight() * scale))
             img = renderFace (face, label);
-        g.setOpacity (1.0f);
-        g.drawImage (img, face);
+        suite::draw::blit (g, img, face, *this);
     }
 
     // needle (ballistics already done by the audio engine; this only clamps to the stops)
@@ -539,8 +532,20 @@ void ArtDisplay::fillMenu (juce::PopupMenu& m)
 {
     addToggle (m, "Animate the background behind the panels too", id::sceneAnim);
     if (theme().artKind() == suite::scene::highway)
+    {
         m.addItem ("TEST: draw this road with the graphics card (until the program closes)", true, suite::gpu::nightDriveTest.load(),
                    [] { suite::gpu::nightDriveTest = ! suite::gpu::nightDriveTest.load(); });
+        if (GraphicsCard::list().size() > 1)
+        {
+            // choosing a card is asking for it: the test goes on with it
+            juce::PopupMenu which;
+            const auto now = GraphicsCard::chosen();
+            const auto pick = [] (const juce::String& name) { return [name] { GraphicsCard::choose (name); suite::gpu::nightDriveTest = true; }; };
+            which.addItem (GraphicsCard::automatic(), true, ! GraphicsCard::list().contains (now), pick ({}));
+            for (auto& name : GraphicsCard::list()) which.addItem (name, true, name == now, pick (name));
+            m.addSubMenu ("Graphics card", which);
+        }
+    }
     m.addItem ("Showing: " + suite::scene::names()[theme().artKind()] + "  (change it in the theme editor, T)", false, false, [] {});
 }
 
@@ -552,26 +557,79 @@ ArtDisplay::~ArtDisplay()
 void ArtDisplay::layoutChanged()
 {
     endRoam();
-    state = {};
+    if (stage != nullptr) stage->restart();
     quality = 0; costMs = 0.0f; calmFrames = 0;     // a new size: measure again from full quality
     recentCount = 0; warmup = 0;
     probing = false; probeEveryMs = 20000.0; lastQualityChangeMs = juce::Time::getMillisecondCounterHiRes();
+}
+
+suite::scene::Stage::Job ArtDisplay::makeJob()
+{
+    const auto& t = theme();
+    suite::scene::Stage::Job j;
+    j.theme = t;
+    j.in = an.scene;
+    j.kind = t.artKind();
+    // the glass, out to whole pixels of the screen: the picture is then copied onto them, not resampled
+    const float scale = juce::jlimit (1.0f, 3.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+    const auto* top = getTopLevelComponent();
+    const auto at = top != nullptr ? top->getLocalPoint (this, juce::Point<float>()) : juce::Point<float>();
+    const auto pixels = ((inner + at) * scale).getSmallestIntegerContainer();
+    j.area = pixels.toFloat() / scale - at;
+    const float k = quality == 0 ? 1.0f : (quality == 1 ? 0.75f : 0.5f);
+    j.width  = juce::jlimit (1, 2560, juce::roundToInt ((float) pixels.getWidth() * k));
+    j.height = juce::jlimit (1, 1600, juce::roundToInt ((float) pixels.getHeight() * k));
+    pictureArea = j.area;
+    if (suite::draw::paintedByCard (*this))
+        j.argb = true;                          // the card stretches it, and takes this format as it is
+    else
+    {
+        j.shownWidth = pixels.getWidth(); j.shownHeight = pixels.getHeight();        // painting only copies it
+        if (backdrop.isValid() && juce::approximatelyEqual (backdropScale, scale))
+        {
+            j.overlay = overlay;
+            const auto corner = at * scale;
+            j.overlayAt = { pixels.getX() - juce::roundToInt (corner.x), pixels.getY() - juce::roundToInt (corner.y) };
+        }
+    }
+    const bool byCard = j.kind == suite::scene::highway && suite::gpu::nightDriveTest.load();
+    const auto card = byCard ? GraphicsCard::chosen() : juce::String();
+    if (byCard != (road != nullptr) || card != roadCard)
+    {
+        roadCard = card;
+        road = byCard ? std::make_shared<suite::gpu::RoadRenderer> (card) : nullptr;
+        roadSince = juce::Time::getMillisecondCounterHiRes();
+    }
+    j.road = road;
+    return j;
+}
+
+bool ArtDisplay::pictureReady() const
+{
+    int kind = -1;
+    return stage != nullptr && stage->latest (&kind).isValid() && kind == theme().artKind();
 }
 
 void ArtDisplay::frame()
 {
     const auto kind = theme().artKind();
     if (suite::scene::needsSpectrum (kind)) an.requestSpectrum();
-    // 30 fps is plenty for the artwork (10 in standby): half the CPU of the meters' 60 fps
+    if (stage == nullptr) stage = std::make_unique<suite::scene::Stage> ("Visualhzr art");
+    if (stage->takeNewPicture())
+    {
+        if (! an.isStandby()) adapt (stage->lastMs());
+        if (! roaming) repaint();
+    }
+    // the next one with every frame of the screen (every 2nd at the 30 fps setting, or when the machine cannot
+    // keep up; ~10 a second in standby).  Thresholds between frame lengths, so the rhythm stays even
     const auto now = juce::Time::getMillisecondCounterHiRes();
-    // paced on the screen's frames: every frame for fast scenes, every 2nd (~30 fps) otherwise, ~10 fps in standby
-    // (thresholds between frame lengths, so the rhythm stays even: no 33/50 ms judder)
-    double minGap = an.isStandby() ? 90.0 : (suite::scene::wantsFullRate (kind) ? 8.0 : 25.0);
-    if (quality >= 3) minGap = juce::jmax (minGap, 40.0);          // overloaded: ~20 fps
-    if (now - lastPaintMs < minGap) return;
-    lastPaintMs = now;
+    const bool half = settings.getInt (id::fps) <= 30 || quality >= 3;
+    if (now - lastPostMs < (an.isStandby() ? 90.0 : (half ? 25.0 : 8.0))) return;
+    if (inner.isEmpty()) return;                         // not laid out yet
+    lastPostMs = now;
     updateRoam();
-    repaint();
+    if (roaming) repaint();
+    else         stage->post (makeJob());
 }
 
 static void repaintRoamArea (VisualhzrProcessor& proc, juce::Rectangle<float> screenArea)
@@ -585,6 +643,7 @@ static void repaintRoamArea (VisualhzrProcessor& proc, juce::Rectangle<float> sc
 void ArtDisplay::updateRoam()
 {
     auto& roam = proc.roam;
+    roaming = false;
     if (roam.owner != nullptr && roam.owner != this) return;     // another Art monitor is home
     if (getHeight() > getWidth() * 1.3f) { endRoam(); return; }  // a tall window shows the close-up: they stay home
 
@@ -597,7 +656,11 @@ void ArtDisplay::updateRoam()
 
     if (others.empty()) { endRoam(); return; }
     roam.owner = this;
-    roam.update (localAreaToGlobal (inner), WindowGroupDrag::bodyOf (*fp).toFloat(), others, an.scene, state);
+    roaming = true;
+    stage->paintNow (makeJob(), [&] (suite::scene::State& state)
+    {
+        roam.update (localAreaToGlobal (inner), WindowGroupDrag::bodyOf (*fp).toFloat(), others, an.scene, state);
+    });
     repaintRoamArea (proc, roam.dirty());
 }
 
@@ -605,15 +668,15 @@ void ArtDisplay::endRoam (bool repaintOthers)
 {
     auto& roam = proc.roam;
     if (roam.owner != this) return;
-    roam.stop (state);
+    if (stage != nullptr) stage->withState ([&] (suite::scene::State& state) { roam.stop (state); });
     roam.owner = nullptr;
     if (repaintOthers) repaintRoamArea (proc, roam.dirty());
 }
 
-void ArtDisplay::adapt (float ms, bool fast)
+void ArtDisplay::adapt (float ms)
 {
-    // budget per frame: the scene must leave time for the meters and the host
-    const float budget = fast ? 6.0f : 9.0f;
+    // budget per picture: one for every frame of a 60 Hz screen, with some to spare
+    const float budget = 12.0f;
     // the first frames after a start or a resize carry one-off costs (fonts, caches): ignore them
     if (warmup < 20) { ++warmup; return; }
     recentMs[(size_t) (recentCount++ % (int) recentMs.size())] = ms;
@@ -664,9 +727,10 @@ void ArtDisplay::paintRoadStatus (juce::Graphics& g, juce::Rectangle<float> r)
     const auto& t = theme();
     const auto f = suite::mono (smallText());
     const auto figures = juce::String (s.ms, 1) + " ms  detail " + juce::String (juce::roundToInt (s.detail * 100.0f)) + "%";
+    const auto name = GraphicsCard::shortName (s.card);
     auto line = r.reduced (8.0f, 0.0f).withTrimmedTop (24.0f).withHeight (18.0f);
     const auto text = s.state == S::starting ? suite::draw::fitting (f, { "GPU TEST: starting the graphics card...", "GPU TEST: starting" }, line.getWidth() - 12.0f)
-                    : s.state == S::running  ? suite::draw::fitting (f, { "GPU TEST  " + s.card + "  " + figures, "GPU TEST  " + figures, figures }, line.getWidth() - 12.0f)
+                    : s.state == S::running  ? suite::draw::fitting (f, { "GPU TEST  " + s.card + "  " + figures, "GPU TEST  " + name + "  " + figures, name + "  " + juce::String (s.ms, 1) + " ms", name, figures }, line.getWidth() - 12.0f)
                                              : suite::draw::fitting (f, { "GPU TEST not possible: " + s.why, "GPU TEST not possible here", "GPU TEST: no" }, line.getWidth() - 12.0f);
     if (text.isEmpty()) return;
     const auto plate = line.withWidth (juce::GlyphArrangement::getStringWidth (f, text) + 12.0f);
@@ -678,42 +742,9 @@ void ArtDisplay::paintRoadStatus (juce::Graphics& g, juce::Rectangle<float> r)
 
 void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
-    const auto& t = theme();
-    const int kind = t.artKind();
-    // The scene is always drawn by the CPU into an ordinary image, then shown in one go.  Drawing it
-    // straight into a GPU (Direct2D) window only records commands: the real cost then lands later,
-    // unmeasured, and GPU images re-used in the same frame can stall.  This way the cost is the one
-    // measured below, the same on every system, and the quality guard can act on it.
-    state.softwareImages = true;
-    const auto t0 = juce::Time::getMillisecondCounterHiRes();
-    const float physical = juce::jlimit (1.0f, 3.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
-    const float k = physical * (quality == 0 ? 1.0f : (quality == 1 ? 0.75f : 0.5f));
-    const int iw = juce::jlimit (1, 2560, juce::roundToInt (r.getWidth() * k));
-    const int ih = juce::jlimit (1, 1600, juce::roundToInt (r.getHeight() * k));
-    if (! buffer.isValid() || buffer.getWidth() != iw || buffer.getHeight() != ih)
-        buffer = juce::Image (juce::Image::RGB, iw, ih, false, juce::SoftwareImageType());
-    const bool byCard = kind == suite::scene::highway && suite::gpu::nightDriveTest.load();
-    if (byCard != (road != nullptr))
-    {
-        road = byCard ? std::make_unique<suite::gpu::RoadRenderer>() : nullptr;
-        roadSince = t0;
-    }
-    state.world = byCard ? road->latest() : juce::Image();        // (null until the card is ready, or if it cannot: the usual road)
-    {
-        juce::Graphics bg (buffer);
-        const auto xf = juce::AffineTransform::translation (-r.getX(), -r.getY()).scaled ((float) iw / r.getWidth(), (float) ih / r.getHeight());
-        bg.addTransform (xf);
-        state.target = &buffer;
-        state.targetXf = xf;
-        suite::scene::paint (bg, r, t, an.scene, state, kind, false);
-        state.target = nullptr;
-    }
-    if (byCard) road->submit (suite::scene::roadFrame (r, t, an.scene, state, iw, ih));      // shown with the next frame
-    g.setOpacity (1.0f);             // images take the alpha of the current colour: never a faint one
-    g.drawImage (buffer, r);
-    if (byCard) paintRoadStatus (g, r);
-    if (! an.isStandby())
-        adapt ((float) (juce::Time::getMillisecondCounterHiRes() - t0), suite::scene::wantsFullRate (kind));
+    if (pictureReady())                  // (else: the first one of this theme is on its way)
+        suite::draw::blit (g, stage->latest(), pictureArea, *this);          // at another size: stretched until the next one
+    if (road != nullptr) paintRoadStatus (g, r);
 }
 
 //==============================================================================

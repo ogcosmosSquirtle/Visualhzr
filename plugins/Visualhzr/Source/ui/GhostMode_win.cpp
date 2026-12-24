@@ -3,6 +3,7 @@
  #define NOMINMAX
 #endif
 #include <windows.h>
+#include "TopMost_win.h"
 
 namespace visualhzr::ghost
 {
@@ -33,8 +34,7 @@ void setClickThrough (juce::Component& window, bool on)
 
 void keepOnTop (juce::Component& window)
 {
-    if (auto hwnd = (HWND) window.getWindowHandle())
-        SetWindowPos (hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
+    keepAboveOtherPrograms ((HWND) window.getWindowHandle());
 }
 
 } // namespace visualhzr::ghost

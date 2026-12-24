@@ -174,6 +174,15 @@ bool inTransparentWindow (const juce::Component& c)
     return false;
 }
 
+bool paintedByCard ([[maybe_unused]] const juce::Component& c)
+{
+   #if JUCE_WINDOWS
+    return ! inTransparentWindow (c);
+   #else
+    return false;
+   #endif
+}
+
 juce::Image cacheImage (const juce::Component& c, juce::Image::PixelFormat format, int width, int height, bool clear)
 {
     width = juce::jmax (1, width);
@@ -517,13 +526,23 @@ void ChassisCache::draw (juce::Graphics& g, juce::Rectangle<float> r, const Them
     DrawingCache::draw (g, r, owner, [&] (juce::Graphics& ig) { chassis (ig, r, t); });
 }
 
+void blit (juce::Graphics& g, const juce::Image& picture, juce::Rectangle<float> at, const juce::Component& owner)
+{
+    g.setOpacity (1.0f);             // images take the alpha of the current colour
+    const auto scale = juce::Component::getApproximateScaleFactorForComponent (&owner);
+    if (std::abs ((float) picture.getWidth() - at.getWidth() * scale) < 1.01f && std::abs ((float) picture.getHeight() - at.getHeight() * scale) < 1.01f)
+    {
+        const auto* top = owner.getTopLevelComponent();
+        const auto p = (top != nullptr ? top->getLocalPoint (&owner, at.getPosition()) : at.getPosition()) * scale;
+        const juce::Point<float> toPixel ((std::round (p.x) - p.x) / scale, (std::round (p.y) - p.y) / scale);
+        g.drawImageTransformed (picture, juce::AffineTransform::scale (1.0f / scale).translated (at.getPosition() + toPixel));
+    }
+    else
+        g.drawImage (picture, at);
+}
+
 void DrawingCache::draw (juce::Graphics& g, juce::Rectangle<float> r, const juce::Component& owner, const std::function<void (juce::Graphics&)>& paint)
 {
-    if (inTransparentWindow (owner))
-    {
-        paint (g);               // detached windows: drawn live (no cached image)
-        return;
-    }
     const auto scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (&owner));
     if (! image.isValid() || r != lastRect || ! juce::exactlyEqual (scale, lastScale))
     {
@@ -535,7 +554,7 @@ void DrawingCache::draw (juce::Graphics& g, juce::Rectangle<float> r, const juce
         ig.addTransform (juce::AffineTransform::scale (scale));
         paint (ig);
     }
-    g.drawImage (image, juce::Rectangle<float> (0.0f, 0.0f, (float) image.getWidth() / scale, (float) image.getHeight() / scale));
+    blit (g, image, { 0.0f, 0.0f, (float) image.getWidth() / scale, (float) image.getHeight() / scale }, owner);
 }
 
 void brackets (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, float len, float th)

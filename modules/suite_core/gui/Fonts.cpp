@@ -43,7 +43,28 @@ juce::Font comicFont (float height)
 
 float textWidth (const juce::Font& f, const juce::String& text)
 {
-    return juce::GlyphArrangement::getStringWidth (f, text);
+    // the same few texts are measured with every frame, and laying one out costs ten times more than looking it up
+    struct Key
+    {
+        const void* face; float height, stretch, tracking; juce::String text;
+        bool operator== (const Key&) const = default;
+    };
+    struct Hash
+    {
+        size_t operator() (const Key& k) const noexcept
+        {
+            return k.text.hash() ^ (std::hash<const void*>() (k.face) * 31) ^ (std::hash<float>() (k.height) * 17) ^ std::hash<float>() (k.tracking + k.stretch * 7.0f);
+        }
+    };
+    struct Entry { juce::Typeface::Ptr face; float width; };         // (keeps the typeface, so that its address stays its own)
+    thread_local std::unordered_map<Key, Entry, Hash> known;
+    const auto face = f.getTypefacePtr();
+    Key key { face.get(), f.getHeight(), f.getHorizontalScale(), f.getExtraKerningFactor(), text };
+    if (const auto it = known.find (key); it != known.end()) return it->second.width;
+    if (known.size() > 4000) known.clear();                          // (numbers that keep changing)
+    const auto width = juce::GlyphArrangement::getStringWidth (f, text);
+    known.emplace (std::move (key), Entry { face, width });
+    return width;
 }
 
 } // namespace suite

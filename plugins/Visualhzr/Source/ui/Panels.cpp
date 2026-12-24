@@ -1,5 +1,6 @@
 #include "Panels.h"
 #include "GhostMode.h"
+#include "GraphicsCard.h"
 
 namespace visualhzr
 {
@@ -444,6 +445,10 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
     gpuTest.setTooltip ("A test: in the Night Drive theme, the road of the ART display is drawn by the graphics card, with more detail. "
                         "The first seconds show the card's name and its time per picture. Off again whenever the program starts");
     gpuTest.onClick = [this] { suite::gpu::nightDriveTest = gpuTest.getToggleState(); };
+    gpuCard.setTooltip ("Which graphics card draws it. Automatic: the one the screen is on. The stronger card of a laptop uses more battery. Remembered on this computer");
+    gpuCard.addItem (GraphicsCard::automatic(), 1);
+    for (auto& name : GraphicsCard::list()) gpuCard.addItem (name, gpuCard.getNumItems() + 1);
+    gpuCard.onChange = [this] { const int i = gpuCard.getSelectedId() - 2; GraphicsCard::choose (i >= 0 ? GraphicsCard::list()[i] : juce::String()); };
     copyDiag.setTooltip ("Copies a technical report (version, DAW, format, OS, sample rate, block size, load, settings) to paste into a bug report");
     copyDiag.onClick = [this]
     {
@@ -473,12 +478,14 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
         { "See-through",   &ghostKey,      28, "Floating windows" },
         { "",              &ghostNow,      26, "" },
         { "",              &gpuTest,       26, "Test" },
+        { "Card",          &gpuCard,       28, "" },
         { "",              &resetMeters,   28, "Actions" },
         { "",              &defaults,      28, "" },
         { "",              &version,       22, "About" },
         { "",              &copyDiag,      28, "" },
         { "",              &diag,          26, "" },
     };
+    if (GraphicsCard::list().size() < 2) std::erase_if (rows, [this] (const Row& r) { return r.comp == &gpuCard; });
     for (auto& r : rows) content.addAndMakeVisible (r.comp);
 
     viewport.setViewedComponent (&content, false);
@@ -511,6 +518,7 @@ void SettingsPanel::syncFromSettings()
     fps.setSelected (s.getInt (id::fps) <= 30 ? 0 : 1, juce::dontSendNotification);
     diag.setToggleState (s.getBool (id::diag), juce::dontSendNotification);
     gpuTest.setToggleState (suite::gpu::nightDriveTest.load(), juce::dontSendNotification);
+    gpuCard.setSelectedId (GraphicsCard::list().indexOf (GraphicsCard::chosen()) + 2, juce::dontSendNotification);
     {
         juce::SharedResourcePointer<GhostMode> g;
         ghostNow.setToggleState (g->isActive(), juce::dontSendNotification);

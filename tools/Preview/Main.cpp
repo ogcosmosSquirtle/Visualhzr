@@ -10,6 +10,7 @@
 #include <ui/PluginEditor.h>
 #include <ui/Workspace.h>
 #include <ui/WindowGroup.h>
+#include <ui/GraphicsCard.h>
 
 /** CPU time this process has used (user + system), in seconds: what a run really costs, whatever the
     screen or the X server make a frame wait for. */
@@ -24,9 +25,49 @@ static double processCpuSeconds()
    #endif
 }
 
+/** CPU time the calling thread has used, in seconds. */
+static double threadCpuSeconds()
+{
+   #if JUCE_WINDOWS
+    FILETIME a, b, k, u;
+    GetThreadTimes (GetCurrentThread(), &a, &b, &k, &u);
+    auto secs = [] (FILETIME f) { return (double) (((juce::uint64) f.dwHighDateTime << 32) | f.dwLowDateTime) * 1.0e-7; };
+    return secs (k) + secs (u);
+   #else
+    timespec t {};
+    clock_gettime (CLOCK_THREAD_CPUTIME_ID, &t);
+    return (double) t.tv_sec + (double) t.tv_nsec * 1.0e-9;
+   #endif
+}
+
 namespace
 {
 //==============================================================================
+/** Counts and times the paints of a component (its children included) as the running program makes them. */
+struct PaintCounter final : juce::CachedComponentImage
+{
+    PaintCounter (juce::Component& comp, juce::String n) : c (comp), name (std::move (n))   {}
+    void paint (juce::Graphics& g) override
+    {
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        c.paintEntireComponent (g, false);
+        const auto t1 = juce::Time::getMillisecondCounterHiRes();
+        if (last > 0.0) gaps.push_back (t0 - last);
+        last = t0;
+        ms += t1 - t0; worst = juce::jmax (worst, t1 - t0); ++count;
+    }
+    bool invalidateAll() override                              { return true; }
+    bool invalidate (const juce::Rectangle<int>&) override      { return true; }
+    void releaseResources() override                           {}
+    void restart()   { ms = worst = last = 0.0; count = 0; gaps.clear(); }
+
+    juce::Component& c;
+    juce::String name;
+    double ms = 0.0, worst = 0.0, last = 0.0;
+    int count = 0;
+    std::vector<double> gaps;
+};
+
 /** A small 120 BPM groove: kick, snare, hats, bass and a stereo pad. */
 class ProgrammeSignal
 {
@@ -237,6 +278,8 @@ public:
             suite::gpu::nightDriveTest = true;
             suite::gpu::RoadRenderer::allowSoftware = args.contains ("--gpu-any");
         }
+        if (auto names = arg ("--gpu-cards"); names.isNotEmpty())       // "One_card|Another_card": what a computer with two would show
+            visualhzr::GraphicsCard::pretend = juce::StringArray::fromTokens (names.replaceCharacter ('_', ' '), "|", "");
         juce::SharedResourcePointer<suite::ThemeManager> tm;
         juce::SharedResourcePointer<suite::Fonts> fontsKeepAlive;   // as the plugin does
         tm->getSuiteSettings().setValue ("guideSeen3", ! args.contains ("--first-run"));
@@ -410,6 +453,7 @@ public:
             for (const auto& t : tm->getAllThemes())
             {
                 const int kind = t.artKind();
+                if (const auto only = arg ("--only"); only.isNotEmpty() && ! t.name.equalsIgnoreCase (only)) continue;
                 // a panel, the top strip, a tall side window, and the background (at the renderer's ~0.6 scale)
                 const bool allSizes = args.contains ("--all-sizes");
                 std::vector<juce::Rectangle<int>> sizes { { 0, 0, 620, 420 } };
@@ -417,15 +461,16 @@ public:
                 for (auto size : sizes)
                 {
                     juce::Image img (juce::Image::RGB, size.getWidth(), size.getHeight(), true, juce::SoftwareImageType());
-                    juce::Graphics g (img);
+                    suite::scene::Canvas canvas (img); auto& g = canvas.g;
                     suite::scene::State st;
+                    st.softwareImages = true; st.target = &img;             // as the app's own thread does
                     suite::scene::Input in;
                     in.silent = false; in.level = 0.6f; in.low = 0.7f; in.mid = 0.5f; in.high = 0.4f;
                     for (size_t b = 0; b < in.bands.size(); ++b) in.bands[b] = 0.75f - 0.5f * (float) b / 24.0f + 0.2f * std::sin ((float) b);
                     for (size_t k = 0; k < in.wave.size(); ++k) in.wave[k] = std::sin ((float) k * 0.4f);
                     for (size_t k = 0; k < in.left.size(); ++k) { in.left[k] = 0.8f * std::sin ((float) k * 0.15f); in.right[k] = 0.7f * std::sin ((float) k * 0.1f + 0.6f); }
-                    const int frames = 60;
-                    double total = 0.0;
+                    const int frames = arg ("--frames").isNotEmpty() ? arg ("--frames").getIntValue() : 60;
+                    std::vector<double> times;
                     for (int i = 0; i < frames + 5; ++i)
                     {
                         in.seconds = 10.0 + i / 60.0;
@@ -433,9 +478,11 @@ public:
                         const auto t0 = juce::Time::getMillisecondCounterHiRes();
                         const bool bgSize = size.getWidth() > 1000;
                         suite::scene::paint (g, size.toFloat(), t, in, st, bgSize ? t.scene : kind, bgSize);
-                        if (i >= 5) total += juce::Time::getMillisecondCounterHiRes() - t0;
+                        if (i >= 5) times.push_back (juce::Time::getMillisecondCounterHiRes() - t0);
                     }
-                    std::printf ("%-14s %4dx%-4d  %.2f ms/frame\n", t.name.toRawUTF8(), size.getWidth(), size.getHeight(), total / frames);
+                    // the middle of the faster half: what the drawing itself takes, whatever else this computer is doing
+                    std::sort (times.begin(), times.end());
+                    std::printf ("%-14s %4dx%-4d  %.2f ms/frame\n", t.name.toRawUTF8(), size.getWidth(), size.getHeight(), times[times.size() / 4]);
                     if (auto dir = arg ("--bench-out"); dir.isNotEmpty())
                     {
                         juce::FileOutputStream os (juce::File (dir).getChildFile (t.name.replaceCharacter (' ', '_') + "_" + juce::String (size.getWidth()) + ".png"));
@@ -447,7 +494,7 @@ public:
             {
                 juce::Image img (juce::Image::RGB, 1280, 720, true, juce::SoftwareImageType());
                 juce::Image src (juce::Image::RGB, 1280, 720, true, juce::SoftwareImageType());
-                juce::Graphics g (img);
+                suite::scene::Canvas canvas (img); auto& g = canvas.g;
                 auto bench = [&] (const char* name, std::function<void()> fn)
                 {
                     const auto t0 = juce::Time::getMillisecondCounterHiRes();
@@ -564,7 +611,8 @@ public:
         // a virtual X server may never send a refresh signal: drive the frames ourselves
         // ...and paint offscreen (a headless X server may not flush repaints), so animations advance like on screen
         const bool benchUi = args.contains ("--bench-ui") || args.contains ("--soak") || args.contains ("--selector-test");
-        frameDriver = std::make_unique<FrameDriver> ([this, benchUi]
+        // (not in the frame rate test: that one measures what the running program delivers by itself)
+        if (! args.contains ("--bench-fps")) frameDriver = std::make_unique<FrameDriver> ([this, benchUi]
         {
             if (auto* e = dynamic_cast<visualhzr::VisualhzrEditor*> (editor.get()))
             {
@@ -945,6 +993,69 @@ public:
                                              sz.fromFirstOccurrenceOf ("x", false, true).getIntValue() + 2 * m });
         }
 
+        if (args.contains ("--top-set"))
+        {
+            // a real set-up: a wide Art and four little monitors in a row along the top of the screen
+            const int m = visualhzr::FloatingPanel::margin;
+            int x = 20;
+            for (auto [v, w] : { std::pair (visualhzr::ViewType::stereometer, 180), std::pair (visualhzr::ViewType::scope, 180), std::pair (visualhzr::ViewType::art, 940),
+                                 std::pair (visualhzr::ViewType::xy, 160), std::pair (visualhzr::ViewType::spectrogram, 200) })
+            {
+                visualhzr::PanelSpec ps;
+                ps.kind = visualhzr::PanelKind::display;
+                ps.type = (int) v;
+                ps.rel = { 0.0f, 0.0f, 0.5f, 0.5f };
+                proc->detachPanel (ps.toVar(), { x - m, 20 - m, w + 2 * m, 150 + 2 * m });
+                x += w;
+            }
+        }
+
+        if (args.contains ("--bench-fps"))
+        {
+            // what the running program delivers: pictures per second and the longest gap between two, for every
+            // window and display, with the screen's own refresh, plus the time the interface's thread is busy
+            juce::Timer::callAfterDelay (1500, [this]
+            {
+                std::function<void (juce::Component&)> visit = [&] (juce::Component& c)
+                {
+                    if (auto* d = dynamic_cast<visualhzr::Display*> (&c))
+                    {
+                        auto pc = std::make_unique<PaintCounter> (c, "  " + visualhzr::viewNames()[(int) d->type()] + " " + juce::String (c.getWidth()) + "x" + juce::String (c.getHeight()));
+                        counters.push_back (pc.get());
+                        c.setCachedComponentImage (pc.release());
+                        return;
+                    }
+                    for (auto* child : c.getChildren()) if (child->isVisible()) visit (*child);
+                };
+                std::vector<juce::Component*> tops { editor.get() };
+                for (auto* w : proc->getFloatingWindows()) tops.push_back (w);
+                for (auto* t : tops) if (t->isShowing()) visit (*t);
+            });
+            juce::Timer::callAfterDelay (2500, [this]
+            {
+                for (auto* c : counters) c->restart();
+                benchCpu0 = processCpuSeconds(); benchUi0 = threadCpuSeconds(); benchStart = juce::Time::getMillisecondCounterHiRes();
+                const auto secs = juce::jmax (1.0, args[args.indexOf ("--bench-fps") + 1].getDoubleValue());
+                juce::Timer::callAfterDelay ((int) (secs * 1000.0), [this]
+                {
+                    const auto dt = (juce::Time::getMillisecondCounterHiRes() - benchStart) / 1000.0;
+                    std::printf ("FPS %-14s interface thread busy %.0f%%, whole program %.0f%% of a core\n", juce::SharedResourcePointer<suite::ThemeManager>()->current().name.toRawUTF8(),
+                                 (threadCpuSeconds() - benchUi0) / dt * 100.0, (processCpuSeconds() - benchCpu0) / dt * 100.0);
+                    for (auto& l : suite::scene::Stage::report()) std::printf ("  scene: %s\n", l.toRawUTF8());
+                    for (auto* c : counters)
+                    {
+                        auto g = c->gaps;
+                        std::sort (g.begin(), g.end());
+                        auto at = [&g] (double q) { return g.empty() ? 0.0 : g[juce::jmin (g.size() - 1, (size_t) (q * (double) g.size()))]; };
+                        std::printf ("  %-30s %5.1f per second   %.2f ms each (worst %.1f)   gap: typical %.0f, 1 in 20 over %.0f, worst %.0f ms\n", c->name.toRawUTF8(), c->count / dt,
+                                     c->ms / juce::jmax (1, c->count), c->worst, at (0.5), at (0.95), g.empty() ? 0.0 : g.back());
+                    }
+                    std::fflush (stdout);
+                    quit();
+                });
+            });
+        }
+
         if (auto mp = arg ("--mouse"); mp.isNotEmpty())
         {
             // put the (virtual) mouse somewhere: the components under it get real mouse-move events
@@ -1124,6 +1235,8 @@ public:
         std::function<void()> fn;
     };
     std::unique_ptr<LambdaTimer> soakTimer;
+    std::vector<PaintCounter*> counters;       // (owned by the components they count)
+    double benchUi0 = 0.0;
 
     void shutdown() override
     {

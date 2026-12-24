@@ -45,11 +45,10 @@ void MiniBar::onFrame()
     const bool liquidMoving = proc.liquid.isAnimating (this);
     const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby() && ! liquidMoving;
     const auto now = juce::Time::getMillisecondCounterHiRes();
-    const auto interval = standby ? 92.0 : (proc.settings.getInt (id::fps) <= 30 ? 30.0 : 14.0);
     ++frameIndex;
-    if (standby != wasStandby || now - lastDrawnMs >= interval - 2.0)
+    pacer.follow (*this);
+    if (pacer.due (now, standby ? 11.0 : (proc.settings.getInt (id::fps) <= 30 ? 30.0 : 60.0)) || standby != wasStandby)
     {
-        lastDrawnMs = now;
         wasStandby = standby;
         proc.analyzer.requestSpectrum();
         proc.analyzer.tick();

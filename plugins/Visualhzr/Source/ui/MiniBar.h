@@ -47,7 +47,7 @@ private:
     uint32_t frameIndex = 0;
     bool overClose = false, wasStandby = false;
     bool placed = false;                 // from here on, wherever it goes is where it opens next time
-    double lastDrawnMs = 0.0;
+    suite::draw::FramePacer pacer;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MiniBar)
 };

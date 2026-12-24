@@ -178,6 +178,8 @@ jobs:
       - name: Measurement tests (EBU R128 / BS.1770)
         if: runner.os != 'Windows'
         shell: bash
+        env:
+          EGL_PLATFORM: surfaceless       # (Linux: the road is drawn and checked without a screen)
         run: build/tests/VisualhzrTests_artefacts/Release/VisualhzrTests
 
       - name: Measurement tests (EBU R128 / BS.1770) - Windows
@@ -190,6 +192,10 @@ jobs:
             Write-Host "VisualhzrTests exit code $code  (0xC0000135 = missing DLL, 0xC00000FD = stack overflow, 0xC0000005 = access violation)"
             exit 1
           }
+          # the pinned windows and the menus, with real windows
+          $t = Get-ChildItem -Recurse -Path build -Filter TopMostTest.exe | Select-Object -First 1
+          & $t.FullName
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Validate with pluginval
         shell: bash

@@ -9,6 +9,10 @@ namespace suite::gpu
     crashes must never be able to stop the program (or a DAW project) from opening again. */
 inline std::atomic<bool> nightDriveTest { false };
 
+/** The names of this computer's graphics cards, the one the screen is on first.  Only on Windows; empty elsewhere,
+    where the system decides which one draws. */
+juce::StringArray cards();
+
 /** One picture of the road, as the simulation left it (the traffic, the camera and the cockpit stay on the
     processor: the same drive, the same meters). Lengths in pixels are fractions of the picture's height. */
 struct RoadFrame
@@ -26,6 +30,8 @@ struct RoadFrame
     struct Car { float x = 0.0f, z = 0.0f, brake = 0.0f; bool truck = false; int seed = 0; juce::Colour colour; };
     std::array<Car, maxCars> cars {};
     int numCars = 0;
+
+    std::array<std::array<float, 4>, 11> cabin {};      // the inside of the car: uCab .. uBonnet, as GpuCabin.h names them
 };
 
 /** Draws RoadFrames on the graphics card, on a thread of its own with an off-screen picture: it works the same
@@ -33,7 +39,7 @@ struct RoadFrame
 class RoadRenderer : private juce::Thread
 {
 public:
-    RoadRenderer();                         // message thread
+    explicit RoadRenderer (const juce::String& wantedCard = {});      // message thread
     ~RoadRenderer() override;
 
     void submit (const RoadFrame&);         // the newest frame wins; returns at once

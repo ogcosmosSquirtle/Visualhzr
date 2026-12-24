@@ -1,0 +1,70 @@
+// The order of the pinned windows on the screen, with real windows (Windows only): a pinned window comes back over
+// another program's, and never covers this program's own menu.  The "other program" is this one started again.
+#include "../../plugins/Visualhzr/Source/ui/TopMost_win.h"
+#include <cstdio>
+#include <cstring>
+
+static HWND make (const wchar_t* title, int x, int y, int w, int h)
+{
+    auto window = CreateWindowExW (WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", title, WS_POPUP | WS_VISIBLE, x, y, w, h, nullptr, nullptr, GetModuleHandleW (nullptr), nullptr);
+    SetWindowPos (window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    return window;
+}
+
+static void pump (int ms)
+{
+    for (const auto end = GetTickCount() + (DWORD) ms; GetTickCount() < end; Sleep (5))
+        for (MSG m; PeekMessageW (&m, nullptr, 0, 0, PM_REMOVE);) DispatchMessageW (&m);
+}
+
+static bool isAbove (HWND a, HWND b)
+{
+    for (HWND w = GetWindow (b, GW_HWNDPREV); w != nullptr; w = GetWindow (w, GW_HWNDPREV)) if (w == a) return true;
+    return false;
+}
+
+static int failures = 0;
+static void expect (const char* what, bool ok) { std::printf ("%-70s %s\n", what, ok ? "ok" : "FAILED"); if (! ok) ++failures; }
+
+int main (int argc, char** argv)
+{
+    if (argc > 1 && std::strcmp (argv[1], "--other") == 0)
+    {
+        make (L"visualhzr-test-other", 120, 120, 300, 200);
+        pump (8000);
+        return 0;
+    }
+    auto keep = [] (HWND w)
+    {
+       #ifdef BEFORE_THE_FIX
+        SetWindowPos (w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
+       #else
+        visualhzr::ghost::keepAboveOtherPrograms (w);
+       #endif
+    };
+    auto left = make (L"left", 100, 100, 200, 150), right = make (L"right", 300, 100, 200, 150);
+    auto menu = make (L"menu", 150, 150, 220, 260);
+    pump (50);
+    for (int i = 0; i < 6; ++i) { keep (left); keep (right); }
+    expect ("the menu stays over the pinned windows", isAbove (menu, left) && isAbove (menu, right));
+
+    wchar_t path[MAX_PATH] {}, command[MAX_PATH + 32] {};
+    GetModuleFileNameW (nullptr, path, MAX_PATH);
+    wsprintfW (command, L"\"%s\" --other", path);
+    STARTUPINFOW si {}; si.cb = sizeof (si);
+    PROCESS_INFORMATION pi {};
+    if (! CreateProcessW (nullptr, command, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) { std::printf ("the second program did not start\n"); return 1; }
+    HWND other = nullptr;
+    for (int i = 0; i < 100 && other == nullptr; ++i) { pump (50); other = FindWindowW (nullptr, L"visualhzr-test-other"); }
+    pump (200);
+    expect ("another program's topmost window comes over them", other != nullptr && isAbove (other, left) && isAbove (other, menu));
+    keep (left); keep (right);
+    expect ("the pinned windows come back over it", isAbove (left, other) && isAbove (right, other));
+    expect ("and the menu with them, still on top", isAbove (menu, left) && isAbove (menu, right));
+    SetWindowPos (left, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    keep (left);
+    expect ("a pin that was taken away is put back", (GetWindowLongPtrW (left, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0 && isAbove (left, other) && isAbove (menu, left));
+    TerminateProcess (pi.hProcess, 0);
+    std::printf ("%s\n", failures == 0 ? "TOPMOST TEST PASSED" : "TOPMOST TEST FAILED");
+    return failures == 0 ? 0 : 1;
+}

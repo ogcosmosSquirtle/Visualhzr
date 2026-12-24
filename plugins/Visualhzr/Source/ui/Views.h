@@ -33,6 +33,10 @@ public:
     std::function<void (ViewType)> onSwitch;               // "show another display here"
     /** Darken + "standby" text when there is no audio (the Art scene has its own night mode). */
     virtual bool dimsInStandby() const   { return true; }
+    /** What paintScreen draws hides the glass behind it completely. */
+    virtual bool coversGlass() const     { return false; }
+    /** ...and that picture already has the glass and the scanlines on it. */
+    virtual bool overlayInPicture() const   { return false; }
     /** "03 // SPECTRUM" in the corner.  Not on the Art monitor: a picture has its own captions there
         (its name is in the header that appears with the mouse). */
     virtual bool showsTitle() const      { return true; }
@@ -70,11 +74,11 @@ protected:
     juce::Rectangle<float> inner;
     std::optional<juce::Point<float>> mousePos;
     bool hovering = false;
+    juce::Image backdrop, overlay;      // static bezel / glass, rendered once per size + theme
+    float backdropScale = 1.0f;
 
 private:
     void rebuildBackdrop();
-    juce::Image backdrop, overlay;      // static bezel / glass, rendered once per size + theme
-    float backdropScale = 1.0f;
     // standby mascot: where it was, and the dissolve into the waveform when sound comes back
     juce::AffineTransform mascotPose;
     bool wasStandby = false, hadMascot = false;
@@ -126,14 +130,14 @@ public:
 protected:
     void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
     void fillMenu (juce::PopupMenu&) override;
-    void layoutChanged() override   { grid = {}; }
+    void layoutChanged() override   { grid.invalidate(); }
 private:
     juce::Path buildCurve (const std::vector<float>&, juce::Rectangle<float>, bool closeForFill) const;
     float xForFreq (float f, juce::Rectangle<float> r) const;
     float freqForX (float x, juce::Rectangle<float> r) const;
     float yForDb (float db, juce::Rectangle<float> r) const;
-    juce::Image grid;
-    juce::String gridKey;
+    suite::draw::DrawingCache grid;
+    float gridFloor = 0.0f;
     // hover read-out: stays on the same tone while the mouse is still (no jumping between neighbours)
     double heldBin = -1.0;
     juce::Point<float> heldMouse;
@@ -263,6 +267,8 @@ public:
     ViewType type() const override { return ViewType::art; }
     bool dimsInStandby() const override   { return false; }
     bool showsTitle() const override      { return false; }
+    bool coversGlass() const override     { return pictureReady(); }
+    bool overlayInPicture() const override   { return ! suite::draw::paintedByCard (*this); }
     void frame() override;
 protected:
     void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
@@ -272,25 +278,31 @@ private:
     /** Boi Burro in a group of floating windows: the animals go and visit the others. */
     void updateRoam();
     void endRoam (bool repaintOthers = true);
-    suite::scene::State state;
-    double lastPaintMs = 0.0;
+    // the scene is drawn on a thread of its own (the meters never wait for it): every frame posts what to draw,
+    // and shows the latest finished picture
+    std::unique_ptr<suite::scene::Stage> stage;
+    double lastPostMs = 0.0;
+    juce::Rectangle<float> pictureArea;         // where the pictures go: the glass, out to whole pixels
+    bool roaming = false;        // the animals are visiting other windows: drawn right here, in step with those
+    suite::scene::Stage::Job makeJob();
+    bool pictureReady() const;                  // there is a finished picture of this theme's scene
 
-    // performance guard: the scene's real paint cost is measured; on a slow machine (or a huge
-    // window) it is rendered at a lower internal resolution and frame rate until it fits its budget
-    juce::Image buffer;
+    // performance guard: what a picture really costs is measured; on a slow machine (or in a huge
+    // window) it is drawn with fewer pixels until it keeps up with the screen
     std::array<float, 31> recentMs {};   // the last paint costs (a median ignores one-off spikes)
     int recentCount = 0, warmup = 0;
     float costMs = 0.0f;         // the median of the recent paint costs
-    int quality = 0;             // 0 full resolution, 1 = 3/4, 2 = 1/2, 3 = 1/2 at a lower frame rate
+    int quality = 0;             // 0 full resolution, 1 = 3/4, 2 = 1/2, 3 = 1/2 at half the frame rate
     int calmFrames = 0;          // frames in which full quality would fit (to step the quality back up)
     // a lowered quality is tried one step better now and then (a spike - another app busy for a second -
     // must not leave it lowered for the rest of the session); each failed try waits twice as long
     double lastQualityChangeMs = 0.0, probeEveryMs = 20000.0;
     bool probing = false;
-    void adapt (float ms, bool fast);
+    void adapt (float ms);
 
     // TEST: Night Drive's road drawn by the graphics card (Settings, off by default)
-    std::unique_ptr<suite::gpu::RoadRenderer> road;
+    std::shared_ptr<suite::gpu::RoadRenderer> road;
+    juce::String roadCard;       // the card asked for (empty: automatic)
     double roadSince = 0.0;
     void paintRoadStatus (juce::Graphics&, juce::Rectangle<float>);
 };
