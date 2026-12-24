@@ -3,6 +3,21 @@
 namespace suite
 {
 
+namespace detail { struct ThemeThumbCache; }
+
+/** Keeps the theme selector's pictures between openings: hold one for as long as the plugin window is
+    open (without it every opening drew every theme's picture again - most of a second). */
+class ThemeThumbnailKeeper
+{
+public:
+    ThemeThumbnailKeeper();
+    ~ThemeThumbnailKeeper();
+
+private:
+    std::unique_ptr<juce::SharedResourcePointer<detail::ThemeThumbCache>> cache;
+    JUCE_DECLARE_NON_COPYABLE (ThemeThumbnailKeeper)
+};
+
 /**
     Side panel to browse, tweak, create and share themes.
 

@@ -173,7 +173,12 @@ private:
        #else
         const juce::Array<juce::StandalonePluginHolder::PluginInOuts> channelConfig;
        #endif
-        return std::make_unique<juce::StandalonePluginHolder> (appProperties.getUserSettings(), false, juce::String{}, nullptr, channelConfig, false);
+        // no microphone at start (macOS would ask for it even to someone who only wants System audio):
+        // the input is opened when "Audio input" is chosen as the source
+        juce::AudioDeviceManager::AudioDeviceSetup noInput;
+        noInput.useDefaultInputChannels = false;
+        noInput.inputChannels.clear();
+        return std::make_unique<juce::StandalonePluginHolder> (appProperties.getUserSettings(), false, juce::String{}, &noInput, channelConfig, false);
     }
 
     juce::ApplicationProperties appProperties;

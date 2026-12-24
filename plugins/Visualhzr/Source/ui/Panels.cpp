@@ -135,7 +135,7 @@ void StatusBar::paint (juce::Graphics& g)
     juce::Colour dot;
     juce::String title, detail;
     const auto sourceStatus = proc.getSourceStatus();
-    const bool captureProblem = source == VisualhzrProcessor::Source::system && ! sourceStatus.startsWith ("Listening");
+    const bool captureProblem = source != VisualhzrProcessor::Source::daw && ! sourceStatus.startsWith ("Listening");
 
     if (auto* al = a.topAlert())
     {
@@ -146,7 +146,7 @@ void StatusBar::paint (juce::Graphics& g)
     else if (captureProblem)
     {
         dot = t[Role::warn];
-        title = "System audio";
+        title = VisualhzrProcessor::sourceName (source);
         detail = sourceStatus;
     }
     else if (a.meters.hostIdle)

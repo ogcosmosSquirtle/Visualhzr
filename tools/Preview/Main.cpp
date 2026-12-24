@@ -4,9 +4,25 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <PluginProcessor.h>
+#if ! JUCE_WINDOWS
+ #include <sys/resource.h>
+#endif
 #include <ui/PluginEditor.h>
 #include <ui/Workspace.h>
 #include <ui/WindowGroup.h>
+
+/** CPU time this process has used (user + system), in seconds: what a run really costs, whatever the
+    screen or the X server make a frame wait for. */
+static double processCpuSeconds()
+{
+   #if JUCE_WINDOWS
+    return 0.0;
+   #else
+    rusage u {};
+    getrusage (RUSAGE_SELF, &u);
+    return (double) u.ru_utime.tv_sec + u.ru_utime.tv_usec * 1.0e-6 + (double) u.ru_stime.tv_sec + u.ru_stime.tv_usec * 1.0e-6;
+   #endif
+}
 
 namespace
 {
@@ -478,6 +494,15 @@ public:
         window->setContentNonOwned (editor.get(), true);
         window->setTopLeftPosition (0, 0);
         window->setVisible (true);
+        if (args.contains ("--overlay-theme"))
+            if (auto* e = dynamic_cast<visualhzr::VisualhzrEditor*> (editor.get()))
+            {
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                e->keyPressed (juce::KeyPress ('t', {}, 't'));   // the theme selector's shortcut
+                juce::ignoreUnused (e->createComponentSnapshot (e->getLocalBounds(), true, 1.0f));
+                std::printf ("theme selector opened and drawn in %.0f ms\n", juce::Time::getMillisecondCounterHiRes() - t0);
+                std::fflush (stdout);
+            }
         // a virtual X server may never send a refresh signal: drive the frames ourselves
         // ...and paint offscreen (a headless X server may not flush repaints), so animations advance like on screen
         const bool benchUi = args.contains ("--bench-ui") || args.contains ("--soak");
@@ -543,10 +568,11 @@ public:
         {
             // whole interface (every panel + the background) per frame, after a 2 s warm-up
             benchStart = juce::Time::getMillisecondCounterHiRes() + 2000.0;
+            juce::Timer::callAfterDelay (2000, [this] { benchCpu0 = processCpuSeconds(); });
             const auto secs = juce::jmax (1.0, arg ("--bench-ui").getDoubleValue());
             juce::Timer::callAfterDelay (2000 + (int) (secs * 1000.0), [this]
             {
-                std::printf ("UI %s: %.2f ms/frame over %d frames\n", juce::SharedResourcePointer<suite::ThemeManager>()->current().name.toRawUTF8(), benchMs / juce::jmax (1, benchFrames), benchFrames);
+                std::printf ("UI %s: %.2f ms/frame over %d frames, process CPU %.2f s\n", juce::SharedResourcePointer<suite::ThemeManager>()->current().name.toRawUTF8(), benchMs / juce::jmax (1, benchFrames), benchFrames, processCpuSeconds() - benchCpu0);
                 std::fflush (stdout);
                 quit();
             });
@@ -885,7 +911,7 @@ public:
         }
     }
 
-    double benchStart = 1.0e300, benchMs = 0.0;
+    double benchStart = 1.0e300, benchMs = 0.0, benchCpu0 = 0.0;
     int benchFrames = 0;
     double soakMs = 0.0, soakMax = 0.0, soakEnd = 0.0, soakTotal = 0.0;
     int soakFrames = 0, soakStep = 0;

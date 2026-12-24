@@ -69,7 +69,9 @@ namespace detail
                 juce::Graphics g (img);
                 scene::paint (g, area, t, in, st, t.artKind(), false, true);
             }
-            auto small = img.rescaled (juce::jmax (1, w), juce::jmax (1, h), juce::Graphics::highResamplingQuality);
+            // kept in the renderer's own image type: on the GPU renderer (Windows) a CPU image was sent to the
+            // graphics card again every time a card was drawn
+            auto small = juce::NativeImageType().convert (img.rescaled (juce::jmax (1, w), juce::jmax (1, h), juce::Graphics::highResamplingQuality));
             images[key] = small;
             return small;
         }
@@ -645,6 +647,9 @@ private:
 };
 
 //==============================================================================
+ThemeThumbnailKeeper::ThemeThumbnailKeeper() : cache (std::make_unique<juce::SharedResourcePointer<detail::ThemeThumbCache>>()) {}
+ThemeThumbnailKeeper::~ThemeThumbnailKeeper() = default;
+
 ThemeEditor::ThemeEditor()
 {
     closeButton.onClick = [this] { if (onClose) onClose(); };
@@ -699,6 +704,7 @@ void ThemeEditor::rebuild()
 
 void ThemeEditor::themeChanged()
 {
+
     const auto count = (int) themeManager().getAllThemes().size();
     if (count != lastThemeCount)
     {
@@ -721,6 +727,7 @@ void ThemeEditor::themeChanged()
 
 void ThemeEditor::paint (juce::Graphics& g)
 {
+
     const auto& t = theme();
     auto r = getLocalBounds().toFloat();
 

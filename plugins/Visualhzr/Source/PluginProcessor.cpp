@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "audio/MicPermission.h"
 #include "ui/PluginEditor.h"
 #include <thread>
 #include "ui/MiniBar.h"
@@ -108,6 +109,7 @@ void VisualhzrProcessor::analyse (juce::AudioBuffer<Sample>& buffer)
     juce::ScopedNoDenormals noDenormals;
     const auto numIn = getTotalNumInputChannels();
     const auto n = buffer.getNumSamples();
+    blockCount.fetch_add (1, std::memory_order_relaxed);
     if (numIn <= 0 || n <= 0) return;
 
     juce::AudioProcessLoadMeasurer::ScopedTimer loadTimer (loadMeasurer, n);
@@ -235,35 +237,132 @@ void VisualhzrProcessor::applySource (Source s)
     }
 }
 
+#if JucePlugin_Build_Standalone
+/** The computer's default device of the current kind of device (empty if there is none). */
+static juce::String defaultDeviceName (juce::AudioDeviceManager& dm, bool isInput)
+{
+    if (auto* type = dm.getCurrentDeviceTypeObject())
+    {
+        const auto names = type->getDeviceNames (isInput);
+        const int i = type->getDefaultDeviceIndex (isInput);
+        return names[juce::isPositiveAndBelow (i, names.size()) ? i : 0];
+    }
+    return {};
+}
+#endif
+
 void VisualhzrProcessor::setDeviceInputEnabled (bool shouldEnable)
 {
    #if JucePlugin_Build_Standalone
     if (! isStandalone()) return;
-    if (auto* holder = juce::StandalonePluginHolder::getInstance())
-    {
-        // output is always silent (see analyse), so input can never feed back
-        holder->getMuteInputValue().setValue (false);
+    auto* holder = juce::StandalonePluginHolder::getInstance();
+    if (holder == nullptr) return;
 
-        auto& dm = holder->deviceManager;
-        auto setup = dm.getAudioDeviceSetup();
-        if (shouldEnable)
+    // output is always silent (see analyse), so input can never feed back
+    holder->getMuteInputValue().setValue (false);
+    inputError.clear();
+    auto& dm = holder->deviceManager;
+    auto setup = dm.getAudioDeviceSetup();
+    if (setup.inputDeviceName.isNotEmpty())
+        settings.set (id::inputDevice, setup.inputDeviceName);      // the one chosen in the device settings
+
+    if (shouldEnable)
+    {
+        // the system's permission first (macOS): without it a microphone gives pure silence
+        if (mic::access() == mic::Access::denied)
         {
-            if (setup.inputChannels.countNumberOfSetBits() == 0)
-            {
-                setup.useDefaultInputChannels = true;
-                setup.inputChannels.setRange (0, 2, true);
-            }
+            inputWatch.end();
+            inputError = "The microphone is switched off for Visualhzr: allow it in System Settings > Privacy & Security > Microphone, then choose Audio input again";
+            return;
         }
-        else
+        if (mic::access() == mic::Access::undetermined)
         {
-            setup.useDefaultInputChannels = false;
-            setup.inputChannels.clear();
+            inputWatch.end();
+            inputError = "Waiting for the system's permission to use the microphone...";
+            mic::request ([sp = juce::WeakReference<VisualhzrProcessor> (this)] (bool)
+            {
+                juce::MessageManager::callAsync ([sp]
+                {
+                    if (auto* p = sp.get())
+                        if (p->getSource() == Source::input) p->setDeviceInputEnabled (true);
+                });
+            });
+            return;
+        }
+
+        // ONLY the input device.  Visualhzr plays nothing, so an output device has no use here: opened next to
+        // the microphone it made two devices (two clocks) run together, and the app could crawl.
+        setup.outputDeviceName = {};
+        setup.useDefaultOutputChannels = false;
+        setup.outputChannels.clear();
+
+        const auto wanted = settings.tree.getProperty (id::inputDevice).toString();
+        if (setup.inputDeviceName.isEmpty()) setup.inputDeviceName = wanted;
+        if (setup.inputDeviceName.isEmpty()) setup.inputDeviceName = defaultDeviceName (dm, true);
+        if (setup.inputDeviceName.isEmpty()) { inputError = "No audio input (microphone or interface) found on this computer"; return; }
+
+        // two channels by name: "the default channels" meant NONE once System audio had turned the input off
+        setup.useDefaultInputChannels = false;
+        setup.inputChannels.clear();
+        setup.inputChannels.setRange (0, 2, true);          // (a mono microphone uses its one)
+        setup.sampleRate = 0.0;                             // the microphone's own rate
+        setup.bufferSize = 0;
+
+        inputError = dm.setAudioDeviceSetup (setup, true);
+        if (inputError.isNotEmpty() && setup.inputDeviceName != defaultDeviceName (dm, true))
+        {
+            // the remembered one is gone (unplugged): the computer's default instead
+            setup.inputDeviceName = defaultDeviceName (dm, true);
+            if (setup.inputDeviceName.isNotEmpty()) inputError = dm.setAudioDeviceSetup (setup, true);
+        }
+        if (inputError.isEmpty() && dm.getCurrentAudioDevice() == nullptr) inputError = "The audio input could not be opened";
+        if (inputError.isNotEmpty()) inputError = "Audio input: " + inputError.replace ("\n", " ").trim();
+        inputWatch.begin();
+    }
+    else
+    {
+        inputWatch.end();
+        // no input at all (no microphone in use while listening to the computer): only the output device
+        setup.inputDeviceName = {};
+        setup.useDefaultInputChannels = false;
+        setup.inputChannels.clear();
+        if (setup.outputDeviceName.isEmpty())
+        {
+            setup.outputDeviceName = defaultDeviceName (dm, false);
+            setup.useDefaultOutputChannels = false;
+            setup.outputChannels.clear();
+            setup.outputChannels.setRange (0, 2, true);
+            setup.sampleRate = 0.0;
+            setup.bufferSize = 0;
         }
         dm.setAudioDeviceSetup (setup, true);
     }
    #else
     juce::ignoreUnused (shouldEnable);
    #endif
+}
+
+void VisualhzrProcessor::InputWatch::timerCallback()
+{
+    const auto count = proc.blockCount.load (std::memory_order_relaxed);
+    if (proc.getSource() != Source::input) { stopTimer(); return; }
+    if (count != lastCount) { lastCount = count; silentTicks = 0; retries = 0; return; }
+    if (++silentTicks < 2) return;                          // two seconds without a single block
+    silentTicks = 0;
+    const int tries = ++retries;
+    if (tries <= 3)
+    {
+        proc.setDeviceInputEnabled (true);                  // opens it again (and begins this watch again)
+        retries = tries;
+    }
+    else
+    {
+        stopTimer();
+       #if JucePlugin_Build_Standalone
+        if (auto* holder = juce::StandalonePluginHolder::getInstance()) holder->deviceManager.closeAudioDevice();
+       #endif
+        proc.inputError = "The audio input stopped answering: choose Audio input again, or another device in the audio device settings";
+    }
 }
 
 void VisualhzrProcessor::showAudioDeviceSettings()
@@ -282,6 +381,7 @@ juce::String VisualhzrProcessor::getSourceStatus() const
         case Source::system: return juce::String (capture->getStatus());
         case Source::input:
         {
+            if (inputError.isNotEmpty()) return inputError;
            #if JucePlugin_Build_Standalone
             if (auto* holder = juce::StandalonePluginHolder::getInstance())
                 if (auto* dev = holder->deviceManager.getCurrentAudioDevice())

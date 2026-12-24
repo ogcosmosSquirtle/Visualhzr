@@ -223,9 +223,12 @@ void VisualhzrEditor::setOverlay (Overlay o)
 
 void VisualhzrEditor::layoutOverlay()
 {
-    auto r = getLocalBounds().withTrimmedTop (topBar.getHeight());
+    // a side panel (themes, settings) sits BESIDE the meters, which make room for it: over them, it had to be
+    // drawn again with every frame of every meter under it - on Windows' GPU renderer the whole app slowed down
+    auto r = getLocalBounds().withTrimmedTop (topBar.getHeight()).withTrimmedBottom (statusBar.getHeight());
     if (themeEditor)   themeEditor->setBounds (r.removeFromRight (juce::jmin (suite::ThemeEditor::preferredWidth + 6, getWidth() / 2 + 60)));
     if (settingsPanel) settingsPanel->setBounds (r.removeFromRight (juce::jmin (SettingsPanel::preferredWidth + 6, getWidth() / 2 + 60)));
+    workspace.setBounds (r);
     if (help)          help->setBounds (getLocalBounds());
 }
 
@@ -286,9 +289,7 @@ void VisualhzrEditor::resized()
     auto r = getLocalBounds();
     topBar.setBounds (r.removeFromTop (44));
     statusBar.setBounds (r.removeFromBottom (32));
-    workspace.setBounds (r);
-
-    if (overlay != Overlay::none) layoutOverlay();
+    layoutOverlay();
     if (splash != nullptr) splash->setBounds (getLocalBounds());
 }
 

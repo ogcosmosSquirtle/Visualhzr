@@ -64,6 +64,7 @@ private:
     Workspace workspace;
 
     Overlay overlay = Overlay::none;
+    suite::ThemeThumbnailKeeper themeThumbnails;          // before themeEditor: outlives it
     std::unique_ptr<suite::ThemeEditor> themeEditor;
     std::unique_ptr<SettingsPanel> settingsPanel;
     std::unique_ptr<HelpOverlay> help;

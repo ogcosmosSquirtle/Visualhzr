@@ -55,7 +55,7 @@ namespace id
     VHZ_ID (xyAutoGain) VHZ_ID (xyDots)
     VHZ_ID (vuRef) VHZ_ID (vuFace) VHZ_ID (vuMono) VHZ_ID (stMode) VHZ_ID (sceneAnim) VHZ_ID (tempoOn)
     VHZ_ID (waveSeconds) VHZ_ID (loudMinutes)
-    VHZ_ID (autoReset) VHZ_ID (standby) VHZ_ID (smart) VHZ_ID (fps) VHZ_ID (diag) VHZ_ID (source)
+    VHZ_ID (autoReset) VHZ_ID (standby) VHZ_ID (smart) VHZ_ID (fps) VHZ_ID (diag) VHZ_ID (source) VHZ_ID (inputDevice)
     VHZ_ID (layouts) VHZ_ID (blocksMask) VHZ_ID (sameLayout)
     VHZ_ID (pages) VHZ_ID (pagesVersion) VHZ_ID (page) VHZ_ID (locked) VHZ_ID (floating)
     VHZ_ID (width) VHZ_ID (height)

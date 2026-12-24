@@ -64,9 +64,11 @@ target_sources(Visualhzr PRIVATE
 if(WIN32)
     target_sources(Visualhzr PRIVATE Source/audio/SystemAudioCapture_win.cpp Source/ui/GhostMode_win.cpp)
 elseif(APPLE)
-    target_sources(Visualhzr PRIVATE Source/audio/SystemAudioCapture_mac.mm Source/ui/GhostMode_other.cpp)
-    set_source_files_properties(Source/audio/SystemAudioCapture_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    target_link_libraries(Visualhzr PRIVATE "-framework CoreAudio" "-framework Foundation")
+    target_sources(Visualhzr PRIVATE Source/audio/SystemAudioCapture_mac.mm Source/audio/MicPermission_mac.mm
+                                     Source/ui/GhostMode_other.cpp)
+    set_source_files_properties(Source/audio/SystemAudioCapture_mac.mm Source/audio/MicPermission_mac.mm
+                                PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(Visualhzr PRIVATE "-framework CoreAudio" "-framework Foundation" "-framework AVFoundation")
 else()
     target_sources(Visualhzr PRIVATE Source/audio/SystemAudioCapture_stub.cpp Source/ui/GhostMode_other.cpp)
 endif()

@@ -147,6 +147,23 @@ private:
     void applySource (Source);
     Source resolveSource (int stored) const;
     void setDeviceInputEnabled (bool);
+
+    /** While the standalone listens to an audio input: reopens it if its sound stops arriving (a device
+        that went away, or an audio thread that stopped working), and gives up with a message after a few tries. */
+    struct InputWatch : private juce::Timer
+    {
+        explicit InputWatch (VisualhzrProcessor& p) : proc (p) {}
+        void begin()     { retries = 0; silentTicks = 0; lastCount = proc.blockCount.load (std::memory_order_relaxed); startTimer (1000); }
+        void end()       { stopTimer(); }
+        VisualhzrProcessor& proc;
+        juce::uint32 lastCount = 0;
+        int silentTicks = 0, retries = 0;
+    private:
+        void timerCallback() override;
+    };
+    InputWatch inputWatch { *this };
+    std::atomic<juce::uint32> blockCount { 0 };             // audio blocks received (any source)
+    juce::String inputError;                                // why the audio input is not listening, if it is not
     void handleTransport();
 
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
