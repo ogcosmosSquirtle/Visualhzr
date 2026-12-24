@@ -689,7 +689,11 @@ public:
             });
         }
 
-        if (args.contains ("--minibar")) proc->setMiniBarVisible (true);
+        if (args.contains ("--minibar"))
+        {
+            if (const int w = arg ("--minibar-width", "0").getIntValue(); w > 0) proc->settings.set (visualhzr::id::miniW, w);
+            proc->setMiniBarVisible (true);
+        }
 
         if (args.contains ("--float-group"))
         {

@@ -150,6 +150,12 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
             for (int i = 0; i < 3; ++i)
                 p.addRectangle (px (0.1f + 0.28f * (float) i), py (0.12f), w * 0.24f, h * 0.24f);
             break;
+        case Icon::menu:
+            for (float fy : { 0.2f, 0.5f, 0.8f }) { p.startNewSubPath (x, py (fy)); p.lineTo (r.getRight(), py (fy)); }
+            break;
+        case Icon::chevron:
+            p.startNewSubPath (px (0.08f), py (0.3f)); p.lineTo (px (0.5f), py (0.72f)); p.lineTo (px (0.92f), py (0.3f));
+            break;
         case Icon::plus:
             p.startNewSubPath (r.getCentreX(), y); p.lineTo (r.getCentreX(), r.getBottom());
             p.startNewSubPath (x, r.getCentreY()); p.lineTo (r.getRight(), r.getCentreY());
@@ -215,6 +221,14 @@ void Segmented::setSelected (int index, juce::NotificationType n)
     if (n != juce::dontSendNotification && onChange) onChange (selected);
 }
 
+float Segmented::fullWidth() const
+{
+    const auto font = labelFont (fontHeight(), true);
+    float total = 0.0f;
+    for (auto& s : items) total += textWidth (font, draw::capitals (s)) + 10.0f;
+    return total;
+}
+
 void Segmented::measure()
 {
     ends.clear();
@@ -233,7 +247,7 @@ void Segmented::measure()
         total = 0.0f;
         for (auto& s : *list)
         {
-            widths.push_back (textWidth (font, s.toUpperCase()) + 10.0f);
+            widths.push_back (textWidth (font, draw::capitals (s)) + 10.0f);
             total += widths.back();
         }
         if (total <= (float) getWidth()) break;

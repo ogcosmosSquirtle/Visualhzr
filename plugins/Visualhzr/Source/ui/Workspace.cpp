@@ -9,7 +9,7 @@ using suite::Role;
 //==============================================================================
 static const char* blockName (int kind)
 {
-    static const char* names[] = { "Momentary", "Short-term", "Integrated", "True peak", "Dynamics", "Correlation" };
+    static const char* names[] = { "Momentary", "Short-term", "Integrated", "True peak", "Dynamics (PLR)", "Correlation" };
     return names[juce::jlimit (0, 5, kind)];
 }
 
@@ -586,7 +586,22 @@ void Workspace::rebuildFrames()
         addAndMakeVisible (f);
         f->setBounds (boundsFor (spec));
     }
+    shareMeasures();
     repaint();
+}
+
+void Workspace::shareMeasures()
+{
+    // the same number is not said twice on one page: the card says it, or else the stereometer, or else the X-Y
+    bool card = false, stereometer = false;
+    for (auto* f : frames)
+    {
+        card        |= f->spec.kind == PanelKind::block && f->spec.type == (int) MeterBlock::Kind::correlation;
+        stereometer |= f->spec.kind == PanelKind::display && f->spec.type == (int) ViewType::stereometer;
+    }
+    for (auto* f : frames)
+        if (f->content.display != nullptr)
+            f->content.display->setCorrelationElsewhere (card || (stereometer && f->spec.type == (int) ViewType::xy));
 }
 
 void Workspace::save()
@@ -594,6 +609,7 @@ void Workspace::save()
     auto& page = pagesList[(size_t) current];
     page.panels.clear();
     for (auto* f : frames) page.panels.push_back (f->spec);
+    shareMeasures();
     const juce::ScopedValueSetter<bool> svs (saving, true);
     proc.settings.set (id::pages, pages::serialise (pagesList));
 }

@@ -147,6 +147,7 @@ public:
 private:
     void themeChanged() override   { backdrop = {}; repaint(); }
     void rebuildFrames();
+    void shareMeasures();
     void save();
     void storeRel (PanelFrame&);
 

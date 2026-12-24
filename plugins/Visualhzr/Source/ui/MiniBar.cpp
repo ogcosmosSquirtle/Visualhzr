@@ -121,45 +121,47 @@ void MiniBar::paint (juce::Graphics& g)
     drawBar (bars.removeFromTop (barH), m.peakDb[1], m.rmsDb[1], m.holdDb[1], m.clip[1], "R");
     r.removeFromLeft (10.0f);
 
-    // readouts on the right
-    auto readout = [&] (juce::Rectangle<float> b, const juce::String& name, const juce::String& value, juce::Colour status)
-    {
-        suite::draw::label (g, name, b.removeFromTop (11.0f), t[Role::labelDim], 9.5f);
-        g.setColour (status);
-        g.fillRoundedRectangle (b.removeFromLeft (3.0f).reduced (0, 4.0f), 1.5f);
-        b.removeFromLeft (5.0f);
-        g.setColour (t[Role::label]);
-        if (t.segment && suite::draw::segmentCanShow (value))
-        {
-            const auto h = juce::jmin (b.getHeight() * 0.75f, b.getWidth() / juce::jmax (1.0f, (float) value.length() * 0.7f));
-            suite::draw::segmentText (g, value, b.withSizeKeepingCentre (b.getWidth(), h), t[Role::screenText], juce::Justification::centredLeft);
-            return;
-        }
-        auto f = suite::mono (juce::jmin (22.0f, b.getHeight() * 0.85f), true);
-        while (suite::textWidth (f, value) > b.getWidth() - 2.0f && f.getHeight() > 9.0f)
-            f = suite::mono (f.getHeight() - 1.0f, true);
-        g.setFont (f);
-        g.drawText (value, b, juce::Justification::centredLeft, false);
-    };
-
+    // read-outs on the right: number and unit side by side, each as wide as it needs
     const auto target = proc.settings.targetLufs();
     const auto ceiling = proc.settings.ceiling();
     auto loudCol = [&] (float v) { return v <= -70.0f ? t[Role::labelDim] : (v > target + 3.0f ? t[Role::bad] : (v > target + 1.0f ? t[Role::warn] : (v >= target - 1.0f ? t[Role::good] : t[Role::labelDim]))); };
     auto lufs = [] (float v) { return v <= -70.0f ? juce::String ("--.-") : juce::String (v, 1); };
+    const bool sound = ! (m.silent || m.hostIdle);
+    struct Readout { const char* name; const char* brief; juce::String value; const char* unit; const char* widest; juce::Colour status; };
+    const Readout readouts[] = {
+        { "SHORT-TERM", "SHORT", lufs (m.shortTerm), "LUFS", "-00.0", loudCol (m.shortTerm) },
+        { "INTEGRATED", "INTEG.", lufs (m.integrated), "LUFS", "-00.0", proc.analyzer.hasVerdict() ? loudCol (m.integrated) : t[Role::labelDim] },      // (too early to judge it: no colour)
+        { "TRUE PEAK", "PEAK", suite::draw::db (m.truePeakMaxDb, 1, -99.0f), "dBTP", "-00.0",
+          m.truePeakMaxDb > ceiling ? t[Role::bad] : (m.truePeakMaxDb > ceiling - 1.0f ? t[Role::warn] : t[Role::good]) },
+        { "CORRELATION", "CORR.", ! sound ? juce::String ("-.--") : (m.correlation >= 0 ? "+" : "") + juce::String (m.correlation, 2), "", "+0.00",
+          ! sound ? t[Role::labelDim] : (m.correlation < 0.0f ? t[Role::bad] : (m.correlation < 0.3f ? t[Role::warn] : t[Role::good])) } };
 
     r.removeFromRight (20.0f);   // close button
-    auto right = r.removeFromRight (juce::jmin (330.0f, r.getWidth() * 0.5f));
-    const auto cw = right.getWidth() / 4.0f;
-    // the names whole, or all four short: they ran into one another at the bar's usual size
+    // the largest size (with its units, then without them) that leaves the spectrum its room; the cells do not
+    // change with the numbers, only with the bar
     const auto nameFont = suite::labelFont (9.5f);
-    const bool wide = suite::textWidth (nameFont, "SHORT-TERM") <= cw - 5.0f && suite::textWidth (nameFont, "INTEGRATED") <= cw - 5.0f;
-    readout (right.removeFromLeft (cw), wide ? "short-term" : "short", lufs (m.shortTerm), loudCol (m.shortTerm));
-    readout (right.removeFromLeft (cw), wide ? "integrated" : "integ.", lufs (m.integrated),
-             proc.analyzer.hasVerdict() ? loudCol (m.integrated) : t[Role::labelDim]);          // (too early to judge it: no colour)
-    readout (right.removeFromLeft (cw), wide ? "true peak" : "peak", suite::draw::db (m.truePeakMaxDb, 1, -99.0f),
-             m.truePeakMaxDb > ceiling ? t[Role::bad] : (m.truePeakMaxDb > ceiling - 1.0f ? t[Role::warn] : t[Role::good]));
-    readout (right, "phase", m.silent || m.hostIdle ? juce::String ("-.--") : (m.correlation >= 0 ? "+" : "") + juce::String (m.correlation, 2),
-             m.silent || m.hostIdle ? t[Role::labelDim] : (m.correlation < 0.0f ? t[Role::bad] : (m.correlation < 0.3f ? t[Role::warn] : t[Role::good])));
+    auto cellWidth = [&] (const Readout& o, float size, bool units, bool whole)
+    {
+        return juce::jmax (8.0f + suite::draw::figureWidth (o.widest, units ? o.unit : "", size, t), suite::textWidth (nameFont, whole ? o.name : o.brief)) + 10.0f;
+    };
+    auto total = [&] (float size, bool units, bool whole) { float w = 0.0f; for (auto& o : readouts) w += cellWidth (o, size, units, whole); return w; };
+    const float room = r.getWidth() - 10.0f - juce::jmax (70.0f, r.getWidth() * 0.2f);
+    float size = 22.0f;
+    bool units = true;
+    while (size > 15.0f && total (size, true, false) > room) size -= 1.0f;
+    if (total (size, true, false) > room)
+        for (units = false, size = 20.0f; size > 11.0f && total (size, false, false) > room;) size -= 1.0f;
+    const bool whole = total (size, units, true) <= room;      // (the names all whole, or all short)
+    auto right = r.removeFromRight (juce::jmin (r.getWidth(), total (size, units, whole)));
+    for (auto& o : readouts)
+    {
+        auto b = right.removeFromLeft (cellWidth (o, size, units, whole));
+        suite::draw::label (g, whole ? o.name : o.brief, b.removeFromTop (11.0f), t[Role::labelDim], 9.5f);
+        g.setColour (o.status);
+        g.fillRoundedRectangle (b.removeFromLeft (3.0f).reduced (0, 4.0f), 1.5f);
+        b.removeFromLeft (5.0f);
+        suite::draw::figure (g, o.value, units ? o.unit : "", b, size, t.segment && suite::draw::segmentCanShow (o.value) ? t[Role::screenText] : t[Role::label], t[Role::labelDim], t);
+    }
     r.removeFromRight (10.0f);
 
     // mini spectrum in the middle

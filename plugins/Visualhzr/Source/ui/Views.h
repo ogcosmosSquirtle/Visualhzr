@@ -37,12 +37,14 @@ public:
     virtual bool coversGlass() const     { return false; }
     /** ...and that picture already has the glass and the scanlines on it. */
     virtual bool overlayInPicture() const   { return false; }
-    /** "03 // SPECTRUM" in the corner.  Not on the Art monitor: a picture has its own captions there
+    /** "// SPECTRUM" in the corner.  Not on the Art monitor: a picture has its own captions there
         (its name is in the header that appears with the mouse). */
     virtual bool showsTitle() const      { return true; }
-    juce::String title() const;          // "03 // SPECTRUM", or as much of it as there is room for
+    juce::String title() const;          // "// SPECTRUM", or as much of it as there is room for
     virtual bool traceCanCoverTitle() const   { return false; }       // then the title gets a plate behind it
     std::function<void (juce::PopupMenu&)> extendMenu;     // owner adds detach / remove ...
+    /** Another panel of the same page already says the correlation and the width. */
+    void setCorrelationElsewhere (bool b)     { if (b != correlationElsewhere) { correlationElsewhere = b; layoutChanged(); repaint(); } }
 
 protected:
     virtual void paintScreen (juce::Graphics&, juce::Rectangle<float>) = 0;
@@ -58,6 +60,10 @@ protected:
     juce::Rectangle<float> glass() const;
     /** Size of the small text inside this display: a step smaller in a small window. */
     float smallText() const   { return getWidth() >= 230 && getHeight() >= 130 ? 10.5f : 9.5f; }
+    /** A small window (a strip along the edge of the screen): the drawing takes all of it, and what is
+        written around it at larger sizes is told by the mouse instead. */
+    bool compact() const      { return getHeight() < 175 || getWidth() < 200; }
+    bool correlationElsewhere = false;
     /** Where the title in the corner ends (x). */
     float titleRight() const;
     /** What the display says while nothing sounds: the reason, in a few words. */

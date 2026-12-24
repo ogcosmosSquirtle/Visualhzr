@@ -70,6 +70,16 @@ void beam (juce::Graphics& g, const juce::Path& p, juce::Colour c, const Theme& 
     shortened to a known short form, never cut in the middle or run into its neighbour. */
 juce::String fitting (const juce::Font& f, std::initializer_list<juce::String> wordings, float width);
 
+/** Upper-case, except the units: those keep the one way they are spelt (dB, dBFS, dBTP, Hz, kHz, ms, s). */
+juce::String capitals (const juce::String& text);
+
+/** A number with its unit right beside it, both standing on the same line, as large as `height` allows.  When they do
+    not both fit the unit goes first, then the number shrinks: it is what the reader came for. */
+void figure (juce::Graphics& g, const juce::String& value, const juce::String& unit, juce::Rectangle<float> r, float height,
+             juce::Colour number, juce::Colour unitColour, const Theme& t);
+/** The room a figure takes when it is drawn at `height`. */
+float figureWidth (const juce::String& value, const juce::String& unit, float height, const Theme& t);
+
 /** Engraved uppercase label on the chassis. */
 void label (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> r, juce::Colour c,
             float height = 10.0f, juce::Justification j = juce::Justification::centredLeft, bool bold = true);
@@ -132,6 +142,7 @@ void surface (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool 
 float segmentText (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> r, juce::Colour c,
                    juce::Justification j, float ghostAlpha = 0.07f);
 bool  segmentCanShow (const juce::String& text);
+float segmentWidth (const juce::String& text, float height);
 
 /** Oscilloscope graticule: divisions, centre axes with minor ticks. */
 void graticule (juce::Graphics& g, juce::Rectangle<float> plot, const Theme& t, int divX = 10, int divY = 8);

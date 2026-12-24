@@ -1,5 +1,10 @@
 #include <complex>
 #include "Render3D.h"
+#if JUCE_INTEL
+ #include <emmintrin.h>
+#elif defined (__aarch64__) || defined (_M_ARM64)
+ #include <arm_neon.h>
+#endif
 
 namespace suite::scene
 {
@@ -11,6 +16,38 @@ namespace suite::scene
     a picture of a given window of the complex plane; the thread renders it and hands it
     back with the escape counts (the autopilot reads them to find where the detail is).
 */
+
+/** Two points of the plane at once: what the processor offers everywhere (SSE2, or NEON on a Mac's own chips). */
+struct Two
+{
+   #if JUCE_INTEL
+    __m128d v;
+    static Two of (double a, double b) noexcept         { return { _mm_set_pd (b, a) }; }
+    friend Two operator+ (Two a, Two b) noexcept        { return { _mm_add_pd (a.v, b.v) }; }
+    friend Two operator- (Two a, Two b) noexcept        { return { _mm_sub_pd (a.v, b.v) }; }
+    friend Two operator* (Two a, Two b) noexcept        { return { _mm_mul_pd (a.v, b.v) }; }
+    /** Bit 0: a > b in the first; bit 1: in the second. */
+    static int greater (Two a, Two b) noexcept          { return _mm_movemask_pd (_mm_cmpgt_pd (a.v, b.v)); }
+    double operator[] (int i) const noexcept            { double d[2]; _mm_storeu_pd (d, v); return d[i]; }
+   #elif defined (__aarch64__) || defined (_M_ARM64)
+    float64x2_t v;
+    static Two of (double a, double b) noexcept         { const double d[2] = { a, b }; return { vld1q_f64 (d) }; }
+    friend Two operator+ (Two a, Two b) noexcept        { return { vaddq_f64 (a.v, b.v) }; }
+    friend Two operator- (Two a, Two b) noexcept        { return { vsubq_f64 (a.v, b.v) }; }
+    friend Two operator* (Two a, Two b) noexcept        { return { vmulq_f64 (a.v, b.v) }; }
+    static int greater (Two a, Two b) noexcept          { const auto m = vcgtq_f64 (a.v, b.v); return (int) (vgetq_lane_u64 (m, 0) & 1) | (int) (vgetq_lane_u64 (m, 1) & 2); }
+    double operator[] (int i) const noexcept            { double d[2]; vst1q_f64 (d, v); return d[i]; }
+   #else
+    double v[2];
+    static Two of (double a, double b) noexcept         { return { { a, b } }; }
+    friend Two operator+ (Two a, Two b) noexcept        { return { { a.v[0] + b.v[0], a.v[1] + b.v[1] } }; }
+    friend Two operator- (Two a, Two b) noexcept        { return { { a.v[0] - b.v[0], a.v[1] - b.v[1] } }; }
+    friend Two operator* (Two a, Two b) noexcept        { return { { a.v[0] * b.v[0], a.v[1] * b.v[1] } }; }
+    static int greater (Two a, Two b) noexcept          { return (a.v[0] > b.v[0] ? 1 : 0) | (a.v[1] > b.v[1] ? 2 : 0); }
+    double operator[] (int i) const noexcept            { return v[i]; }
+   #endif
+};
+
 struct FractalDive : private juce::Thread
 {
     struct View
@@ -29,10 +66,17 @@ struct FractalDive : private juce::Thread
         double renderMs = 0.0;
     };
 
-    FractalDive() : juce::Thread ("Visualhzr fractal"),
-                    pool (juce::ThreadPoolOptions().withThreadName ("Visualhzr fractal band")
-                                                   .withNumberOfThreads (juce::jlimit (1, 3, juce::SystemStats::getNumCpus() - 1))
-                                                   .withDesiredThreadPriority (juce::Thread::Priority::low))
+    /** Shared by every dive on screen (each window has its own), one picture at a time: together they never take more
+        than half of the computer, and the windows and the meters keep the rest. */
+    struct Workers
+    {
+        juce::ThreadPool pool { juce::ThreadPoolOptions().withThreadName ("Visualhzr fractal band")
+                                                         .withNumberOfThreads (juce::jlimit (1, 3, juce::SystemStats::getNumCpus() / 2 - 1))
+                                                         .withDesiredThreadPriority (juce::Thread::Priority::low) };
+        juce::CriticalSection turn;
+    };
+
+    FractalDive() : juce::Thread ("Visualhzr fractal")
     {
         startThread (juce::Thread::Priority::low);
     }
@@ -41,8 +85,7 @@ struct FractalDive : private juce::Thread
     {
         signalThreadShouldExit();
         wake.signal();
-        stopThread (3000);
-        pool.removeAllJobs (true, 3000);
+        stopThread (5000);           // (waits for its picture: no band of it is left in the shared pool)
     }
 
     void request (const View& v, const std::array<juce::PixelARGB, 256>& pal, int hue, juce::PixelARGB insideCol, juce::PixelARGB glowCol)
@@ -81,18 +124,23 @@ private:
                 v = pending; pal = palette; hue = hueOffset; in = inside; gl = glow;
                 hasPending = false;
             }
-            const auto t0 = juce::Time::getMillisecondCounterHiRes();
             Frame f;
-            renderParallel (v, pal, hue, in, gl, f);
+            {
+                const juce::ScopedLock myTurn (workers->turn);
+                if (threadShouldExit()) break;
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                renderParallel (v, pal, hue, in, gl, f);
+                f.renderMs = juce::Time::getMillisecondCounterHiRes() - t0;
+            }
             if (threadShouldExit()) break;
-            f.renderMs = juce::Time::getMillisecondCounterHiRes() - t0;
+            const double took = f.renderMs;
             {
                 const juce::ScopedLock sl (lock);
                 ready = std::move (f);
                 fresh = true;
             }
             // at most ~24 pictures a second, and never more than about half of one core
-            const double rest = juce::jmax (1000.0 / 24.0 - f.renderMs, f.renderMs * 0.8);
+            const double rest = juce::jmax (1000.0 / 24.0 - took, took * 0.8);
             wait ((int) rest);
         }
     }
@@ -106,12 +154,12 @@ private:
         f.image = juce::Image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
         f.iters.assign ((size_t) (w * h), -1.0f);
         juce::Image::BitmapData bd (f.image, juce::Image::BitmapData::writeOnly);
-        const int bands = pool.getNumThreads() + 1;
+        const int bands = workers->pool.getNumThreads() + 1;
         std::atomic<int> left { bands - 1 };
         juce::WaitableEvent done;
         // interleaved rows: every band gets its share of the expensive parts of the picture
         for (int b = 1; b < bands; ++b)
-            pool.addJob ([&, b]
+            workers->pool.addJob ([&, b]
             {
                 renderRows (v, pal, hue, in, gl, f, bd, b, bands);
                 if (--left == 0) done.signal();
@@ -156,66 +204,95 @@ private:
         for (int y = first; y < h; y += stride)
         {
             auto* line = bd.getLinePointer (y);
-            for (int x = 0; x < w; ++x)
+            for (int x = 0; x < w; x += 2)
             {
-                const double ox = (x - w * 0.5) * px, oy = (y - h * 0.5) * px;
-                const double cr = v.cx + ox * ca - oy * sa, ci = v.cy + ox * sa + oy * ca;
-                juce::PixelARGB col = in;
-                float mu = -1.0f;
-                // inside the main cardioid or the period-2 bulb: no need to iterate
-                const double q = (cr - 0.25) * (cr - 0.25) + ci * ci;
-                const bool known = q * (q + (cr - 0.25)) <= 0.25 * ci * ci || (cr + 1.0) * (cr + 1.0) + ci * ci <= 0.0625;
-                if (! known)
+                Orbit orbit[2];
+                double cr[2], ci[2];
+                for (int k = 0; k < 2; ++k)
                 {
-                    double zr = 0.0, zi = 0.0, dr = 0.0, di = 0.0, pr = 0.0, pi2 = 0.0, m = 0.0;
-                    int it = 0, period = 8;
-                    bool escaped = false;
-                    bool periodic = false;
-                    for (; it < v.maxIter; ++it)
-                    {
-                        // derivative (for the distance estimate) and the orbit
-                        const double ndr = 2.0 * (zr * dr - zi * di) + 1.0, ndi = 2.0 * (zr * di + zi * dr);
-                        dr = ndr; di = ndi;
-                        const double zr2 = zr * zr, zi2 = zi * zi;
-                        const double nzi = 2.0 * zr * zi + ci;
-                        zr = zr2 - zi2 + cr; zi = nzi;
-                        m = zr * zr + zi * zi;
-                        if (m > 1.0e6) { escaped = true; break; }
-                        // periodic orbit = inside: stop early (Brent)
-                        const double ddr = zr - pr, ddi = zi - pi2;
-                        if (ddr * ddr + ddi * ddi < eps2) { periodic = true; break; }
-                        if (it == period) { pr = zr; pi2 = zi; period *= 2; }
-                    }
-                    if (escaped)
-                    {
-                        const double logm = std::log (m);
-                        mu = (float) ((double) it + 1.0 - std::log2 (logm * 0.5));
-                        // distance to the set: bright filaments right at its edge
-                        const double dz = std::sqrt (dr * dr + di * di);
-                        const double de = dz > 0.0 ? 0.5 * std::sqrt (m) * logm / dz : 1.0;
-                        const double edge = juce::jlimit (0.0, 1.0, de / (px * 3.0));
-                        const auto pc = pal[(size_t) (((int) (std::sqrt (mu) * 13.0f) + hue) & 255)];   // calm bands even when deep
-                        const double lit = 0.3 + 0.7 * std::pow (1.0 - edge, 1.6);
-                        const double gk = std::pow (1.0 - edge, 10.0) * 0.3;         // a hint of white right on the edge
-                        auto mix = [&] (int a, int b) { return (juce::uint8) juce::jlimit (0, 255, (int) (a * lit * (1.0 - gk) + b * gk)); };
-                        col.setARGB (255, mix (pc.getRed(), gl.getRed()), mix (pc.getGreen(), gl.getGreen()), mix (pc.getBlue(), gl.getBlue()));
-                    }
-                    else if (! periodic)
-                    {
-                        // undecided after maxIter: right on the edge of the set (not inside it) - edge-lit,
-                        // not black (deep down these used to speckle the filaments black)
-                        col.setARGB (255, (juce::uint8) ((gl.getRed() * 3 + in.getRed()) / 4), (juce::uint8) ((gl.getGreen() * 3 + in.getGreen()) / 4),
-                                     (juce::uint8) ((gl.getBlue() * 3 + in.getBlue()) / 4));
-                        mu = (float) v.maxIter;
-                    }
+                    const double ox = (x + k - w * 0.5) * px, oy = (y - h * 0.5) * px;
+                    cr[k] = v.cx + ox * ca - oy * sa; ci[k] = v.cy + ox * sa + oy * ca;
+                    // inside the main cardioid or the period-2 bulb: no need to iterate
+                    const double q = (cr[k] - 0.25) * (cr[k] - 0.25) + ci[k] * ci[k];
+                    orbit[k].known = q * (q + (cr[k] - 0.25)) <= 0.25 * ci[k] * ci[k] || (cr[k] + 1.0) * (cr[k] + 1.0) + ci[k] * ci[k] <= 0.0625;
                 }
-                f.iters[(size_t) (y * w + x)] = mu;
-                reinterpret_cast<juce::PixelRGB*> (line + x * bd.pixelStride)->set (col);
+                follow (cr, ci, v.maxIter, eps2, orbit);
+                for (int k = 0; k < 2 && x + k < w; ++k)
+                {
+                    juce::PixelARGB col = in;
+                    f.iters[(size_t) (y * w + x + k)] = colour (orbit[k], v.maxIter, px, pal, hue, in, gl, col);
+                    reinterpret_cast<juce::PixelRGB*> (line + (x + k) * bd.pixelStride)->set (col);
+                }
             }
         }
     }
 
-    juce::ThreadPool pool;
+    /** Where a point goes when the set's rule is applied to it again and again. */
+    struct Orbit
+    {
+        bool known = false, escaped = false, periodic = false;      // known: inside, without having to look
+        int it = 0;
+        double m = 0.0, dr = 0.0, di = 0.0;                         // when it escaped: its size squared, its derivative
+    };
+
+    static void follow (const double* cr, const double* ci, int maxIter, double eps2, Orbit* o) noexcept
+    {
+        int active = (o[0].known ? 0 : 1) | (o[1].known ? 0 : 2);
+        const auto c = Two::of (cr[0], cr[1]), d = Two::of (ci[0], ci[1]);
+        const auto zero = Two::of (0.0, 0.0), one = Two::of (1.0, 1.0), two = Two::of (2.0, 2.0), far = Two::of (1.0e6, 1.0e6), near_ = Two::of (eps2, eps2);
+        auto zr = zero, zi = zero, dr = zero, di = zero, pr = zero, pi2 = zero;
+        for (int it = 0, period = 8; it < maxIter && active != 0; ++it)
+        {
+            // derivative (for the distance estimate) and the orbit
+            const auto ndr = two * (zr * dr - zi * di) + one, ndi = two * (zr * di + zi * dr);
+            dr = ndr; di = ndi;
+            const auto nzi = two * zr * zi + d;
+            zr = zr * zr - zi * zi + c; zi = nzi;
+            const auto m = zr * zr + zi * zi;
+            // periodic orbit = inside: stop early (Brent)
+            const auto ddr = zr - pr, ddi = zi - pi2;
+            const int out = Two::greater (m, far) & active, round = Two::greater (near_, ddr * ddr + ddi * ddi) & active & ~out;
+            if ((out | round) != 0)
+                for (int k = 0; k < 2; ++k)
+                    if (((out | round) >> k & 1) != 0)
+                    {
+                        o[k].escaped = (out >> k & 1) != 0;
+                        o[k].periodic = ! o[k].escaped;
+                        o[k].it = it; o[k].m = m[k]; o[k].dr = dr[k]; o[k].di = di[k];
+                        active &= ~(1 << k);
+                    }
+            if (it == period) { pr = zr; pi2 = zi; period *= 2; }
+        }
+    }
+
+    /** Its colour, and its smooth escape count (-1 inside the set). */
+    static float colour (const Orbit& o, int maxIter, double px, const std::array<juce::PixelARGB, 256>& pal, int hue,
+                         juce::PixelARGB in, juce::PixelARGB gl, juce::PixelARGB& col)
+    {
+        if (o.known || o.periodic) return -1.0f;
+        if (! o.escaped)
+        {
+            // undecided after maxIter: right on the edge of the set (not inside it) - edge-lit,
+            // not black (deep down these used to speckle the filaments black)
+            col.setARGB (255, (juce::uint8) ((gl.getRed() * 3 + in.getRed()) / 4), (juce::uint8) ((gl.getGreen() * 3 + in.getGreen()) / 4),
+                         (juce::uint8) ((gl.getBlue() * 3 + in.getBlue()) / 4));
+            return (float) maxIter;
+        }
+        const double logm = std::log (o.m);
+        const auto mu = (float) ((double) o.it + 1.0 - std::log2 (logm * 0.5));
+        // distance to the set: bright filaments right at its edge
+        const double dz = std::sqrt (o.dr * o.dr + o.di * o.di);
+        const double de = dz > 0.0 ? 0.5 * std::sqrt (o.m) * logm / dz : 1.0;
+        const double edge = juce::jlimit (0.0, 1.0, de / (px * 3.0));
+        const auto pc = pal[(size_t) (((int) (std::sqrt (mu) * 13.0f) + hue) & 255)];   // calm bands even when deep
+        double lit = 0.3, gk = 0.0;                                 // (away from the edge, most of the picture)
+        if (edge < 1.0) { lit = 0.3 + 0.7 * std::pow (1.0 - edge, 1.6); gk = std::pow (1.0 - edge, 10.0) * 0.3; }   // a hint of white right on the edge
+        auto mix = [&] (int a, int b) { return (juce::uint8) juce::jlimit (0, 255, (int) (a * lit * (1.0 - gk) + b * gk)); };
+        col.setARGB (255, mix (pc.getRed(), gl.getRed()), mix (pc.getGreen(), gl.getGreen()), mix (pc.getBlue(), gl.getBlue()));
+        return mu;
+    }
+
+    juce::SharedResourcePointer<Workers> workers;
     juce::CriticalSection lock;
     juce::WaitableEvent wake;
     View pending;

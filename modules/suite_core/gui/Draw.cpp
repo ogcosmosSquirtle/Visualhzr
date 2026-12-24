@@ -421,7 +421,65 @@ void label (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> 
 {
     g.setColour (c);
     g.setFont (labelFont (height, bold));
-    g.drawText (text.toUpperCase(), r, j, false);
+    g.drawText (capitals (text), r, j, false);
+}
+
+juce::String capitals (const juce::String& text)
+{
+    static const juce::StringArray units { "dB", "dBFS", "dBTP", "Hz", "kHz", "ms", "s", "oct" };
+    juce::String out, word;
+    auto flush = [&] { out << (units.contains (word) ? word : word.toUpperCase()); word.clear(); };
+    for (auto ch : text)
+    {
+        if (juce::CharacterFunctions::isLetter (ch)) { word << ch; continue; }
+        flush();
+        out << ch;
+    }
+    flush();
+    return out;
+}
+
+namespace
+{
+    juce::Font figureUnitFont (float height)   { return labelFont (juce::jmax (9.5f, height * 0.36f), false); }
+    float figureGap (float height)             { return juce::jmax (3.0f, height * 0.16f); }
+    constexpr float segmentShare = 0.82f;      // the lit digits are drawn without the font's empty rows
+}
+
+float figureWidth (const juce::String& value, const juce::String& unit, float height, const Theme& t)
+{
+    const auto number = t.segment && segmentCanShow (value) ? segmentWidth (value, height * segmentShare) : textWidth (mono (height, true), value);
+    return number + (unit.isEmpty() ? 0.0f : figureGap (height) + textWidth (figureUnitFont (height), unit));
+}
+
+void figure (juce::Graphics& g, const juce::String& value, const juce::String& wantedUnit, juce::Rectangle<float> r, float height,
+             juce::Colour number, juce::Colour unitColour, const Theme& t)
+{
+    auto unit = wantedUnit;
+    if (unit.isNotEmpty() && figureWidth (value, unit, juce::jmin (height, 14.0f), t) > r.getWidth()) unit = {};
+    while (figureWidth (value, unit, height, t) > r.getWidth() && height > 8.5f) height -= 0.5f;
+
+    float baseline;
+    if (t.segment && segmentCanShow (value))
+    {
+        const auto digits = r.withSizeKeepingCentre (r.getWidth(), height * segmentShare);
+        segmentText (g, value, digits, number, juce::Justification::centredLeft, 0.08f);
+        baseline = digits.getBottom();
+    }
+    else
+    {
+        const auto font = mono (height, true);
+        g.setColour (number);
+        g.setFont (font);
+        g.drawText (value, r, juce::Justification::centredLeft, false);
+        baseline = r.getCentreY() - font.getHeight() * 0.5f + font.getAscent();
+    }
+    if (unit.isEmpty()) return;
+    const auto font = figureUnitFont (height);
+    g.setColour (unitColour);
+    g.setFont (font);
+    g.drawText (unit, juce::Rectangle<float> (r.getX() + figureWidth (value, {}, height, t) + figureGap (height), baseline - font.getAscent(),
+                                              textWidth (font, unit) + 2.0f, font.getHeight()), juce::Justification::centredLeft, false);
 }
 
 void glitchText (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> r, juce::Colour c,
@@ -590,6 +648,13 @@ bool segmentCanShow (const juce::String& text)
     return text.containsOnly ("0123456789-+.: ");
 }
 
+float segmentWidth (const juce::String& text, float h)
+{
+    float total = 0.0f;
+    for (auto ch : text) total += (ch == '.' || ch == ':') ? juce::jmax (1.5f, h * 0.11f) * 1.8f : h * 0.56f + h * 0.12f;
+    return total;
+}
+
 float segmentText (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> r, juce::Colour c,
                    juce::Justification j, float ghostAlpha)
 {
@@ -605,8 +670,7 @@ float segmentText (juce::Graphics& g, const juce::String& text, juce::Rectangle<
     const auto cw = h * 0.56f, gap = h * 0.12f, th = juce::jmax (1.5f, h * 0.11f), slant = h * 0.08f;
     auto advance = [&] (juce::juce_wchar ch) { return (ch == '.' || ch == ':') ? th * 1.8f : cw + gap; };
 
-    float total = 0.0f;
-    for (auto ch : text) total += advance (ch);
+    const float total = segmentWidth (text, h);
 
     float x = r.getX();
     if (j.testFlags (juce::Justification::right)) x = r.getRight() - total;

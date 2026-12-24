@@ -431,6 +431,39 @@ static void gpuRoad()
     expect ("opened and closed in a hurry", true);
 }
 
+/** Units are written one way only, and a number never loses its place to its unit. */
+static void figuresAndUnits()
+{
+    using suite::draw::capitals;
+    std::printf ("\n--- figures and units ---\n");
+    for (auto [text, wanted] : { std::pair<const char*, const char*> { "balance R 0.1 dB", "BALANCE R 0.1 dB" }, { "slope +4.5 dB/oct @ 1 kHz", "SLOPE +4.5 dB/oct @ 1 kHz" },
+                                 { "ceiling -1.0 dBTP", "CEILING -1.0 dBTP" }, { "Short-term", "SHORT-TERM" }, { "8 s of sound", "8 s OF SOUND" }, { "", "" } })
+    {
+        const bool ok = capitals (text) == wanted;
+        std::printf ("%s  \"%s\"\n", ok ? "ok  " : "FAIL", capitals (text).toRawUTF8());
+        if (! ok) ++failures;
+    }
+    // drawn: at any width the number is whole inside its box, with or without its unit
+    auto seven = juce::SharedResourcePointer<suite::ThemeManager>()->current(), plain = seven;
+    seven.segment = true; plain.segment = false;
+    for (const auto* t : { &plain, &seven })
+        for (int w : { 200, 120, 90, 60, 44 })
+        {
+            juce::Image img (juce::Image::ARGB, 260, 40, true, juce::SoftwareImageType());
+            {
+                juce::Graphics g (img);
+                suite::draw::figure (g, "-17.4", "LUFS", { 10.0f, 0.0f, (float) w, 40.0f }, 30.0f, juce::Colours::white, juce::Colours::white, *t);
+            }
+            int right = -1, ink = 0;
+            for (int x = 0; x < 260; ++x)
+                for (int y = 0; y < 40; ++y)
+                    if (img.getPixelAt (x, y).getAlpha() > 60) { right = x; ++ink; }
+            const bool ok = ink > 20 && right <= 10 + w + 1;
+            std::printf ("%s  %s digits in %d px: ends at %d\n", ok ? "ok  " : "FAIL", t->segment ? "lit" : "printed", w, right - 10);
+            if (! ok) ++failures;
+        }
+}
+
 int main (int argc, char** argv)
 {
     // unbuffered: if anything ever crashes, the log still shows how far it got
@@ -441,6 +474,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--tempo-precision") return tempoPrecision();
     if (argc > 1 && juce::String (argv[1]) == "--legibility") { legibility (true); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--renderer") { bool ok = true; RendererTests::run (ok, argc > 2 ? juce::String (argv[2]).getDoubleValue() : 1.0); return ok ? 0 : 1; }
+    if (argc > 1 && juce::String (argv[1]) == "--figures") { figuresAndUnits(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--rhythm") { framePacing(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--gpu") { gpuRoad(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--themes") { themeFiles(); return failures == 0 ? 0 : 1; }
@@ -1036,6 +1070,7 @@ int main (int argc, char** argv)
         check ("and it has to last again to be said", secondsSaid (loud, 1.9, true, true, true), 0.0, 0.0);
     }
 
+    figuresAndUnits();
     framePacing();
     gpuRoad();
     { bool ok = true; RendererTests::run (ok); if (! ok) ++failures; }

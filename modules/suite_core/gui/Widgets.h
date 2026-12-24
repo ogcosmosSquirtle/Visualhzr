@@ -4,7 +4,7 @@ namespace suite
 {
 
 enum class Icon { palette, gear, popout, freeze, reset, split, help, close, save, importFile, exportFile, trash, wand, pin, target,
-                  speaker, mic, daw, layout, plus, unlink, windows };
+                  speaker, mic, daw, layout, plus, unlink, windows, menu, chevron };
 
 /** Draws one of the built-in vector icons, centred in r. */
 void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour c, float stroke = 1.5f);
@@ -47,6 +47,8 @@ public:
         measure();
         repaint();
     }
+    /** The width at which every name is written whole. */
+    float fullWidth() const;
     /** Abbreviations used automatically when the full labels do not fit (all of them, or none). */
     void setShortItems (juce::StringArray s)  { shortItems = std::move (s); measure(); repaint(); }
 

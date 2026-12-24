@@ -75,8 +75,8 @@ juce::Rectangle<float> Display::glass() const
 
 juce::String Display::title() const
 {
-    const auto number = juce::String ((int) type() + 1).paddedLeft ('0', 2), name = viewNames()[(int) type()].toUpperCase();
-    return suite::draw::fitting (suite::labelFont (smallText()), { number + " // " + name, name, number }, glass().getWidth() - 24.0f);
+    const auto name = suite::draw::capitals (viewNames()[(int) type()]);
+    return suite::draw::fitting (suite::labelFont (smallText()), { "// " + name, name }, glass().getWidth() - 24.0f);
 }
 
 float Display::titleRight() const
@@ -156,7 +156,7 @@ void Display::paint (juce::Graphics& g)
             // why nothing moves, on a plate of its own so that it reads over any scale or trace: in the
             // middle of the glass (at the bottom where a mascot has the stage)
             const auto font = suite::labelFont (smallText() + 1.0f);
-            auto text = standbyText().toUpperCase();
+            auto text = suite::draw::capitals (standbyText());
             if (suite::textWidth (font, text) + 24.0f > inner.getWidth()) text = "STANDBY";
             auto box = juce::Rectangle<float> (juce::jmin (inner.getWidth(), suite::textWidth (font, text) + 24.0f), 22.0f);
             box = t.mascot == 1 ? box.withCentre ({ inner.getCentreX(), inner.getBottom() - 17.0f }) : box.withCentre (inner.getCentre());
@@ -190,7 +190,7 @@ void Display::paint (juce::Graphics& g)
     if (! (overlayInPicture() && coversGlass()))
         suite::draw::blit (g, overlay, bounds, *this);    // glass + scanlines
 
-    // title: "03 // SPECTRUM"
+    // title: "// SPECTRUM"
     const auto titleArea = inner.reduced (12.0f, 7.0f).removeFromTop (14.0f);
     if (showsTitle())
     {
@@ -423,8 +423,14 @@ void XYDisplay::fillMenu (juce::PopupMenu& m)
 XYDisplay::Geometry XYDisplay::geometry() const
 {
     Geometry geo;
-    geo.plot = glass().withTrimmedBottom (22.0f);
+    geo.plot = glass().withTrimmedBottom (correlationElsewhere ? 0.0f : (compact() ? 11.0f : 22.0f));
     geo.c = geo.plot.getCentre();
+    if (compact())
+    {
+        // (no letters around it)
+        geo.radius = juce::jmax (8.0f, juce::jmin (geo.plot.getWidth(), geo.plot.getHeight()) * 0.5f - 4.0f);
+        return geo;
+    }
     // room around the circle for its letters (M on top, S at the side)
     geo.radius = juce::jmax (8.0f, juce::jmin (geo.plot.getWidth() * 0.5f - 18.0f, geo.plot.getHeight() * 0.5f - 15.0f,
                                                juce::jmin (geo.plot.getWidth(), geo.plot.getHeight()) * 0.47f));
@@ -543,6 +549,8 @@ void XYDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     }
 
     const float fs = smallText();
+    const bool small = compact();
+    if (! small)
     {
         // the directions, over the trace (a mono signal runs straight through the M)
         ScaleText letters (g, suite::labelFont (fs));
@@ -561,9 +569,15 @@ void XYDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         letter ("S", { c.x - radius - 9.0f, c.y });
     }
 
-    // correlation bar (empty while nothing sounds: silence has no correlation)
-    auto bar = r.removeFromBottom (22.0f).reduced (18.0f, 7.0f);
     const auto corr = an.meters.correlation;
+    const auto corrText = "correlation " + juce::String (corr >= 0.0f ? "+" : "") + juce::String (corr, 2);
+    const auto widthText = "width " + juce::String (juce::roundToInt (an.meters.width * 100.0f)) + "%";
+    const auto levelText = "circle " + juce::String (juce::Decibels::gainToDecibels (1.0f / gain), 1) + " dBFS";
+
+    // correlation bar (empty while nothing sounds: silence has no correlation)
+    if (! correlationElsewhere)
+    {
+    auto bar = small ? r.removeFromBottom (11.0f).reduced (8.0f, 3.5f) : r.removeFromBottom (22.0f).reduced (18.0f, 7.0f);
     g.setColour (t[Role::grid]);
     g.fillRoundedRectangle (bar, 3.0f);
     const auto zeroX = bar.getCentreX();
@@ -576,21 +590,26 @@ void XYDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     }
     g.setColour (t.axis());
     g.fillRect (zeroX - 0.5f, bar.getY() - 2.0f, 1.0f, bar.getHeight() + 4.0f);
+    if (! small)
+    {
     g.setFont (suite::mono (fs));
     g.drawText ("-1", bar.withX (bar.getX() - 17.0f).withWidth (14.0f).expanded (0.0f, 3.0f), juce::Justification::centredRight);
     g.drawText ("+1", bar.withX (bar.getRight() + 3.0f).withWidth (14.0f).expanded (0.0f, 3.0f), juce::Justification::centredLeft);
+    }
+    }
 
     // the amplitude scale: the circle is this level (auto gain zooms in on quiet signals)
-    if (sound)
+    if (sound && small && hovering && mousePos.has_value())
+        drawHint (g, r, juce::StringArray { levelText, corrText, widthText });
+    if (sound && ! small)
     {
         ScaleText readouts (g, suite::mono (fs), 8.0f);
         const auto area = plot.reduced (10.0f, 6.0f);
         g.setColour (t.axis());
-        readouts.draw ("width " + juce::String (juce::roundToInt (an.meters.width * 100.0f)) + "%", area, juce::Justification::bottomRight, &t);
-        const auto level = "circle " + juce::String (juce::Decibels::gainToDecibels (1.0f / gain), 1) + " dBFS";
+        if (! correlationElsewhere) readouts.draw (widthText, area, juce::Justification::bottomRight, &t);
         const auto zoom = gain > 1.01f ? "x" + juce::String (gain, 1) + "  " : juce::String();
-        if (! readouts.draw (zoom + level, area, juce::Justification::bottomLeft, &t))
-            readouts.draw (level, area, juce::Justification::bottomLeft, &t);
+        if (! readouts.draw (zoom + levelText, area, juce::Justification::bottomLeft, &t))
+            readouts.draw (levelText, area, juce::Justification::bottomLeft, &t);
     }
 }
 
@@ -747,8 +766,8 @@ void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         const auto font = suite::labelFont (fs);
         const auto tilt = juce::String (slope > 0 ? "+" : "") + juce::String (slope, 1);
         const auto row = plot.reduced (6.0f, 3.0f).removeFromTop (14.0f);
-        auto text = "SLOPE " + tilt + " dB/OCT @ 1K";
-        if (suite::textWidth (font, text) > row.getWidth() * 0.8f) text = suite::draw::fitting (font, { tilt + " dB/OCT" }, row.getWidth());
+        auto text = "SLOPE " + tilt + " dB/oct @ 1 kHz";
+        if (suite::textWidth (font, text) > row.getWidth() * 0.8f) text = suite::draw::fitting (font, { tilt + " dB/oct" }, row.getWidth());
         // on a plate: the grid's vertical lines ran through the letters
         if (text.isNotEmpty())
             suite::draw::plate (g, row.withLeft (row.getRight() - suite::textWidth (font, text)).expanded (3.0f, 0.0f), t, 0.8f);

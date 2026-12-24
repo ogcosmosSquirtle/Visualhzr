@@ -33,6 +33,8 @@ public:
     /** Width this control wants right now (it grows while recording / with a clip). */
     int getPreferredWidth() const;
     /** Monitors: hide unless the mouse is in the button's corner. (The top bar keeps it visible.) */
+    /** In a bar of icons: idle, an outline like its neighbours; the bright disc only while the mouse is on it or it records. */
+    void setQuiet()   { quiet = true; }
     void setAutoHide (bool);
     /** Owner feeds the mouse position, in the owner's coordinates (nullopt = mouse elsewhere). */
     void trackMouse (std::optional<juce::Point<int>> mouseInParent);
@@ -61,6 +63,7 @@ private:
     void paintHiddenMarker (juce::Graphics&, float alpha);
 
     VisualhzrProcessor& proc;
+    bool quiet = false;
     bool autoHide = false, revealed = true, dragStarted = false;
     float reveal = 1.0f;                    // animated 0..1
     double lastTick = 0.0;

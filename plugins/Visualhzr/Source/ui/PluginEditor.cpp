@@ -151,7 +151,7 @@ void VisualhzrEditor::onFrame()
     if ((frameIndex / divider) % 4 == 0)
     {
         statusBar.repaint();
-        topBar.repaint (topBar.getLocalBounds().withTrimmedLeft (topBar.getWidth() - 400));
+        topBar.repaint (topBar.liveArea());
     }
 
     if (settings.getBool (id::diag))

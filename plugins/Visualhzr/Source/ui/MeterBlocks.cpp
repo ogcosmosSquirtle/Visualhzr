@@ -12,7 +12,7 @@ static const char* blockTitle (MeterBlock::Kind k)
         case MeterBlock::Kind::shortTerm:   return "Short-term";
         case MeterBlock::Kind::integrated:  return "Integrated";
         case MeterBlock::Kind::truePeak:    return "True peak";
-        case MeterBlock::Kind::dynamics:    return "Dynamics";
+        case MeterBlock::Kind::dynamics:    return "Dynamics (PLR)";
         case MeterBlock::Kind::correlation: return "Correlation";
     }
     return "";
@@ -29,7 +29,7 @@ static juce::String blockTitle (MeterBlock::Kind k, const juce::Font& f, float w
         case Kind::shortTerm:   return suite::draw::fitting (f, { full, "SHORT", "S-T", "S" }, width);
         case Kind::integrated:  return suite::draw::fitting (f, { full, "INTEG.", "INT", "I" }, width);
         case Kind::truePeak:    return suite::draw::fitting (f, { full, "PEAK", "TP" }, width);
-        case Kind::dynamics:    return suite::draw::fitting (f, { full, "DYNAM.", "DYN" }, width);
+        case Kind::dynamics:    return suite::draw::fitting (f, { full, "PLR" }, width);
         case Kind::correlation: return suite::draw::fitting (f, { full, "CORR.", "COR" }, width);
     }
     return full;
@@ -115,7 +115,7 @@ juce::Colour MeterBlock::statusColour (float& bar, juce::String& value, juce::St
         {
             const bool valid = m.hasPlr;
             value = valid ? juce::String (std::abs (m.plr) < 0.05f ? 0.0f : m.plr, 1) : juce::String ("--.-");      // (never "-0.0")
-            unit = "PLR";
+            unit = "LU";
             bar = valid ? juce::jlimit (0.0f, 1.0f, m.plr / 20.0f) : 0.0f;
             // the range between the quiet and the loud parts: means nothing before there are a few seconds of sound
             foot = "LRA " + (m.soundSeconds >= 4.0 ? juce::String (m.lra, 1) : juce::String ("--")) + " LU";
@@ -187,36 +187,11 @@ void MeterBlock::paint (juce::Graphics& g)
     auto barArea = content.removeFromBottom (small ? 6.0f : 8.0f).reduced (0, small ? 1.0f : 2.0f);
 
     // big value
-    const auto valueH = juce::jlimit (14.0f, 34.0f, content.getHeight() * 0.92f);
-    auto valueFont = suite::mono (valueH, true);
-    const auto unitFont = suite::labelFont (juce::jmax (9.5f, valueH * 0.34f), false);
-    auto unitW = unit.isEmpty() ? 0.0f : suite::textWidth (unitFont, unit) + 6.0f;
-    // the unit goes first when both do not fit, then the number shrinks: it is what the card is for
-    if (suite::textWidth (suite::mono (14.0f, true), value) + unitW > content.getWidth()) { unit = {}; unitW = 0.0f; }
-    while (suite::textWidth (valueFont, value) + unitW > content.getWidth() && valueFont.getHeight() > 8.5f)
-        valueFont = suite::mono (valueFont.getHeight() - 0.5f, true);
-
-    // below the target the number is a step quieter, but still a number to read
-    const auto valueCol = status == t[Role::labelDim] ? suite::draw::readable (t[Role::label].withAlpha (0.55f), t.cardSeen) : t[Role::label];
-    auto valueArea = content;
-    auto numberArea = valueArea.removeFromLeft (content.getWidth() - unitW);
-    if (t.segment && suite::draw::segmentCanShow (value))
-    {
-        // LCD / VFD digits: lit in the status colour family, like a car-stereo display
-        const auto segH = juce::jmin (valueH * 0.9f, numberArea.getWidth() / juce::jmax (1.0f, (float) value.length() * 0.7f));
-        const auto lcd = status == t[Role::labelDim] ? t[Role::screenText].withAlpha (0.6f) : t[Role::screenText];
-        suite::draw::segmentText (g, value, numberArea.withSizeKeepingCentre (numberArea.getWidth(), segH), lcd,
-                                  juce::Justification::centredLeft, 0.08f);
-    }
-    else
-    {
-        g.setColour (valueCol);
-        g.setFont (valueFont);
-        g.drawText (value, numberArea, juce::Justification::centredLeft, false);
-    }
-    g.setFont (unitFont);
-    g.setColour (t[Role::labelDim]);
-    g.drawText (unit, valueArea.withTrimmedBottom (valueH * 0.12f), juce::Justification::bottomLeft, false);
+    // always at full strength: what the number means is said by the light and the bar, not by fading it
+    const bool nothingYet = value.containsOnly ("-.");
+    const auto valueCol = t.segment && suite::draw::segmentCanShow (value) ? t[Role::screenText] : t[Role::label];
+    suite::draw::figure (g, value, unit, content, juce::jlimit (14.0f, 34.0f, content.getHeight() * 0.92f),
+                         nothingYet ? valueCol.withAlpha (0.55f) : valueCol, t[Role::labelDim], t);
 
     // bar
     g.setColour (t[Role::chassisEdge].withAlpha (0.6f));
@@ -356,7 +331,7 @@ void LevelsPanel::paint (juce::Graphics& g)
     cardCache.draw (g, r.reduced (1.0f), t, *this);
     const auto card = suite::draw::cardInner (r.reduced (1.0f), t);
     auto content = card.reduced (juce::jlimit (3.0f, 9.0f, card.getWidth() * 0.1f), 7.0f);
-    suite::draw::label (g, suite::draw::fitting (suite::labelFont (10.5f), { "LEVELS", "LVL" }, content.getWidth()), content.removeFromTop (12.0f), t[Role::labelDim], 10.5f);
+    suite::draw::label (g, suite::draw::fitting (suite::labelFont (10.5f), { "// LEVELS", "LEVELS", "LVL" }, content.getWidth()), content.removeFromTop (12.0f), t[Role::labelDim], 10.5f);
 
     auto numbers = content.removeFromBottom (39.0f);        // L R M, then peak and RMS
     content.removeFromTop (16.0f);   // room for clip LEDs

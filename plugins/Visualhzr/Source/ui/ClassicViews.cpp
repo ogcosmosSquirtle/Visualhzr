@@ -25,10 +25,17 @@ namespace vu
         juce::Point<float> at (float angle, float r) const   { return { pivot.x + r * std::sin (angle), pivot.y - r * std::cos (angle) }; }
     };
 
+    /** The height of the drawing inside a face: all of it, or what the scale's width allows in a narrow one. */
+    inline float size (juce::Rectangle<float> face)   { return juce::jmin (face.getHeight(), face.getWidth() / 1.64f); }
     inline Geo geometry (juce::Rectangle<float> face)
     {
-        return { { face.getCentreX(), face.getBottom() + face.getHeight() * 0.12f }, face.getHeight() * 0.98f };
+        const float s = size (face);
+        return { { face.getCentreX(), face.getBottom() - (face.getHeight() - s) * 0.5f + s * 0.12f }, s * 0.98f };
     }
+    /** The hood over the needle's pivot, at the bottom of the face: its height (it is 1.6 times that to each side). */
+    inline float hood (juce::Rectangle<float> face)   { return size (face) * 0.2f + (face.getHeight() - size (face)) * 0.5f; }
+    /** Below this only the scale's ends and its zero can be read: the rest is left out. */
+    inline bool simple (juce::Rectangle<float> face)  { return size (face) < 96.0f; }
 
     struct Palette { juce::Colour face, faceEdge, print, red, needle, glow; };
 
@@ -106,8 +113,9 @@ void VUDisplay::drawFace (juce::Graphics& g, juce::Rectangle<float> r, const juc
 
     const auto geo = vu::geometry (r);
     const float R = geo.radius;
-    const float h = r.getHeight();
-    const float fs = juce::jlimit (7.0f, 15.0f, h * 0.085f);
+    const float h = vu::size (r);
+    const bool simple = vu::simple (r);
+    const float fs = simple ? juce::jlimit (9.0f, 12.0f, h * 0.13f) : juce::jlimit (7.0f, 15.0f, h * 0.085f);
     auto sans = [] (float size, bool bold) { return juce::Font (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain)); };
 
     // main arc + red zone
@@ -134,18 +142,22 @@ void VUDisplay::drawFace (juce::Graphics& g, juce::Rectangle<float> r, const juc
                            { 1, "1", true }, { 1.5f, "", false }, { 2, "2", true }, { 2.5f, "", false }, { 3, "3", true } };
     for (const auto& mk : marks)
     {
+        const bool end = mk.vu < -19.0f || mk.vu > 2.9f;
+        if (simple && ! mk.major) continue;
         const auto a = vu::angleFor (vu::position (mk.vu));
         const bool hot = mk.vu > 0.0f;
         g.setColour (hot ? pal.red : pal.print);
         const float len = mk.major ? 0.075f : 0.04f;
         g.drawLine ({ geo.at (a, R * 0.80f), geo.at (a, R * (0.80f + len)) }, mk.major ? juce::jmax (1.0f, h * 0.009f) : juce::jmax (0.8f, h * 0.006f));
-        if (*mk.text != 0)
+        if (*mk.text != 0 && (! simple || end || std::abs (mk.vu) < 0.1f))
         {
-            const auto p = geo.at (a, R * 0.95f);
+            const auto p = geo.at (a, R * (simple ? 0.965f : 0.95f));
             g.setFont (sans (fs, true));
-            g.drawText (mk.text, juce::Rectangle<float> (fs * 2.2f, fs * 1.2f).withCentre (p), juce::Justification::centred, false);
+            g.drawText (simple && end ? (mk.vu < 0.0f ? "-20" : "+3") : mk.text, juce::Rectangle<float> (fs * 2.2f, fs * 1.2f).withCentre (p), juce::Justification::centred, false);
         }
     }
+    if (! simple)
+    {
     // sign marks at the ends of the scale
     g.setFont (sans (fs * 1.3f, true));
     g.setColour (pal.print);
@@ -170,18 +182,20 @@ void VUDisplay::drawFace (juce::Graphics& g, juce::Rectangle<float> r, const juc
         }
     }
 
+    }
+
     // "VU" and the small print
     g.setColour (pal.print);
     g.setFont (sans (fs * 1.7f, true));
-    g.drawText ("VU", juce::Rectangle<float> (r.getWidth(), fs * 2.0f).withCentre ({ r.getCentreX(), r.getY() + h * 0.70f }), juce::Justification::centred, false);
-    const float smallPrint = juce::jmax (8.0f, fs * 0.72f);
+    if (! simple) g.drawText ("VU", juce::Rectangle<float> (r.getWidth(), fs * 2.0f).withCentre ({ r.getCentreX(), geo.pivot.y - h * 0.42f }), juce::Justification::centred, false);
+    const float smallPrint = simple ? fs : juce::jmax (8.0f, fs * 0.72f);
     const auto printRow = r.reduced (h * 0.06f, h * 0.05f).removeFromBottom (smallPrint * 1.2f);
     g.setFont (sans (smallPrint, false));
     g.setColour (pal.print.withAlpha (0.9f));
     g.drawText (label, printRow, juce::Justification::bottomLeft, false);
     // the reference beside the hood that hides the needle's pivot (left out where it does not fit there)
     const auto refText = "0 VU = " + juce::String (settings.getFloat (id::vuRef), 0) + " dBFS";
-    if (suite::textWidth (g.getCurrentFont(), refText) < printRow.getRight() - r.getCentreX() - h * 0.32f)
+    if (! simple && suite::textWidth (g.getCurrentFont(), refText) < printRow.getRight() - r.getCentreX() - vu::hood (r) * 1.6f)
         g.drawText (refText, printRow, juce::Justification::bottomRight, false);
 
     // edge shadow (the face sits behind a window)
@@ -211,7 +225,7 @@ void VUDisplay::paintMeter (juce::Graphics& g, juce::Rectangle<float> face, floa
 
     const auto geo = vu::geometry (face);
     const auto a = vu::angleFor (needle);
-    const float h = face.getHeight();
+    const float h = vu::size (face);
 
     juce::Graphics::ScopedSaveState s (g);
     g.reduceClipRegion (face.toNearestInt());
@@ -229,7 +243,7 @@ void VUDisplay::paintMeter (juce::Graphics& g, juce::Rectangle<float> face, floa
     }
 
     // pivot hood
-    const float hoodR = h * 0.2f;
+    const float hoodR = vu::hood (face);
     juce::Path hood;
     hood.addCentredArc (geo.pivot.x, face.getBottom(), hoodR * 1.6f, hoodR, 0.0f, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, true);
     hood.closeSubPath();
@@ -271,15 +285,14 @@ void VUDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         else pt = juce::jmax (0.0f, pt - dt);
     }
 
-    auto area = r.reduced (12.0f).withTrimmedTop (14.0f);
+    auto area = compact() ? r.reduced (6.0f).withTrimmedTop (15.0f) : r.reduced (12.0f).withTrimmedTop (14.0f);
     const bool mono = settings.getBool (id::vuMono);
     const float aspect = 1.62f;
 
-    auto fit = [aspect] (juce::Rectangle<float> cell)
+    // a face takes its cell, within the shapes a meter can have
+    auto fit = [] (juce::Rectangle<float> cell)
     {
-        auto w = cell.getWidth(), h = w / aspect;
-        if (h > cell.getHeight()) { h = cell.getHeight(); w = h * aspect; }
-        return juce::Rectangle<float> (w, h).withCentre (cell.getCentre());
+        return juce::Rectangle<float> (juce::jmin (cell.getWidth(), cell.getHeight() * 2.0f), juce::jmin (cell.getHeight(), cell.getWidth() / 1.15f)).withCentre (cell.getCentre());
     };
 
     if (mono)
@@ -366,9 +379,18 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
     juce::Rectangle<float> bars, widthText;
     // a wide, low window (a strip along the top of the screen): the bars go beside the half-disc, which gets
     // the whole height
-    const bool beside = area.getHeight() < 170.0f && area.getWidth() > area.getHeight() * 2.1f;
-    const bool tiny = ! beside && area.getHeight() < 84.0f;      // the correlation alone: the half-disc needs the rest
-    if (beside)
+    const bool says = ! correlationElsewhere;                    // (the correlation and the width; the balance is only here)
+    const bool beside = area.getHeight() < 170.0f && area.getWidth() > (area.getHeight() - 14.0f) * 2.0f + 34.0f + 112.0f;
+    const bool slim = ! beside && compact();                     // one thin row under the half-disc, which needs the rest
+    const float barsH = slim ? 16.0f : juce::jlimit (42.0f, 52.0f, area.getHeight() * 0.17f) * (says ? 1.0f : 0.5f) + 2.0f;
+    if (! beside)       // (in a tall window the half-disc, as large as the width allows, stands in the middle)
+        area = area.withSizeKeepingCentre (area.getWidth(), juce::jmin (area.getHeight(), area.getWidth() * 0.5f - 16.0f + 14.0f + barsH));
+    if (slim)
+    {
+        bars = area.removeFromBottom (12.0f);
+        area.removeFromBottom (4.0f);
+    }
+    else if (beside)
     {
         const float discW = juce::jmin (area.getWidth() - 112.0f, (area.getHeight() - 14.0f) * 2.0f + 34.0f);
         const float barsW = juce::jlimit (100.0f, 240.0f, area.getWidth() - discW - 12.0f);
@@ -380,7 +402,7 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
     }
     else
     {
-        bars = area.removeFromBottom (tiny ? 21.0f : juce::jlimit (42.0f, 52.0f, area.getHeight() * 0.17f));
+        bars = area.removeFromBottom (barsH - 2.0f);
         area.removeFromBottom (2.0f);
         widthText = area.withHeight (14.0f);
     }
@@ -498,25 +520,53 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
             g.fillRoundedRectangle (juce::Rectangle<float> (4.0f, juce::jmin (12.0f, row.getHeight())).withCentre ({ x, track.getCentreY() }), 1.5f);
         }
         // the value is always whole: where there is no room, the name gives way
-        const auto now = (sound ? value : juce::String ("--")).toUpperCase();
+        const auto now = sound ? value : juce::String ("--");
         suite::draw::label (g, suite::draw::fitting (suite::labelFont (fs), { name + "  " + now, shortName + "  " + now, now }, text.getWidth()),
                             text, t.caption(), fs, juce::Justification::centred);
     };
 
-    auto row1 = tiny ? bars : bars.removeFromTop (bars.getHeight() * 0.5f);
+    auto row1 = slim ? bars : (says ? bars.removeFromTop (bars.getHeight() * 0.5f) : juce::Rectangle<float>());
     // the bars glide, the numbers are the measured ones: the same as in the blocks, the X-Y and the mini bar
     const auto& m = an.meters;
     const auto corrCol = m.correlation < 0.0f ? t[Role::bad] : (m.correlation < 0.3f ? t[Role::warn] : t[Role::good]);
-    drawBar (row1, "-1", "+1", "CORRELATION", "CORR", (corrShown + 1.0f) * 0.5f, corrCol, (m.correlation >= 0.0f ? "+" : "") + juce::String (m.correlation, 2));
-    if (tiny) return;
+    const auto corrText = (m.correlation >= 0.0f ? "+" : "") + juce::String (m.correlation, 2);
+    const auto balText = (std::abs (m.balanceDb) < 0.05f ? juce::String ("0.0") : (m.balanceDb < 0 ? "L " : "R ") + juce::String (std::abs (m.balanceDb), 1)) + " dB";
+    const auto percent = juce::String (juce::roundToInt (m.width * 100.0f)) + "%";
     const auto bal = juce::jlimit (-12.0f, 12.0f, balShown);
-    drawBar (bars, "L", "R", "BALANCE", "BAL", 0.5f + bal / 24.0f, std::abs (bal) > 3.0f ? t[Role::warn] : t[Role::beam],
-             (std::abs (m.balanceDb) < 0.05f ? juce::String ("0.0") : (m.balanceDb < 0 ? "L " : "R ") + juce::String (std::abs (m.balanceDb), 1)) + " dB");
+    const float balPos = 0.5f + bal / 24.0f;
+    const auto balCol = std::abs (bal) > 3.0f ? t[Role::warn] : t[Role::beam];
+    if (slim)
+    {
+        // one bar and its value on one row; the rest is told by the mouse
+        const auto font = suite::labelFont (fs);
+        const auto text = says ? suite::draw::fitting (font, { "CORR " + (sound ? corrText : juce::String ("--")), sound ? corrText : juce::String ("--") }, row1.getWidth() * 0.45f)
+                               : suite::draw::fitting (font, { "BAL " + (sound ? balText : juce::String ("--")), sound ? balText : juce::String ("--") }, row1.getWidth() * 0.45f);
+        // (room for the widest value, so that the bar does not change its length with the number)
+        const float textW = suite::textWidth (font, text.startsWith (says ? "CORR" : "BAL") ? (says ? "CORR +0.00" : "BAL L 00.0 dB") : (says ? "+0.00" : "L 00.0 dB")) + 2.0f;
+        suite::draw::label (g, text, row1.removeFromRight (textW), t.caption(), fs, juce::Justification::centredRight);
+        row1.removeFromRight (6.0f);
+        const auto track = row1.withSizeKeepingCentre (row1.getWidth(), 4.0f);
+        g.setColour (t[Role::grid]);
+        g.fillRoundedRectangle (track, 2.0f);
+        if (sound)
+        {
+            const auto x = track.getX() + (says ? (corrShown + 1.0f) * 0.5f : balPos) * track.getWidth();
+            g.setColour (says ? corrCol : balCol);
+            g.fillRect (juce::Rectangle<float>::leftTopRightBottom (juce::jmin (x, track.getCentreX()), track.getY(), juce::jmax (x, track.getCentreX()), track.getBottom()));
+        }
+        g.setColour (gridStrong);
+        g.fillRect (track.getCentreX() - 0.5f, track.getY() - 2.0f, 1.0f, track.getHeight() + 4.0f);
+        if (sound && hovering && mousePos.has_value())
+            drawHint (g, r, juce::StringArray { "correlation " + corrText, "balance " + balText, "width " + percent });
+        return;
+    }
+    if (says) drawBar (row1, "-1", "+1", "CORRELATION", "CORR", (corrShown + 1.0f) * 0.5f, corrCol, corrText);
+    drawBar (bars, "L", "R", "BALANCE", "BAL", balPos, balCol, balText);
 
     // width readout (top right of the disc area, or over the bars beside it)
-    if (sound)
+    if (sound && says)
     {
-        const auto text = suite::draw::fitting (suite::labelFont (fs), { "WIDTH " + juce::String (juce::roundToInt (m.width * 100.0f)) + "%" }, widthText.getWidth());
+        const auto text = suite::draw::fitting (suite::labelFont (fs), { "WIDTH " + percent }, widthText.getWidth());
         const juce::Justification place = beside ? juce::Justification::centred : juce::Justification::centredRight;
         const auto box = place.appliedToRectangle (juce::Rectangle<float> (suite::textWidth (suite::labelFont (fs), text), fs), widthText);
         // in a small window the half-disc's letters may be on the same row
@@ -892,15 +942,15 @@ void TempoKeyDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         const auto [bpmShown, altShown, fromHost] = tempo();
         auto big = b.removeFromTop (b.getHeight() * 0.62f);
         const float size = juce::jlimit (16.0f, 64.0f, juce::jmin (big.getHeight() * 0.85f, big.getWidth() * 0.28f));
-        g.setFont (suite::mono (size, true));
-        g.setColour (has ? (unsure && ! fromHost ? dim : beamC) : dim.withAlpha (0.4f));
-        g.drawFittedText (has ? juce::String (bpmShown, 1) : "---.-", big.toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+        const auto bpmText = has ? juce::String (bpmShown, 1) : juce::String ("---.-");
+        suite::draw::figure (g, bpmText, "BPM", big, size, has ? (unsure && ! fromHost ? dim : beamC) : dim.withAlpha (0.4f), text, t);
         auto line = b.removeFromTop (14.0f);
         g.setFont (lineFont);
         g.setColour (text);
-        const auto other = has && altShown > 0.0 ? "   or " + juce::String (altShown, 1) : juce::String();
-        const auto daw = host > 0.0 ? (fromHost ? juce::String ("   = DAW tempo") : "   DAW " + juce::String (host, 1)) : juce::String();
-        g.drawText (suite::draw::fitting (lineFont, { "BPM" + other + (other.isEmpty() ? "" : " (half/double)") + daw, "BPM" + other + daw, "BPM" + (daw.isEmpty() ? other : daw), "BPM" }, line.getWidth()),
+        const auto other = has && altShown > 0.0 ? "or " + juce::String (altShown, 1) : juce::String();
+        const auto daw = host > 0.0 ? (fromHost ? juce::String ("= DAW tempo") : "DAW " + juce::String (host, 1)) : juce::String();
+        const auto gap = other.isEmpty() || daw.isEmpty() ? juce::String() : juce::String ("   ");
+        g.drawText (suite::draw::fitting (lineFont, { other + (other.isEmpty() ? "" : " (half/double)") + gap + daw, other + gap + daw, daw.isEmpty() ? other : daw }, line.getWidth()),
                     line, juce::Justification::centredLeft, false);
         b.removeFromTop (4.0f);
         if (has) confBar (b.removeFromTop (8.0f), res.confidence, unsure ? "UNSURE" : "CONFIDENCE");

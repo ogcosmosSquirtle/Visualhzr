@@ -18,28 +18,82 @@ TopBar::TopBar (VisualhzrProcessor& p) : rec (p), proc (p)
     addAndMakeVisible (tabs);
     for (auto* b : { &addButton, &pageButton, &freezeButton, &windowsButton, &miniButton, &themeButton, &settingsButton, &helpButton })
         addAndMakeVisible (b);
+    addChildComponent (menuButton);
+    menuButton.onClick = [this] { showNames(); };
+    rec.setQuiet();
 }
 
 void TopBar::resized()
 {
     auto r = getLocalBounds().reduced (8, 6);
     const int b = r.getHeight();
-    const auto rw = rec.getPreferredWidth();
-    // the page tabs come first: when they get too narrow for their (short) names, the word beside the
-    // signal light goes, then the wordmark beside its glyph (at the smallest size they had 5 px each)
-    const int others = 8 * (b + 2) + rw + 8, tabsNeed = 264;
-    statusWord = r.getWidth() - others - 166 - 96 >= tabsNeed;
-    wordmark = statusWord || r.getWidth() - others - 166 - 20 >= tabsNeed;
-    r.removeFromLeft (wordmark ? 166 : b + 10);  // logo
-    for (auto* btn : { &helpButton, &settingsButton, &themeButton, &miniButton, &windowsButton, &freezeButton, &pageButton, &addButton })
+    const int rw = rec.getPreferredWidth();
+    // the page tabs come first, with their names whole.  When the bar is too narrow for everything, this goes, in
+    // this order: the word beside the signal light, the wordmark beside its glyph, then the row of icons becomes
+    // one menu of names; only then are the tabs abbreviated
+    constexpr int sep = 13;
+    struct Plan { bool word, mark, icons; };
+    const Plan plans[] = { { true, true, true }, { false, true, true }, { false, false, true }, { false, true, false }, { false, false, false } };
+    const int tabsNeed = juce::roundToInt (std::ceil (tabs.fullWidth()));
+    auto othersFor = [&] (const Plan& p)
     {
-        btn->setBounds (r.removeFromRight (b));
-        r.removeFromRight (2);
+        const int buttons = p.icons ? 8 * (b + 2) + 2 * sep : 2 * (b + 2) + sep;
+        return (p.mark ? 166 : b + 10) + 8 + (p.word ? 96 : 20) + rw + 2 + buttons;
+    };
+    auto plan = plans[4];
+    for (auto& p : plans)
+        if (othersFor (p) + tabsNeed <= r.getWidth()) { plan = p; break; }
+    statusWord = plan.word;
+    wordmark = plan.mark;
+
+    r.removeFromLeft (wordmark ? 166 : b + 10);  // logo
+    separators.clear();
+    auto place = [&] (suite::IconButton& button) { button.setBounds (r.removeFromRight (b)); r.removeFromRight (2); };
+    auto separate = [&] { r.removeFromRight (sep); separators.push_back (r.getRight() + sep / 2); };
+    for (auto* button : { &addButton, &pageButton, &windowsButton, &miniButton, &themeButton, &settingsButton, &helpButton })
+        button->setVisible (plan.icons);
+    menuButton.setVisible (! plan.icons);
+    if (plan.icons)
+    {
+        // what belongs together stands together: the look and the help | the page and its windows | the sound
+        for (auto* button : { &helpButton, &settingsButton, &themeButton }) place (*button);
+        separate();
+        for (auto* button : { &miniButton, &windowsButton, &pageButton, &addButton }) place (*button);
     }
+    else
+    {
+        place (menuButton);
+        for (auto* button : { &addButton, &pageButton, &windowsButton, &miniButton, &themeButton, &settingsButton, &helpButton })
+            button->setBounds (menuButton.getBounds());         // (their own menus open from here)
+    }
+    separate();
+    place (freezeButton);
     rec.setBounds (r.removeFromRight (rw).withSizeKeepingCentre (rw, 24));
     r.removeFromRight (8);
     r.removeFromRight (statusWord ? 96 : 20);   // signal LED area
     tabs.setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 560), r.getHeight()));
+}
+
+void TopBar::showNames()
+{
+    juce::PopupMenu m;
+    auto add = [&m] (const char* name, const char* key, suite::IconButton& button, bool ticked)
+    {
+        juce::PopupMenu::Item item (name);
+        item.shortcutKeyDescription = key;
+        item.isTicked = ticked;
+        item.action = [safe = juce::Component::SafePointer<suite::IconButton> (&button)] { if (safe != nullptr) safe->triggerClick(); };
+        m.addItem (std::move (item));
+    };
+    add ("Add a display or a meter", "A", addButton, false);
+    add ("This page: lock, reset", "L", pageButton, false);
+    add ("Detached windows", "W", windowsButton, false);
+    add ("Mini bar", "M", miniButton, miniButton.getToggleState());
+    m.addSeparator();
+    add ("Theme", "T", themeButton, themeButton.getToggleState());
+    add ("Settings", "G", settingsButton, settingsButton.getToggleState());
+    add ("Guide and shortcuts", "H", helpButton, helpButton.getToggleState());
+    suite::showMenu (m, *this, juce::PopupMenu::Options().withTargetComponent (&menuButton));
 }
 
 void TopBar::paint (juce::Graphics& g)
@@ -49,6 +103,8 @@ void TopBar::paint (juce::Graphics& g)
 
     g.setColour (t[Role::chassisEdge].withAlpha (0.7f));
     g.fillRect (r.removeFromBottom (1.0f));
+    g.setColour (t[Role::labelDim].withAlpha (0.35f));
+    for (auto x : separators) g.fillRect ((float) x, r.getCentreY() - 9.0f, 1.0f, 18.0f);
 
     // logo: a beam glyph + wordmark, on a subtle plate so busy theme backgrounds never get in the way
     const auto logoFontForPlate = suite::titleFont (17.5f);
@@ -250,7 +306,11 @@ void StatusBar::paint (juce::Graphics& g)
         auto c = sc.reduced (8.0f, 0.0f);
         suite::drawIcon (g, iconFor (source), c.removeFromLeft (c.getHeight()).reduced (1.0f), captureProblem ? t[Role::warn] : t[Role::accent], 1.3f);
         c.removeFromLeft (5.0f);
-        suite::draw::label (g, VisualhzrProcessor::sourceName (source) + "  v", c, chipText (t[Role::label], hoverZone == 4, 6.0f), 10.5f);
+        const auto name = VisualhzrProcessor::sourceName (source);
+        const auto col = chipText (t[Role::label], hoverZone == 4, 6.0f);
+        suite::draw::label (g, name, c, col, 10.5f);
+        c.removeFromLeft (suite::textWidth (suite::labelFont (10.5f, true), suite::draw::capitals (name)) + 5.0f);
+        if (c.getWidth() >= 9.0f) suite::drawIcon (g, suite::Icon::chevron, c.removeFromLeft (12.0f), col, 1.4f);
     }
 
     // target chip
@@ -263,11 +323,14 @@ void StatusBar::paint (juce::Graphics& g)
     suite::draw::label (g, proc.settings.targetName(), c, chipText (t[Role::label], hoverZone == 2, 6.0f), 10.5f);
     // its numbers on the right, as many as fit beside the name
     const auto numbers = suite::mono (11.0f);
-    const float room = c.getWidth() - suite::textWidth (suite::labelFont (10.5f), proc.settings.targetName().toUpperCase()) - 10.0f;
+    const float room = c.getWidth() - suite::textWidth (suite::labelFont (10.5f), suite::draw::capitals (proc.settings.targetName())) - 26.0f;
     const auto loud = juce::String (proc.settings.targetLufs(), 0) + " LUFS";
     g.setFont (numbers);
     g.setColour (chipText (t[Role::labelDim], hoverZone == 2, 7.5f));
-    for (auto& text : { loud + "  " + juce::String (proc.settings.ceiling(), 1) + " dBTP  v", loud + "  v", juce::String ("v") })
+    suite::drawIcon (g, suite::Icon::chevron, c.removeFromRight (12.0f), chipText (t[Role::label], hoverZone == 2, 6.0f), 1.4f);
+    c.removeFromRight (4.0f);
+    g.setColour (chipText (t[Role::labelDim], hoverZone == 2, 7.5f));
+    for (auto& text : { loud + "  " + juce::String (proc.settings.ceiling(), 1) + " dBTP", loud })
         if (suite::textWidth (numbers, text) <= room)
         {
             g.drawText (text, c, juce::Justification::centredRight, false);
@@ -704,11 +767,11 @@ void HelpOverlay::paint (juce::Graphics& g)
     const std::pair<juce::String, juce::String> tips[] = {
         { "Sound source",   "The button at the bottom: the DAW track, everything the computer plays, or a microphone. It is never played back." },
         { "Pages",          "The tabs at the top. Each is a free arrangement of displays and meters; All shows the eight displays at once." },
-        { "Arrange",        "Mouse over a panel: drag its top edge to move it, any edge or corner to resize it. + adds one, x removes it." },
+        { "Arrange",        "Mouse over a panel: drag its top edge to move it, any edge or corner to resize it. A adds one, x removes it." },
         { "Options",        "Right-click a display for its options: ranges, speeds, channels, what it shows." },
         { "Own window",     "The arrow on a panel pulls it out into a window of its own, on any screen. x puts it back." },
         { "Join windows",   "Bring two windows together: they hold on to each other, move and resize as one. Shift+drag takes one out." },
-        { "Line them up",   "The windows button (W) puts them all in a row along the top or in a column at a side, and keeps sets of them." },
+        { "Line them up",   "W puts them all in a row along the top or in a column at a side, and keeps sets of them." },
         { "Pin",            "The pin in a window's header keeps it above the other apps." },
         { "See-through",    seeThrough + " makes the windows faint and lets clicks through to what is behind. Again: back to normal. The keys can be changed in the settings (G)." },
         { "Record",         "REC keeps what is being heard as a clip, ready to be dragged into the DAW." },

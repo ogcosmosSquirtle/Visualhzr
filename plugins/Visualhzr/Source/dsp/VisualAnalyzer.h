@@ -68,6 +68,7 @@ public:
     static constexpr double verdictSeconds = 20.0;
     /** True once "within the target" (or not) can be said at all: enough sound heard, loud enough to measure. */
     bool hasVerdict() const noexcept                    { return meters.soundSeconds >= verdictSeconds && meters.integrated > -70.0f; }
+    /** One call for attention at a time: only the card that the sentence at the bottom speaks of. */
     bool isAlertActiveForBlock (int block, int& severity) const noexcept;
 
     bool isStandby() const noexcept                     { return meters.silent || meters.hostIdle; }

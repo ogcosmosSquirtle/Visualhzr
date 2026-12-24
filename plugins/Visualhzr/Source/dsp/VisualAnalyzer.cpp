@@ -334,9 +334,10 @@ void VisualAnalyzer::updateSpectrum (float dt)
 //==============================================================================
 bool VisualAnalyzer::isAlertActiveForBlock (int block, int& severity) const noexcept
 {
-    for (auto& a : alerts)
-        if (a.block == block) { severity = a.severity; return true; }
-    return false;
+    const auto* top = topAlert();
+    if (top == nullptr || top->block != block) return false;
+    severity = top->severity;
+    return true;
 }
 
 void VisualAnalyzer::updateAlerts (float dt)
@@ -385,7 +386,7 @@ void VisualAnalyzer::updateAlerts (float dt)
 
         // 5. over-compression
         if (m.plr > 0.0f && m.plr < 6.0f)
-            alerts.push_back ({ Alert::Kind::squashed, 1, "PLR " + juce::String (m.plr, 1) + " dB",
+            alerts.push_back ({ Alert::Kind::squashed, 1, "PLR " + juce::String (m.plr, 1) + " LU",
                                 "Very little peak-to-loudness ratio: heavily limited, transients may feel flat.",
                                 ViewType::waveform, 4, "Heavily limited." });
     }

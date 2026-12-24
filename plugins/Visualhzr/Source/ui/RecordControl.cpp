@@ -171,6 +171,13 @@ void RecordControl::paintControl (juce::Graphics& g)
 
     // REC / STOP button: opaque off-white disc, dark symbol
     auto b = recArea();
+    if (quiet && ! recording && ! myClip() && hoverZone == 0)
+    {
+        g.setColour (t[Role::labelDim]);
+        g.drawEllipse (b.reduced (2.5f), 1.5f);
+        g.fillEllipse (b.reduced (b.getWidth() * 0.34f));
+        return;
+    }
     g.setColour (shade);
     g.fillEllipse (b.expanded (1.0f).translated (0.0f, 0.8f));
     g.setColour (hoverZone == 1 ? faceHi : face);

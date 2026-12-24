@@ -28,11 +28,17 @@ public:
     suite::IconButton themeButton  { suite::Icon::palette, "Theme: presets, colours, glow... (T)", true };
     suite::IconButton settingsButton { suite::Icon::gear,  "Settings: targets, analyser, behaviour (G)", true };
     suite::IconButton helpButton   { suite::Icon::help,    "Quick guide and shortcuts (H)", true };
+    /** In a narrow window, one button with a list of names in the place of the seven above. */
+    suite::IconButton menuButton   { suite::Icon::menu,    "Add, page, detached windows, mini bar, theme, settings, guide" };
+    /** The part of the bar that changes by itself: the signal light and the REC control. */
+    juce::Rectangle<int> liveArea() const   { return getLocalBounds().withLeft (tabs.getRight()).withRight (rec.getRight() + 2); }
 
 private:
     void themeChanged() override   { repaint(); }
     VisualhzrProcessor& proc;
+    void showNames();
     bool wordmark = true, statusWord = true;       // left out of a narrow window: the page tabs need the room
+    std::vector<int> separators;                   // x of the thin lines between the groups of buttons
 };
 
 //==============================================================================
