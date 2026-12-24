@@ -360,9 +360,9 @@ public:
         oneColour.setTooltip ("Pick a single colour and get a complete, legible theme built around it");
         oneColour.onClick = [this]
         {
-            owner.openColourPicker (manager->current()[Role::accent], oneColour.getScreenBounds(), [this] (juce::Colour c)
+            owner.openColourPicker (manager->current()[Role::accent], oneColour.getScreenBounds(), [this, name = manager->freeName ("Custom")] (juce::Colour c)
             {
-                auto t = Theme::derivedFrom (c, lightBody.getToggleState(), "Custom");
+                auto t = Theme::derivedFrom (c, lightBody.getToggleState(), name);
                 t.glow = manager->current().glow; t.beamWidth = manager->current().beamWidth;
                 t.persistence = manager->current().persistence; t.cornerRadius = manager->current().cornerRadius;
                 t.scanlines = manager->current().scanlines;
@@ -384,9 +384,9 @@ public:
                 owner.openColourPicker (manager->current()[role], rw.getScreenBounds(), [this, role] (juce::Colour c)
                 {
                     auto t = manager->current();
+                    if (t[role] == c) return;
                     t[role] = c;
-                    if (t.isFactory) { t.isFactory = false; t.name = t.name + " edit"; }
-                    manager->setCurrent (t);
+                    manager->setCurrent (manager->asUserTheme (t));
                 });
             };
             addAndMakeVisible (row);
@@ -410,8 +410,9 @@ public:
             card->onAnimate = [this] { startTimerHz (60); };
             card->onDelete = [this] (const Theme& th)
             {
-                manager->deleteUserTheme (th.name);
-                juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ThemeEditor> (&owner)] { if (sp) sp->rebuild(); });
+                // its menu named the theme: that was the question.  (Deleting rebuilds the list, this card included:
+                // not from inside its own click.)
+                juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ThemeEditor> (&owner), name = th.name] { if (sp) sp->doDelete (name); });
             };
             addAndMakeVisible (card);
         };
@@ -419,6 +420,14 @@ public:
         for (auto& t : user)    add (t, true);
         snapNext = true;            // a fresh rack: the loaded unit is open at once, no animation
         resized();
+    }
+
+    /** The unit of the theme that is on, at its full height (empty: a theme that is not in the list). */
+    juce::Rectangle<int> activeUnit() const
+    {
+        for (auto* c : cards)
+            if (c->active) return c->getBounds().withHeight (juce::roundToInt (PresetCard::openH));
+        return {};
     }
 
     void syncFromTheme()
@@ -629,7 +638,7 @@ private:
         t.segment = lcd.getToggleState();
         t.graticule = grat.getToggleState();
         t.mascot = mascot.getToggleState() ? 1 : 0;
-        manager->setCurrent (t);
+        if (! (t == manager->current())) manager->setCurrent (manager->asUserTheme (t));
     }
 
     struct Section { juce::String title; juce::Rectangle<int> area; };
@@ -652,6 +661,9 @@ private:
 ThemeThumbnailKeeper::ThemeThumbnailKeeper() : cache (std::make_unique<juce::SharedResourcePointer<detail::ThemeThumbCache>>()) {}
 ThemeThumbnailKeeper::~ThemeThumbnailKeeper() = default;
 
+static constexpr int messageHeight = 38;      // room for two lines
+static const char* const saveTip = "Save as a user theme (available in every plugin of the suite)";
+
 ThemeEditor::ThemeEditor()
 {
     closeButton.onClick = [this] { if (onClose) onClose(); };
@@ -669,14 +681,8 @@ ThemeEditor::ThemeEditor()
     nameField.setIndents (6, 5);
     addAndMakeVisible (nameField);
 
-    saveButton.setTooltip ("Save as a user theme (available in every plugin of the suite)");
-    saveButton.onClick = [this]
-    {
-        auto t = theme();
-        t.name = nameField.getText().trim().isEmpty() ? juce::String ("My theme") : nameField.getText().trim();
-        themeManager().saveUserTheme (t);
-        rebuild();
-    };
+    saveButton.setTooltip (saveTip);
+    saveButton.onClick = [this] { doSave(); };
     importButton.setTooltip ("Load a theme file (.json)");
     importButton.onClick = [this] { doImport(); };
     exportButton.setTooltip ("Save the current theme to a file to share it");
@@ -684,9 +690,8 @@ ThemeEditor::ThemeEditor()
     deleteButton.setTooltip ("Delete this user theme");
     deleteButton.onClick = [this]
     {
-        themeManager().deleteUserTheme (theme().name);
-        themeManager().setCurrent (Theme::defaultTheme());
-        rebuild();
+        const auto name = theme().name;
+        if (confirmed ("delete " + name, "Click again to delete \"" + name + "\".")) doDelete (name);
     };
 
     for (auto* b : { &saveButton, &importButton, &exportButton, &deleteButton })
@@ -743,7 +748,18 @@ void ThemeEditor::paint (juce::Graphics& g)
     draw::label (g, "Theme", header, t[Role::label], 13.0f);
     g.setColour (t[Role::chassisEdge]);
     g.fillRect (r.getX(), r.getY(), r.getWidth(), 1.0f);
-    g.fillRect (r.getX(), (float) getHeight() - 86.0f, r.getWidth(), 1.0f);
+    const float footerTop = (float) viewport.getBottom();
+    g.fillRect (r.getX(), footerTop, r.getWidth(), 1.0f);
+
+    if (message.isNotEmpty())
+    {
+        auto line = juce::Rectangle<float> (r.getX(), footerTop, r.getWidth(), (float) messageHeight).reduced (14.0f, 4.0f).withTrimmedTop (4.0f);
+        g.setColour (t[messageIsWarning ? Role::warn : Role::good]);
+        g.fillRect (line.removeFromLeft (3.0f));
+        g.setColour (t[Role::label]);
+        g.setFont (mono (11.0f));
+        g.drawFittedText (message, line.withTrimmedLeft (9.0f).toNearestInt(), juce::Justification::centredLeft, 2, 0.85f);
+    }
 }
 
 void ThemeEditor::resized()
@@ -753,6 +769,7 @@ void ThemeEditor::resized()
     closeButton.setBounds (header.removeFromRight (44).reduced (10));
 
     auto footer = r.removeFromBottom (86).reduced (14, 10);
+    if (message.isNotEmpty()) r.removeFromBottom (messageHeight);
     auto row1 = footer.removeFromTop (28);
     saveButton.setBounds (row1.removeFromRight (70));
     row1.removeFromRight (6);
@@ -768,6 +785,66 @@ void ThemeEditor::resized()
     viewport.setBounds (r.withTrimmedTop (6));
     content->setSize (viewport.getMaximumVisibleWidth(), 10);
     content->resized();
+
+    if (! opened && viewport.getHeight() > 0) { opened = true; showActive(); }
+}
+
+void ThemeEditor::showActive()
+{
+    const auto unit = content->activeUnit();
+    if (! unit.isEmpty() && ! viewport.getViewArea().contains (viewport.getViewArea().withY (unit.getY()).withHeight (unit.getHeight())))
+        viewport.setViewPosition (0, juce::jmax (0, unit.getCentreY() - viewport.getViewHeight() / 2));
+}
+
+//==============================================================================
+void ThemeEditor::say (const juce::String& text, bool warning)
+{
+    message = text;
+    messageIsWarning = warning;
+    asked.clear();
+    saveButton.setTooltip (text.isEmpty() ? saveTip : "");      // (it would come up over the line)
+    resized();
+    repaint();
+    if (text.isEmpty()) return;
+    juce::Timer::callAfterDelay (7000, [sp = juce::Component::SafePointer<ThemeEditor> (this), id = ++messageId]
+    {
+        if (sp != nullptr && sp->messageId == id) sp->say ({});
+    });
+}
+
+bool ThemeEditor::confirmed (const juce::String& action, const juce::String& question)
+{
+    if (asked == action) return true;
+    say (question, true);
+    asked = action;
+    return false;
+}
+
+void ThemeEditor::doSave()
+{
+    auto t = theme();
+    const auto before = t.name;
+    if (const auto typed = nameField.getText().trim(); typed.isNotEmpty()) t.name = typed.substring (0, 48);
+    else                                                                   t.name = themeManager().freeName ("My theme");
+
+    // the name of another theme of theirs than the one they are changing
+    if (! t.name.equalsIgnoreCase (before) && themeManager().hasUserTheme (t.name)
+        && ! confirmed ("save " + t.name, "You already have a \"" + t.name + "\". SAVE again to replace it, or change the name."))
+        return;
+
+    const auto saved = themeManager().saveUserTheme (t);
+    rebuild();
+    showActive();
+    say (saved.wasOk() ? "Saved: \"" + t.name + "\"." : saved.getErrorMessage(), saved.failed());
+}
+
+void ThemeEditor::doDelete (const juce::String& name)
+{
+    const auto deleted = themeManager().deleteUserTheme (name);
+    if (deleted.wasOk() && theme().name == name) themeManager().setCurrent (Theme::defaultTheme());
+    rebuild();
+    showActive();
+    say (deleted.wasOk() ? "Deleted: \"" + name + "\"." : deleted.getErrorMessage(), deleted.failed());
 }
 
 void ThemeEditor::openColourPicker (juce::Colour initial, juce::Rectangle<int> screenArea, std::function<void (juce::Colour)> onChange)
@@ -784,14 +861,21 @@ void ThemeEditor::doImport()
                           [sp = juce::Component::SafePointer<ThemeEditor> (this)] (const juce::FileChooser& fc)
     {
         if (sp == nullptr || fc.getResult() == juce::File()) return;
-        if (auto t = sp->themeManager().importTheme (fc.getResult()))
-            sp->rebuild();
+        const auto in = sp->themeManager().importTheme (fc.getResult());
+        if (in.result.failed()) { sp->say (in.result.getErrorMessage(), true); return; }
+        sp->rebuild();
+        sp->showActive();
+        const auto name = "\"" + in.theme.name + "\"";
+        sp->say (in.renamed ? "You already had a theme with that name: this one was added as " + name + "."
+                 : in.added ? "Added to your themes: " + name + "."
+                            : "You already have " + name + ": it is on now.");
     });
 }
 
 void ThemeEditor::doExport()
 {
-    const auto t = theme();
+    auto t = theme();
+    if (const auto typed = nameField.getText().trim(); typed.isNotEmpty()) t.name = typed.substring (0, 48);      // the name they see
     chooser = std::make_unique<juce::FileChooser> ("Export theme",
                                                    juce::File::getSpecialLocation (juce::File::userDesktopDirectory)
                                                        .getChildFile (juce::File::createLegalFileName (t.name) + ".json"),
@@ -799,8 +883,12 @@ void ThemeEditor::doExport()
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                           [sp = juce::Component::SafePointer<ThemeEditor> (this), t] (const juce::FileChooser& fc)
     {
-        if (sp == nullptr || fc.getResult() == juce::File()) return;
-        sp->themeManager().exportTheme (t, fc.getResult().withFileExtension ("json"));
+        auto file = fc.getResult();
+        if (sp == nullptr || file == juce::File()) return;
+        if (! file.hasFileExtension ("json"))      // (added here: the dialog did not ask about replacing this one)
+            file = file.getSiblingFile (file.getFileName() + ".json").getNonexistentSibling();
+        const auto written = sp->themeManager().exportTheme (t, file);
+        sp->say (written.wasOk() ? "Written: " + file.getFileName() + " (in " + file.getParentDirectory().getFileName() + ")." : written.getErrorMessage(), written.failed());
     });
 }
 

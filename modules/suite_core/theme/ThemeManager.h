@@ -25,7 +25,8 @@ class ThemeManager : public juce::ChangeBroadcaster,
                      private juce::Timer
 {
 public:
-    ThemeManager();
+    /** `dataFolder`: where it keeps its files (tests give one of their own; none: the user's). */
+    explicit ThemeManager (juce::File dataFolder = {});
     ~ThemeManager() override;
 
     /** The active theme's data (what is saved and edited). */
@@ -45,10 +46,31 @@ public:
     std::vector<Theme> getAllThemes() const;
     std::vector<Theme> getUserThemes() const;
 
-    bool saveUserTheme (Theme t);                 // overwrites a user theme with the same name
-    bool deleteUserTheme (const juce::String& name);
-    bool exportTheme (const Theme& t, const juce::File& file) const;
-    std::optional<Theme> importTheme (const juce::File& file);
+    bool hasUserTheme (const juce::String& name) const;
+
+    /** `wanted`, or "wanted 2", "wanted 3"...: the first name no theme has yet. */
+    juce::String freeName (const juce::String& wanted) const;
+
+    /** A theme that was changed by hand: a factory one becomes a new theme, with a name of its own (so that saving
+        it never lands on an earlier variation of the same factory theme). */
+    Theme asUserTheme (Theme t) const;
+
+    /** Saves it with the user's themes and puts it on.  Replaces the user's theme with that name; a factory theme's
+        name becomes a free one (`t` tells which). */
+    juce::Result saveUserTheme (Theme& t);
+
+    /** To the computer's bin, where there is one. */
+    juce::Result deleteUserTheme (const juce::String& name);
+    juce::Result exportTheme (const Theme& t, const juce::File& file) const;
+
+    struct Import
+    {
+        juce::Result result = juce::Result::ok();
+        Theme theme;                              // as it is in the list now
+        bool added = false, renamed = false;      // not added: it was there already.  Renamed: another one had its name
+    };
+    /** Adds a theme file to the user's themes and puts it on - never in the place of a theme they already have. */
+    Import importTheme (const juce::File& file);
 
     juce::File getDataFolder() const;
     juce::File getThemesFolder() const;
@@ -61,8 +83,10 @@ private:
     void writeCurrentToDisk();
     void reloadFromDiskIfChanged();
     juce::File getCurrentThemeFile() const;
+    juce::File fileFor (const juce::String& themeName) const;     // the one it is in, or the one it would be saved to
     static juce::String sanitiseFileName (const juce::String&);
 
+    juce::File folder;
     Theme theme;
     mutable Theme shownTheme;
     mutable bool shownValid = false;

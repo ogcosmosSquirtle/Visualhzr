@@ -26,7 +26,8 @@ private:
     - every colour role can be edited with a picker; style sliders for glow,
       beam width, phosphor persistence, roundness and CRT scanlines
     - save / import / export as small .json files (shareable between users and
-      between every plugin of the suite)
+      between every plugin of the suite); nothing is replaced or deleted with one
+      click, and every button says what it did
 */
 class ThemeEditor : public juce::Component,
                     private ThemeListener
@@ -50,8 +51,16 @@ private:
     void themeChanged() override;
     void rebuild();
     void openColourPicker (juce::Colour initial, juce::Rectangle<int> screenArea, std::function<void (juce::Colour)> onChange);
+    void doSave();
     void doImport();
     void doExport();
+    void doDelete (const juce::String& name);
+
+    /** One or two lines above the buttons, for a few seconds: what was done, or why it was not. */
+    void say (const juce::String& text, bool warning = false);
+    /** What cannot be undone takes a second click: the first one only says what the next will do. */
+    bool confirmed (const juce::String& action, const juce::String& question);
+    void showActive();                  // scrolls the list to the theme that is on
 
     IconButton closeButton { Icon::close, "Close the theme editor (T)" };
     juce::Viewport viewport;
@@ -61,6 +70,9 @@ private:
     juce::TextButton saveButton { "SAVE" }, importButton { "IMPORT" }, exportButton { "EXPORT" }, deleteButton { "DELETE" };
     std::unique_ptr<juce::FileChooser> chooser;
     int lastThemeCount = -1;
+    juce::String message, asked;        // `asked`: the action waiting for its second click
+    bool messageIsWarning = false, opened = false;
+    int messageId = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ThemeEditor)
 };

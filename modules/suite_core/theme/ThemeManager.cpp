@@ -1,7 +1,7 @@
 namespace suite
 {
 
-ThemeManager::ThemeManager()
+ThemeManager::ThemeManager (juce::File dataFolder) : folder (std::move (dataFolder))
 {
     theme = Theme::defaultTheme();
 
@@ -23,6 +23,7 @@ ThemeManager::~ThemeManager()
 
 juce::File ThemeManager::getDataFolder() const
 {
+    if (folder != juce::File()) return folder;
     auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
    #if JUCE_MAC
     base = base.getChildFile ("Application Support");
@@ -107,15 +108,24 @@ juce::String ThemeManager::sanitiseFileName (const juce::String& s)
     return r.isEmpty() ? juce::String ("Untitled") : r;
 }
 
+/** The theme in a file, if there is one.  What it leaves out comes from the default theme (not from the one that
+    happens to be on: the same file is always the same theme), and its name, if it has none, from the file's. */
+static std::optional<Theme> readThemeFile (const juce::File& file)
+{
+    const auto parsed = juce::JSON::parse (file.loadFileAsString());
+    if (! parsed.getProperty ("colours", {}).isObject()) return {};
+    auto t = Theme::fromVar (parsed, Theme::defaultTheme());
+    if (parsed.getProperty ("name", {}).toString().trim().isEmpty())
+        t.name = file.getFileNameWithoutExtension().substring (0, 48);
+    return t;
+}
+
 std::vector<Theme> ThemeManager::getUserThemes() const
 {
     std::vector<Theme> result;
     for (const auto& f : getThemesFolder().findChildFiles (juce::File::findFiles, false, "*.json"))
-    {
-        auto t = Theme::fromJson (f.loadFileAsString(), Theme::defaultTheme());
-        if (t.name.isEmpty()) t.name = f.getFileNameWithoutExtension();
-        result.push_back (t);
-    }
+        if (auto t = readThemeFile (f))
+            result.push_back (*t);
     std::sort (result.begin(), result.end(), [] (const Theme& a, const Theme& b) { return a.name.compareIgnoreCase (b.name) < 0; });
     return result;
 }
@@ -127,44 +137,91 @@ std::vector<Theme> ThemeManager::getAllThemes() const
     return all;
 }
 
-bool ThemeManager::saveUserTheme (Theme t)
+static bool isFactoryName (const juce::String& name)
+{
+    const auto& all = Theme::factoryPresets();
+    return std::any_of (all.begin(), all.end(), [&name] (const Theme& f) { return f.name.equalsIgnoreCase (name); });
+}
+
+juce::File ThemeManager::fileFor (const juce::String& name) const
+{
+    const auto usual = getThemesFolder().getChildFile (sanitiseFileName (name) + ".json");
+    if (! usual.existsAsFile())
+        // a theme file copied into the folder by hand can have any file name
+        for (const auto& f : getThemesFolder().findChildFiles (juce::File::findFiles, false, "*.json"))
+            if (const auto t = readThemeFile (f); t && t->name.equalsIgnoreCase (name))
+                return f;
+    return usual;
+}
+
+bool ThemeManager::hasUserTheme (const juce::String& name) const   { return fileFor (name).existsAsFile(); }
+
+juce::String ThemeManager::freeName (const juce::String& wanted) const
+{
+    auto name = wanted;
+    for (int i = 2; isFactoryName (name) || hasUserTheme (name); ++i)
+        name = wanted.substring (0, 44).trimEnd() + " " + juce::String (i);      // (a theme's name has 48 characters at most)
+    return name;
+}
+
+Theme ThemeManager::asUserTheme (Theme t) const
+{
+    if (isFactoryName (t.name)) t.name = freeName (t.name + " edit");
+    t.isFactory = false;
+    return t;
+}
+
+juce::Result ThemeManager::saveUserTheme (Theme& t)
 {
     t.isFactory = false;
-    for (const auto& f : Theme::factoryPresets())
-        if (f.name.equalsIgnoreCase (t.name))
-            t.name << " (custom)";
+    if (isFactoryName (t.name)) t.name = freeName (t.name + " (custom)");
 
-    auto folder = getThemesFolder();
-    folder.createDirectory();
-    const bool ok = folder.getChildFile (sanitiseFileName (t.name) + ".json").replaceWithText (t.toJson());
-    if (ok) setCurrent (t);
+    getThemesFolder().createDirectory();
+    if (! fileFor (t.name).replaceWithText (t.toJson()))
+        return juce::Result::fail ("Could not save \"" + t.name + "\": the disk may be full or protected.");
+    setCurrent (t);
     sendChangeMessage();   // lists of themes changed
-    return ok;
+    return juce::Result::ok();
 }
 
-bool ThemeManager::deleteUserTheme (const juce::String& name)
+juce::Result ThemeManager::deleteUserTheme (const juce::String& name)
 {
-    auto f = getThemesFolder().getChildFile (sanitiseFileName (name) + ".json");
-    const bool ok = f.existsAsFile() && f.deleteFile();
+    const auto f = fileFor (name);
+    const bool gone = f.existsAsFile() && (f.moveToTrash() || f.deleteFile());
     sendChangeMessage();
-    return ok;
+    return gone ? juce::Result::ok() : juce::Result::fail ("Could not delete \"" + name + "\".");
 }
 
-bool ThemeManager::exportTheme (const Theme& t, const juce::File& file) const
+juce::Result ThemeManager::exportTheme (const Theme& t, const juce::File& file) const
 {
-    return file.replaceWithText (t.toJson());
+    return file.replaceWithText (t.toJson()) ? juce::Result::ok()
+                                             : juce::Result::fail ("Could not write \"" + file.getFileName() + "\" there: try another folder.");
 }
 
-std::optional<Theme> ThemeManager::importTheme (const juce::File& file)
+ThemeManager::Import ThemeManager::importTheme (const juce::File& file)
 {
-    const auto parsed = juce::JSON::parse (file.loadFileAsString());
-    if (! parsed.isObject() || ! parsed.hasProperty ("colours"))
-        return std::nullopt;
+    Import in;
+    const auto read = readThemeFile (file);
+    if (! read)
+    {
+        in.result = juce::Result::fail ("\"" + file.getFileName() + "\" is not a Visualhzr theme.");
+        return in;
+    }
 
-    auto t = Theme::fromVar (parsed, theme);
-    if (t.name.isEmpty()) t.name = file.getFileNameWithoutExtension();
-    saveUserTheme (t);
-    return t;
+    auto& t = in.theme;
+    t = *read;
+    const auto itsName = t.name;
+    for (const auto& known : getAllThemes())
+    {
+        t.name = known.name;                      // the same look under any name: added before, perhaps renamed then
+        if (known == t) { t = known; setCurrent (t); return in; }
+    }
+
+    t.name = freeName (itsName);
+    in.renamed = t.name != itsName;
+    in.result = saveUserTheme (t);
+    in.added = in.result.wasOk();
+    return in;
 }
 
 } // namespace suite

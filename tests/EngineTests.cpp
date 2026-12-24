@@ -234,6 +234,88 @@ static void legibility (bool table)
     }
 }
 
+/** Theme files: a theme the user made is never lost, the same file is always the same theme, failures are reported. */
+static void themeFiles()
+{
+    using suite::Theme;
+    using suite::ThemeManager;
+    std::printf ("\n--- theme files ---\n");
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto folder = juce::File::createTempFile ("themes");
+    folder.createDirectory();
+    auto yes = [] (const char* what, bool ok) { check (what, ok ? 1.0 : 0.0, 1.0, 0.0); };
+    auto variation = [] (const juce::String& name, float glow) { auto t = Theme::defaultTheme(); t.name = name; t.glow = glow; return t; };
+    auto fileOf = [&folder] (const juce::String& name, const juce::String& text) { auto f = folder.getChildFile (name); f.replaceWithText (text); return f; };
+    auto glowOf = [] (const ThemeManager& m, const juce::String& name)
+    {
+        for (auto& t : m.getUserThemes()) if (t.name == name) return t.glow;
+        return -1.0f;
+    };
+    {
+        ThemeManager m (folder.getChildFile ("data"));
+        auto mine = variation ("My theme", 0.25f);
+        yes ("save a theme", m.saveUserTheme (mine).wasOk() && m.current() == mine);
+
+        // a friend's theme with the same name
+        const auto friends = folder.getChildFile ("friend.json");
+        yes ("export a theme", m.exportTheme (variation ("My theme", 0.75f), friends).wasOk());
+        const auto in = m.importTheme (friends);
+        yes ("import under a name already taken: both kept", in.result.wasOk() && in.added && in.renamed && in.theme.name == "My theme 2"
+             && juce::approximatelyEqual (glowOf (m, "My theme"), 0.25f) && juce::approximatelyEqual (glowOf (m, "My theme 2"), 0.75f) && m.current() == in.theme);
+        const auto again = m.importTheme (friends);
+        yes ("import it again: no copy", again.result.wasOk() && ! again.added && m.getUserThemes().size() == 2);
+
+        // files that are not themes, or not there at all
+        const auto before = m.current();
+        bool refused = true;
+        for (auto& f : { fileOf ("notes.json", "this is not a theme"), fileOf ("project.json", "{\"name\":\"x\",\"tracks\":[1,2]}"),
+                         fileOf ("empty.json", ""), folder.getChildFile ("nowhere.json"), folder })
+            refused = refused && m.importTheme (f).result.getErrorMessage().contains (f.getFileName());
+        yes ("not a theme: refused, by name, nothing changed", refused && m.getUserThemes().size() == 2 && m.current() == before);
+
+        // a file with only a colour in it, whatever theme is on
+        const auto partial = fileOf ("ocean.json", "{\"colours\":{\"accent\":\"#3366CC\"}}");
+        const auto one = m.importTheme (partial).theme;
+        yes ("a theme without a name: the file's", one.name == "ocean");
+        m.deleteUserTheme ("ocean");
+        for (auto& f : Theme::factoryPresets()) if (f.name == "Arctic") m.setCurrent (f);
+        yes ("the same file is the same theme", m.importTheme (partial).theme == one);
+        m.deleteUserTheme ("ocean");
+
+        // changing a factory theme twice gives two themes
+        for (float glow : { 0.11f, 0.22f })
+        {
+            auto t = Theme::defaultTheme();
+            t.glow = glow;
+            t = m.asUserTheme (t);
+            m.saveUserTheme (t);
+        }
+        const auto base = Theme::defaultTheme().name;
+        yes ("two variations of a factory theme: both kept", juce::approximatelyEqual (glowOf (m, base + " edit"), 0.11f) && juce::approximatelyEqual (glowOf (m, base + " edit 2"), 0.22f));
+
+        // names that would share a file, and names as long as they can be
+        auto slash = variation ("AC/DC", 0.3f);
+        m.saveUserTheme (slash);
+        m.importTheme (fileOf ("acdc.json", variation ("ACDC", 0.4f).toJson()));
+        const auto longName = juce::String::repeatedString ("0123456789", 5).substring (0, 48);
+        for (float glow : { 0.5f, 0.6f }) m.importTheme (fileOf ("long.json", variation (longName, glow).toJson()));
+        std::map<juce::String, int> names;
+        for (auto& t : m.getUserThemes()) ++names[t.name];
+        yes ("names that share a file, or too long: all kept", names.size() == 8 && m.getUserThemes().size() == 8 && juce::approximatelyEqual (glowOf (m, "AC/DC"), 0.3f)
+             && juce::approximatelyEqual (glowOf (m, longName), 0.5f));
+
+        yes ("delete one: only that one", m.deleteUserTheme ("AC/DC").wasOk() && ! m.hasUserTheme ("AC/DC") && m.getUserThemes().size() == 7);
+        yes ("delete one that is not there: said", m.deleteUserTheme ("Nobody").failed());
+        yes ("export where it cannot be written: said", m.exportTheme (mine, folder.getChildFile ("notes.json").getChildFile ("x.json")).failed());
+    }
+    {
+        ThemeManager blocked (fileOf ("blocked", "a file where the folder should be"));
+        auto t = variation ("Lost", 0.5f);
+        yes ("save where it cannot be written: said", blocked.saveUserTheme (t).failed());
+    }
+    folder.deleteRecursively();
+}
+
 int main (int argc, char** argv)
 {
     // unbuffered: if anything ever crashes, the log still shows how far it got
@@ -243,6 +325,7 @@ int main (int argc, char** argv)
     if (argc > 2 && juce::String (argv[1]) == "--keyscan") return keyScan (argc, argv);
     if (argc > 1 && juce::String (argv[1]) == "--tempo-precision") return tempoPrecision();
     if (argc > 1 && juce::String (argv[1]) == "--legibility") { legibility (true); return 0; }
+    if (argc > 1 && juce::String (argv[1]) == "--themes") { themeFiles(); return failures == 0 ? 0 : 1; }
     if (argc > 1) return analyseFiles (argc, argv);
 
     const double twoPi = juce::MathConstants<double>::twoPi;
