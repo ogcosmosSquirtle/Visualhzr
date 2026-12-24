@@ -13,6 +13,9 @@ public:
     ThemeThumbnailKeeper();
     ~ThemeThumbnailKeeper();
 
+    /** Has every theme's picture made in the background, for a selector this wide: it then opens with all of them. */
+    void prepare (int editorWidth, float scale);
+
 private:
     std::unique_ptr<juce::SharedResourcePointer<detail::ThemeThumbCache>> cache;
     JUCE_DECLARE_NON_COPYABLE (ThemeThumbnailKeeper)
@@ -44,6 +47,7 @@ public:
     static constexpr int preferredWidth = 330;
 
 private:
+    friend class ThemeThumbnailKeeper;
     class Content;
     class PresetCard;
     class ColourRow;
@@ -63,6 +67,7 @@ private:
     void showActive();                  // scrolls the list to the theme that is on
 
     IconButton closeButton { Icon::close, "Close the theme editor (T)" };
+    draw::ChassisCache body;
     juce::Viewport viewport;
     std::unique_ptr<Content> content;
 

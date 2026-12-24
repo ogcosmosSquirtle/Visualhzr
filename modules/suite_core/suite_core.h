@@ -22,6 +22,7 @@
 #include <atomic>
 #include <array>
 #include <cmath>
+#include <deque>
 #include <functional>
 
 #include "realtime/Realtime.h"

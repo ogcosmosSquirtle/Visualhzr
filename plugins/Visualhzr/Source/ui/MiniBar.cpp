@@ -79,7 +79,7 @@ void MiniBar::paint (juce::Graphics& g)
     const auto& m = an.meters;
     auto r = getLocalBounds().toFloat();
 
-    suite::draw::chassis (g, r, t);
+    body.draw (g, r, t, *this);
     g.setColour (t[Role::chassisEdge]);
     g.drawRect (r, 1.0f);
     r.reduce (8.0f, 7.0f);
@@ -164,7 +164,8 @@ void MiniBar::paint (juce::Graphics& g)
     r.removeFromRight (10.0f);
 
     // mini spectrum in the middle
-    auto scr = suite::draw::screen (g, r, t);
+    glass.draw (g, r, *this, [&] (juce::Graphics& ig) { suite::draw::screen (ig, r, t); });
+    const auto scr = suite::draw::screenInner (r, t);
     {
         juce::Graphics::ScopedSaveState s (g);
         g.reduceClipRegion (scr.toNearestInt());

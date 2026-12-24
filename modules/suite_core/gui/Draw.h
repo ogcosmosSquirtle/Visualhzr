@@ -81,15 +81,30 @@ void led (juce::Graphics& g, juce::Point<float> centre, float radius, juce::Colo
 /** Panel / card in the chassis colour family (shape, grit, edge, HUD brackets). */
 void card (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool highlighted = false, juce::Colour highlight = {});
 
-/** card() rendered once into an image (per size + theme) and blitted afterwards. */
-struct CardCache
+/** A drawing kept as a picture (per size + screen scale) and blitted afterwards.  Everything with grain,
+    scratches, metal or wood goes through one of these: on Windows' GPU renderer painting a texture sends it
+    to the graphics card again every time (a megabyte per panel, per frame). */
+struct DrawingCache
 {
-    void draw (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, const juce::Component& owner);
+    /** Draws `paint` over `r`, in its owner's coordinates.  (In transparent windows it is painted live.) */
+    void draw (juce::Graphics& g, juce::Rectangle<float> r, const juce::Component& owner, const std::function<void (juce::Graphics&)>& paint);
     void invalidate()   { image = {}; }
 private:
     juce::Image image;
     juce::Rectangle<float> lastRect;
     float lastScale = 0.0f;
+};
+
+/** card() rendered once into an image (per size + theme) and blitted afterwards. */
+struct CardCache : DrawingCache
+{
+    void draw (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, const juce::Component& owner);
+};
+
+/** chassis(), the same way. */
+struct ChassisCache : DrawingCache
+{
+    void draw (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, const juce::Component& owner);
 };
 
 /** Grain + scratches texture over an area (amount 0..1). */

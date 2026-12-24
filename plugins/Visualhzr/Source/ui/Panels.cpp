@@ -540,7 +540,7 @@ void SettingsPanel::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat();
     g.setColour (juce::Colours::black.withAlpha (0.25f));
     g.fillRect (r.removeFromLeft (6.0f));
-    suite::draw::chassis (g, r, t);
+    body.draw (g, r, t, *this);
     g.setColour (t[Role::chassisEdge]);
     g.fillRect (r.getX(), r.getY(), 1.0f, r.getHeight());
     suite::draw::label (g, "Settings", r.removeFromTop (44.0f).reduced (14.0f, 0.0f), t[Role::label], 13.0f);

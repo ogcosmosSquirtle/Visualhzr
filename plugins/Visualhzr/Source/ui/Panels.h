@@ -81,12 +81,13 @@ public:
     static constexpr int preferredWidth = 330;
 
 private:
-    void themeChanged() override   { sendLookAndFeelChange(); repaint(); }
+    void themeChanged() override   { body.invalidate(); sendLookAndFeelChange(); repaint(); }
     void parentHierarchyChanged() override   { sendLookAndFeelChange(); }       // (the sliders' number boxes take the window's look)
 
     struct Row { juce::String label; juce::Component* comp; int height; juce::String section; };
 
     VisualhzrProcessor& proc;
+    suite::draw::ChassisCache body;          // (behind every control that lights up under the mouse)
     suite::IconButton closeButton { suite::Icon::close, "Close settings (G)" };
 
     juce::ComboBox target;

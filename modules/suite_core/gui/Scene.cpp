@@ -6429,11 +6429,9 @@ namespace
             g.setColour (lit.withAlpha (0.3f + 0.7f * front));
             g.fillEllipse (Rectangle<float> (sz, sz).withCentre (p.p));
         }
-        // equator and a thin orbit ring
+        // the equator
         g.setColour (t[Role::label].withAlpha (0.12f));
         g.drawEllipse (Rectangle<float> (R * 2.0f, R * 2.0f * std::sin (tilt) + 1.0f).withCentre (c), 1.0f);
-        g.setColour (t[Role::accent].withAlpha (0.25f + 0.5f * in.beat));
-        g.drawEllipse (Rectangle<float> (R * 3.0f, R * 3.0f * std::sin (tilt) * 0.6f + 1.0f).withCentre (c), 1.0f);
         if (bg) return;
         const auto f = labelFont (juce::jlimit (10.5f, 15.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.03f));
         auto rows = r.reduced (10.0f, 8.0f);

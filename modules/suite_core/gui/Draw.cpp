@@ -509,9 +509,19 @@ void card (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool hig
 
 void CardCache::draw (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, const juce::Component& owner)
 {
+    DrawingCache::draw (g, r, owner, [&] (juce::Graphics& ig) { card (ig, r, t); });
+}
+
+void ChassisCache::draw (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, const juce::Component& owner)
+{
+    DrawingCache::draw (g, r, owner, [&] (juce::Graphics& ig) { chassis (ig, r, t); });
+}
+
+void DrawingCache::draw (juce::Graphics& g, juce::Rectangle<float> r, const juce::Component& owner, const std::function<void (juce::Graphics&)>& paint)
+{
     if (inTransparentWindow (owner))
     {
-        card (g, r, t);          // detached windows: drawn live (no cached image)
+        paint (g);               // detached windows: drawn live (no cached image)
         return;
     }
     const auto scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (&owner));
@@ -523,7 +533,7 @@ void CardCache::draw (juce::Graphics& g, juce::Rectangle<float> r, const Theme& 
                              juce::jmax (1, juce::roundToInt (r.getBottom() * scale)), true);
         juce::Graphics ig (image);
         ig.addTransform (juce::AffineTransform::scale (scale));
-        card (ig, r, t);
+        paint (ig);
     }
     g.drawImage (image, juce::Rectangle<float> (0.0f, 0.0f, (float) image.getWidth() / scale, (float) image.getHeight() / scale));
 }
