@@ -153,8 +153,12 @@ void RoadRenderer::run()
     card = juce::String::fromUTF8 (device->card.c_str());
 
     enum Picture { signs, picture, glowA, glowB, wideA, wideB, result };
+    const auto opened = juce::Time::getMillisecondCounterHiRes();
     for (int pass = 0; pass < numPasses; ++pass)
     {
+        // (the first time, a driver may take seconds over each part: a window closed meanwhile waits for one part only)
+        if (threadShouldExit()) return;
+        setReport (card + ", preparing the scene, part " + juce::String (pass + 1) + " of " + juce::String (numPasses));
         if (device->prepare (pass, why)) continue;
         fail ("the graphics driver does not accept the scene: " + juce::String::fromUTF8 (why.c_str()).upToFirstOccurrenceOf ("\n", false, false).substring (0, 160));
         return;
@@ -166,8 +170,8 @@ void RoadRenderer::run()
 
     // how many pixels are drawn per pixel shown: more on a fast card (smooth edges), fewer on a slow one
     constexpr float details[] = { 0.4f, 0.5f, 0.6f, 0.75f, 0.85f, 1.0f, 1.25f, 1.5f, 2.0f };
-    int detail = 5, highest = 8, sinceChange = 0, reportIn = 1;
-    float ms = 0.0f;
+    int detail = 5, highest = 8, sinceChange = 0, reportIn = 0;
+    float ms = 0.0f, prepared = 0.0f;
     const bool adapts = ! device->pretend;      // (a processor pretending to be a card is only for looking at the picture)
 
     while (! threadShouldExit())
@@ -238,10 +242,11 @@ void RoadRenderer::run()
             impl->shown = image;
             impl->status = { Status::State::running, card, {}, ms, k };
         }
+        if (prepared <= 0.0f) prepared = (float) (juce::Time::getMillisecondCounterHiRes() - opened) * 0.001f;
         if (reportIn-- <= 0)
         {
             reportIn = 60;
-            setReport (card + ", " + juce::String (ms, 1) + " ms per picture of " + juce::String (f.width) + "x" + juce::String (f.height) + ", detail " + juce::String (juce::roundToInt (k * 100.0f)) + "%");
+            setReport (card + ", first picture after " + juce::String (prepared, 1) + " s, " + juce::String (ms, 1) + " ms per picture of " + juce::String (f.width) + "x" + juce::String (f.height) + ", detail " + juce::String (juce::roundToInt (k * 100.0f)) + "%");
         }
         // a frame must be ready well within 1/60 s; a step up that did not hold is not tried again
         if (adapts && ++sinceChange > 45)
