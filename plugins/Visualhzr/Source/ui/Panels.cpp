@@ -128,14 +128,17 @@ StatusBar::Line StatusBar::line() const
     const auto status = proc.getSourceStatus();
     const auto target = proc.settings.targetName();
 
+    // trouble with the source comes first: every number on the screen depends on it
+    if (source != Source::daw && ! status.startsWith ("Listening"))
+        return { t[Role::warn], VisualhzrProcessor::sourceName (source), { status, "No sound from it: click here" }, true };
+    if (const auto note = proc.getInputNote(); note.isNotEmpty())
+        return { t[Role::warn], VisualhzrProcessor::sourceName (source), { note + ": listening to " + proc.getInputDevice() + " instead", note, "Another input: click here" }, true };
     if (auto* al = a.topAlert())
     {
         const auto more = a.alerts.size() > 1 ? "  (+" + juce::String ((int) a.alerts.size() - 1) + ")" : juce::String();
         return { al->severity >= 2 ? t[Role::bad] : (al->severity == 1 ? t[Role::warn] : t[Role::accent]), al->title,
                  { al->detail + more + "  > inspect", al->detail + more, al->brief + more, al->brief } };
     }
-    if (source != Source::daw && ! status.startsWith ("Listening"))
-        return { t[Role::warn], VisualhzrProcessor::sourceName (source), { status, "No sound from it: click here" }, true };
     if (source == Source::system && a.isStandby() && status.contains ("no sound yet"))
         return { t[Role::warn], "No sound yet", { status.fromFirstOccurrenceOf ("no sound yet. ", false, true), "Playing something? Click here" }, true };
     if (a.meters.hostIdle)
@@ -200,7 +203,7 @@ void StatusBar::paint (juce::Graphics& g)
     {
         // the most complete wording that fits on one line; if none does, the full one on two small lines
         const auto font = suite::mono (12.0f), small = suite::mono (10.5f);
-        g.setColour (t[Role::labelDim]);
+        g.setColour (t.figures());
         const juce::String* text = nullptr;
         for (auto& w : now.wordings)
             if (suite::textWidth (font, w) <= left.getWidth()) { text = &w; break; }
@@ -262,7 +265,7 @@ void StatusBar::paint (juce::Graphics& g)
     const float room = c.getWidth() - suite::textWidth (suite::labelFont (10.5f), proc.settings.targetName().toUpperCase()) - 10.0f;
     const auto loud = juce::String (proc.settings.targetLufs(), 0) + " LUFS";
     g.setFont (numbers);
-    g.setColour (chipText (t[Role::labelDim], hoverZone == 2, 4.8f));
+    g.setColour (chipText (t[Role::labelDim], hoverZone == 2, 7.5f));
     for (auto& text : { loud + "  " + juce::String (proc.settings.ceiling(), 1) + " dBTP  v", loud + "  v", juce::String ("v") })
         if (suite::textWidth (numbers, text) <= room)
         {
@@ -279,7 +282,7 @@ void StatusBar::mouseMove (const juce::MouseEvent& e)
     else if (ch.reset.contains (e.position)) z = 3;
     else if (ch.source.contains (e.position)) z = 4;
     const auto now = line();
-    const bool inspect = proc.analyzer.topAlert() != nullptr;
+    const bool inspect = ! now.sourceProblem && proc.analyzer.topAlert() != nullptr;
     setMouseCursor (z == 1 && ! inspect && ! now.sourceProblem ? juce::MouseCursor::NormalCursor : juce::MouseCursor::PointingHandCursor);
     // the whole sentence, however narrow the window is
     setTooltip (z == 2 ? "Loudness target: one click to switch platform / standard"
@@ -324,6 +327,8 @@ void StatusBar::showSourceMenu()
             inputs.addItem (name, true, current == Source::input && name == chosen, [this, name] { proc.useInputDevice (name); repaint(); });
         if (devices.isEmpty())
             inputs.addItem ("No microphone or interface found", false, false, [] {});
+        if (const auto missing = proc.getChosenInput(); missing.isNotEmpty() && ! devices.contains (missing))
+            inputs.addItem (missing + "   (not connected: Visualhzr goes back to it when it is)", false, false, [] {});
         if (current == Source::input)
         {
             inputs.addSeparator();
@@ -338,7 +343,7 @@ void StatusBar::showSourceMenu()
     if (line().sourceProblem && VisualhzrProcessor::privacySettings (current).isNotEmpty())
         m.addItem ("Open the system's privacy settings...", [current] { juce::Process::openDocument (VisualhzrProcessor::privacySettings (current), {}); });
 
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (chips().source.toNearestInt())));
+    suite::showMenu (m, *this, juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (chips().source.toNearestInt())));
 }
 
 void StatusBar::mouseUp (const juce::MouseEvent& e)
@@ -357,7 +362,7 @@ void StatusBar::mouseUp (const juce::MouseEvent& e)
             m.addItem (juce::String (tp.name) + "   " + juce::String (i == (int) targetPresets().size() - 1 ? proc.settings.getFloat (id::customLufs) : tp.lufs, 0) + " LUFS",
                        true, i == cur, [this, i] { proc.settings.set (id::target, i); repaint(); });
         }
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (ch.target.toNearestInt())));
+        suite::showMenu (m, *this, juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (ch.target.toNearestInt())));
         return;
     }
     if (ch.source.contains (e.position)) { showSourceMenu(); return; }
@@ -367,12 +372,12 @@ void StatusBar::mouseUp (const juce::MouseEvent& e)
         repaint();
         return;
     }
-    if (auto* al = proc.analyzer.topAlert())
+    if (line().sourceProblem)
+        showSourceMenu();
+    else if (auto* al = proc.analyzer.topAlert())
     {
         if (onInspect) onInspect (al->inspect);
     }
-    else if (line().sourceProblem)
-        showSourceMenu();
 }
 
 //==============================================================================

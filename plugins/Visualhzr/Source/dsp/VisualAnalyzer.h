@@ -2,6 +2,7 @@
 
 #include <suite_core/suite_core.h>
 #include "../Settings.h"
+#include "AlertRules.h"
 
 namespace visualhzr
 {
@@ -18,7 +19,8 @@ struct MeterSnapshot
     float momentary = -120, shortTerm = -120, integrated = -120, lra = 0;
     float momentaryMax = -120, shortTermMax = -120;
     float truePeakMaxDb = -120, samplePeakMaxDb = -120;
-    float plr = 0;                   // peak-to-loudness ratio (TP max - integrated)
+    float plr = 0;                   // peak-to-loudness ratio (true peak - integrated, both since the last full reset)
+    bool hasPlr = false;             // there is enough sound for it to mean something
     float correlation = 1, width = 0, balance = 0, balanceDb = 0;
     std::array<float, 2> vuDbfs { -120, -120 };   // VU needle (sine-RMS calibrated), in dBFS
     double seconds = 0;              // since the reset
@@ -34,7 +36,7 @@ struct MeterSnapshot
 /** "Context engine": what deserves the user's attention right now. */
 struct Alert
 {
-    enum class Kind { truePeak, phase, tooLoud, integratedHigh, integratedLow, squashed, balance };
+    enum class Kind { truePeak, truePeakBefore, phase, tooLoud, integratedHigh, integratedLow, squashed, balance };
     Kind kind;
     int severity = 1;                // 0 info, 1 caution, 2 problem
     juce::String title, detail;
@@ -118,8 +120,9 @@ private:
 
     std::array<float, 2> holdTimerMs { 0, 0 };
 
-    // alert timers
-    float phaseMs = 0, loudMs = 0, balanceMs = 0;
+    // how long each condition has lasted (warnings)
+    Sustained phaseFor { 400.0f, 600.0f }, loudFor { 2000.0f, 1000.0f }, leanFor { 1500.0f, 1000.0f };
+    int leanSide = 0;                                     // -1 left, +1 right: a new side starts counting again
     double lastTpOverMs = -1.0e9;
     float lastTpOverDb = -120;
     double spectrumWantedUntil = 0.0;

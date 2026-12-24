@@ -263,13 +263,11 @@ void VisualhzrProcessor::setDeviceInputEnabled (bool shouldEnable, const juce::S
     inputError.clear();
     auto& dm = holder->deviceManager;
     auto setup = dm.getAudioDeviceSetup();
-    if (device.isNotEmpty())
-    {
-        settings.set (id::inputDevice, device);
-        setup.inputDeviceName = device;
-    }
-    else if (setup.inputDeviceName.isNotEmpty())
-        settings.set (id::inputDevice, setup.inputDeviceName);      // the one chosen in the input's options
+    // the one that was picked, in the menu or in the input's options (empty: never picked, so the computer's
+    // default).  The one that is open may be a stand-in for it: it must not take its place in the settings
+    if (device.isNotEmpty()) { settings.set (id::inputDevice, device); inputWatch.chosenAgain(); }
+    const auto chosen = getChosenInput();
+    inputNote.clear();
 
     if (shouldEnable)
     {
@@ -301,10 +299,13 @@ void VisualhzrProcessor::setDeviceInputEnabled (bool shouldEnable, const juce::S
         setup.useDefaultOutputChannels = false;
         setup.outputChannels.clear();
 
-        const auto wanted = settings.tree.getProperty (id::inputDevice).toString();
-        if (setup.inputDeviceName.isEmpty()) setup.inputDeviceName = wanted;
-        if (setup.inputDeviceName.isEmpty()) setup.inputDeviceName = defaultDeviceName (dm, true);
-        if (setup.inputDeviceName.isEmpty()) { inputError = "No audio input (microphone or interface) found on this computer"; return; }
+        setup.inputDeviceName = chosen.isNotEmpty() ? chosen : defaultDeviceName (dm, true);
+        if (setup.inputDeviceName.isEmpty())
+        {
+            inputError = "No audio input (microphone or interface) found on this computer";
+            inputWatch.begin();                             // one that is plugged in now is opened
+            return;
+        }
 
         // two channels by name: "the default channels" meant NONE once System audio had turned the input off
         setup.useDefaultInputChannels = false;
@@ -316,14 +317,14 @@ void VisualhzrProcessor::setDeviceInputEnabled (bool shouldEnable, const juce::S
         inputError = dm.setAudioDeviceSetup (setup, true);
         if (inputError.isNotEmpty() && setup.inputDeviceName != defaultDeviceName (dm, true))
         {
-            // the remembered one is gone (unplugged): the computer's default instead
+            // the chosen one is gone (unplugged): the computer's default stands in, and says so
             setup.inputDeviceName = defaultDeviceName (dm, true);
-            if (setup.inputDeviceName.isNotEmpty()) inputError = dm.setAudioDeviceSetup (setup, true);
+            if (setup.inputDeviceName.isNotEmpty()) inputError = dm.setAudioDeviceSetup (setup, false);
         }
         if (inputError.isEmpty() && dm.getCurrentAudioDevice() == nullptr) inputError = "The audio input could not be opened";
         if (inputError.isNotEmpty())
         {
-            inputError = "Audio input: " + inputError.replace ("\n", " ").trim();
+            inputError = "The audio input could not be opened (" + inputError.replace ("\n", " ").trim() + "): choose it again, or another one";
            #if JUCE_WINDOWS
             inputError << "  (check Windows Settings > Privacy & security > Microphone: desktop apps must be allowed)";
            #endif
@@ -355,8 +356,18 @@ void VisualhzrProcessor::setDeviceInputEnabled (bool shouldEnable, const juce::S
 
 void VisualhzrProcessor::InputWatch::timerCallback()
 {
-    const auto count = proc.blockCount.load (std::memory_order_relaxed);
     if (proc.getSource() != Source::input) { stopTimer(); return; }
+    if (reopen) { proc.setDeviceInputEnabled (true); return; }          // (begins this watch again)
+
+    // the chosen input is plugged in but could not be opened (one that was just plugged in may need a moment)
+    if (proc.inputNote.isNotEmpty() && lastNames.contains (proc.getChosenInput()) && standInTries < 2 && ++standInTicks >= 3)
+    {
+        ++standInTries;
+        proc.setDeviceInputEnabled (true);
+        return;
+    }
+
+    const auto count = proc.blockCount.load (std::memory_order_relaxed);
     if (count != lastCount) { lastCount = count; silentTicks = 0; retries = 0; return; }
     if (++silentTicks < 2) return;                          // two seconds without a single block
     silentTicks = 0;
@@ -365,25 +376,100 @@ void VisualhzrProcessor::InputWatch::timerCallback()
     {
         proc.setDeviceInputEnabled (true);                  // opens it again (and begins this watch again)
         retries = tries;
+        return;
     }
-    else
-    {
-        stopTimer();
-       #if JucePlugin_Build_Standalone
-        if (auto* holder = juce::StandalonePluginHolder::getInstance()) holder->deviceManager.closeAudioDevice();
-       #endif
-        proc.inputError = "The audio input stopped answering: choose Audio input again, or another device in the audio device settings";
-    }
+    stopTimer();                                            // (a device that is plugged in starts it again)
+    if (proc.inputError.isNotEmpty()) return;               // it says already why there is none
+   #if JucePlugin_Build_Standalone
+    if (auto* holder = juce::StandalonePluginHolder::getInstance()) holder->deviceManager.closeAudioDevice();
+   #endif
+    lastOpen.clear();
+    proc.inputNote.clear();
+    proc.inputError = "The audio input stopped answering: choose it again, or another one";
 }
 
-juce::StringArray VisualhzrProcessor::getInputDevices() const
+void VisualhzrProcessor::InputWatch::begin()
+{
+    silentTicks = 0; retries = 0; standInTicks = 0;
+    reopen = false;
+    lastCount = proc.blockCount.load (std::memory_order_relaxed);
+    startTimer (1000);
+   #if JucePlugin_Build_Standalone
+    if (auto* holder = juce::StandalonePluginHolder::getInstance())
+    {
+        takeNote (holder->deviceManager);
+        holder->deviceManager.addChangeListener (this);
+    }
+   #endif
+}
+
+void VisualhzrProcessor::InputWatch::end()
+{
+    stopTimer();
+   #if JucePlugin_Build_Standalone
+    if (auto* holder = juce::StandalonePluginHolder::getInstance())
+        holder->deviceManager.removeChangeListener (this);
+   #endif
+}
+
+void VisualhzrProcessor::InputWatch::takeNote (juce::AudioDeviceManager& dm)
+{
+   #if JucePlugin_Build_Standalone
+    if (auto* type = dm.getCurrentDeviceTypeObject()) lastNames = type->getDeviceNames (true);
+    lastDefault = defaultDeviceName (dm, true);
+    lastOpen = dm.getCurrentAudioDevice() != nullptr ? dm.getAudioDeviceSetup().inputDeviceName : juce::String();
+
+    const auto chosen = proc.getChosenInput();
+    proc.inputNote = chosen.isEmpty() || lastOpen.isEmpty() || lastOpen == chosen ? juce::String()
+                   : chosen + (lastNames.contains (chosen) ? " could not be opened" : " is not connected");
+   #else
+    juce::ignoreUnused (dm);
+   #endif
+}
+
+void VisualhzrProcessor::InputWatch::look()
+{
+   #if JucePlugin_Build_Standalone
+    auto* holder = juce::StandalonePluginHolder::getInstance();
+    if (holder == nullptr || proc.getSource() != Source::input) return;
+    auto& dm = holder->deviceManager;
+    const auto names = lastNames;
+    const auto open = lastOpen, byDefault = lastDefault;
+    takeNote (dm);
+    if (names == lastNames && open == lastOpen && byDefault == lastDefault) return;
+
+    // another one is open although the one before it is still plugged in: it was picked in the input's options
+    if (lastOpen.isNotEmpty() && open.isNotEmpty() && lastOpen != open && lastNames.contains (open))
+    {
+        proc.settings.set (id::inputDevice, lastOpen);
+        proc.inputNote.clear();
+        chosenAgain();
+    }
+
+    const auto chosen = proc.getChosenInput();
+    const bool cameBack = chosen != lastOpen && lastNames.contains (chosen) && ! names.contains (chosen);
+    if (cameBack) chosenAgain();
+    if (cameBack
+         || (lastOpen.isEmpty() && ! lastNames.isEmpty())                                // there was none, or JUCE put none in its place
+         || dm.getAudioDeviceSetup().outputDeviceName.isNotEmpty()                       // JUCE opened an output as well
+         || (chosen.isEmpty() && lastOpen != lastDefault))                               // the computer has another default now
+    {
+        reopen = true;
+        if (! isTimerRunning()) startTimer (1000);
+    }
+   #endif
+}
+
+juce::StringArray VisualhzrProcessor::getInputDevices()
 {
    #if JucePlugin_Build_Standalone
     if (auto* holder = juce::StandalonePluginHolder::getInstance())
         if (auto* type = holder->deviceManager.getCurrentDeviceTypeObject())
         {
             type->scanForDevices();              // one plugged in a moment ago is there too
-            return type->getDeviceNames (true);
+            const auto names = type->getDeviceNames (true);
+            inputWatch.look();
+            return names;
         }
    #endif
     return {};
@@ -475,7 +561,7 @@ juce::String VisualhzrProcessor::getSourceStatus() const
                 {
                     const auto setup = holder->deviceManager.getAudioDeviceSetup();
                     return "Listening to: " + (setup.inputDeviceName.isNotEmpty() ? setup.inputDeviceName : dev->getName())
-                         + " (never played back)";
+                         + " (never played back)" + (inputNote.isNotEmpty() ? ", because " + inputNote : juce::String());
                 }
                 return "No audio input is open: choose one";
             }

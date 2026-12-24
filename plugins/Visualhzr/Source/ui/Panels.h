@@ -81,7 +81,8 @@ public:
     static constexpr int preferredWidth = 330;
 
 private:
-    void themeChanged() override   { repaint(); }
+    void themeChanged() override   { sendLookAndFeelChange(); repaint(); }
+    void parentHierarchyChanged() override   { sendLookAndFeelChange(); }       // (the sliders' number boxes take the window's look)
 
     struct Row { juce::String label; juce::Component* comp; int height; juce::String section; };
 

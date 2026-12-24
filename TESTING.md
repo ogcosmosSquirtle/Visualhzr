@@ -16,7 +16,8 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] Redimensionar a janela (canto inferior direito) para o mínimo e para ecrã inteiro.
 - [ ] Percorrer as 6 páginas (teclas 1–6), freeze (F), tema (T), definições (G), guia (H).
 - [ ] **Primeira vez** (a seguir a instalar): aparece o cartão por cima do botão da fonte. Sem som diz *PLAY SOMETHING*; com música passa a *SOUND IS COMING IN* e desaparece sozinho.
-- [ ] **Linha de baixo**: nos primeiros 20 s de som diz *MEASURING* e quanto falta; só depois diz se está dentro do alvo. Em silêncio os blocos mostram traços, não zeros.
+- [ ] **Linha de baixo**: nos primeiros 20 s de som diz *MEASURING* e quanto falta; só depois diz se está dentro do alvo. Em silêncio, loudness, dinâmica e correlação mostram traços (True peak e níveis: `-inf`), não zeros.
+- [ ] **Avisos verdadeiros**: parte alta seguida de parte calma → o aviso "acima do alvo" sai logo. Música encostada a um lado e depois ao centro (ou parada) → o aviso de balanço sai. Um pico acima do teto → a linha de baixo continua a dizê-lo (*PEAKED AT…*) até carregares em **R**.
 - [ ] **Painéis**: arrastar pela borda de cima, redimensionar pelas bordas/canto, duplo clique para maximizar, **+** para adicionar, **x** para remover. Mudar de página e voltar: a disposição mantém-se. Fechar e reabrir o projeto: idem.
 - [ ] **Grupos**: aproximar duas janelas destacadas → laterais deformam-se como líquido, fusão ao tocar (alinhadas pelo topo); arrastar uma move o grupo; **botão descolar** (ao lado do x) afasta-a do grupo; Shift+arrastar move só uma; Alt+arrastar move sem íman. Fechar e reabrir o projeto: o grupo mantém-se.
 - [ ] **REC**: o botão só aparece com o rato no canto superior direito do monitor; a gravar, fica só um ponto discreto.
@@ -40,6 +41,7 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] **No DAW → System audio**: tocar um vídeo no browser → o Visualhzr reage a esse som (sem precisar de tocar no DAW).
 - [ ] **Standalone**: arranca em "System audio"; **nunca** se ouve o microfone nas colunas. Mudar para "Audio input" → reage ao microfone mas continua sem o reproduzir.
 - [ ] **Escolher a entrada**: menu da fonte → *Choose the input* → outro microfone ou interface: os medidores seguem logo. *Channels and sample rate...* mostra só entradas. Fechar e abrir a app: lembra-se da entrada.
+- [ ] **Entrada desligada a meio**: com um microfone USB ou uma interface escolhida, desligá-la: a linha de baixo diz "... is not connected: listening to ... instead". Voltar a ligá-la: a app volta a ela sozinha em poucos segundos. Abrir a app sem ela ligada: diz o mesmo e não esquece a escolha.
 - [ ] **Microfone e fluidez**: com "Audio input" escolhido, abrir o seletor de temas (T) e mudar de página: continua fluido.
 - [ ] Mudar o dispositivo de saída do Windows enquanto captura: segue o novo dispositivo em ~1 s.
 

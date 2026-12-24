@@ -716,6 +716,56 @@ public:
                     wins[3]->setBounds (body ({ 40, 700, 250, 220 }));
                     dragTo (wins[3], { R - 250, 4 });
                     check ("full-width row along the top:", false);
+                    // a window wider than the last one of the row, pushed all the way to that end: it is meant for
+                    // the end, although its middle is over the seam before the last window
+                    auto atTheEnd = [&] (const char* what, bool last)
+                    {
+                        const int x = WindowGroupDrag::bodyOf (*wins[3]).getX();
+                        bool ok = true;
+                        for (size_t i = 0; i < 3; ++i) ok = ok && (last ? x > WindowGroupDrag::bodyOf (*wins[i]).getX() : x < WindowGroupDrag::bodyOf (*wins[i]).getX());
+                        std::printf ("%-44s %s\n", what, ok ? "ok  " : "FAIL");
+                    };
+                    auto wideRow = [&] (int x)
+                    {
+                        const int w[] = { 460, 250, 250 };
+                        for (int i = 0; i < 3; x += w[i++]) wins[(size_t) i]->setBounds (body ({ x, 300, w[i], 200 }));
+                    };
+                    wideRow (R - 960 - 60);  wins[3]->setBounds (body ({ 40, 700, 440, 220 }));
+                    dragTo (wins[3], { R - 440, 312 });
+                    check ("wide window, right end, 60 px free:", false);
+                    atTheEnd ("  it is the last one:", true);
+                    wideRow (R - 960 - 60);  wins[3]->setBounds (body ({ 40, 700, 800, 260 }));
+                    dragTo (wins[3], { R - 800, 312 });
+                    check ("very wide window, right end:", false);
+                    atTheEnd ("  it is the last one:", true);
+                    for (int i = 0; i < 3; ++i) wins[(size_t) i]->setBounds (body ({ 40 + (i == 0 ? 0 : 250 * i), 300, i == 2 ? 460 : 250, 200 }));
+                    wins[3]->setBounds (body ({ 1000, 700, 440, 220 }));
+                    dragTo (wins[3], { 0, 312 });
+                    check ("wide window, left end, 40 px free:", false);
+                    atTheEnd ("  it is the first one:", false);
+                    column (200, B - 540 - 40);  wins[3]->setBounds (body ({ 900, 60, 260, 420 }));
+                    dragTo (wins[3], { 215, B - 420 });
+                    check ("tall window, bottom of a column:", true);
+                    {
+                        const int y = WindowGroupDrag::bodyOf (*wins[3]).getY();
+                        std::printf ("%-44s %s\n", "  it is the last one:", y > WindowGroupDrag::bodyOf (*wins[2]).getY() ? "ok  " : "FAIL");
+                    }
+                    // a little before the edge, its middle over a seam: between those two
+                    wideRow (R - 960 - 60);  wins[3]->setBounds (body ({ 40, 700, 440, 220 }));
+                    dragTo (wins[3], { R - 440 - 70, 312 });
+                    check ("wide window over the last seam:", false);
+                    {
+                        const int x = WindowGroupDrag::bodyOf (*wins[3]).getX();
+                        std::printf ("%-44s %s\n", "  it is between the last two:", x > WindowGroupDrag::bodyOf (*wins[1]).getX() && x < WindowGroupDrag::bodyOf (*wins[2]).getX() ? "ok  " : "FAIL");
+                    }
+                    // two rows docked at the top: a window over the seam of the first row goes there, it does not
+                    // push both rows down
+                    wins[0]->setBounds (body ({ 400, 0, 300, 200 }));  wins[1]->setBounds (body ({ 700, 0, 300, 200 }));
+                    wins[2]->setBounds (body ({ 400, 200, 600, 200 })); wins[3]->setBounds (body ({ 40, 700, 250, 220 }));
+                    dragTo (wins[3], { 700 - 125, 0 });
+                    std::printf ("%-44s %s (rows at y=%d and %d)\n", "over a seam at the top of the screen:",
+                                 WindowGroupDrag::bodyOf (*wins[0]).getY() == 0 && WindowGroupDrag::bodyOf (*wins[2]).getY() == 200 ? "ok  " : "FAIL",
+                                 WindowGroupDrag::bodyOf (*wins[0]).getY(), WindowGroupDrag::bodyOf (*wins[2]).getY());
                     // only passing by: the row goes back to where it was
                     row (R - 900 - 90, 300);  wins[3]->setBounds (body ({ 40, 700, 250, 220 }));
                     {

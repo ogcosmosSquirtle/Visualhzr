@@ -80,6 +80,8 @@ public:
         std::atomic<float> momentary { -120 }, shortTerm { -120 }, integrated { -120 }, lra { 0 };
         std::atomic<float> momentaryMax { -120 }, shortTermMax { -120 };
         std::atomic<float> truePeakMax { 0 }, samplePeakMax { 0 }; // linear, since reset
+        std::atomic<float> programmePeak { 0 };    // linear, of the same stretch as the integrated loudness (resetting
+                                                   // the true-peak read-out alone does not touch it): for the PLR
         std::atomic<float> correlation { 1 }, width { 0 }, balance { 0 };
         std::atomic<float> vuL { 0 }, vuR { 0 };                   // classic VU (300 ms ballistics), linear, AES17: a sine reads its peak
         std::atomic<uint32_t> clipCount { 0 };

@@ -1100,7 +1100,9 @@ Theme Theme::legible() const
 
     t[Role::label]    = draw::readable (draw::readable (t[Role::label], t.cardSeen, 6.0f), t.bodySeen, 6.0f);
     t[Role::labelDim] = draw::readable (draw::readable (t[Role::labelDim], t.cardSeen), t.bodySeen);
-    t.axisText        = draw::readable (t[Role::screenText].withAlpha (0.55f), t.screenSeen);
+    // the strokes of thin, small figures are narrower than a pixel: drawn, they keep about 60 % of the contrast
+    t.figureText      = draw::readable (draw::readable (t[Role::labelDim], t.cardSeen, 7.5f), t.bodySeen, 7.5f);
+    t.axisText        = draw::readable (t[Role::screenText].withAlpha (0.55f), t.screenSeen, 8.2f);
     t.captionText     = draw::readable (t[Role::screenText].withAlpha (0.70f), t.screenSeen, 6.0f);
     return t;
 }

@@ -6437,6 +6437,9 @@ namespace
         if (bg) return;
         const auto f = labelFont (juce::jlimit (10.5f, 15.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.03f));
         auto rows = r.reduced (10.0f, 8.0f);
+        // a low window: the sphere reaches the caption's lines, so they end where it begins
+        const float still = juce::jmin (r.getWidth(), r.getHeight()) * 0.36f;       // (its radius without the beat)
+        if (rows.getY() + f.getHeight() * 1.2f > c.y - still * 1.6f) rows.setRight (juce::jmax (rows.getX(), c.x - still * 1.6f));
         const auto line = rows.removeFromTop (f.getHeight() * 1.2f);
         const juce::String full = "SPECTRAL SPHERE  /  BASS S - HIGHS N";
         sceneText (g, { full, "SPECTRAL SPHERE" }, line, f, t.caption(), juce::Justification::centredLeft);

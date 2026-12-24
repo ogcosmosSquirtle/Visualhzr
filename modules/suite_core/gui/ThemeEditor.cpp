@@ -136,10 +136,10 @@ public:
             const auto art = names[juce::jlimit (0, names.size() - 1, p.artKind())];
             const auto full = art.toUpperCase(), brief = full.upToFirstOccurrenceOf (" (", false, false);
             draw::label (g, draw::fitting (labelFont (8.5f, false), { "ART  " + full, full, "ART  " + brief, brief }, L.info.getWidth()),
-                         L.info, p[Role::labelDim].withAlpha (open), 8.5f, juce::Justification::centredLeft, false);
+                         L.info, draw::readable (p[Role::labelDim], p[Role::chassis], 6.5f).withMultipliedAlpha (open), 8.5f, juce::Justification::centredLeft, false);
         }
         if (isUser)
-            draw::label (g, "USER", L.name.withTrimmedLeft (L.name.getWidth() - 30.0f), p[Role::labelDim], 7.5f,
+            draw::label (g, "USER", L.name.withTrimmedLeft (L.name.getWidth() - 30.0f), draw::readable (p[Role::labelDim], p[Role::chassis], 6.5f), 7.5f,
                          juce::Justification::centredRight, false);
 
         // two small knobs (each theme leaves them where it likes them; they turn as the unit powers up)
@@ -184,7 +184,7 @@ public:
             juce::PopupMenu m;
             m.addItem ("Apply", [this] { if (onPick) onPick (preview); });
             m.addItem ("Delete \"" + preview.name + "\"", [this] { if (onDelete) onDelete (preview); });
-            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this));
+            showMenu (m, *this, juce::PopupMenu::Options().withTargetComponent (this));
             return;
         }
         if (e.mouseWasClicked() && onPick) onPick (preview);
@@ -601,7 +601,7 @@ public:
         }
         for (auto it = groupLabels.begin(); it != groupLabels.end(); ++it)
             draw::label (g, it.getKey(), juce::Rectangle<float> (14.0f, (float) it.getValue(), 200.0f, 14.0f),
-                         t[Role::labelDim].withAlpha (0.7f), 8.5f, juce::Justification::centredLeft, false);
+                         t[Role::labelDim], 9.0f, juce::Justification::centredLeft, false);
         for (auto it = styleLabels.begin(); it != styleLabels.end(); ++it)
         {
             g.setColour (t[Role::label]);

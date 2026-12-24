@@ -52,6 +52,9 @@ void SuiteLookAndFeel::applyTheme (const Theme& t)
     setColour (TextEditor::highlightColourId, accent.withAlpha (0.35f));
     setColour (CaretComponent::caretColourId, accent);
 
+    setColour (ListBox::backgroundColourId, panel);
+    setColour (ListBox::outlineColourId, edge);
+    setColour (ListBox::textColourId, text);
     setColour (ScrollBar::thumbColourId, edge);
     setColour (TooltipWindow::backgroundColourId, t[Role::screen]);
     setColour (TooltipWindow::textColourId, t[Role::screenText]);
@@ -142,7 +145,38 @@ void SuiteLookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool, int,
 }
 
 juce::Font SuiteLookAndFeel::getComboBoxFont (juce::ComboBox&)   { return mono (12.0f); }
+
+juce::Label* SuiteLookAndFeel::createSliderTextBox (juce::Slider& s)
+{
+    auto* l = LookAndFeel_V4::createSliderTextBox (s);
+    // no colours of its own: they are looked up when it is drawn, so they are always the current theme's
+    // (the ones it was born with were white: unreadable in the light themes)
+    for (auto id : { (int) juce::Label::textColourId, (int) juce::Label::backgroundColourId, (int) juce::Label::outlineColourId,
+                     (int) juce::TextEditor::textColourId, (int) juce::TextEditor::backgroundColourId, (int) juce::TextEditor::outlineColourId })
+        l->removeColour (id);
+    l->setFont (mono (12.0f));
+    l->setJustificationType (juce::Justification::centredRight);
+    return l;
+}
+
+void SuiteLookAndFeel::drawLabel (juce::Graphics& g, juce::Label& l)
+{
+    if (l.isEnabled()) { LookAndFeel_V4::drawLabel (g, l); return; }
+
+    // switched off: a quieter colour that still reads, not half-transparent letters
+    g.fillAll (l.findColour (juce::Label::backgroundColourId));
+    if (l.isBeingEdited()) return;
+    const auto area = getLabelBorderSize (l).subtractedFrom (l.getLocalBounds());
+    const auto font = getLabelFont (l);
+    g.setColour (theme()[Role::labelDim]);
+    g.setFont (font);
+    g.drawFittedText (l.getText(), area, l.getJustificationType(),
+                      juce::jmax (1, (int) ((float) area.getHeight() / font.getHeight())), l.getMinimumHorizontalScale());
+}
 juce::Font SuiteLookAndFeel::getPopupMenuFont()                  { return mono (13.0f); }
+juce::Font SuiteLookAndFeel::getAlertWindowTitleFont()           { return mono (15.0f, true); }
+juce::Font SuiteLookAndFeel::getAlertWindowMessageFont()         { return mono (13.0f); }
+juce::Font SuiteLookAndFeel::getAlertWindowFont()                { return mono (12.0f); }
 
 void SuiteLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int w, int h)
 {
@@ -150,6 +184,28 @@ void SuiteLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int w, int h)
     g.fillAll (findColour (juce::PopupMenu::backgroundColourId));
     g.setColour (t[Role::chassisEdge]);
     g.drawRect (0, 0, w, h, 1);
+}
+
+void SuiteLookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool isSeparator, bool isActive, bool isHighlighted,
+                                          bool isTicked, bool hasSubMenu, const juce::String& text, const juce::String& shortcut,
+                                          const juce::Drawable* icon, const juce::Colour* textColour)
+{
+    // an item that cannot be chosen is dimmer, but readable: some of them say what is going on
+    const auto dim = draw::readable (theme()[Role::labelDim], findColour (juce::PopupMenu::backgroundColourId));
+    LookAndFeel_V4::drawPopupMenuItem (g, area, isSeparator, true, isHighlighted && isActive, isTicked, hasSubMenu, text, shortcut, icon,
+                                       isActive ? textColour : &dim);
+}
+
+void SuiteLookAndFeel::getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardHeight, int& width, int& height)
+{
+    LookAndFeel_V4::getIdealPopupMenuItemSize (text, isSeparator, standardHeight, width, height);
+    if (! isSeparator && standardHeight <= 0) height = juce::jmax (height, 23);        // room to hit it
+}
+
+void showMenu (juce::PopupMenu& menu, const juce::Component& owner, const juce::PopupMenu::Options& options)
+{
+    menu.setLookAndFeel (&owner.getLookAndFeel());
+    menu.showMenuAsync (options);
 }
 
 void SuiteLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,

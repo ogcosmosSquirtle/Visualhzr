@@ -289,7 +289,7 @@ void RecordControl::showClipMenu()
         repaint();
         if (onSizeChanged) onSizeChanged();
     });
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this));
+    suite::showMenu (m, *this, juce::PopupMenu::Options().withTargetComponent (this));
 }
 
 } // namespace visualhzr

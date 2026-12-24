@@ -146,7 +146,8 @@ void MiniBar::paint (juce::Graphics& g)
     const auto nameFont = suite::labelFont (9.5f);
     const bool wide = suite::textWidth (nameFont, "SHORT-TERM") <= cw - 5.0f && suite::textWidth (nameFont, "INTEGRATED") <= cw - 5.0f;
     readout (right.removeFromLeft (cw), wide ? "short-term" : "short", lufs (m.shortTerm), loudCol (m.shortTerm));
-    readout (right.removeFromLeft (cw), wide ? "integrated" : "integ.", lufs (m.integrated), loudCol (m.integrated));
+    readout (right.removeFromLeft (cw), wide ? "integrated" : "integ.", lufs (m.integrated),
+             proc.analyzer.hasVerdict() ? loudCol (m.integrated) : t[Role::labelDim]);          // (too early to judge it: no colour)
     readout (right.removeFromLeft (cw), wide ? "true peak" : "peak", suite::draw::db (m.truePeakMaxDb, 1, -99.0f),
              m.truePeakMaxDb > ceiling ? t[Role::bad] : (m.truePeakMaxDb > ceiling - 1.0f ? t[Role::warn] : t[Role::good]));
     readout (right, "phase", m.silent || m.hostIdle ? juce::String ("-.--") : (m.correlation >= 0 ? "+" : "") + juce::String (m.correlation, 2),
@@ -307,7 +308,7 @@ void MiniBar::showMenu()
     m.addSeparator();
     m.addItem ("Reset loudness", [this] { proc.engine.requestReset(); });
     m.addItem ("Close", [this] { juce::MessageManager::callAsync ([wp = juce::WeakReference<VisualhzrProcessor> (&proc)] { if (auto* p = wp.get()) p->setMiniBarVisible (false); }); });
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+    suite::showMenu (m, *this, juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
 } // namespace visualhzr

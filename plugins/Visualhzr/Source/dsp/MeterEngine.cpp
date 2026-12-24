@@ -175,6 +175,7 @@ void MeterEngine::doReset() noexcept
     out.momentaryMax = -120.0f;
     out.shortTermMax = -120.0f;
     out.truePeakMax = 0.0f;
+    out.programmePeak = 0.0f;
     out.samplePeakMax = 0.0f;
     out.clipCount = 0;
     out.measuredSeconds = 0.0;
@@ -286,6 +287,7 @@ void MeterEngine::process (const float* left, const float* right, int n) noexcep
     suite::atomicMax (out.truePeakL, tpkL);
     suite::atomicMax (out.truePeakR, tpkR);
     suite::atomicMax (out.truePeakMax, juce::jmax (tpkL, tpkR));
+    suite::atomicMax (out.programmePeak, juce::jmax (tpkL, tpkR));
     suite::atomicMax (out.samplePeakMax, juce::jmax (pkL, pkR));
     if (clips > 0) out.clipCount.fetch_add (clips, std::memory_order_relaxed);
 

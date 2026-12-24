@@ -8,6 +8,8 @@
 #include "audio/ClipRecorder.h"
 #include "ui/Liquid.h"
 
+namespace juce { class AudioDeviceManager; }
+
 namespace visualhzr
 {
 
@@ -128,8 +130,11 @@ public:
     juce::String getSourceStatus() const;
     /** The standalone's audio inputs (microphones, interfaces), by name, and the one listened to when
         "Audio input" is the source. */
-    juce::StringArray getInputDevices() const;
-    juce::String getInputDevice() const;
+    juce::StringArray getInputDevices();
+    juce::String getInputDevice() const;                            // the one that is open
+    juce::String getChosenInput() const                             { return settings.tree.getProperty (id::inputDevice).toString(); }
+    /** Set while the input that was chosen is not there and another one stands in for it: "X is not connected". */
+    juce::String getInputNote() const                               { return getSource() == Source::input ? inputNote : juce::String(); }
     /** Listens to this input from now on. */
     void useInputDevice (const juce::String& name);
     /** Opens the input's options (channels, sample rate): nothing about outputs or MIDI, which are never used. */
@@ -158,19 +163,29 @@ private:
     void setDeviceInputEnabled (bool shouldEnable, const juce::String& device = {});   // empty: the last one used
 
     /** While the standalone listens to an audio input: reopens it if its sound stops arriving (a device
-        that went away, or an audio thread that stopped working), and gives up with a message after a few tries. */
-    struct InputWatch : private juce::Timer
+        that went away, or an audio thread that stopped working), and gives up with a message after a few tries.
+        And when devices come and go: back to the chosen input as soon as it is there again. */
+    struct InputWatch : private juce::Timer, private juce::ChangeListener
     {
         explicit InputWatch (VisualhzrProcessor& p) : proc (p) {}
-        void begin()     { retries = 0; silentTicks = 0; lastCount = proc.blockCount.load (std::memory_order_relaxed); startTimer (1000); }
-        void end()       { stopTimer(); }
-        VisualhzrProcessor& proc;
-        juce::uint32 lastCount = 0;
-        int silentTicks = 0, retries = 0;
+        ~InputWatch() override   { end(); }
+        void begin();                                       // after the input was opened (or could not be)
+        void end();                                         // another source
+        void look();                                        // what is plugged in and open now, against the last look
+        void chosenAgain()       { standInTries = 0; }      // somebody picked an input
     private:
         void timerCallback() override;
+        void changeListenerCallback (juce::ChangeBroadcaster*) override   { look(); }
+        void takeNote (juce::AudioDeviceManager&);
+        VisualhzrProcessor& proc;
+        juce::uint32 lastCount = 0;
+        int silentTicks = 0, retries = 0, standInTicks = 0, standInTries = 0;
+        bool reopen = false;                                // at the next tick: never from inside a device's own message
+        juce::StringArray lastNames;
+        juce::String lastOpen, lastDefault;
     };
     InputWatch inputWatch { *this };
+    juce::String inputNote;
     std::atomic<juce::uint32> blockCount { 0 };             // audio blocks received (any source)
     juce::String inputError;                                // why the audio input is not listening, if it is not
     void handleTransport();

@@ -84,10 +84,12 @@ struct Theme
 
     // worked out by legible(), not part of the theme's data (not saved, not compared)
     juce::Colour axisText, captionText;             // inside the displays: scales; titles and read-outs
+    juce::Colour figureText;                        // on the cards and the body: small thin figures and sentences
     juce::Colour bodySeen, cardSeen, screenSeen;    // the surfaces, where text is hardest to read on them
 
     juce::Colour axis() const noexcept      { return axisText.isTransparent()    ? (*this)[Role::screenText].withAlpha (0.6f)  : axisText; }
     juce::Colour caption() const noexcept   { return captionText.isTransparent() ? (*this)[Role::screenText].withAlpha (0.75f) : captionText; }
+    juce::Colour figures() const noexcept   { return figureText.isTransparent()  ? (*this)[Role::labelDim]                     : figureText; }
 
     bool isLightChassis() const noexcept   { return (*this)[Role::chassis].getPerceivedBrightness() > 0.5f; }
 

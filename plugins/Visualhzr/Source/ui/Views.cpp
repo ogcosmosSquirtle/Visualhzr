@@ -284,7 +284,7 @@ void Display::mouseDown (const juce::MouseEvent& e)
     m.addSubMenu ("Show here", show);
     m.addItem (an.frozen ? "Unfreeze (F)" : "Freeze (F)", [this] { an.frozen = ! an.frozen; });
     if (extendMenu) extendMenu (m);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
+    suite::showMenu (m, *this, juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
 }
 
 //==============================================================================
@@ -789,8 +789,10 @@ void SpectrumDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
             if (held.found && held.prominence > 3.0 && ! (pk.found && pk.db > held.db + 3.0))
                 pk = held;
         }
-        heldBin = (pk.found && pk.prominence > 3.0) ? pk.bin : -1.0;
-        const bool onTone = pk.found && pk.prominence > 3.0;
+        // a peak is something that shows on the chart: the ripples of the noise far below it are not
+        const auto tilted = [&] (double level, double bin) { return (float) (level + slope * std::log2 (juce::jmax (1.0, bin * an.binHz) / 1000.0)); };
+        const bool onTone = pk.found && pk.prominence > 3.0 && yForDb (tilted (pk.db, pk.bin), plot) < plot.getBottom() - 1.0f;
+        heldBin = onTone ? pk.bin : -1.0;
         const float f = onTone ? (float) (pk.bin * an.binHz) : fCursor;
         const float db = onTone ? (float) pk.db : (float) untilted (k);
         const float shownDb = db + slope * std::log2 (juce::jmax (1.0f, f) / 1000.0f);     // where it sits on the curve
@@ -1016,19 +1018,25 @@ void LoudnessDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
     g.setColour (t[Role::accent]);
     const float dash[] = { 5.0f, 4.0f };
     g.drawDashedLine (juce::Line<float> (plot.getX(), ty, plot.getRight(), ty), dash, 2, 1.2f);
-    suite::draw::label (g, "target " + juce::String (target, 0), juce::Rectangle<float> (plot.getX() + 6.0f, ty - 16.0f, 120.0f, 14.0f),
-                        suite::draw::readable (t[Role::accent], t[Role::screen]), fs);
+    const auto targetText = "target " + juce::String (target, 0);
+    auto targetArea = juce::Rectangle<float> (plot.getX() + 6.0f, ty - 16.0f, 120.0f, 14.0f);
 
-    // integrated
-    if (m.integrated > -70.0f)
+    // integrated: its tag sits over its line, like the target's; in a narrow display they would share the same
+    // place when the two are close, so the lower one goes under its line
+    const bool hasIntegrated = m.integrated > -70.0f;
+    const auto iy = yFor (m.integrated);
+    const auto font = suite::mono (fs, true);
+    const auto text = "I " + juce::String (m.integrated, 1);
+    const float w = suite::textWidth (font, text) + 8.0f;
+    auto tag = juce::Rectangle<float> (plot.getRight() - w, iy - 16.0f, w, 14.0f);
+    if (hasIntegrated && tag.expanded (4.0f, 0.0f).intersects (targetArea.withWidth (suite::textWidth (suite::labelFont (fs), targetText.toUpperCase()))))
+        (iy >= ty - 4.0f ? tag : targetArea).translate (0.0f, 18.0f);
+
+    suite::draw::label (g, targetText, targetArea, suite::draw::readable (t[Role::accent], t[Role::screen]), fs);
+    if (hasIntegrated)
     {
-        const auto iy = yFor (m.integrated);
-        const auto font = suite::mono (fs, true);
-        const auto text = "I " + juce::String (m.integrated, 1);
-        const float w = suite::textWidth (font, text) + 8.0f;
         g.setColour (t.caption());
         g.fillRect (plot.getRight() - w, iy - 0.5f, w, 1.5f);
-        const auto tag = juce::Rectangle<float> (plot.getRight() - w, iy - 16.0f, w, 14.0f);
         suite::draw::plate (g, tag, t, 0.7f);              // it sits on the traces
         g.setColour (t.caption());
         g.setFont (font);
@@ -1101,8 +1109,9 @@ void WaveformDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
         tag (juce::String (secs, secs < 10.0f ? 1 : 0) + " s", { r.getRight() - 8.0f, r.getBottom() - 18.0f }, true, t.axis());
         // the ceiling, above its line: next to the title in a wide display, shorter in a narrow one
         const auto ceil = juce::String (settings.ceiling(), 1) + " dBTP";
-        const bool roomy = plot.getRight() - suite::textWidth (suite::mono (fs), "ceiling " + ceil) - 14.0f > titleRight();
-        tag ((roomy ? "ceiling " : "") + ceil, { plot.getRight(), mid - halfH * ceilLin - 14.0f }, true,
+        const float free = plot.getRight() - 14.0f - titleRight();
+        const bool roomy = suite::textWidth (suite::mono (fs), "ceiling " + ceil) < free, beside = suite::textWidth (suite::mono (fs), ceil) < free;
+        tag ((roomy ? "ceiling " : "") + ceil, { plot.getRight(), mid - halfH * ceilLin + (beside ? -14.0f : 2.0f) }, true,
              suite::draw::readable (t[Role::bad], t[Role::screen]));
     };
     if (got < 2) { captions(); return; }

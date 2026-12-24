@@ -1,5 +1,6 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "../plugins/Visualhzr/Source/dsp/SpectrumMath.h"
+#include <dsp/AlertRules.h>
 #include <dsp/MeterEngine.h>
 #include <dsp/TempoKey.h>
 #include <cstdio>
@@ -747,6 +748,49 @@ int main (int argc, char** argv)
         e.requestReset();
         run (e, fs, 1.0, tone (-300.0));
         check ("a reset starts it again", e.out.soundSeconds.load(), 0.0, 0.5);
+    }
+
+    // "Dynamics" (PLR) = peak - loudness of the same stretch: resetting only the true-peak read-out (a double
+    // click on it) does not change it
+    {
+        std::printf ("\n--- dynamics after resetting the peak alone ---\n");
+        const double fs = 48000.0;
+        auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
+        auto tone = [&] (double db) { const auto a = dbToGain (db);
+                                      return [a, fs, twoPi] (int64_t i, float& l, float& r) { l = r = a * (float) std::sin (twoPi * 1000.0 * (double) i / fs); }; };
+        auto dbOf = [] (float v) { return (double) suite::gainToDb (v); };
+        run (e, fs, 10.0, tone (-6.0));
+        run (e, fs, 1.0, tone (-40.0));
+        e.requestTruePeakReset();
+        run (e, fs, 3.0, tone (-40.0));
+        check ("the read-out starts again (dBTP)", dbOf (e.out.truePeakMax.load()), -40.0, 0.2);
+        check ("the programme's peak stays (dBTP)", dbOf (e.out.programmePeak.load()), -6.0, 0.1);
+        e.requestReset();
+        run (e, fs, 3.0, tone (-40.0));
+        check ("a full reset starts both again (dBTP)", dbOf (e.out.programmePeak.load()), -40.0, 0.2);
+    }
+
+    // warnings: said only while they are true, however long they had been true before
+    {
+        std::printf ("\n--- warnings ---\n");
+        const float dt = 1000.0f / 60.0f;
+        auto secondsSaid = [&] (visualhzr::Sustained& w, double secs, bool live, bool on, bool still)
+        {
+            int said = 0;
+            const int frames = (int) (secs * 60.0);
+            for (int i = 0; i < frames; ++i) said += w.update (live, on, still, dt) ? 1 : 0;
+            return said / 60.0;
+        };
+        visualhzr::Sustained loud { 2000.0f, 1000.0f };
+        check ("a loud part of 60 s: said after 2 s", secondsSaid (loud, 60.0, true, true, true), 58.0, 0.1);
+        check ("then a quiet part: gone at once", secondsSaid (loud, 30.0, true, false, false), 0.0, 0.0);
+        loud.reset();
+        secondsSaid (loud, 60.0, true, true, true);
+        check ("just under the limit: gone within 1 s", secondsSaid (loud, 30.0, true, false, true), 1.0, 0.1);
+        loud.reset();
+        secondsSaid (loud, 60.0, true, true, true);
+        check ("then silence: gone at once", secondsSaid (loud, 30.0, false, true, true), 0.0, 0.0);
+        check ("and it has to last again to be said", secondsSaid (loud, 1.9, true, true, true), 0.0, 0.0);
     }
 
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL TESTS PASSED" : "SOME TESTS FAILED", failures, failures == 1 ? "" : "s");

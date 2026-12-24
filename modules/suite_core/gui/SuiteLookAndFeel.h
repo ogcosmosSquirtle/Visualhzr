@@ -20,9 +20,19 @@ public:
 
     void drawComboBox (juce::Graphics&, int w, int h, bool down, int bx, int by, int bw, int bh, juce::ComboBox&) override;
     juce::Font getComboBoxFont (juce::ComboBox&) override;
+    juce::Label* createSliderTextBox (juce::Slider&) override;
+    void drawLabel (juce::Graphics&, juce::Label&) override;
+
+    juce::Font getAlertWindowTitleFont() override;
+    juce::Font getAlertWindowMessageFont() override;
+    juce::Font getAlertWindowFont() override;
 
     void drawPopupMenuBackground (juce::Graphics&, int w, int h) override;
     juce::Font getPopupMenuFont() override;
+    void drawPopupMenuItem (juce::Graphics&, const juce::Rectangle<int>& area, bool isSeparator, bool isActive, bool isHighlighted,
+                            bool isTicked, bool hasSubMenu, const juce::String& text, const juce::String& shortcut,
+                            const juce::Drawable* icon, const juce::Colour* textColour) override;
+    void getIdealPopupMenuItemSize (const juce::String& text, bool isSeparator, int standardHeight, int& width, int& height) override;
 
     void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos,
                            juce::Slider::SliderStyle, juce::Slider&) override;
@@ -37,5 +47,9 @@ private:
     juce::SharedResourcePointer<Fonts> fonts;       // keeps embedded typefaces alive
     juce::SharedResourcePointer<Textures> textures; // keeps procedural textures alive
 };
+
+/** Shows a menu in the look of the component it belongs to.  (On its own a menu takes JUCE's default look:
+    grey-blue and another font, whatever the theme.) */
+void showMenu (juce::PopupMenu& menu, const juce::Component& owner, const juce::PopupMenu::Options& options);
 
 } // namespace suite

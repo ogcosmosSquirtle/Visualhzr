@@ -453,7 +453,7 @@ void PanelFrame::rebuildContent()
             m.addSubMenu ("Show here", kinds);
             m.addItem ("Detach to its own window", [sp, ws] { if (sp) ws->detachPanel (*sp); });
             m.addItem ("Remove from this page",    [sp, ws] { if (sp) ws->removePanel (*sp); });
-            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+            suite::showMenu (m, *ws, juce::PopupMenu::Options().withMousePosition());
         };
     }
     else if (auto* l = dynamic_cast<LevelsPanel*> (content.component.get()))
@@ -463,7 +463,7 @@ void PanelFrame::rebuildContent()
             juce::PopupMenu m;
             m.addItem ("Detach to its own window", [sp, ws] { if (sp) ws->detachPanel (*sp); });
             m.addItem ("Remove from this page",    [sp, ws] { if (sp) ws->removePanel (*sp); });
-            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+            suite::showMenu (m, *ws, juce::PopupMenu::Options().withMousePosition());
         };
     }
     resized();
@@ -1090,7 +1090,7 @@ void Workspace::showAddMenu (juce::Component* target)
         blocks.addItem (blockName (k), [this, k] { addPanel ({ PanelKind::block, k, {} }); });
     m.addSubMenu ("Meter block", blocks);
     auto opts = juce::PopupMenu::Options();
-    m.showMenuAsync (target != nullptr ? opts.withTargetComponent (target) : opts.withMousePosition());
+    suite::showMenu (m, *this, target != nullptr ? opts.withTargetComponent (target) : opts.withMousePosition());
 }
 
 void Workspace::showPageMenu (juce::Component* target)
@@ -1110,7 +1110,7 @@ void Workspace::showPageMenu (juce::Component* target)
     m.addItem ("Move a panel: drag its top edge (appears on hover)", false, false, [] {});
     m.addItem ("Resize: drag any edge or the corner; double-click the top edge to maximise", false, false, [] {});
     m.addItem ("Detach (top-right icon): the panel gets its own window, anywhere on screen", false, false, [] {});
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target));
+    suite::showMenu (m, *this, juce::PopupMenu::Options().withTargetComponent (target));
 }
 
 void Workspace::resetPage()
@@ -1182,7 +1182,14 @@ void showDetachedWindowsMenu (VisualhzrProcessor& proc, juce::Component* target)
         m.addItem (name, later ([name] (VisualhzrProcessor& q) { q.loadWindowSet (name); }));
     m.addItem ("Save these windows as a set...", n > 0, false, later ([] (VisualhzrProcessor& q)
     {
-        auto* aw = new juce::AlertWindow ("Save window set", "A name for the " + juce::String (q.getNumFloating()) + " detached windows as they are now"
+        // (in the app's own look, which goes away with it)
+        struct NameWindow : juce::AlertWindow
+        {
+            NameWindow (const juce::String& heading, const juce::String& message, juce::MessageBoxIconType icon) : juce::AlertWindow (heading, message, icon)   { setLookAndFeel (&lnf); }
+            ~NameWindow() override   { setLookAndFeel (nullptr); }
+            suite::SuiteLookAndFeel lnf;
+        };
+        auto* aw = new NameWindow ("Save window set", "A name for the " + juce::String (q.getNumFloating()) + " detached windows as they are now"
                                           " (which displays, where, grouped how):", juce::MessageBoxIconType::NoIcon);
         aw->addTextEditor ("name", "My windows " + juce::String (q.getWindowSetNames().size() + 1));
         aw->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
@@ -1201,7 +1208,8 @@ void showDetachedWindowsMenu (VisualhzrProcessor& proc, juce::Component* target)
         m.addSubMenu ("Delete a set", del);
     }
     auto opts = juce::PopupMenu::Options();
-    m.showMenuAsync (target != nullptr ? opts.withTargetComponent (target) : opts.withMousePosition());
+    if (target != nullptr) suite::showMenu (m, *target, opts.withTargetComponent (target));
+    else                   m.showMenuAsync (opts.withMousePosition());
 }
 
 class FloatingPanel::Chrome : public juce::Component,
@@ -1516,7 +1524,7 @@ void FloatingPanel::rebuildContent()
             m.addItem ("Always on top", true, isAlwaysOnTop(), [this] { setPinned (! isAlwaysOnTop()); });
             m.addItem ("Unstick from the group", [this] { unstick(); });
             m.addItem ("Put back into the plugin window", [this] { dockBack(); });
-            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+            suite::showMenu (m, *this, juce::PopupMenu::Options().withMousePosition());
         };
         if (auto* l = dynamic_cast<LevelsPanel*> (content.component.get())) l->onContextMenu = menu;
         if (auto* b = dynamic_cast<MeterBlock*> (content.component.get()))  b->onContextMenu = menu;

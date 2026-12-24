@@ -246,7 +246,10 @@ void VisualAnalyzer::updateMeters (float dt)
     m.shortTermMax = o.shortTermMax.load();
     m.truePeakMaxDb   = suite::gainToDb (o.truePeakMax.load());
     m.samplePeakMaxDb = suite::gainToDb (o.samplePeakMax.load());
-    m.plr = (m.integrated > -70.0f && m.truePeakMaxDb > -100.0f) ? m.truePeakMaxDb - m.integrated : 0.0f;
+    // peak and loudness of the same stretch of sound, whatever was reset on its own in between
+    const auto programmePeakDb = suite::gainToDb (o.programmePeak.load());
+    m.hasPlr = m.integrated > -70.0f && programmePeakDb > -100.0f;
+    m.plr = m.hasPlr ? programmePeakDb - m.integrated : 0.0f;
     m.correlation = o.correlation.load();
     m.width       = o.width.load();
     m.balance     = o.balance.load();
@@ -359,14 +362,12 @@ void VisualAnalyzer::updateAlerts (float dt)
         lastTpOverDb = -120.0f;
 
     // 2. phase problems
-    if (live && m.correlation < -0.1f) phaseMs += dt; else phaseMs = juce::jmax (0.0f, phaseMs - 2.0f * dt);
-    if (phaseMs > 400.0f)
+    if (phaseFor.update (live, m.correlation < -0.1f, m.correlation < 0.0f, dt))
         alerts.push_back ({ Alert::Kind::phase, m.correlation < -0.3f ? 2 : 1, "Phase " + juce::String (m.correlation, 2),
                             "Left and right are cancelling: this part will lose energy in mono.", ViewType::xy, 5, "Cancels in mono." });
 
     // 3. louder than the target
-    if (live && m.shortTerm > target + 1.5f) loudMs += dt; else loudMs = juce::jmax (0.0f, loudMs - dt);
-    if (loudMs > 2000.0f)
+    if (loudFor.update (live, m.shortTerm > target + 1.5f, m.shortTerm > target + 0.5f, dt))
         alerts.push_back ({ Alert::Kind::tooLoud, 1, "Short-term +" + juce::String (m.shortTerm - target, 1) + " LU",
                             "Above the " + s.targetName() + " target (" + juce::String (target, 0) + " LUFS): platforms will turn it down.",
                             ViewType::loudness, 1, "Above " + s.targetName() + "." });
@@ -390,8 +391,9 @@ void VisualAnalyzer::updateAlerts (float dt)
     }
 
     // 6. stereo balance
-    if (live && std::abs (m.balanceDb) > 1.5f) balanceMs += dt; else balanceMs = juce::jmax (0.0f, balanceMs - dt);
-    if (balanceMs > 1500.0f)
+    const int lean = m.balanceDb < -1.5f ? -1 : (m.balanceDb > 1.5f ? 1 : 0);
+    if (lean != 0 && lean != leanSide) { leanSide = lean; leanFor.reset(); }
+    if (leanFor.update (live, lean != 0, (float) leanSide * m.balanceDb > 1.0f, dt))
     {
         const bool oneSide = std::abs (m.balanceDb) >= 30.0f;
         const juce::String side = m.balanceDb < 0 ? "left" : "right";
@@ -401,6 +403,13 @@ void VisualAnalyzer::updateAlerts (float dt)
                                     : "One side is consistently louder than the other.", ViewType::xy, 5,
                             oneSide ? "The other channel is silent." : "One side is louder." });
     }
+
+    // 7. a peak that went over the ceiling earlier in this measurement: nothing is "all good" until it is reset.
+    //    Said after what is going on now, and without lighting the block (its own light is red already)
+    if (m.truePeakMaxDb > ceiling + 0.05f && now - lastTpOverMs >= 2500.0)
+        alerts.push_back ({ Alert::Kind::truePeakBefore, 1, "Peaked at " + suite::draw::db (m.truePeakMaxDb, 1) + " dBTP",
+                            "It went over your " + juce::String (ceiling, 1) + " dBTP ceiling since the last reset (R).",
+                            ViewType::waveform, -1, "Went over " + juce::String (ceiling, 1) + " dBTP." });
 
     std::stable_sort (alerts.begin(), alerts.end(), [] (const Alert& a, const Alert& b) { return a.severity > b.severity; });
 }

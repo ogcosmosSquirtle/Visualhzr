@@ -234,8 +234,12 @@ bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
     // where it could go: before / after which window, at which position
     enum Side { between, atEnd, atStart };
     struct Seam { bool row; int pos; juce::Rectangle<int> a; Side side; int dist; };
-    std::optional<Seam> best;
-    auto offer = [&best] (const Seam& s) { if (! best || s.dist < best->dist) best = s; };
+    std::optional<Seam> seams[2], ends[2];                                      // the nearest of each, [row]
+    auto offer = [&] (const Seam& s)
+    {
+        auto& nearest = (s.side == between ? seams : ends)[s.row ? 1 : 0];
+        if (! nearest || s.dist < nearest->dist) nearest = s;
+    };
 
     for (auto& [ca, a] : bodies)
         for (const bool row : { true, false })
@@ -252,42 +256,48 @@ bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
             }
         }
 
-    if (! best)
-        for (auto& [ca, a] : bodies)
+    for (auto& [ca, a] : bodies)
+    {
+        if ((bool) ca->getProperties().getWithDefault ("vhzFixedSize", false)) continue;
+        const auto area = screenAreaFor (a);
+        if (area.isEmpty()) continue;
+        bool besideOne = false, stackedOne = false;
+        for (auto& [cb, b] : bodies)
+            if (cb != ca && touching (a, b))
+            {
+                const bool beside = std::abs (a.getRight() - b.getX()) <= 2 || std::abs (b.getRight() - a.getX()) <= 2;
+                (beside ? besideOne : stackedOne) = true;
+            }
+        for (const bool row : { true, false })
         {
-            if ((bool) ca->getProperties().getWithDefault ("vhzFixedSize", false)) continue;
-            const auto area = screenAreaFor (a);
-            if (area.isEmpty()) continue;
-            bool besideOne = false, stackedOne = false;
+            // the end of a row takes windows beside it, the end of a column above or below it; a lone
+            // window takes them beside it (they join by their tops)
+            if (row ? (stackedOne && ! besideOne) : ! stackedOne) continue;
+            if (! level (a, row)) continue;
+            const auto sa = along (a, row), sd = along (D, row), sc = along (area, row);
+            bool freeAfter = true, freeBefore = true;                    // nobody glued to that end
             for (auto& [cb, b] : bodies)
                 if (cb != ca && touching (a, b))
                 {
-                    const bool beside = std::abs (a.getRight() - b.getX()) <= 2 || std::abs (b.getRight() - a.getX()) <= 2;
-                    (beside ? besideOne : stackedOne) = true;
+                    if (std::abs (along (b, row).lo - sa.hi) <= 2) freeAfter = false;
+                    if (std::abs (along (b, row).hi - sa.lo) <= 2) freeBefore = false;
                 }
-            for (const bool row : { true, false })
-            {
-                // the end of a row takes windows beside it, the end of a column above or below it; a lone
-                // window takes them beside it (they join by their tops)
-                if (row ? (stackedOne && ! besideOne) : ! stackedOne) continue;
-                if (! level (a, row)) continue;
-                const auto sa = along (a, row), sd = along (D, row), sc = along (area, row);
-                const int mouse = row ? pointer.x : pointer.y;
-                bool freeAfter = true, freeBefore = true;                    // nobody glued to that end
-                for (auto& [cb, b] : bodies)
-                    if (cb != ca && touching (a, b))
-                    {
-                        if (std::abs (along (b, row).lo - sa.hi) <= 2) freeAfter = false;
-                        if (std::abs (along (b, row).hi - sa.lo) <= 2) freeBefore = false;
-                    }
-                // pushed against the edge of the screen, with the mouse past the window's middle: it is meant
-                // for that end, and there is less room there than it needs
-                if (freeAfter && sc.hi - sd.hi <= 3 && sc.hi - sa.hi < sd.size() && mouse >= sa.mid())
-                    offer ({ row, sa.hi, a, atEnd, juce::jmax (0, sa.hi - sd.lo) });
-                if (freeBefore && sd.lo - sc.lo <= 3 && sa.lo - sc.lo < sd.size() && mouse <= sa.mid())
-                    offer ({ row, sa.lo, a, atStart, juce::jmax (0, sd.hi - sa.lo) });
-            }
+            // pushed against the edge of the screen: it is meant for that end, and there is less room there
+            // than it needs (one as long as the screen touches both edges: the mouse says which end)
+            const bool atHi = sc.hi - sd.hi <= 3, atLo = sd.lo - sc.lo <= 3;
+            const bool pastMiddle = (row ? pointer.x : pointer.y) >= sc.mid();
+            if (freeAfter && atHi && (! atLo || pastMiddle) && sc.hi - sa.hi < sd.size())
+                offer ({ row, sa.hi, a, atEnd, juce::jmax (0, sa.hi - sd.lo) });
+            if (freeBefore && atLo && (! atHi || ! pastMiddle) && sa.lo - sc.lo < sd.size())
+                offer ({ row, sa.lo, a, atStart, juce::jmax (0, sd.hi - sa.lo) });
         }
+    }
+    // pushed all the way to the end of a row, a wide window has its middle over the seam before the last one:
+    // the end is what is meant (a little before the edge, it goes between those two)
+    std::optional<Seam> best;
+    auto take = [&best] (const std::optional<Seam>& s) { if (s && (! best || s->dist < best->dist)) best = s; };
+    for (int i : { 0, 1 }) if (! ends[i]) take (seams[i]);
+    if (! best) for (int i : { 0, 1 }) take (ends[i]);
     if (! best) return false;
     const bool row = best->row;
 

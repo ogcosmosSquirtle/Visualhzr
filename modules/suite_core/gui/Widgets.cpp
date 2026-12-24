@@ -275,6 +275,7 @@ void Segmented::paint (juce::Graphics& g)
     const auto& t = theme();
     const auto fontH = fontHeight();
 
+    const auto trough = t.bodySeen.overlaidWith (t[Role::chassisEdge].withAlpha (0.5f));
     if (! tabStyle)
     {
         g.setColour (t[Role::chassisEdge].withAlpha (0.5f));
@@ -309,6 +310,7 @@ void Segmented::paint (juce::Graphics& g)
 
         auto textCol = sel ? (tabStyle ? t[Role::label] : t[Role::accent].contrasting (0.9f))
                            : (hov ? t[Role::label] : t[Role::labelDim]);
+        if (! tabStyle && ! sel) textCol = draw::readable (textCol, trough, hov ? 6.0f : 4.8f);
         draw::label (g, useShort ? shortItems[i] : items[i], r, textCol, fontH, juce::Justification::centred, sel);
 
         if (showShortcuts && getHeight() > 26)

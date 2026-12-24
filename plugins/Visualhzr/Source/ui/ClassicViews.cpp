@@ -509,7 +509,7 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
     drawBar (row1, "-1", "+1", "CORRELATION", (corrShown + 1.0f) * 0.5f, corrCol, (m.correlation >= 0.0f ? "+" : "") + juce::String (m.correlation, 2));
     const auto bal = juce::jlimit (-12.0f, 12.0f, balShown);
     drawBar (bars, "L", "R", "BALANCE", 0.5f + bal / 24.0f, std::abs (bal) > 3.0f ? t[Role::warn] : t[Role::beam],
-             (std::abs (m.balanceDb) < 0.05f ? juce::String ("0.0") : juce::String (std::abs (m.balanceDb), 1) + (m.balanceDb < 0 ? " L" : " R")) + " dB");
+             (std::abs (m.balanceDb) < 0.05f ? juce::String ("0.0") : (m.balanceDb < 0 ? "L " : "R ") + juce::String (std::abs (m.balanceDb), 1)) + " dB");
 
     // width readout (top right of the disc area, or over the bars beside it)
     if (sound)

@@ -71,6 +71,8 @@ juce::Colour MeterBlock::statusColour (float& bar, juce::String& value, juce::St
         if (d >= -1.0f) return t[Role::good];
         return t[Role::labelDim];
     };
+    // the numbers of the whole programme are shown from the start, but not judged (no colour) in its first seconds
+    const bool tooEarly = ! proc.analyzer.hasVerdict();
     auto lufsText = [] (float v) { return v <= -70.0f ? juce::String ("--.-") : juce::String (v, 1); };
     auto barFor = [&] (float v) { return juce::jlimit (0.0f, 1.0f, (v - (target - 24.0f)) / 30.0f); };
 
@@ -93,7 +95,7 @@ juce::Colour MeterBlock::statusColour (float& bar, juce::String& value, juce::St
             foot = juce::String::formatted ("%02d:%02d", secs / 60, secs % 60);
             if (m.integrated > -70.0f)
                 foot << "  " << (m.integrated - target >= 0 ? "+" : "") << juce::String (m.integrated - target, 1) << " LU";
-            return loudColour (m.integrated);
+            return tooEarly ? t[Role::labelDim] : loudColour (m.integrated);
         }
 
         case Kind::truePeak:
@@ -111,13 +113,13 @@ juce::Colour MeterBlock::statusColour (float& bar, juce::String& value, juce::St
 
         case Kind::dynamics:
         {
-            const bool valid = m.integrated > -70.0f && m.truePeakMaxDb > -100.0f;
+            const bool valid = m.hasPlr;
             value = valid ? juce::String (std::abs (m.plr) < 0.05f ? 0.0f : m.plr, 1) : juce::String ("--.-");      // (never "-0.0")
             unit = "PLR";
             bar = valid ? juce::jlimit (0.0f, 1.0f, m.plr / 20.0f) : 0.0f;
             // the range between the quiet and the loud parts: means nothing before there are a few seconds of sound
             foot = "LRA " + (m.soundSeconds >= 4.0 ? juce::String (m.lra, 1) : juce::String ("--")) + " LU";
-            if (! valid) return t[Role::labelDim];
+            if (! valid || tooEarly) return t[Role::labelDim];
             if (m.plr < 6.0f) return t[Role::bad];
             if (m.plr < 8.0f) return t[Role::warn];
             return t[Role::good];
@@ -261,7 +263,7 @@ void MeterBlock::paint (juce::Graphics& g)
         // whole, or its last part, or nothing: never cut in the middle of a number
         const auto font = suite::mono (small ? 9.5f : 10.5f);
         g.setFont (font);
-        g.setColour (t[Role::labelDim]);
+        g.setColour (t.figures());
         g.drawText (suite::draw::fitting (font, { foot, foot.fromLastOccurrenceOf ("  ", false, false) }, footArea.getWidth()),
                     footArea.expanded (0.0f, 1.0f), juce::Justification::centredLeft, false);
     }
@@ -375,7 +377,7 @@ void LevelsPanel::paint (juce::Graphics& g)
 
     // scale (a number that would touch the one above it is left out)
     g.setFont (suite::mono (10.0f));
-    g.setColour (t[Role::labelDim]);
+    g.setColour (t.figures());
     float lastY = -1000.0f;
     for (float db : { 0.0f, -3.0f, -6.0f, -10.0f, -15.0f, -20.0f, -30.0f, -40.0f, -60.0f })
     {
@@ -418,7 +420,7 @@ void LevelsPanel::paint (juce::Graphics& g)
     g.setColour (t[Role::label]);
     const auto hold = suite::draw::db (juce::jmax (m.holdDb[0], m.holdDb[1]), 1, -90.0f);
     g.drawText (suite::draw::fitting (bold, { "pk " + hold, "pk" + hold }, numbers.getWidth() + 2.0f), numbers.removeFromTop (12.5f), juce::Justification::centredLeft, false);
-    g.setColour (t[Role::labelDim]);
+    g.setColour (t.figures());
     g.setFont (plain);
     g.drawText (suite::draw::fitting (plain, { "rms " + suite::draw::db (juce::jmax (m.rmsDb[0], m.rmsDb[1]), 1, -90.0f) }, numbers.getWidth() + 2.0f),
                 numbers, juce::Justification::centredLeft, false);
