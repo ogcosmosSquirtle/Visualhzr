@@ -598,9 +598,7 @@ void VisualhzrProcessor::setStateInformation (const void* data, int size)
     {
         p.settings.replaceState (loaded);
         p.autoResetOnPlay = p.settings.getBool (id::autoReset);
-        if (p.settings.getBool (id::miniOpen) && ! p.isMiniBarVisible())
-            p.setMiniBarVisible (true);
-        p.restoreFloating();
+        p.restoreWindows();
     };
 
     // UI state lives on the message thread; hosts may restore from any thread
@@ -610,11 +608,7 @@ void VisualhzrProcessor::setStateInformation (const void* data, int size)
         autoResetOnPlay = settings.getBool (id::autoReset);
         juce::MessageManager::callAsync ([sp = juce::WeakReference<VisualhzrProcessor> (this)]
         {
-            if (auto* p = sp.get())
-            {
-                if (p->settings.getBool (id::miniOpen) && ! p->isMiniBarVisible()) p->setMiniBarVisible (true);
-                p->restoreFloating();
-            }
+            if (auto* p = sp.get()) p->restoreWindows();
         });
     }
     else
@@ -770,6 +764,13 @@ void VisualhzrProcessor::restoreFloating()
     createFloating (juce::JSON::parse (settings.get (id::floating).toString()));
 }
 
+void VisualhzrProcessor::restoreWindows()
+{
+    const bool mini = settings.getBool (id::miniOpen);
+    restoreFloating();
+    if (mini && ! isMiniBarVisible()) setMiniBarVisible (true);      // the last one, so it is in front of the others
+}
+
 //==============================================================================
 void VisualhzrProcessor::arrangeFloating (Edge edge)
 {
@@ -917,6 +918,14 @@ void VisualhzrProcessor::loadWindowSet (const juce::String& name)
         old.clear();
     }
     createFloating (set);
+    if (miniBar != nullptr)
+    {
+        // the set may have landed on the mini bar: it steps out of the way, and is never behind
+        std::vector<juce::Component*> panels;
+        for (auto& w : floating) panels.push_back (w.get());
+        miniBar->setBounds (WindowGroupDrag::clearOf (miniBar->getBounds(), panels));
+        miniBar->toFront (false);
+    }
     saveFloating();
 }
 

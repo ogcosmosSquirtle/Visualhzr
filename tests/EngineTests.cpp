@@ -486,6 +486,48 @@ int main (int argc, char** argv)
         }
     }
 
+    // The meter may start listening in the middle of a sound (the app opened while music plays, another
+    // source chosen): it heard nothing before its first sample, so no jump from silence may be counted
+    // as a peak. A sound that really starts from silence, on the other hand, really overshoots.
+    {
+        std::printf ("\n");
+        for (double fs : { 44100.0, 48000.0, 96000.0 })
+        {
+            double worst = -99.0;
+            for (double f : { 60.0, 1000.0, 5000.0, 12000.0 })
+                for (int k = 0; k < 64; ++k)
+                {
+                    auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (fs, 2);
+                    run (e, fs, 0.2, [&] (int64_t i, float& l, float& r)
+                    {
+                        l = r = 0.5f * (float) std::sin (twoPi * (f * (double) i / fs + (double) k / 64.0));
+                    });
+                    worst = std::max (worst, (double) (suite::gainToDb (e.out.truePeakMax.load()) - suite::gainToDb (0.5f)));
+                }
+            char name[96];
+            std::snprintf (name, sizeof (name), "starts mid-sound %.1f kHz: worst over-read (dB)", fs / 1000.0);
+            check (name, worst, 0.0, 0.03);
+        }
+
+        // the same abrupt start after real silence: the band-limited wave really goes about 1.1 dB over
+        auto engine = std::make_unique<MeterEngine>(); auto& e = *engine; e.prepare (48000.0, 2);
+        run (e, 48000.0, 0.5, [] (int64_t, float& l, float& r) { l = r = 0.0f; });
+        run (e, 48000.0, 0.2, [&] (int64_t i, float& l, float& r) { l = r = 0.5f * (float) std::cos (twoPi * 60.0 * (double) i / 48000.0); });
+        check ("starts from real silence: the overshoot counts (dB)", suite::gainToDb (e.out.truePeakMax.load()) - suite::gainToDb (0.5f), 1.1, 0.1);
+
+        // the host stops the stream and goes on somewhere else (from the bottom of the wave to the top)
+        for (bool told : { true, false })
+        {
+            auto engine2 = std::make_unique<MeterEngine>(); auto& g = *engine2; g.prepare (48000.0, 2);
+            run (g, 48000.0, 0.2, [&] (int64_t i, float& l, float& r) { l = r = 0.5f * (float) std::cos (twoPi * 60.0 * (double) (i - 9599) / 48000.0 + juce::MathConstants<double>::pi); });
+            if (told) g.noteGap();
+            run (g, 48000.0, 0.2, [&] (int64_t i, float& l, float& r) { l = r = 0.5f * (float) std::cos (twoPi * 60.0 * (double) i / 48000.0); });
+            const double over = suite::gainToDb (g.out.truePeakMax.load()) - suite::gainToDb (0.5f);
+            if (told) check ("another passage after a stop: no peak from the jump (dB)", over, 0.0, 0.03);
+            else      check ("a jump inside the sound is a real click (dB)", over, 2.1, 0.2);
+        }
+    }
+
     // ---- Tempo + key (the BPM & Key panel): signals whose answer is known
     {
         std::printf ("\n");

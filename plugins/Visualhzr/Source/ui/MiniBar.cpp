@@ -21,15 +21,16 @@ MiniBar::MiniBar (VisualhzrProcessor& p)
 
     const auto display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
     const auto area = display != nullptr ? display->userBounds.toNearestInt() : juce::Rectangle<int> (0, 0, 1280, 800);
-    auto x = proc.settings.getInt (id::miniX), y = proc.settings.getInt (id::miniY);
-    if (x < 0 || y < 0 || ! juce::Desktop::getInstance().getDisplays().getTotalBounds (true).contains (x + 20, y + 20))
-    {
-        x = area.getCentreX() - getWidth() / 2;
-        y = area.getY() + 8;
-    }
-    setTopLeftPosition (x, y);
+    // where it was left, on whichever screen (left of or above the main one the numbers are negative);
+    // the first time, at the top of the main screen, clear of the detached windows
+    const juce::Point<int> left (proc.settings.getInt (id::miniX), proc.settings.getInt (id::miniY));
+    auto b = getLocalBounds().withPosition (area.getCentreX() - getWidth() / 2, area.getY() + 8);
+    if (left != juce::Point<int> (-1, -1)) b.setPosition (left);
+    else                                   b = WindowGroupDrag::clearOf (b, proc.getFloatingWindows());
+    setBounds (WindowGroupDrag::keepOnScreen (b, 0));
     setVisible (true);
     ghost.apply();
+    placed = true;
 }
 
 MiniBar::~MiniBar()
@@ -62,6 +63,14 @@ juce::Rectangle<float> MiniBar::closeArea() const
 }
 
 void MiniBar::resized() {}
+
+void MiniBar::moved()
+{
+    // whatever moved it: the mouse, its group, the arrange button, a screen that went away
+    if (! placed) return;
+    proc.settings.set (id::miniX, getX());
+    proc.settings.set (id::miniY, getY());
+}
 
 void MiniBar::paint (juce::Graphics& g)
 {
@@ -242,12 +251,7 @@ void MiniBar::mouseUp (const juce::MouseEvent& e)
         juce::MessageManager::callAsync ([wp = juce::WeakReference<VisualhzrProcessor> (&proc)] { if (auto* p = wp.get()) p->setMiniBarVisible (false); });
         return;
     }
-    if (wasDragging)
-    {
-        proc.settings.set (id::miniX, getX());
-        proc.settings.set (id::miniY, getY());
-        proc.saveFloating();
-    }
+    if (wasDragging) proc.saveFloating();
 }
 
 void MiniBar::snapToEdges()
@@ -265,8 +269,6 @@ void MiniBar::snapToEdges()
     if (std::abs (b.getCentreX() - area.getCentreX()) < snap) b.setX (area.getCentreX() - b.getWidth() / 2);
 
     setBounds (b.constrainedWithin (area));
-    proc.settings.set (id::miniX, getX());
-    proc.settings.set (id::miniY, getY());
 }
 
 void MiniBar::showMenu()
@@ -302,8 +304,6 @@ void MiniBar::showMenu()
         const auto target = WindowGroupDrag::unstuckBounds (*this, proc.getFloatingWindows());
         if (target != getBounds())
             juce::Desktop::getInstance().getAnimator().animateComponent (this, target, 1.0f, 260, false, 1.6, 0.2);
-        proc.settings.set (id::miniX, target.getX());
-        proc.settings.set (id::miniY, target.getY());
     });
     m.addSeparator();
     m.addItem ("Reset loudness", [this] { proc.engine.requestReset(); });

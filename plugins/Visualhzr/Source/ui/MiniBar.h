@@ -22,6 +22,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void moved() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -43,6 +44,7 @@ private:
     uint32_t topCheck = 0;
     uint32_t frameIndex = 0;
     bool overClose = false, wasStandby = false;
+    bool placed = false;                 // from here on, wherever it goes is where it opens next time
     double lastDrawnMs = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MiniBar)

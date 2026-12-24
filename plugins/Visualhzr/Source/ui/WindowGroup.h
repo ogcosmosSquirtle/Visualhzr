@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <optional>
 #include <vector>
 
 namespace visualhzr
@@ -16,9 +17,10 @@ namespace visualhzr
     - Shift + drag moves only that window: take it out of the group or
       re-arrange the group.  Alt + drag moves without the magnet.
     - Joining is aligned by the top of the windows.
-    - On release a window that joins a group lines up with the window it touches: next to it, the same
-      top and height (a row keeps one height); above or below it, the same left edge and width (a column
-      keeps one width).  A whole group dropped next to another only lines up (no resizing).
+    - A window joins ONE neighbour, the one it shares the most side with, and lines up with it: next to it,
+      the same top and height (a row keeps one height); above or below it, the same left edge and width (a
+      column keeps one width).  A whole group dropped next to another only lines up (no resizing).
+    - The mini bar keeps its size, and gives it to nobody.
 */
 class WindowGroupDrag
 {
@@ -42,9 +44,6 @@ public:
     /** Where a window goes when "unstuck" from its group (a short hop away from its neighbours). */
     static juce::Rectangle<int> unstuckBounds (juce::Component& w, const std::vector<juce::Component*>& all);
 
-    /** Magnet: offset that makes r join a neighbour, aligned by the top (0,0 = nothing near). */
-    static juce::Point<int> snapOffset (juce::Rectangle<int> r, const std::vector<juce::Rectangle<int>>& others);
-
     /** The visible body of a floating window (its bounds minus the transparent liquid margin,
         stored by the window in the "vhzLiquidMargin" property).  Windows touch body to body. */
     static juce::Rectangle<int> bodyOf (const juce::Component& c);
@@ -58,6 +57,10 @@ public:
 
     /** Window bounds moved (not resized) so that the body stays inside the screen it is on. */
     static juce::Rectangle<int> keepOnScreen (juce::Rectangle<int> windowBounds, int margin);
+
+    /** `body` moved off the windows it covers: below them, above them, to their right or to their left, whichever
+        comes first that is free and on the same screen (left where it is if none is). */
+    static juce::Rectangle<int> clearOf (juce::Rectangle<int> body, const std::vector<juce::Component*>& windows);
 
     /** Every group of windows entirely inside one screen (the one under its centre): moved in,
         and shrunk if it is bigger than the screen.  Nothing may ever end up out of reach. */
@@ -80,14 +83,21 @@ private:
     void undoInsert (bool animated);
     /** The drag offset moved so the whole group stays on the screen the dragged window is on. */
     juce::Point<int> keepMoveOnScreen (juce::Point<int> move) const;
-    /** Where the moved windows come to rest (window bounds, in `rest`): lined up with the neighbour
-        they join, and a single window takes its row's height or its column's width. */
-    void settle (std::vector<juce::Rectangle<int>>& rest) const;
+
+    /** What dropping the windows here would do.  One neighbour decides all of it - which edges meet, the level
+        and the size - for the magnet and for where they come to rest: decided apart, axis by axis, a window
+        next to a row could stick to the corner of the mini bar under it, glued to nobody and out of level. */
+    struct Join
+    {
+        juce::Point<int> pull;                        // where the magnet leads: edge to edge, and level if that is close too
+        std::vector<juce::Rectangle<int>> rest;       // where the moved windows come to rest (window bounds)
+    };
+    /** The best neighbour within reach for the moved windows, `move` away from where they were picked up. */
+    std::optional<Join> findJoin (juce::Point<int> move) const;
 
     juce::Component* primary = nullptr;
-    juce::Point<int> pendingSnap;                                             // the part of the magnet's pull not yet applied
+    std::optional<Join> join;                                                 // for where the windows are now
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> members;   // moved together (start bounds)
-    std::vector<juce::Rectangle<int>> targets;                                // everything else (bodies)
     std::vector<std::pair<juce::Component*, juce::Rectangle<int>>> others;    // everything else (start bounds)
     std::vector<juce::Component*> shifted;                                    // moved aside to make room
     juce::Point<int> startMouse, pointer;                                     // the mouse when picked up, and now

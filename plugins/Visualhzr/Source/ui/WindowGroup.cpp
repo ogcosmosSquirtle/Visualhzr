@@ -1,5 +1,4 @@
 #include "WindowGroup.h"
-#include <optional>
 
 namespace visualhzr
 {
@@ -59,6 +58,7 @@ void WindowGlider::step()
 
 
 static int marginOf (const juce::Component& c)   { return (int) c.getProperties().getWithDefault ("vhzLiquidMargin", 0); }
+static bool keepsItsSize (const juce::Component& c)   { return (bool) c.getProperties().getWithDefault ("vhzFixedSize", false); }
 static juce::Point<int> minBodyOf (const juce::Component& c)
 {
     return { (int) c.getProperties().getWithDefault ("vhzMinBodyW", 60), (int) c.getProperties().getWithDefault ("vhzMinBodyH", 40) };
@@ -98,6 +98,25 @@ juce::Rectangle<int> WindowGroupDrag::keepOnScreen (juce::Rectangle<int> windowB
 
 juce::Rectangle<int> WindowGroupDrag::screenArea (juce::Rectangle<int> r)   { return screenAreaFor (r); }
 
+juce::Rectangle<int> WindowGroupDrag::clearOf (juce::Rectangle<int> body, const std::vector<juce::Component*>& windows)
+{
+    // the block in the way: the windows it covers and those glued to them
+    juce::Rectangle<int> block;
+    for (auto* w : windows)
+        if (bodyOf (*w).intersects (body))
+            for (auto* g : groupOf (*w, windows))
+                block = block.isEmpty() ? bodyOf (*g) : block.getUnion (bodyOf (*g));
+    if (block.isEmpty()) return body;
+
+    const auto area = screenAreaFor (body);
+    const int gap = 8;
+    for (auto r : { body.withY (block.getBottom() + gap), body.withY (block.getY() - body.getHeight() - gap),
+                    body.withX (block.getRight() + gap),  body.withX (block.getX() - body.getWidth() - gap) })
+        if (area.contains (r) && std::none_of (windows.begin(), windows.end(), [r] (juce::Component* w) { return bodyOf (*w).intersects (r); }))
+            return r;
+    return body;
+}
+
 void WindowGroupDrag::keepGroupsOnScreen (const std::vector<juce::Component*>& all)
 {
     std::vector<juce::Component*> done;
@@ -126,7 +145,7 @@ void WindowGroupDrag::keepGroupsOnScreen (const std::vector<juce::Component*>& a
             for (auto* c : group)
             {
                 const auto b = bodyOf (*c);
-                const bool fixed = (bool) c->getProperties().getWithDefault ("vhzFixedSize", false);
+                const bool fixed = keepsItsSize (*c);
                 const int x = u.getX() + juce::roundToInt ((b.getX() - u.getX()) * k);
                 const int y = u.getY() + juce::roundToInt ((b.getY() - u.getY()) * k);
                 const int wdt = fixed ? b.getWidth()  : juce::jmax (60, juce::roundToInt (b.getWidth() * k));
@@ -179,7 +198,7 @@ void WindowGroupDrag::begin (juce::Component& dragged, const std::vector<juce::C
     startMouse = pointer = mouse;
     snapping = ! noSnap;
     members.clear();
-    targets.clear();
+    join.reset();
 
     const auto group = solo ? std::vector<juce::Component*> { &dragged } : groupOf (dragged, all);
     for (auto* c : group)
@@ -193,7 +212,6 @@ void WindowGroupDrag::begin (juce::Component& dragged, const std::vector<juce::C
     for (auto* c : all)
         if (c != nullptr && std::find (group.begin(), group.end(), c) == group.end())
         {
-            targets.push_back (bodyOf (*c));
             others.push_back ({ c, c->getScreenBounds() });
         }
 }
@@ -224,11 +242,11 @@ bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
     struct Span { int lo, hi; int size() const { return hi - lo; } int mid() const { return (lo + hi) / 2; } };
     auto along  = [] (juce::Rectangle<int> r, bool row) { return row ? Span { r.getX(), r.getRight() } : Span { r.getY(), r.getBottom() }; };
     auto across = [&] (juce::Rectangle<int> r, bool row) { return along (r, ! row); };
-    // beside each other, rather than above or below: the middle of one within the other, or the tops (left edges) near
+    // beside each other, rather than above or below: they share at least half the side of the smaller one
     auto level = [&] (juce::Rectangle<int> a, bool row)
     {
         const auto d = across (D, row), s = across (a, row);
-        return (d.mid() > s.lo && d.mid() < s.hi) || std::abs (d.lo - s.lo) < s.size() / 2;
+        return juce::jmin (d.hi, s.hi) - juce::jmax (d.lo, s.lo) >= juce::jmin (d.size(), s.size()) / 2;
     };
 
     // where it could go: before / after which window, at which position
@@ -258,7 +276,7 @@ bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
 
     for (auto& [ca, a] : bodies)
     {
-        if ((bool) ca->getProperties().getWithDefault ("vhzFixedSize", false)) continue;
+        if (keepsItsSize (*ca)) continue;
         const auto area = screenAreaFor (a);
         if (area.isEmpty()) continue;
         bool besideOne = false, stackedOne = false;
@@ -327,14 +345,17 @@ bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
         else if (s.hi <= best->pos + 2) before.push_back (i);
         else return false;
         all = all.isEmpty() ? b : all.getUnion (b);
-        resizable = resizable && ! (bool) bodies[i].first->getProperties().getWithDefault ("vhzFixedSize", false);
+        resizable = resizable && ! keepsItsSize (*bodies[i].first);
     }
 
-    // it slots into the row with the row's height (into a column with the column's width)
+    // it slots into the row with the row's height (into a column with the column's width); the mini bar as it is
     auto* pc = members.front().first;
     const auto minBody = minBodyOf (*pc);
-    if (row) D.setHeight (juce::jmax (minBody.y, best->a.getHeight()));
-    else     D.setWidth  (juce::jmax (minBody.x, best->a.getWidth()));
+    if (! keepsItsSize (*pc))
+    {
+        if (row) D.setHeight (juce::jmax (minBody.y, best->a.getHeight()));
+        else     D.setWidth  (juce::jmax (minBody.x, best->a.getWidth()));
+    }
     const int gap = along (D, row).size();
     const auto area = screenAreaFor (best->a);
     if (! area.isEmpty() && ! area.expanded (2).contains (all)) return false;      // a group across two monitors stays as it is
@@ -371,7 +392,7 @@ bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
     else
     {
         // more windows than the screen is wide: all of them a little smaller, side by side from edge to edge
-        if (! resizable) return false;
+        if (! resizable || keepsItsSize (*pc)) return false;
         const double k = (double) screen.size() / (double) (whole.size() + gap);
         auto at = [&] (int distance) { return screen.lo + juce::roundToInt ((double) distance * k); };
         auto shrunk = [&] (juce::Component& c, juce::Rectangle<int> b, int lo, int hi)
@@ -409,37 +430,117 @@ bool WindowGroupDrag::tryInsert (juce::Rectangle<int> D)
     return true;
 }
 
-juce::Point<int> WindowGroupDrag::snapOffset (juce::Rectangle<int> r, const std::vector<juce::Rectangle<int>>& others)
+std::optional<WindowGroupDrag::Join> WindowGroupDrag::findJoin (juce::Point<int> move) const
 {
-    // Joining is decided by the TOP of the window:
-    //  - side by side: my left/right edge meets theirs, and my top aligns with their top
-    //  - stacked:      my top meets their bottom (or my bottom their top), left edges align
-    // Only windows that are actually next to me attract (no far-away alignments).
-    int bestX = snapDistance + 1, bestY = snapDistance + 1;
-    auto consider = [] (int& best, int d) { if (std::abs (d) < std::abs (best)) best = d; };
+    using R = juce::Rectangle<int>;
+    using P = juce::Point<int>;
+    auto reaches = [] (int d)   { return std::abs (d) <= snapDistance; };
+    auto shareV  = [] (R a, R b) { return juce::jmin (a.getBottom(), b.getBottom()) - juce::jmax (a.getY(), b.getY()); };
+    auto shareH  = [] (R a, R b) { return juce::jmin (a.getRight(), b.getRight()) - juce::jmax (a.getX(), b.getX()); };
 
-    for (auto& o : others)
-    {
-        const bool nearVert  = r.getY() < o.getBottom() + snapDistance && o.getY() < r.getBottom() + snapDistance;
-        const bool nearHoriz = r.getX() < o.getRight() + snapDistance && o.getX() < r.getRight() + snapDistance;
+    // bodies: the moved windows where the mouse puts them, and the others (where they were at the start: one may
+    // still be gliding back there from a slot that was opened on the way)
+    std::vector<R> at, around;
+    for (auto& [c, start] : members) at.push_back (start.reduced (marginOf (*c)) + move);
+    for (auto& [c, start] : others)  around.push_back (start.reduced (marginOf (*c)));
 
-        if (nearVert)
+    auto movedBy = [&at] (P by) { auto r = at; for (auto& b : r) b += by; return r; };
+    auto covers = [&] (const std::vector<R>& place)                              // how deep they would cover another window
+    {                                                                            // there (off the screen is no place at all)
+        R u;
+        int depth = 0;
+        for (auto& b : place)
         {
-            consider (bestX, o.getRight() - r.getX());              // join on my left
-            consider (bestX, o.getX() - r.getRight());              // join on my right
+            u = u.isEmpty() ? b : u.getUnion (b);
+            for (auto& o : around) depth = juce::jmax (depth, juce::jmin (shareV (b, o), shareH (b, o)));
         }
-        if (nearHoriz)
-        {
-            consider (bestY, o.getBottom() - r.getY());             // sit below it
-            consider (bestY, o.getY() - r.getBottom());             // sit above it
-        }
-        const bool sideBySide = nearVert && (std::abs (o.getRight() - r.getX()) <= snapDistance || std::abs (o.getX() - r.getRight()) <= snapDistance);
-        const bool stacked    = nearHoriz && (std::abs (o.getBottom() - r.getY()) <= snapDistance || std::abs (o.getY() - r.getBottom()) <= snapDistance);
-        if (sideBySide) consider (bestY, o.getY() - r.getY());       // align tops
-        if (stacked)    consider (bestX, o.getX() - r.getX());       // align left edges
-    }
+        const auto area = screenAreaFor (u);
+        return area.isEmpty() || area.contains (u) ? depth : 100000;
+    };
+    auto contact = [&] (const std::vector<R>& place)                             // the side they share with the others there,
+    {                                                                            // twice where it is level
+        int sum = 0;
+        for (auto& b : place)
+            for (auto& o : around)
+            {
+                const int v = shareV (b, o), h = shareH (b, o);
+                if (v > 4 && (b.getRight() == o.getX() || o.getRight() == b.getX()))        sum += b.getY() == o.getY() ? 2 * v : v;
+                else if (h > 4 && (b.getBottom() == o.getY() || o.getBottom() == b.getY())) sum += b.getX() == o.getX() ? 2 * h : h;
+            }
+        return sum;
+    };
 
-    return { std::abs (bestX) <= snapDistance ? bestX : 0, std::abs (bestY) <= snapDistance ? bestY : 0 };
+    std::optional<Join> best;
+    double bestScore = 0.0;
+    int bestDistance = 0;
+    for (size_t i = 0; i < at.size(); ++i)
+        for (size_t k = 0; k < around.size(); ++k)
+            for (const bool side : { true, false })                              // beside it, or above / below it
+                for (const bool after : { true, false })                         // to its right (below it), or to its left (above it)
+                {
+                    const R b = at[i], o = around[k];
+                    const int gap = side ? (after ? o.getRight()  - b.getX() : o.getX() - b.getRight())
+                                         : (after ? o.getBottom() - b.getY() : o.getY() - b.getBottom());
+                    if (! reaches (gap)) continue;
+                    const int level = side ? o.getY() - b.getY() : o.getX() - b.getX();
+                    const bool inLine = reaches (level);
+                    const bool sizeless = keepsItsSize (*others[k].first);       // the mini bar
+                    if (side && sizeless && ! inLine) continue;
+
+                    const P meet = side ? P (gap, 0) : P (0, gap), align = side ? P (0, level) : P (level, 0);
+                    const P pull = inLine ? meet + align : meet;
+
+                    // corner to corner is no join, and well out of line it takes a good part of the side
+                    const int shared = side ? shareV (b + pull, o) : shareH (b + pull, o);
+                    const int whole  = side ? juce::jmin (b.getHeight(), o.getHeight()) : juce::jmin (b.getWidth(), o.getWidth());
+                    if (shared <= 4 || (! inLine && shared < whole / 3)) continue;
+
+                    // where they come to rest, the first of these that is free: a single window with the row's height
+                    // or the column's width (a few pixels less, if that is all the room up to the edge of the screen);
+                    // as they are, lined up; edge to edge.  Over the corner of a third window if there is no other way
+                    // to be in line, but never where somebody already is
+                    auto* c = members[i].first;
+                    const bool alone = members.size() == 1;
+                    std::vector<R> sized, lined;
+                    const auto edges = movedBy (pull);
+                    if (alone && ! sizeless && ! keepsItsSize (*c))
+                    {
+                        const auto least = minBodyOf (*c);
+                        R r = b + meet;
+                        r = side ? r.withY (o.getY()).withHeight (juce::jmax (least.y, o.getHeight()))
+                                 : r.withX (o.getX()).withWidth  (juce::jmax (least.x, o.getWidth()));
+                        if (const auto in = r.getIntersection (screenAreaFor (r));
+                            in.getWidth() >= juce::jmax (least.x, r.getWidth() - snapDistance) && in.getHeight() >= juce::jmax (least.y, r.getHeight() - snapDistance))
+                            r = in;
+                        sized.push_back (r);
+                    }
+                    if (inLine || side || (! alone && ! sizeless)) lined = movedBy (meet + align);
+                    const std::vector<R>* place = nullptr;
+                    double worth = 0.0;
+                    auto take = [&] (const std::vector<R>& there, int depth, double value)
+                    {
+                        if (place == nullptr && ! there.empty() && covers (there) <= depth) { place = &there; worth = value; }
+                    };
+                    take (sized, 2, 1.0);
+                    take (lined, 2, 1.0);
+                    take (edges, 2, 0.5);
+                    if (inLine) { take (sized, snapDistance, 0.25); take (lined, snapDistance, 0.25); }
+                    if (place == nullptr) continue;
+
+                    // the more side they share the better, and the closer the better (how far apart the edges are and how
+                    // far out of line; well out of line counts as the whole reach): 10 px further weigh as much as
+                    // sharing half the side.  Windows line up with each other first: the mini bar counts half
+                    if (sizeless || keepsItsSize (*c)) worth *= 0.5;
+                    const double off = std::abs (gap) + (inLine ? std::abs (level) : snapDistance);
+                    const double score = contact (edges) * worth * std::pow (0.5, off / 10.0);
+                    const int distance = std::abs ((*place)[i].getX() - b.getX()) + std::abs ((*place)[i].getY() - b.getY());
+                    if (score <= 0.0 || (best && (score < bestScore || (juce::exactlyEqual (score, bestScore) && distance >= bestDistance)))) continue;
+                    bestScore = score;
+                    bestDistance = distance;
+                    best = Join { keepMoveOnScreen (move + pull) - move, {} };
+                    for (size_t j = 0; j < place->size(); ++j) best->rest.push_back ((*place)[j].expanded (marginOf (*members[j].first)));
+                }
+    return best;
 }
 
 juce::Point<int> WindowGroupDrag::keepMoveOnScreen (juce::Point<int> move) const
@@ -461,6 +562,7 @@ void WindowGroupDrag::drag (juce::Point<int> mouse)
 {
     if (primary == nullptr || members.empty()) return;
     pointer = mouse;
+    join.reset();
     // the group is kept on the screen FIRST, and the magnet works from there: worked out from where the
     // mouse would have put it (above the top edge, say) the pull that was left for the release was added
     // after the clamp, and pushed a group that was against the top edge down
@@ -476,102 +578,32 @@ void WindowGroupDrag::drag (juce::Point<int> mouse)
     // the magnet pulls gradually: nothing at the edge of its reach, the whole way when close - the window
     // glides onto its neighbour instead of jumping (what is left is finished with a glide on release)
     auto move = delta;
-    pendingSnap = {};
-    if (snapping)
+    if (snapping) join = findJoin (delta);
+    if (join)
     {
-        const auto full = snapOffset (primaryBody, targets);
         auto part = [] (int d)
         {
             const float a = (float) std::abs (d) / (float) snapDistance;          // 0 = there .. 1 = edge of the reach
             const float k = juce::jlimit (0.0f, 1.0f, (1.0f - a) / 0.6f);         // full pull in the nearer 40 %
             return juce::roundToInt ((float) d * k * k * (3.0f - 2.0f * k));
         };
-        move = keepMoveOnScreen (delta + juce::Point<int> (part (full.x), part (full.y)));
-        // the rest of the way, also on the screen
-        pendingSnap = keepMoveOnScreen (delta + full) - move;
+        move = keepMoveOnScreen (delta + juce::Point<int> (part (join->pull.x), part (join->pull.y)));
     }
 
     for (auto& [c, start] : members)
         c->setBounds (start + move);
 }
 
-void WindowGroupDrag::settle (std::vector<juce::Rectangle<int>>& rest) const
-{
-    if (members.empty() || rest.size() != members.size()) return;
-
-    // the neighbour the moved windows share the longest edge with
-    struct Join { size_t m; juce::Rectangle<int> o; bool side; int shared; bool fixedNeighbour; };
-    std::optional<Join> best;
-    for (size_t i = 0; i < members.size(); ++i)
-    {
-        const auto b = rest[i].reduced (marginOf (*members[i].first));
-        for (auto& [oc, ostart] : others)
-        {
-            if (oc == nullptr) continue;
-            const auto o = bodyOf (*oc);
-            const bool fixedO = (bool) oc->getProperties().getWithDefault ("vhzFixedSize", false);
-            const int vShare = juce::jmin (b.getBottom(), o.getBottom()) - juce::jmax (b.getY(), o.getY());
-            const int hShare = juce::jmin (b.getRight(), o.getRight()) - juce::jmax (b.getX(), o.getX());
-            const bool side  = vShare > 4 && (std::abs (b.getRight() - o.getX()) <= 2 || std::abs (o.getRight() - b.getX()) <= 2);
-            const bool stack = hShare > 4 && (std::abs (b.getBottom() - o.getY()) <= 2 || std::abs (o.getBottom() - b.getY()) <= 2);
-            if (side  && (! best || vShare > best->shared)) best = Join { i, o, true,  vShare, fixedO };
-            if (stack && (! best || hShare > best->shared)) best = Join { i, o, false, hShare, fixedO };
-        }
-    }
-    if (! best) return;
-
-    // a proposal is taken only if it stays on the screen and overlaps nobody
-    auto fits = [&] (const std::vector<juce::Rectangle<int>>& cand)
-    {
-        juce::Rectangle<int> u;
-        for (size_t i = 0; i < members.size(); ++i)
-        {
-            const auto b = cand[i].reduced (marginOf (*members[i].first));
-            u = u.isEmpty() ? b : u.getUnion (b);
-            for (auto& [oc, ostart] : others)
-                if (oc != nullptr && b.reduced (1).intersects (bodyOf (*oc).reduced (1))) return false;
-        }
-        const auto area = screenAreaFor (u);
-        return area.isEmpty() || area.contains (u);
-    };
-
-    const auto& [m, o, side, shared, fixedNeighbour] = *best;
-    const auto mb = rest[m].reduced (marginOf (*members[m].first));
-    const auto align = side ? juce::Point<int> (0, o.getY() - mb.getY()) : juce::Point<int> (o.getX() - mb.getX(), 0);
-
-    auto* c = members[m].first;
-    if (members.size() == 1 && ! fixedNeighbour && ! (bool) c->getProperties().getWithDefault ("vhzFixedSize", false))
-    {
-        // a single window joining a group: a row's height, or a column's width (never the mini bar's)
-        const auto minBody = minBodyOf (*c);
-        const auto sized = side ? mb.withY (o.getY()).withHeight (juce::jmax (minBody.y, o.getHeight()))
-                                : mb.withX (o.getX()).withWidth  (juce::jmax (minBody.x, o.getWidth()));
-        std::vector<juce::Rectangle<int>> cand { sized.expanded (marginOf (*c)) };
-        if (fits (cand)) { rest = cand; return; }
-    }
-    // a group (or no room to resize): only lined up
-    auto cand = rest;
-    for (auto& r : cand) r += align;
-    if (fits (cand)) rest = cand;
-}
-
 void WindowGroupDrag::end()
 {
-    // where the windows come to rest: the rest of the magnet's pull, then lined up with the neighbour
-    // they join (a single window also takes the row's height or the column's width) - as one glide
-    if (! inserting && ! members.empty())
-    {
-        std::vector<juce::Rectangle<int>> rest;
-        for (auto& [c, start] : members) rest.push_back (c->getBounds() + pendingSnap);
-        if (snapping) settle (rest);
+    // to where the windows come to rest beside the neighbour they join, in one glide
+    if (! inserting && join)
         for (size_t i = 0; i < members.size(); ++i)
-            if (rest[i] != members[i].first->getBounds())
-                WindowGlider::glide (members[i].first, rest[i], 200.0);
-    }
-    pendingSnap = {};
+            if (join->rest[i] != members[i].first->getBounds())
+                WindowGlider::glide (members[i].first, join->rest[i], 200.0);
+    join.reset();
     primary = nullptr;
     members.clear();
-    targets.clear();
     others.clear();
     shifted.clear();
     inserting = false;
@@ -584,17 +616,24 @@ juce::Rectangle<int> WindowGroupDrag::snapResize (juce::Rectangle<int> r, int ed
     // r is the window being resized; edges snap body to body, and the body stays on screen
     const int m = marginOf (self);
     auto body = r.reduced (m);
-    std::vector<int> xs, ys;
+    std::vector<int> xs[2], ys[2];                      // [0]: edges of the windows it is glued to, [1]: of the others
     for (auto* c : all)
     {
         if (c == nullptr || c == &self) continue;
         const auto b = bodyOf (*c);
-        xs.insert (xs.end(), { b.getX(), b.getRight() });
-        ys.insert (ys.end(), { b.getY(), b.getBottom() });
+        const int i = touching (bodyOf (self), b) ? 0 : 1;
+        xs[i].insert (xs[i].end(), { b.getX(), b.getRight() });
+        ys[i].insert (ys[i].end(), { b.getY(), b.getBottom() });
     }
-    auto snap = [] (int v, const std::vector<int>& cands)
+    // the nearest edge in reach, and level with its own row (column) before anything else that is close
+    auto snap = [] (int v, const std::vector<int> (&edgesOf)[2])
     {
-        for (auto c : cands) if (std::abs (c - v) <= snapDistance) return c;
+        for (auto& cands : edgesOf)
+        {
+            int nearest = v, distance = snapDistance + 1;
+            for (auto c : cands) if (std::abs (c - v) < distance) { nearest = c; distance = std::abs (c - v); }
+            if (distance <= snapDistance) return nearest;
+        }
         return v;
     };
     if (edges & 1) body.setLeft (snap (body.getX(), xs));
@@ -670,7 +709,7 @@ void GroupResize::begin (juce::Component& w, const std::vector<juce::Component*>
     members.clear();
     for (auto* c : WindowGroupDrag::groupOf (w, all))
         if (c != &w)
-            members.push_back ({ c, WindowGroupDrag::bodyOf (*c), marginOf (*c), (bool) c->getProperties().getWithDefault ("vhzFixedSize", false) });
+            members.push_back ({ c, WindowGroupDrag::bodyOf (*c), marginOf (*c), keepsItsSize (*c) });
 }
 
 std::vector<juce::Component*> GroupResize::outsiders (const std::vector<juce::Component*>& all) const

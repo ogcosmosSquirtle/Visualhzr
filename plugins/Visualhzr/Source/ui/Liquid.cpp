@@ -14,8 +14,10 @@ void LiquidField::update (const std::vector<Win>& windows)
     lastUpdate = now;
 
     links.clear();
-    std::map<std::pair<const juce::Component*, const juce::Component*>, double> stillTouching;
-    std::map<std::pair<const juce::Component*, const juce::Component*>, Eased> stillEased;
+    std::map<Pair, double> stillTouching;
+    std::map<Pair, Eased> stillEased;
+    std::map<Pair, Pose> stillPoses;
+    const bool held = juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown();
 
     for (size_t i = 0; i < windows.size(); ++i)
         for (size_t j = i + 1; j < windows.size(); ++j)
@@ -31,6 +33,20 @@ void LiquidField::update (const std::vector<Win>& windows)
             l.a = wa; l.b = wb;
             l.marginA = windows[i].margin; l.marginB = windows[j].margin;
             bool found = false;
+            const auto key = std::make_pair (std::min<const juce::Component*> (wa, wb), std::max<const juce::Component*> (wa, wb));
+
+            // the drops reach out only while the two move relative to each other, or while one is being held
+            // close to the other; left where they are, they draw back (drops that stayed covered the mini bar's
+            // meters and kept both windows redrawing for nothing)
+            Pose pose { A - A.getPosition(), B - A.getPosition() };
+            if (const auto p = poses.find (key); p != poses.end())
+            {
+                const bool moved = p->second.a != pose.a || p->second.b != pose.b;
+                pose.awake = p->second.awake;
+                pose.changed = moved || (held && now - p->second.changed < restAfterMs) ? now : p->second.changed;
+            }
+            pose.awake = juce::jlimit (0.0f, 1.0f, pose.awake + (now - pose.changed < restAfterMs ? dt / 0.10f : -dt / 0.45f));
+            stillPoses[key] = pose;
 
             const juce::Range<int> vSpan (juce::jmax (A.getY(), B.getY()), juce::jmin (A.getBottom(), B.getBottom()));
             const juce::Range<int> hSpan (juce::jmax (A.getX(), B.getX()), juce::jmin (A.getRight(), B.getRight()));
@@ -49,11 +65,11 @@ void LiquidField::update (const std::vector<Win>& windows)
             }
             if (! found || l.distance > reach) continue;
             l.distance = juce::jmax (0, l.distance);
+            if (l.distance > 1 && pose.awake <= 0.0f) continue;      // at rest: nothing to draw
 
             // the shape eases towards where the gap says it should be (a spring, not a jump: the magnet
             // can close the last pixels in one frame, the liquid still flows)
             {
-                const auto key = std::make_pair (std::min<const juce::Component*> (wa, wb), std::max<const juce::Component*> (wa, wb));
                 const float M = (float) juce::jmin (l.marginA, l.marginB);
                 const float gap = (float) l.distance;
                 float bulgeTarget = 0.0f, neckTarget = 0.0f;
@@ -80,14 +96,15 @@ void LiquidField::update (const std::vector<Win>& windows)
                 e.neck = gap <= 2.0f * M ? e.neck + (neckTarget - e.neck) * kn : 0.0f;
                 if (gap <= 2.0f * M) e.bulge = gap * 0.5f;          // the halves always meet exactly at the midline
                 stillEased[key] = e;
-                l.bulge = e.bulge;
-                l.neck = e.neck;
+                // drawing back: the bridge thins and breaks first, then each drop sinks into its side
+                l.awake = pose.awake * pose.awake * (3.0f - 2.0f * pose.awake);
+                l.bulge = e.bulge * juce::jmin (1.0f, l.awake / 0.45f);
+                l.neck  = e.neck  * juce::jmax (0.0f, (l.awake - 0.45f) / 0.55f);
                 l.seed = (float) ((reinterpret_cast<uintptr_t> (key.first) >> 4) % 97) * 0.37f;
             }
 
             if (l.distance <= 1)
             {
-                const auto key = std::make_pair (std::min<const juce::Component*> (wa, wb), std::max<const juce::Component*> (wa, wb));
                 auto it = touchingSince.find (key);
                 // already together when the plugin opened: no merge animation
                 const auto start = it != touchingSince.end() ? it->second : (first ? now - 60000.0 : now);
@@ -100,6 +117,7 @@ void LiquidField::update (const std::vector<Win>& windows)
 
     touchingSince = std::move (stillTouching);
     eased = std::move (stillEased);
+    poses = std::move (stillPoses);
     first = false;
 }
 
@@ -164,18 +182,19 @@ void LiquidField::paint (juce::Graphics& g, const juce::Component& w, const suit
                 // no margin (mini bar): glow inside the edge instead
                 juce::Path p2;
                 auto in = [&] (float along, float depth) { return pt (along, -depth); };
-                const auto depth = 3.0f + 8.0f * p;
+                const auto depth = (3.0f + 8.0f * p) * l.awake;
                 p2.startNewSubPath (in (mid - foot, 0.0f));
                 p2.cubicTo (in (mid - foot * 0.4f, 0.0f), in (mid - foot * 0.5f, depth), in (mid, depth));
                 p2.cubicTo (in (mid + foot * 0.5f, depth), in (mid + foot * 0.4f, 0.0f), in (mid + foot, 0.0f));
                 p2.closeSubPath();
-                g.setColour (rim.withAlpha (0.15f + 0.4f * p));
+                g.setColour (rim.withAlpha ((0.15f + 0.4f * p) * l.awake));
                 g.fillPath (p2);
                 continue;
             }
 
             const float h = juce::jmax (0.0f, l.bulge) * (l.neck > 0.0f ? 1.0f : wob);
-            if (h < 0.6f) continue;
+            if (h < 0.3f) continue;
+            const float fade = juce::jmin (1.0f, l.awake / 0.45f);    // light and rim go out as the drop sinks back
             const float skirt = foot * 1.55f;                         // where the swelling blends into my edge
             juce::Path shape, flanks;
             if (l.neck <= 0.001f)
@@ -209,11 +228,11 @@ void LiquidField::paint (juce::Graphics& g, const juce::Component& w, const suit
             {
                 const auto glowAt = pt (mid, h * 0.7f);
                 const float gr = juce::jmax (3.0f, (l.neck > 0.001f ? foot * (0.4f + 0.5f * l.neck) : foot * 0.6f));
-                g.setGradientFill (juce::ColourGradient (rim.withAlpha (0.10f + 0.18f * p), glowAt, rim.withAlpha (0.0f), glowAt.translated (gr, 0.0f), true));
+                g.setGradientFill (juce::ColourGradient (rim.withAlpha ((0.10f + 0.18f * p) * fade), glowAt, rim.withAlpha (0.0f), glowAt.translated (gr, 0.0f), true));
                 g.fillPath (shape);
             }
             // the rim, strongest while the drops reach for each other, fading as the bridge fills in
-            g.setColour (rim.withAlpha ((0.3f + 0.5f * p) * (1.0f - 0.75f * l.neck)));
+            g.setColour (rim.withAlpha ((0.3f + 0.5f * p) * (1.0f - 0.75f * l.neck) * fade));
             g.strokePath (flanks, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             continue;
         }

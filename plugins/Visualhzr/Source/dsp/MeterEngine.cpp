@@ -106,7 +106,7 @@ void MeterEngine::TruePeakDetector::prepare (int oversampling, const std::vector
 void MeterEngine::TruePeakDetector::reset() noexcept
 {
     hist.fill (0.0f);
-    pos = 0;
+    pos = heard = 0;
     g1 = g2 = 0.0f;
 }
 
@@ -118,6 +118,8 @@ float MeterEngine::TruePeakDetector::process (float x) noexcept
     pos = (pos == 0 ? taps : pos) - 1;
     hist[(size_t) pos] = x;
     hist[(size_t) (pos + taps)] = x;
+    if (heard < taps && ++heard < taps)
+        return std::abs (x);                 // what came before the first samples is not known: read only the samples
     const float* xs = hist.data() + pos;     // xs[0] newest ... xs[taps-1] oldest
     const float* c = h->data();
 
@@ -191,6 +193,11 @@ void MeterEngine::process (const float* left, const float* right, int n) noexcep
         out.truePeakMax = 0.0f;
         out.samplePeakMax = 0.0f;
         out.clipCount = 0;
+    }
+    if (gapNoted.exchange (false))
+    {
+        tpL.reset();
+        tpR.reset();
     }
 
     if (right == nullptr) right = left;

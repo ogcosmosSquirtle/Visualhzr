@@ -20,6 +20,8 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] **Avisos verdadeiros**: parte alta seguida de parte calma → o aviso "acima do alvo" sai logo. Música encostada a um lado e depois ao centro (ou parada) → o aviso de balanço sai. Um pico acima do teto → a linha de baixo continua a dizê-lo (*PEAKED AT…*) até carregares em **R**.
 - [ ] **Painéis**: arrastar pela borda de cima, redimensionar pelas bordas/canto, duplo clique para maximizar, **+** para adicionar, **x** para remover. Mudar de página e voltar: a disposição mantém-se. Fechar e reabrir o projeto: idem.
 - [ ] **Grupos**: aproximar duas janelas destacadas → laterais deformam-se como líquido, fusão ao tocar (alinhadas pelo topo); arrastar uma move o grupo; **botão descolar** (ao lado do x) afasta-a do grupo; Shift+arrastar move só uma; Alt+arrastar move sem íman. Fechar e reabrir o projeto: o grupo mantém-se.
+- [ ] **Alinhar com a mini bar por perto**: fila de janelas no topo com a mini bar logo por baixo; largar mais uma janela na ponta da fila, uns pixels ao lado → fica à altura da fila e encostada a ela, sem degrau e sem buraco. Largar a mini bar na fila, por cima ou por baixo → nunca muda de tamanho.
+- [ ] **Gotas em repouso**: deixar duas janelas perto uma da outra sem as juntar → as gotas recolhem-se em menos de 2 s e nada fica por cima dos medidores.
 - [ ] **REC**: o botão só aparece com o rato no canto superior direito do monitor; a gravar, fica só um ponto discreto.
 - [ ] **VU**: tocar um seno de 1 kHz a −18 dBFS RMS → ponteiro em 0 VU (referência −18). Mudar a referência no botão direito. Ponteiro sobe em ~0,3 s sem saltos.
 - [ ] **Janela na ponta de uma fila encostada à borda do ecrã**: largar mais uma janela na ponta (e no meio) → a fila afasta-se e ela fica nivelada, dentro do ecrã, no grupo.
@@ -52,7 +54,7 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] Bypass do plugin no DAW: continua a medir (é só um observador; o áudio não muda).
 - [ ] Silêncio > 0,5 s → "standby"; o primeiro som acorda os medidores **instantaneamente**.
 - [ ] Parar o transporte: estado "idle" (se o DAW deixar de enviar áudio). Play → reset automático do Integrated (se *auto-reset* ligado).
-- [ ] **Mini bar (M)**: abre, arrasta, encaixa no topo/base do ecrã, fica por cima de tudo; fecha a janela do plugin e a mini bar continua a funcionar. Muda o tema: a mini bar acompanha.
+- [ ] **Mini bar (M)**: abre, arrasta, encaixa no topo/base do ecrã, fica por cima de tudo; fecha a janela do plugin e a mini bar continua a funcionar. Muda o tema: a mini bar acompanha. Fechar e reabrir: no mesmo sítio, à frente das janelas destacadas.
 
 ## 5. Situações de uso real (onde aparecem os bugs)
 - [ ] **Sessão pesada**: projeto com muitas pistas/plugins; ver a carga DSP no overlay (deve ficar ≈ 0,1–0,5 %) e que o DAW não dá cliques/xruns.

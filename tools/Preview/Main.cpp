@@ -550,9 +550,9 @@ public:
                     const auto parts = juce::StringArray::fromTokens (statm.loadFileAsString(), false);
                     return parts.size() > 1 ? parts[1].getLargeIntValue() * 4096.0 / (1024.0 * 1024.0) : 0.0;
                 };
-                juce::SharedResourcePointer<suite::ThemeManager> tm;
+                juce::SharedResourcePointer<suite::ThemeManager> themes;
                 std::printf ("SOAK t=%5.0fs  %-14s page %d  ui %.2f ms/frame (worst %.1f)  frames %d  rss %.1f MB\n",
-                             (juce::Time::getMillisecondCounterHiRes() - soakEnd) / 1000.0 + soakTotal, tm->current().name.toRawUTF8(),
+                             (juce::Time::getMillisecondCounterHiRes() - soakEnd) / 1000.0 + soakTotal, themes->current().name.toRawUTF8(),
                              proc->settings.getInt (visualhzr::id::page), soakMs / juce::jmax (1, soakFrames), soakMax, soakFrames, rssMb());
                 std::fflush (stdout);
                 soakMs = 0.0; soakFrames = 0; soakMax = 0.0;
@@ -561,8 +561,8 @@ public:
                     static const char* names[] = { "Fighter Jet", "Hyperdrive", "Tower Boot", "Comic Villain", "Boi Burro", "Night Drive", "Rust", "Dolphin", "Lab Cream", "Oscilloscope" };
                     ++soakStep;
                     const auto want = juce::String (names[soakStep % 10]);
-                    for (auto& t : tm->getAllThemes())
-                        if (t.name.equalsIgnoreCase (want)) tm->setCurrent (t);
+                    for (auto& t : themes->getAllThemes())
+                        if (t.name.equalsIgnoreCase (want)) themes->setCurrent (t);
                     proc->settings.set (visualhzr::id::page, (soakStep / 10) % 2 == 0 ? 5 : 0);
                 }
                 if (juce::Time::getMillisecondCounterHiRes() > soakEnd) quit();
@@ -804,6 +804,20 @@ public:
             });
         }
 
+        if (args.contains ("--magnet-test"))
+        {
+            for (auto v : { visualhzr::ViewType::scope, visualhzr::ViewType::art, visualhzr::ViewType::vu, visualhzr::ViewType::spectrogram, visualhzr::ViewType::spectrum })
+            {
+                visualhzr::PanelSpec ps;
+                ps.kind = visualhzr::PanelKind::display;
+                ps.type = (int) v;
+                ps.rel = { 0.0f, 0.0f, 0.5f, 0.5f };
+                proc->detachPanel (ps.toVar(), { 0, 0, 200, 200 });
+            }
+            proc->setMiniBarVisible (true);
+            juce::Timer::callAfterDelay (1500, [this] { testMagnet(); quit(); });
+        }
+
         if (auto lt = arg ("--liquid-test"); lt.isNotEmpty())
         {
             // two detached monitors side by side, the gap between their bodies stepped through the given
@@ -829,7 +843,11 @@ public:
                     auto wins = proc->getFloatingWindows();
                     if (wins.size() >= 2) wins[1]->setBounds (500 + gap - m, 300 - m - 30, 300 + 2 * m, 200 + 2 * m);
                 });
-                juce::Timer::callAfterDelay (1500 + 900 * i + 700, [this, gap, out]
+                // while the drops still reach out; with --liquid-seq also every 80 ms while they draw back
+                std::vector<int> when { 400 };
+                if (args.contains ("--liquid-seq") && gaps.size() == 1) for (int k = 700; k <= 1260; k += 80) when.push_back (k);
+                for (const int ms : when)
+                juce::Timer::callAfterDelay (1500 + 900 * i + ms, [this, gap, out, ms]
                 {
                     auto wins = proc->getFloatingWindows();
                     if (wins.size() < 2) return;
@@ -842,12 +860,19 @@ public:
                         for (auto* w : wins)
                             g.drawImageAt (w->createComponentSnapshot (w->getLocalBounds(), true, 1.0f), w->getX() - all.getX(), w->getY() - all.getY());
                     }
-                    juce::FileOutputStream os (out.getChildFile ("liquid_" + juce::String (gap).paddedLeft ('0', 3) + ".png"));
+                    juce::FileOutputStream os (out.getChildFile ("liquid_" + juce::String (gap).paddedLeft ('0', 3) + (ms == 400 ? juce::String() : "_" + juce::String (ms).paddedLeft ('0', 4)) + ".png"));
                     os.setPosition (0); os.truncate();
                     juce::PNGImageFormat().writeImageToStream (canvas, os);
                 });
             }
-            juce::Timer::callAfterDelay (1500 + 900 * gaps.size() + 300, [this] { quit(); });
+            // left alone, the drops must draw back: nothing painted over the windows, nothing redrawn for them
+            juce::Timer::callAfterDelay (1500 + 900 * gaps.size() + 1500, [this, last = gaps[gaps.size() - 1].getIntValue()]
+            {
+                int moving = 0;
+                for (auto* w : proc->getFloatingWindows()) moving += proc->liquid.isAnimating (w) ? 1 : 0;
+                std::printf ("liquid-test: windows left %d px apart, 2 s later: %s\n", last, moving == 0 ? "at rest, ok" : "STILL MOVING, wrong");
+                quit();
+            });
         }
 
         if (auto fv = arg ("--float-view"); fv.isNotEmpty())
@@ -875,8 +900,9 @@ public:
         {
             // lines the detached windows up along an edge (top / bottom / left / right), prints where
             // they went; with --winset-test also saves them as a set, scatters them and loads the set back
-            const bool setTest = args.contains ("--winset-test");
-            juce::Timer::callAfterDelay (1800, [this, ar, setTest]
+            // with --reopen-test: closes everything and opens it again from the saved state
+            const bool setTest = args.contains ("--winset-test"), reopenTest = args.contains ("--reopen-test");
+            juce::Timer::callAfterDelay (1800, [this, ar, setTest, reopenTest]
             {
                 using E = visualhzr::VisualhzrProcessor::Edge;
                 auto print = [this] (const char* what)
@@ -891,12 +917,14 @@ public:
                 };
                 print ("before:");
                 proc->arrangeFloating (ar == "left" ? E::left : ar == "right" ? E::right : ar == "bottom" ? E::bottom : E::top);
-                juce::Timer::callAfterDelay (600, [this, print, setTest]
+                juce::Timer::callAfterDelay (600, [this, print, setTest, reopenTest]
                 {
                     print ("after arranging:");
+                    if (reopenTest) { testReopening(); return; }
                     if (! setTest) return;
                     proc->saveWindowSet ("preview test set");
                     for (auto* w : proc->getFloatingWindows()) w->setTopLeftPosition (w->getX() + 200, w->getY() + 150);
+                    if (proc->isMiniBarVisible()) proc->getFloatingWindows().back()->setTopLeftPosition (500, 20);   // where a row on top will land
                     proc->loadWindowSet ("preview test set");
                     print ("after scattering and loading the set back:");
                     std::printf ("sets: %s\n", proc->getWindowSetNames().joinIntoString (" | ").toRawUTF8());
@@ -1050,6 +1078,300 @@ public:
     }
 
 private:
+    /** The magnet: a window dropped around its place (anywhere within the magnet's reach) at the end of a row or a
+        column must end glued to it and level with it - whatever else is close by: the mini bar, another window. */
+    void testMagnet()
+    {
+        using visualhzr::WindowGroupDrag;
+        using R = juce::Rectangle<int>;
+        using P = juce::Point<int>;
+        const int m = visualhzr::FloatingPanel::margin;
+        const auto wins = proc->getFloatingWindows();                 // five displays and, last, the mini bar
+        if (wins.size() != 6) { std::printf ("magnet-test: windows missing\n"); return; }
+        auto* mini = proc->getMiniBar();
+        auto* D = wins[3];
+        auto* L = wins[4];
+        auto place = [m, mini] (juce::Component* w, R body) { w->setBounds (w == mini ? body : body.expanded (m)); };
+        auto bodyOf = [] (juce::Component* w) { return WindowGroupDrag::bodyOf (*w); };
+        auto finish = [&] { for (auto* w : wins) visualhzr::WindowGlider::cancel (w, true); };
+        auto away = [&] { place (mini, { 40, 930, 620, 64 }); place (L, { 1300, 780, 250, 200 }); place (D, { 1340, 560, 250, 200 }); };
+        auto row = [&] (int x, int y) { for (int i = 0; i < 3; ++i) place (wins[(size_t) i], { x + 300 * i, y, 300, 200 }); };
+        auto column = [&] (int x, int y) { for (int i = 0; i < 3; ++i) place (wins[(size_t) i], { x, y + 180 * i, 300, 180 }); };
+
+        int failures = 0;
+        // drops `who` (with `with`, if any, glued to it) around `slot`; `want` says, for how far off it was dropped,
+        // whether it ended where it must.  Nobody else moves, unless it is slotted in between two others.
+        using Want = std::function<bool (P)>;
+        auto sweep = [&] (const char* what, std::function<void()> layout, juce::Component* who, R slot, Want want,
+                          P from, juce::Component* with = nullptr, R withSlot = {}, bool othersMove = false)
+        {
+            int wrong = 0, total = 0;
+            juce::String first;
+            for (int ox : { -13, -9, -5, -2, 0, 2, 5, 9, 13 })
+                for (int oy : { -13, -9, -5, -2, 0, 2, 5, 9, 13 })
+                {
+                    away();
+                    layout();
+                    std::vector<R> before;
+                    place (who, slot + from);
+                    if (with != nullptr) place (with, withSlot + from);
+                    for (auto* w : wins) before.push_back (w->getBounds());
+                    WindowGroupDrag d;
+                    const auto grab = bodyOf (who).getCentre();
+                    d.begin (*who, wins, grab, false);
+                    const P to (ox - from.x, oy - from.y);
+                    for (int i = 1; i <= 6; ++i) d.drag (grab + to * i / 6);
+                    d.end();
+                    finish();
+                    bool ok = want ({ ox, oy });
+                    for (size_t i = 0; i < wins.size(); ++i)
+                        if (wins[i] != who && wins[i] != with && ! othersMove) ok = ok && wins[i]->getBounds() == before[i];
+                    ++total;
+                    if (! ok && wrong++ == 0) first << "e.g. dropped " << ox << "," << oy << " off: ended at " << bodyOf (who).toString();
+                }
+            failures += wrong;
+            std::printf ("%-64s %s\n", what, wrong == 0 ? ("ok   (" + juce::String (total) + " drops)").toRawUTF8()
+                                                         : ("FAIL " + juce::String (wrong) + " of " + juce::String (total) + ", " + first).toRawUTF8());
+        };
+        auto is = [&] (juce::Component* w, R r) -> Want { return [&bodyOf, w, r] (P) { return bodyOf (w) == r; }; };
+        // two places it could go to: `r` when it was dropped nearer to it (5 px or less off), else the other one will do as
+        // well - but nothing in between
+        auto isOr = [&] (juce::Component* w, R r, R other) -> Want
+        {
+            return [&bodyOf, w, r, other] (P off)
+            {
+                const auto far = [off, r] (R to) { return std::abs (r.getX() + off.x - to.getX()) + std::abs (r.getY() + off.y - to.getY()); };
+                const bool nearer = std::abs (off.x) <= 5 && std::abs (off.y) <= 5 && far (r) < far (other);
+                return bodyOf (w) == r || (! nearer && bodyOf (w) == other);
+            };
+        };
+        const R atLeft (150, 300, 250, 220), atRight (1300, 300, 250, 220);
+        const auto leftDone = is (D, atLeft.withHeight (200)), rightDone = is (D, atRight.withHeight (200));
+
+        sweep ("left end of a row, nothing near:",                      [&] { row (400, 300); }, D, atLeft, leftDone, { -80, 60 });
+        sweep ("left end, mini bar 8 px under the row:",                [&] { row (400, 300); place (mini, { 396, 508, 620, 64 }); }, D, atLeft, leftDone, { -80, 0 });
+        sweep ("right end, mini bar 8 px under the row:",               [&] { row (400, 300); place (mini, { 684, 508, 620, 64 }); }, D, atRight, rightDone, { 40, -80 });
+        sweep ("left end, mini bar 8 px over the row:",                 [&] { row (400, 300); place (mini, { 396, 228, 620, 64 }); }, D, atLeft, leftDone, { -80, 60 });
+        sweep ("left end, mini bar glued under the row:",               [&] { row (400, 300); place (mini, { 400, 500, 620, 64 }); }, D, atLeft, leftDone, { -80, 0 });
+        sweep ("left end, mini bar glued under it, 30 px further out:", [&] { row (400, 300); place (mini, { 370, 500, 620, 64 }); }, D, atLeft, leftDone, { -80, 0 });
+        sweep ("left end, mini bar under all of its place, 12 px further out:", [&] { row (400, 300); place (mini, { 138, 500, 620, 64 }); }, D, { 150, 300, 250, 200 },
+               [&] (P off) { const auto b = bodyOf (D); return b == R (150, 300, 250, 200) || (off.x < -9 && b == R (138, 300, 250, 200)); }, { -80, -60 });
+        sweep ("left end of a row at the top, mini bar under it:",      [&] { row (400, 0); place (mini, { 396, 208, 620, 64 }); }, D, atLeft.withY (0), is (D, { 150, 0, 250, 200 }), { -80, 60 });
+        sweep ("just out of the row's reach, by the mini bar under it:", [&] { row (400, 0); place (mini, { 396, 208, 620, 64 }); }, D, { 134, 20, 250, 220 },
+               [&] (P off) { return bodyOf (D) == (off.x >= 2 ? R (150, 0, 250, 200) : R (134 + off.x, 20 + off.y, 250, 220)); }, { -80, 60 });
+        sweep ("right end, another window 10 px under its place:",      [&] { row (400, 300); place (L, { 1310, 510, 250, 200 }); }, D, atRight,
+               isOr (D, atRight.withHeight (200), { 1310, 290, 250, 220 }), { 40, -80 });
+        sweep ("left end of a row standing on a wide window:",          [&] { row (400, 300); place (L, { 100, 500, 1200, 150 }); }, D, atLeft, leftDone, { -60, -80 });
+        sweep ("under a column, mini bar 8 px beside its place:",       [&] { column (200, 100); place (mini, { 508, 646, 620, 64 }); }, D, { 200, 640, 300, 220 }, is (D, { 200, 640, 300, 220 }), { 0, 60 });
+        sweep ("under a column on the edge, mini bar beside its place:", [&] { column (0, 100); place (mini, { 308, 646, 620, 64 }); }, D, { 0, 640, 300, 220 }, is (D, { 0, 640, 300, 220 }), { 0, 60 });
+        sweep ("over a column, another window 10 px beside its place:", [&] { column (200, 300); place (L, { 510, 90, 250, 200 }); }, D, { 200, 80, 300, 220 },
+               isOr (D, { 200, 80, 300, 220 }, { 210, 90, 300, 200 }), { -100, -40 });
+        sweep ("into the corner between a row and a column:",
+               [&] { place (wins[0], { 400, 100, 300, 200 }); place (wins[1], { 700, 100, 300, 200 }); place (wins[2], { 400, 300, 300, 200 }); },
+               D, { 700, 300, 250, 220 }, [&] (P) { const auto b = bodyOf (D); return b.getPosition() == P (700, 300) && (b.getWidth() == 300 || b.getHeight() == 200); }, { 60, 80 });
+        sweep ("a low window over a row, its middle over a seam:",      [&] { row (400, 300); }, D, { 575, 220, 250, 80 },
+               [&] (P) { const auto b = bodyOf (D); return b == R (400, 220, 300, 80) || b == R (700, 220, 300, 80); }, { 0, -60 });
+
+        sweep ("over a row, 8 px short of room under the screen's edge:", [&] { row (400, 212); }, D, { 400, 0, 250, 220 },
+               [&] (P off) { return bodyOf (D) == (off.y <= 6 ? R (400, 0, 300, 212) : R (400 + off.x, off.y, 250, 220)); }, { -60, 20 });
+
+        // the mini bar keeps its size, and lines up only when it is nearly there already
+        sweep ("mini bar under a row:",                                 [&] { row (400, 300); }, mini, { 400, 500, 620, 64 }, is (mini, { 400, 500, 620, 64 }), { -30, 80 });
+        sweep ("mini bar over a row:",                                  [&] { row (400, 300); }, mini, { 400, 236, 620, 64 }, is (mini, { 400, 236, 620, 64 }), { -30, -80 });
+        sweep ("mini bar under the middle of a row:",                   [&] { row (400, 300); }, mini, { 540, 500, 620, 64 }, [&] (P off) { return bodyOf (mini) == R (540 + off.x, 500, 620, 64); }, { 0, 80 });
+        sweep ("mini bar under a row, another window 10 px beside it:", [&] { row (400, 300); place (L, { 1030, 506, 250, 150 }); }, mini, { 400, 500, 620, 64 }, is (mini, { 400, 500, 620, 64 }), { -30, 80 });
+        sweep ("a window under the right half of the mini bar:",        [&] { row (40, 40); place (mini, { 400, 500, 620, 64 }); }, D, { 760, 564, 250, 220 },
+               [&] (P off) { return bodyOf (D) == R (760 + off.x, 564, 250, 220); }, { 0, 60 });
+        sweep ("mini bar between two windows, one over the other:",
+               [&] { place (wins[0], { 400, 200, 620, 200 }); place (wins[1], { 400, 400, 620, 200 }); place (wins[2], { 1200, 40, 300, 200 }); }, mini, { 400, 368, 620, 64 },
+               [&] (P) { const auto b = bodyOf (mini); return b.getWidth() == 620 && b.getHeight() == 64 && b.getX() == 400 && bodyOf (wins[0]).getBottom() == b.getY() && bodyOf (wins[1]).getY() == b.getBottom(); },
+               { -500, 0 }, nullptr, {}, true);
+        sweep ("mini bar into a row, between two windows:",             [&] { row (400, 300); }, mini, { 390, 368, 620, 64 },
+               [&] (P) { const auto b = bodyOf (mini); return b.getWidth() == 620 && b.getHeight() == 64 && b.getY() == 300 && bodyOf (wins[0]).getRight() == b.getX() && bodyOf (wins[1]).getX() == b.getRight(); },
+               { 0, 260 }, nullptr, {}, true);
+
+        // two glued windows, held by the one next to the row or by the other one: they line up and keep their size
+        for (const bool nearOne : { true, false })
+        {
+            const R a (100, 300, 150, 220), b (250, 300, 150, 220);
+            sweep (nearOne ? "a pair at the left end, held by the near one:" : "a pair at the left end, held by the far one:",
+                   [&] { row (400, 300); place (mini, { 396, 508, 620, 64 }); }, nearOne ? L : D, nearOne ? b : a,
+                   [&, a, b] (P) { return bodyOf (D) == a && bodyOf (L) == b; }, { -60, -80 }, nearOne ? D : L, nearOne ? a : b);
+            const R c (400, 500, 150, 220), e (550, 500, 150, 220);
+            sweep (nearOne ? "a pair under a row, held by the first:" : "a pair under a row, held by the second:",
+                   [&] { row (400, 300); }, nearOne ? D : L, nearOne ? c : e,
+                   [&, c, e] (P) { return bodyOf (D) == c && bodyOf (L) == e; }, { -60, 80 }, nearOne ? L : D, nearOne ? e : c);
+        }
+
+        // resizing one window alone (Shift or Ctrl): its edge goes level with the windows it is glued to
+        {
+            int wrong = 0;
+            place (wins[0], { 60, 508, 200, 150 });                                                             // its top is 8 px under the row's foot
+            place (wins[1], { 400, 300, 300, 200 }); place (wins[2], { 700, 300, 300, 200 }); place (D, { 1000, 300, 250, 260 });
+            for (int k = -13; k <= 13; ++k)
+                wrong += WindowGroupDrag::snapResize (R (1000, 300, 250, 200 + k).expanded (m), 8, *D, wins).reduced (m).getBottom() == 500 ? 0 : 1;
+            failures += wrong;
+            std::printf ("%-64s %s\n", "resized alone in a row, another edge 8 px away:", wrong == 0 ? "ok   (27 sizes)" : ("FAIL " + juce::String (wrong) + " of 27").toRawUTF8());
+        }
+        // drawn at random (always the same draw): a row or a column of three, the mini bar and another window somewhere
+        // around it, a window dropped along one of its sides.  Wherever it ends: on the screen, covering nobody it did
+        // not already cover, in line with a window it is glued to (if there was a free place in line with one), nobody
+        // else pushed aside, and no small hole left to a window beside it because the mini bar held it
+        {
+            juce::Random rnd (20261224);
+            auto between = [&rnd] (int lo, int hi) { return lo + rnd.nextInt (hi - lo + 1); };
+            const auto scr = WindowGroupDrag::screenArea ({ 0, 0, 100, 100 });
+            const int total = 4000;
+            int out = 0, covering = 0, crooked = 0, pushed = 0, holes = 0, joined = 0, inserted = 0;
+            juce::StringArray examples;
+            for (int n = 0; n < total; ++n)
+            {
+                const bool asRow = rnd.nextBool();
+                R u;
+                {
+                    int x = between (0, 3) == 0 ? 0 : between (0, 700), y = between (0, 2) == 0 ? 0 : between (0, 350);
+                    const int across = asRow ? between (120, 260) : between (150, 320);
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        const R r (x, y, asRow ? between (150, 280) : across, asRow ? across : between (120, 200));
+                        place (wins[(size_t) i], r);
+                        u = u.isEmpty() ? r : u.getUnion (r);
+                        (asRow ? x : y) += asRow ? r.getWidth() : r.getHeight();
+                    }
+                }
+                // the other window and the mini bar: next to the group, a few pixels off, or away from it
+                std::vector<R> taken { u };
+                auto somewhere = [&] (juce::Component* w, int wd, int ht)
+                {
+                    for (int tries = 0; tries < 60; ++tries)
+                    {
+                        const auto& t = taken[(size_t) rnd.nextInt ((int) taken.size())];
+                        const int g = between (0, 3) == 0 ? 0 : between (1, 24), k = between (0, 4);
+                        const R r = k == 0 ? R (t.getX() + between (-60, 60), t.getBottom() + g, wd, ht)
+                                  : k == 1 ? R (t.getX() + between (-60, 60), t.getY() - ht - g, wd, ht)
+                                  : k == 2 ? R (t.getRight() + g, t.getY() + between (-60, 60), wd, ht)
+                                  : k == 3 ? R (t.getX() - wd - g, t.getY() + between (-60, 60), wd, ht)
+                                           : R (between (0, scr.getRight() - wd), between (0, scr.getBottom() - ht), wd, ht);
+                        if (! scr.contains (r) || std::any_of (taken.begin(), taken.end(), [r] (R x) { return x.intersects (r); })) continue;
+                        place (w, r);
+                        taken.push_back (r);
+                        return true;
+                    }
+                    return false;
+                };
+                if (! somewhere (mini, 620, 64) || ! somewhere (L, between (150, 300), between (120, 240))) continue;
+
+                const auto side = bodyOf (wins[(size_t) between (0, 4) == 4 ? 4 : (size_t) between (0, 2)]);
+                const int wd = between (150, 320), ht = between (100, 260), k = between (0, 3);
+                const P to = k == 0 ? P (side.getRight() + between (-16, 16), side.getY() + between (-ht / 2, side.getHeight() / 2))
+                           : k == 1 ? P (side.getX() - wd + between (-16, 16), side.getY() + between (-ht / 2, side.getHeight() / 2))
+                           : k == 2 ? P (side.getX() + between (-wd / 2, side.getWidth() / 2), side.getBottom() + between (-16, 16))
+                                    : P (side.getX() + between (-wd / 2, side.getWidth() / 2), side.getY() - ht + between (-16, 16));
+                place (D, { between (0, scr.getRight() - wd), between (0, scr.getBottom() - ht), wd, ht });
+                std::vector<R> before;
+                for (auto* w : wins) before.push_back (bodyOf (w));
+                WindowGroupDrag d;
+                const auto b0 = bodyOf (D);
+                d.begin (*D, wins, b0.getCentre(), true);
+                for (int i = 1; i <= 5; ++i) d.drag (b0.getCentre() + (to - b0.getPosition()) * i / 5);
+                const bool slotted = d.isInserting();
+                d.end();
+                finish();
+
+                const auto b = bodyOf (D);
+                const R raw = R (to.x, to.y, wd, ht).constrainedWithin (scr);
+                bool cover = false, glued = false, line = false, others = false, better = false, onDisplay = false, hole = false;
+                auto isFree = [&] (R r)
+                {
+                    bool f = scr.contains (r);
+                    for (size_t i = 0; i < wins.size(); ++i) f = f && (wins[i] == D || ! before[i].reduced (1).intersects (r.reduced (1)));
+                    return f;
+                };
+                for (size_t i = 0; i < wins.size(); ++i)
+                {
+                    if (wins[i] == D) continue;
+                    const auto o = bodyOf (wins[i]);
+                    others = others || o != before[i];
+                    cover = cover || (! slotted && o.reduced (1).intersects (b.reduced (1)) && ! before[i].reduced (1).intersects (raw.reduced (1)));
+                    const int v = juce::jmin (b.getBottom(), o.getBottom()) - juce::jmax (b.getY(), o.getY());
+                    const int h = juce::jmin (b.getRight(), o.getRight()) - juce::jmax (b.getX(), o.getX());
+                    if (wins[i] != mini)                                                         // a hole up to the magnet's reach, side by side
+                    {
+                        const int g = juce::jmax (b.getX() - o.getRight(), o.getX() - b.getRight());
+                        const R there = o.getX() > b.getX() ? b.withRightX (o.getX()).withY (o.getY()) : b.withX (o.getRight()).withY (o.getY());
+                        hole = hole || (g > 2 && g < 10 && std::abs (b.getY() - o.getY()) < 5 && isFree (there));
+                    }
+                    const bool beside = v > 4 && (std::abs (b.getRight() - o.getX()) <= 2 || std::abs (o.getRight() - b.getX()) <= 2);
+                    const bool stacked = h > 4 && (std::abs (b.getBottom() - o.getY()) <= 2 || std::abs (o.getBottom() - b.getY()) <= 2);
+                    const int whole = beside ? juce::jmin (b.getHeight(), o.getHeight()) : juce::jmin (b.getWidth(), o.getWidth());
+                    if ((! beside && ! stacked) || (beside ? v : h) < whole / 3) continue;     // (a corner that happens to be near)
+                    glued = true;
+                    onDisplay = onDisplay || wins[i] != mini;
+                    line = line || (beside && b.getY() == o.getY()) || (stacked && b.getX() == o.getX());
+                    // was there a free place in line with it?  (under or over the mini bar a window hangs where it was put)
+                    if (wins[i] != mini)
+                        better = better || (beside ? isFree (b.withY (o.getY()).withHeight (o.getHeight())) || isFree (b.withY (o.getY()))
+                                                   : isFree (b.withX (o.getX()).withWidth (o.getWidth())));
+                }
+                joined += glued ? 1 : 0;
+                inserted += slotted ? 1 : 0;
+                juce::String bad;
+                if (! scr.contains (b))                  { ++out;      bad << "off the screen; "; }
+                if (cover)                               { ++covering; bad << "covers another; "; }
+                if (glued && ! line && better)           { ++crooked;  bad << "out of line; "; }
+                if (others && ! slotted)                 { ++pushed;   bad << "pushed another; "; }
+                if (hole && glued && ! onDisplay)        { ++holes;    bad << "held by the mini bar, a hole left to the window beside it; "; }
+                if (bad.isNotEmpty() && examples.size() < 6)
+                    examples.add (bad + "dropped at " + raw.toString() + ", ended at " + b.toString() + "; windows " + before[0].toString() + " | " + before[1].toString() + " | " + before[2].toString()
+                                  + " | other " + before[4].toString() + " | bar " + before[5].toString());
+            }
+            const int wrong = out + covering + crooked + pushed + holes;
+            failures += wrong;
+            std::printf ("%-64s %s (%d joined, %d slotted in; off the screen %d, covering %d, out of line %d, pushed %d, holes %d)\n", "4000 drops drawn at random:",
+                         wrong == 0 ? "ok  " : "FAIL", joined, inserted, out, covering, crooked, pushed, holes);
+            for (auto& e : examples) std::printf ("    %s\n", e.toRawUTF8());
+        }
+        std::printf ("magnet-test: %s\n", failures == 0 ? "all ok" : (juce::String (failures) + " wrong").toRawUTF8());
+        std::fflush (stdout);
+    }
+
+    /** Opens a second instance from what the first one saves: every window must come back where it was,
+        and the mini bar must not end up behind the others. */
+    void testReopening()
+    {
+        juce::MemoryBlock state;
+        proc->getStateInformation (state);
+        reopened = std::make_unique<visualhzr::VisualhzrProcessor>();
+        reopened->setStateInformation (state.getData(), (int) state.getSize());
+        juce::Timer::callAfterDelay (700, [this]
+        {
+            using G = visualhzr::WindowGroupDrag;
+            const auto was = proc->getFloatingWindows(), now = reopened->getFloatingWindows();
+            int wrong = was.size() == now.size() ? 0 : 1;
+            std::printf ("after closing and opening again (%d windows, %d before):\n", (int) now.size(), (int) was.size());
+            for (size_t i = 0; i < juce::jmin (was.size(), now.size()); ++i)
+            {
+                const auto a = G::bodyOf (*was[i]), b = G::bodyOf (*now[i]);
+                if (a != b) ++wrong;
+                std::printf ("  %-14s x %5d  y %5d  w %4d  h %4d   %s\n", now[i]->getName().toRawUTF8(), b.getX(), b.getY(), b.getWidth(), b.getHeight(),
+                             a == b ? "ok" : ("WRONG, it was at " + a.toString()).toRawUTF8());
+            }
+            // front to back: the mini bar (the last of the list) above every other window of its instance
+            if (reopened->isMiniBarVisible())
+            {
+                auto& desk = juce::Desktop::getInstance();
+                auto depth = [&desk] (juce::Component* c) { for (int i = 0; i < desk.getNumComponents(); ++i) if (desk.getComponent (i) == c) return i; return -1; };
+                bool front = true;
+                for (auto* w : now) front = front && depth (w) <= depth (now.back());
+                if (! front) ++wrong;
+                std::printf ("  the mini bar is %s\n", front ? "in front: ok" : "BEHIND the other windows: WRONG");
+            }
+            std::printf ("reopen-test: %s\n", wrong == 0 ? "all ok" : (juce::String (wrong) + " wrong").toRawUTF8());
+            std::fflush (stdout);
+            reopened.reset();
+        });
+    }
+
     static void save (const juce::Image& img, const juce::String& path)
     {
         juce::File f (juce::File::getCurrentWorkingDirectory().getChildFile (path));
@@ -1060,7 +1382,7 @@ private:
 
     juce::StringArray args;
     ProgrammeSignal signal;
-    std::unique_ptr<visualhzr::VisualhzrProcessor> proc;
+    std::unique_ptr<visualhzr::VisualhzrProcessor> proc, reopened;
     std::unique_ptr<AudioPump> pump;
     std::unique_ptr<juce::DocumentWindow> window;
     std::unique_ptr<juce::AudioProcessorEditor> editor;

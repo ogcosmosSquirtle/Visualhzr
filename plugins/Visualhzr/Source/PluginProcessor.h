@@ -36,6 +36,7 @@ public:
     //==========================================================================
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
+    void reset() override { engine.noteGap(); }     // the host stopped the stream: what comes next is another passage
     bool isBusesLayoutSupported (const BusesLayout&) const override;
 
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
@@ -92,6 +93,7 @@ public:
     void dockPanel (juce::Component* floatingWindow);   // back into the current page
     void saveFloating();
     void restoreFloating();
+    void restoreWindows();                              // the detached windows and the mini bar, as they were
 
     /** One click: every detached window lined up, as one group, along an edge of the screen they
         are on (a row along the top or bottom, a column down a side), in the order they are in now. */

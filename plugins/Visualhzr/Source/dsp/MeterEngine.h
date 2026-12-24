@@ -66,6 +66,10 @@ public:
     void requestReset() noexcept           { resetRequested.store (true); }
     void requestTruePeakReset() noexcept   { tpResetRequested.store (true); }
 
+    /** Any thread: the next block does not continue the last one (the stream stopped in between),
+        so the jump between the two is not part of the sound and is not read as a peak. */
+    void noteGap() noexcept                { gapNoted.store (true); }
+
     double getSampleRate() const noexcept  { return fs; }
 
     //==========================================================================
@@ -115,7 +119,9 @@ private:
         the signal is interpolated on a uniform grid of `os` points per sample (8 at 44.1/48 kHz,
         4 at 88.2/96 kHz, 2 above) by a Kaiser-windowed sinc that is flat to ~20 kHz, and every
         local maximum of the grid is refined with a parabola (the peak between grid points).
-        Measured against a 64x reference: within a few hundredths of a dB, never over-reading. */
+        Measured against a 64x reference: within a few hundredths of a dB, never over-reading.
+        After a reset it interpolates only once its window is full of samples it has really heard:
+        starting in the middle of a sound is not a jump from silence (that read up to 1.1 dB over). */
     struct TruePeakDetector
     {
         void prepare (int oversampling, const std::vector<float>& coeffs, int tapsPerPhase);
@@ -123,6 +129,7 @@ private:
         void reset() noexcept;
 
         int os = 1, taps = 1, pos = 0;
+        int heard = 0;                      // samples since the reset, up to taps
         const std::vector<float>* h = nullptr;    // h[q * taps + j]: point q/os after the centre sample, tap j (0 = newest)
         std::array<float, 64> hist {};      // 2 * taps (mirrored for contiguous reads)
         float g1 = 0.0f, g2 = 0.0f;         // the last two grid points, in time order
@@ -173,7 +180,7 @@ private:
     // silence detection
     int silentSamples = 0;
 
-    std::atomic<bool> resetRequested { false }, tpResetRequested { false };
+    std::atomic<bool> resetRequested { false }, tpResetRequested { false }, gapNoted { false };
 };
 
 } // namespace visualhzr

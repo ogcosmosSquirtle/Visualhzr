@@ -180,7 +180,9 @@ struct SystemAudioCapture::Impl
         const int frameBytes = fmt->nBlockAlign;
         const double rate = (double) fmt->nSamplesPerSec;
 
-        const REFERENCE_TIME bufferDuration = 200000;   // 20 ms
+        // Room for one second of sound. This is not a delay (every packet is read as soon as it arrives):
+        // it only means that nothing is lost when a busy computer wakes this thread late.
+        const REFERENCE_TIME bufferDuration = 10000000;
         hr = client->Initialize (AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, bufferDuration, 0, fmt, nullptr);
         if (FAILED (hr)) { setStatus (hresultText ("Starting loopback capture", hr)); cleanup(); return; }
 
