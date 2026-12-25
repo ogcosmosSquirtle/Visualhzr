@@ -596,16 +596,24 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
 void ArtDisplay::fillMenu (juce::PopupMenu& m)
 {
     addToggle (m, "Animate the background behind the panels too", id::sceneAnim);
-    if (suite::scene::worldOf (theme().artKind()))
+    if (const auto world = suite::scene::worldOf (theme().artKind()))
     {
-        m.addItem ("TEST: draw this scene with the graphics card (until the program closes)", true, suite::gpu::worldsByCard.load(),
-                   [] { suite::gpu::worldsByCard = ! suite::gpu::worldsByCard.load(); });
-        if (GraphicsCard::list().size() > 1)
+        const int w = (int) *world;
+        const bool on = Art3D::enabled() && Art3D::chosen (w);
+        m.addItem ("Draw this scene in 3D (graphics card)", true, on, [w, on]
         {
-            // choosing a card is asking for it: the test goes on with it
+            if (! on && ! Art3D::enabled()) Art3D::enable (true);
+            Art3D::choose (w, ! on);
+        });
+        if (on && Art3D::isTooSlowAt (inner.getWidth() * inner.getHeight()))
+            m.addItem ("(not at this size: the graphics card is too slow for it)", false, false, [] {});
+        else if (on && card != nullptr && card->status().state == suite::gpu::SceneRenderer::Status::State::unavailable)
+            m.addItem ("(not possible here: " + card->status().why + ")", false, false, [] {});
+        if (on && GraphicsCard::list().size() > 1)
+        {
             juce::PopupMenu which;
             const auto now = GraphicsCard::chosen();
-            const auto pick = [] (const juce::String& name) { return [name] { GraphicsCard::choose (name); suite::gpu::worldsByCard = true; }; };
+            const auto pick = [w] (const juce::String& name) { return [w, name] { GraphicsCard::choose (name); Art3D::choose (w, true); }; };     // (another card: tried again at every size)
             which.addItem (GraphicsCard::automatic(), true, ! GraphicsCard::list().contains (now), pick ({}));
             for (auto& name : GraphicsCard::list()) which.addItem (name, true, name == now, pick (name));
             m.addSubMenu ("Graphics card", which);
@@ -668,15 +676,26 @@ suite::scene::Stage::Job ArtDisplay::makeJob()
             j.overlayAt = { pixels.getX() - juce::roundToInt (corner.x), pixels.getY() - juce::roundToInt (corner.y) };
         }
     }
-    const bool byCard = world.has_value() && suite::gpu::worldsByCard.load();
+    using S = suite::gpu::SceneRenderer::Status::State;
+    if (card != nullptr)
+    {
+        const auto now = card->status();
+        if (now.state == S::unavailable && now.tooSlow) Art3D::tooSlowAt (across * down);
+        if (now.state == S::unavailable || now.pictures > 60) cardStarting.reset();
+    }
+    const bool byCard = world.has_value() && Art3D::on (*world, across * down);
     const auto wanted = byCard ? GraphicsCard::chosen() : juce::String();
     if (byCard != (card != nullptr) || wanted != cardWanted || j.kind != cardKind)
     {
         // (one that gave up on another scene - out of memory, a driver that was reset - is asked again)
-        const bool gaveUp = card != nullptr && card->status().state == suite::gpu::SceneRenderer::Status::State::unavailable;
-        if (byCard != (card != nullptr) || wanted != cardWanted || gaveUp) card = byCard ? std::make_shared<suite::gpu::SceneRenderer> (wanted) : nullptr;
+        const bool gaveUp = card != nullptr && card->status().state == S::unavailable;
+        if (byCard != (card != nullptr) || wanted != cardWanted || gaveUp)
+        {
+            cardStarting.reset();
+            if (byCard) cardStarting = std::make_unique<Art3D::Starting>();
+            card = byCard ? std::make_shared<suite::gpu::SceneRenderer> (wanted) : nullptr;
+        }
         cardWanted = wanted; cardKind = j.kind;
-        cardSince = juce::Time::getMillisecondCounterHiRes();
     }
     j.card = card;
     // (while the animals walk to the windows next to this one, a point of the scene is a point of the screen)
@@ -805,20 +824,19 @@ void ArtDisplay::adapt (float ms, float fixed)
     }
 }
 
-/** The test's own figures: which card, how long a picture takes.  Shown for a few seconds, then while the mouse is over. */
+/** With the performance overlay (D): which card draws the scene, how long a picture takes. */
 void ArtDisplay::paintCardStatus (juce::Graphics& g, juce::Rectangle<float> r)
 {
     using S = suite::gpu::SceneRenderer::Status::State;
     const auto s = card->status();
-    if (s.state == S::running && ! isMouseOver (true) && juce::Time::getMillisecondCounterHiRes() - cardSince > 12000.0) return;
     const auto& t = theme();
     const auto f = suite::mono (smallText());
     const auto figures = juce::String (s.ms, 1) + " ms  detail " + juce::String (juce::roundToInt (s.detail * 100.0f)) + "%";
     const auto name = GraphicsCard::shortName (s.card);
     auto line = r.reduced (8.0f, 0.0f).withTrimmedTop (24.0f).withHeight (18.0f);
-    const auto text = s.state == S::starting ? suite::draw::fitting (f, { "GPU TEST: starting the graphics card...", "GPU TEST: starting" }, line.getWidth() - 12.0f)
-                    : s.state == S::running  ? suite::draw::fitting (f, { "GPU TEST  " + s.card + "  " + figures, "GPU TEST  " + name + "  " + figures, name + "  " + juce::String (s.ms, 1) + " ms", name, figures }, line.getWidth() - 12.0f)
-                                             : suite::draw::fitting (f, { "GPU TEST not possible: " + s.why, "GPU TEST not possible here", "GPU TEST: no" }, line.getWidth() - 12.0f);
+    const auto text = s.state == S::starting ? suite::draw::fitting (f, { "3D: starting the graphics card...", "3D: starting" }, line.getWidth() - 12.0f)
+                    : s.state == S::running  ? suite::draw::fitting (f, { "3D  " + s.card + "  " + figures, "3D  " + name + "  " + figures, name + "  " + juce::String (s.ms, 1) + " ms", name, figures }, line.getWidth() - 12.0f)
+                                             : suite::draw::fitting (f, { "3D not possible: " + s.why, "3D not possible here", "3D: no" }, line.getWidth() - 12.0f);
     if (text.isEmpty()) return;
     const auto plate = line.withWidth (juce::GlyphArrangement::getStringWidth (f, text) + 12.0f);
     suite::draw::plate (g, plate, t);
@@ -831,7 +849,7 @@ void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
     if (pictureReady())                  // (else: the first one of this theme is on its way)
         suite::draw::blit (g, stage->latest(), pictureArea, *this);          // at another size: stretched until the next one
-    if (card != nullptr) paintCardStatus (g, r);
+    if (card != nullptr && settings.getBool (id::diag)) paintCardStatus (g, r);
 }
 
 //==============================================================================

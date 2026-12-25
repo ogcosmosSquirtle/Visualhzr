@@ -13,6 +13,9 @@
  #include <windows.h>
  #include "gui/GpuDirect3D.h"
 #else
+ #include <cerrno>
+ #include <csignal>
+ #include <unistd.h>
  #include "gui/GpuOpenGL.h"
 #endif
 
@@ -130,6 +133,29 @@ static void setReport (const juce::String& s)   { const juce::ScopedLock sl (rep
 juce::Image SceneRenderer::latest (World w) const            { const juce::ScopedLock sl (impl->lock); return impl->shownWorld == w ? impl->shown : juce::Image(); }
 SceneRenderer::Status SceneRenderer::status() const           { const juce::ScopedLock sl (impl->lock); return impl->status; }
 
+juce::int64 thisProcess()
+{
+   #if JUCE_WINDOWS
+    return (juce::int64) GetCurrentProcessId();
+   #else
+    return (juce::int64) getpid();
+   #endif
+}
+
+bool processRuns (juce::int64 process)
+{
+    if (process <= 0) return false;
+   #if JUCE_WINDOWS
+    const auto h = OpenProcess (SYNCHRONIZE, FALSE, (DWORD) process);
+    if (h == nullptr) return GetLastError() == ERROR_ACCESS_DENIED;
+    const bool runs = WaitForSingleObject (h, 0) == WAIT_TIMEOUT;
+    CloseHandle (h);
+    return runs;
+   #else
+    return kill ((pid_t) process, 0) == 0 || errno == EPERM;
+   #endif
+}
+
 juce::StringArray cards()
 {
     juce::StringArray names;
@@ -140,9 +166,10 @@ juce::StringArray cards()
 /** How finely a card draws: as finely as the time for one picture allows, at any size, from the first picture on. */
 struct Detail
 {
-    static constexpr float least = 0.34f, most = 2.0f, mostPoints = 3.2e6f;
+    static constexpr float least = 0.34f, most = 1.6f, mostPoints = 3.2e6f;
     static constexpr float shown = 0.18f;       // a point shown (glow, film, the way back into memory) against a point of the world
-    float budget = 6.5f;                        // ms a picture: a screen of 70 pictures a second gives 14, and its windows need the card too
+    float budget = 5.0f;                        // ms a picture: a screen of 70 pictures a second gives 14, and everybody else's windows need the card too
+    static constexpr float tooMuch = 13.0f;     // ms a picture, as coarse as it gets: not a card for this
     int pictures = 0;
 
     void restart()                  { pictures = 0; cost = 0.0f; count = 0; now = 0.0f; calm = 0; width = height = 0; }
@@ -259,10 +286,13 @@ void SceneRenderer::Impl::run()
     // follows from what a million points cost on this card, so that a window that grows never has to pay for a finer
     // picture than there is time for: with steps taken now and then, one went from 0.1 to 6 million points at once
     Detail detail;
-    int reportIn = 0;
+    int reportIn = 0, drawn = 0;
     float ms = 0.0f, prepared = 0.0f;
     const bool adapts = ! device->pretend || budgetForTests > 0.0f;     // (a processor pretending to be a card is only for looking at the picture)
     if (budgetForTests > 0.0f) detail.budget = budgetForTests;
+    const bool judged = ! device->pretend || limitForTests > 0.0f;
+    const float limit = limitForTests > 0.0f ? limitForTests : Detail::tooMuch;
+    int slow = 0;                                                       // pictures over the limit (one within it takes three back)
 
     while (! threadShouldExit())
     {
@@ -281,7 +311,7 @@ void SceneRenderer::Impl::run()
         {
             {
                 const juce::ScopedLock sl (lock);
-                status = { Status::State::starting, card, {}, 0.0f, 1.0f };
+                status = { Status::State::starting, card, {}, 0.0f, 1.0f, 0, false };
                 shown = {};
             }
             if (! prepare (firstWorld + (int) f.world, firstWorld + 1, firstWorld + 1)) return;
@@ -298,7 +328,7 @@ void SceneRenderer::Impl::run()
                 ok = haveUneven = device->feed (uneven, unevenness (256).front().data(), 256, 256, true);
             if (! ok) { fail ("the graphics driver reported an error"); return; }
             world = f.world;
-            detail.restart(); ms = 0.0f; reportIn = 0;
+            detail.restart(); ms = 0.0f; reportIn = 0; slow = 0; drawn = 0;
         }
 
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
@@ -365,7 +395,18 @@ void SceneRenderer::Impl::run()
         {
             const juce::ScopedLock sl (lock);
             shown = image; shownWorld = world;
-            status = { Status::State::running, card, {}, ms, k };
+            status = { Status::State::running, card, {}, ms, k, ++drawn, false };
+        }
+        if (judged && (k <= Detail::least * 1.03f || ! adapts))
+        {
+            slow = took > limit ? slow + 1 : juce::jmax (0, slow - 3);
+            if (slow > 90)
+            {
+                fail ("this graphics card is too slow for it in a window of this size (" + juce::String (ms, 0) + " ms a picture)");
+                const juce::ScopedLock sl (lock);
+                status.tooSlow = true;
+                return;
+            }
         }
         if (prepared <= 0.0f) prepared = (float) (juce::Time::getMillisecondCounterHiRes() - opened) * 0.001f;
         if (reportIn-- <= 0)

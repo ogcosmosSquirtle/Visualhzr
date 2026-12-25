@@ -107,8 +107,10 @@ private:
     juce::TextButton resetMeters { "RESET METERS" }, defaults { "DEFAULTS" };
     juce::Label version;
     juce::ToggleButton diag { "Performance overlay (D)" };
-    juce::ToggleButton gpuTest { "Art by the graphics card (8 themes)" };
+    juce::ToggleButton art3d { "3D Art (graphics card)" };
+    juce::TextButton art3dThemes;            // "4 of 8 themes": a menu to choose them
     juce::ComboBox gpuCard;                  // (only where there is a choice)
+    void syncArt3D();
     juce::TextButton copyDiag { "COPY DIAGNOSTICS" };
 
     /** Click, then press the new shortcut (Esc cancels, right-click restores the default). */

@@ -10,6 +10,7 @@
 #include <ui/PluginEditor.h>
 #include <ui/Workspace.h>
 #include <ui/WindowGroup.h>
+#include <ui/Art3D.h>
 #include <ui/GraphicsCard.h>
 
 /** CPU time this process has used (user + system), in seconds: what a run really costs, whatever the
@@ -286,7 +287,7 @@ public:
         }
         if (args.contains ("--gpu-test"))                   // the worlds by the graphics card (--gpu-any: also by a processor pretending)
         {
-            suite::gpu::worldsByCard = true;
+            visualhzr::Art3D::forced = true;
             suite::gpu::SceneRenderer::allowSoftware = args.contains ("--gpu-any");
         }
         if (auto names = arg ("--gpu-cards"); names.isNotEmpty())       // "One_card|Another_card": what a computer with two would show

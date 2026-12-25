@@ -2,6 +2,7 @@
 
 #include "../PluginProcessor.h"
 #include "../dsp/TempoKey.h"
+#include "Art3D.h"
 #include "Rest.h"
 
 namespace visualhzr
@@ -317,11 +318,11 @@ private:
     bool probing = false;
     void adapt (float ms, float fixed);
 
-    // TEST: the scene's world drawn by the graphics card (Settings, off by default)
+    // the scene's world drawn by the graphics card, where Art3D says so
     std::shared_ptr<suite::gpu::SceneRenderer> card;
+    std::unique_ptr<Art3D::Starting> cardStarting;      // until it has drawn its first pictures
     juce::String cardWanted;     // the card asked for (empty: automatic)
     int cardKind = 0;
-    double cardSince = 0.0;
     void paintCardStatus (juce::Graphics&, juce::Rectangle<float>);
 };
 

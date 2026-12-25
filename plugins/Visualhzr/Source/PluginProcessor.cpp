@@ -4,6 +4,7 @@
 #include <thread>
 #include "ui/MiniBar.h"
 #include "ui/Workspace.h"
+#include "ui/Art3D.h"
 #include "ui/GraphicsCard.h"
 
 #if JucePlugin_Build_Standalone
@@ -660,7 +661,8 @@ juce::String VisualhzrProcessor::getDiagnostics() const
       << "  folder " << ClipRecorder::getFolder().getFullPathName() << "\n"
       << "Graphics cards: " << (GraphicsCard::list().isEmpty() ? juce::String ("the system decides") : GraphicsCard::list().joinIntoString (", "))
       << "; chosen: " << (GraphicsCard::chosen().isEmpty() ? juce::String ("automatic") : GraphicsCard::chosen()) << "\n"
-      << "GPU test: " << (suite::gpu::worldsByCard.load() ? "on" : "off")
+      << "3D Art: " << (Art3D::enabled() ? "on, " + juce::String (Art3D::numChosen()) + " of " + juce::String (Art3D::numWorlds) + " themes" : "off")
+      << (Art3D::note().isNotEmpty() ? " - " + Art3D::note() : juce::String())
       << (suite::gpu::SceneRenderer::report().isNotEmpty() ? " (" + suite::gpu::SceneRenderer::report() + ")" : juce::String()) << "\n"
       << "Mini bar: " << (isMiniBarVisible() ? "open" : "closed") << ", floating panels: " << (int) floating.size() << "\n"
       << "Settings: " << settings.tree.toXmlString (juce::XmlElement::TextFormat().singleLine().withoutHeader()) << "\n";

@@ -1,5 +1,6 @@
 #include "Panels.h"
 #include "GhostMode.h"
+#include "Art3D.h"
 #include "GraphicsCard.h"
 
 namespace visualhzr
@@ -507,13 +508,21 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
     version.setTooltip ("Include this when you report a bug");
     diag.setTooltip ("Shows frame rate, UI cost, DSP load, host, format and audio settings over the display");
     diag.onClick = [this] { proc.settings.set (id::diag, diag.getToggleState()); if (auto* parent = getParentComponent()) parent->repaint(); };
-    gpuTest.setTooltip ("A test: in the themes Night Drive, Hyperdrive, Tower Boot, Fighter Jet, Rust, Carbon, Lab Cream and Dusk, the ART display is drawn by the graphics card, with more detail. "
-                        "The first seconds show the card's name and its time per picture. Off again whenever the program starts");
-    gpuTest.onClick = [this] { suite::gpu::worldsByCard = gpuTest.getToggleState(); };
+    art3d.setTooltip ("The Art of some themes drawn in 3D by the graphics card, with more detail and less work for the processor. "
+                      "If the card cannot keep up, the scene goes back to its basic version on its own. Remembered on this computer");
+    art3d.onClick = [this] { Art3D::enable (art3d.getToggleState()); syncArt3D(); };
+    art3dThemes.setTooltip ("Which themes: Night Drive, Tower Boot, Hyperdrive and Fighter Jet to begin with; the 3D versions of Carbon, Lab Cream, Dusk and Rust can be tried here");
+    art3dThemes.onClick = [this]
+    {
+        juce::PopupMenu m;
+        for (int w = 0; w < Art3D::numWorlds; ++w)
+            m.addItem (Art3D::name (w), true, Art3D::chosen (w), [this, w] { Art3D::choose (w, ! Art3D::chosen (w)); syncArt3D(); });
+        suite::showMenu (m, *this, juce::PopupMenu::Options().withTargetComponent (&art3dThemes));
+    };
     gpuCard.setTooltip ("Which graphics card draws it. Automatic: the one the screen is on. The stronger card of a laptop uses more battery. Remembered on this computer");
     gpuCard.addItem (GraphicsCard::automatic(), 1);
     for (auto& name : GraphicsCard::list()) gpuCard.addItem (name, gpuCard.getNumItems() + 1);
-    gpuCard.onChange = [this] { const int i = gpuCard.getSelectedId() - 2; GraphicsCard::choose (i >= 0 ? GraphicsCard::list()[i] : juce::String()); };
+    gpuCard.onChange = [this] { const int i = gpuCard.getSelectedId() - 2; GraphicsCard::choose (i >= 0 ? GraphicsCard::list()[i] : juce::String()); Art3D::tooSlowAt (0.0f); };      // (another card: tried again)
     copyDiag.setTooltip ("Copies a technical report (version, DAW, format, OS, sample rate, block size, load, settings) to paste into a bug report");
     copyDiag.onClick = [this]
     {
@@ -542,7 +551,8 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
         { "Frame rate",    &fps,           26, "" },
         { "See-through",   &ghostKey,      28, "Floating windows" },
         { "",              &ghostNow,      26, "" },
-        { "",              &gpuTest,       26, "Test" },
+        { "",              &art3d,         26, "3D" },
+        { "Themes",        &art3dThemes,   28, "" },
         { "Card",          &gpuCard,       28, "" },
         { "",              &resetMeters,   28, "Actions" },
         { "",              &defaults,      28, "" },
@@ -559,6 +569,16 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
     addAndMakeVisible (viewport);
 
     syncFromSettings();
+}
+
+void SettingsPanel::syncArt3D()
+{
+    const bool on = Art3D::enabled();
+    art3d.setToggleState (on, juce::dontSendNotification);
+    art3d.setButtonText (Art3D::note().isEmpty() ? "3D Art (graphics card)" : "3D Art (off: a driver closed the program)");
+    art3dThemes.setButtonText (juce::String (Art3D::numChosen()) + " OF " + juce::String (Art3D::numWorlds));
+    art3dThemes.setEnabled (on);
+    gpuCard.setEnabled (on);
 }
 
 void SettingsPanel::syncFromSettings()
@@ -582,7 +602,7 @@ void SettingsPanel::syncFromSettings()
     smoothing.setSelected (s.getInt (id::specSmoothing), juce::dontSendNotification);
     fps.setSelected (s.getInt (id::fps) <= 30 ? 0 : 1, juce::dontSendNotification);
     diag.setToggleState (s.getBool (id::diag), juce::dontSendNotification);
-    gpuTest.setToggleState (suite::gpu::worldsByCard.load(), juce::dontSendNotification);
+    syncArt3D();
     gpuCard.setSelectedId (GraphicsCard::list().indexOf (GraphicsCard::chosen()) + 2, juce::dontSendNotification);
     {
         juce::SharedResourcePointer<GhostMode> g;

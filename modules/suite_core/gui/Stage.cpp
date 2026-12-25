@@ -162,6 +162,26 @@ juce::Image Stage::draw (const Job& j)
             finish (c.g);
         }
     }
+    // from one drawing of the scene to the other: no cut
+    constexpr double fadeMs = 350.0;
+    if (state.world.isValid() != byCard)
+    {
+        byCard = ! byCard;
+        before = frontKind == j.kind ? front : juce::Image();           // (front is ours to read: only this thread replaces it)
+        fadeFrom = composed;
+    }
+    if (before.isValid())
+    {
+        const auto left = 1.0 - (composed - fadeFrom) / fadeMs;
+        if (left <= 0.0) before = {};
+        else
+        {
+            Canvas c (back);
+            c.g.setOpacity ((float) (left * left * (3.0 - 2.0 * left)));
+            if (before.getBounds() == back.getBounds()) c.g.drawImageAt (before, 0, 0);
+            else                                        c.g.drawImage (before, back.getBounds().toFloat());
+        }
+    }
     juce::Image shown;
     const auto now = juce::Time::getMillisecondCounterHiRes();
     windowMs += now - t0;

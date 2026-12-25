@@ -6,7 +6,7 @@ namespace visualhzr
 
 /** Which of the computer's graphics cards draws the 3D scenes.  A laptop usually has two: the one the screen is on
     (inside the processor) and a stronger one.  The choice is remembered for the computer, for every window and project;
-    whether a card is used at all is not (gpu::worldsByCard). */
+    what it draws is Art3D's to say. */
 struct GraphicsCard
 {
     /** The cards' names, the screen's first; empty where the system decides (Mac, Linux).  Asked for once. */

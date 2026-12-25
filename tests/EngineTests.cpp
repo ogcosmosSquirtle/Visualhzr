@@ -4,6 +4,7 @@
 #include <dsp/AlertRules.h>
 #include <dsp/MeterEngine.h>
 #include <dsp/TempoKey.h>
+#include <ui/Art3D.h>
 #include <cstdio>
 #include "RendererTests.h"
 
@@ -716,6 +717,69 @@ static void lightGpuWorlds()
     }
 }
 
+static void expectThat (const char* what, bool ok)    { std::printf ("%-52s %s\n", what, ok ? "ok" : "FAILED"); if (! ok) ++failures; }
+
+/** The 3D versions, as they come and as they are chosen; a card that is too slow; a driver that took the program along. */
+static void art3d()
+{
+    using namespace suite;
+    using visualhzr::Art3D;
+    std::printf ("\n--- 3D Art: what is on, and when it steps back ---\n");
+    juce::ScopedJuceInitialiser_GUI gui;
+    juce::SharedResourcePointer<Fonts> fonts;
+    juce::StringArray first;
+    for (int w = 0; w < Art3D::numWorlds; ++w) if (Art3D::on ((gpu::World) w, 1.0e5f)) first.add (Art3D::name (w));
+    std::printf ("on to begin with: %s\n", first.joinIntoString (", ").toRawUTF8());
+    expectThat ("3D to begin with: the four themes asked for", first == juce::StringArray { "Night Drive", "Tower Boot", "Hyperdrive", "Fighter Jet" });
+    // every theme is known by the world its scene has
+    bool named = true;
+    for (auto& t : Theme::factoryPresets())
+        if (const auto w = scene::worldOf (t.artKind())) named = named && t.name == Art3D::name ((int) *w);
+    expectThat ("each 3D scene under its theme's name", named);
+    // too slow in a large window: off there, still on in a small one, and tried again when asked for
+    Art3D::tooSlowAt (1.0e6f);
+    expectThat ("too slow at a size: basic there, 3D in a small one", ! Art3D::on (gpu::World::road, 0.9e6f) && Art3D::on (gpu::World::road, 1.0e5f));
+    Art3D::enable (true);
+    expectThat ("switched on again: tried again", Art3D::on (gpu::World::road, 0.9e6f));
+
+    // the renderer itself: over the limit for a while, it gives the scene back and says why
+   #if ! JUCE_MAC
+    gpu::SceneRenderer::allowSoftware = true;
+    gpu::SceneRenderer::limitForTests = 0.01f;
+    {
+        gpu::SceneRenderer card;
+        Theme theme; for (auto& t : Theme::factoryPresets()) if (t.name == "Hyperdrive") theme = t;
+        scene::State st;
+        scene::Input in;
+        juce::Image img (juce::Image::RGB, 96, 64, true, juce::SoftwareImageType());
+        const auto until = juce::Time::getMillisecondCounterHiRes() + 60000.0;
+        while (juce::Time::getMillisecondCounterHiRes() < until && card.status().state != gpu::SceneRenderer::Status::State::unavailable)
+        {
+            in.seconds += 1.0 / 60.0;
+            juce::Graphics g (img);
+            scene::paint (g, img.getBounds().toFloat(), theme, in, st, theme.artKind(), false);
+            card.submit (scene::worldFrame (theme.artKind(), img.getBounds().toFloat(), theme, in, st, 96, 64));
+            juce::Thread::sleep (2);
+        }
+        const auto s = card.status();
+        std::printf ("%s\n", s.why.toRawUTF8());
+        expectThat ("a card that cannot keep up gives the scene back", s.card.isEmpty() || (s.tooSlow && s.why.contains ("too slow") && card.latest (gpu::World::hyperdrive).isNull()));
+    }
+    gpu::SceneRenderer::limitForTests = 0.0f;
+    gpu::SceneRenderer::allowSoftware = false;
+   #endif
+
+    // a mark on the disk while a card starts; one left by a program that is gone means a crash
+    juce::SharedResourcePointer<ThemeManager> themes;
+    const auto mark = themes->getSuiteSettings().getFile().getSiblingFile ("graphics-card.starting");
+    {
+        Art3D::Starting one, two;
+        expectThat ("marked while a card starts", mark.existsAsFile() && gpu::processRuns (mark.loadFileAsString().getLargeIntValue()));
+    }
+    expectThat ("...and no longer", ! mark.existsAsFile());
+    expectThat ("a process that never was does not run", ! gpu::processRuns (0) && ! gpu::processRuns (0x7ffffff0));
+}
+
 /** A window that grows: the card is never asked for more than it has time for, not even once.  (With steps taken now and
     then, a small window's fine detail was kept, and the first pictures of a large one took ten times as long.) */
 static void gpuGrowing()
@@ -914,8 +978,6 @@ static void figuresAndUnits()
         }
 }
 
-static void expectThat (const char* what, bool ok)    { std::printf ("%-52s %s\n", what, ok ? "ok" : "FAILED"); if (! ok) ++failures; }
-
 /** Another theme chosen: its scene looks as if it had been there from the start.  (The Free page's background kept the
     wall of Rust in nearly every theme chosen after it.) */
 static void anotherTheme()
@@ -1109,6 +1171,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--threads") { picturesBehindTheWindow(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--gpu") { gpuWorlds(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--themes") { themeFiles(); return failures == 0 ? 0 : 1; }
+    if (argc > 1 && juce::String (argv[1]) == "--3d") { art3d(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--change") { anotherTheme(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--art") { artAndEditor(); return failures == 0 ? 0 : 1; }
     if (argc > 1) return analyseFiles (argc, argv);
@@ -1709,6 +1772,7 @@ int main (int argc, char** argv)
     passing();
     framePacing();
     picturesBehindTheWindow();
+    art3d();
     anotherTheme();
     artAndEditor();
     gpuWorlds();

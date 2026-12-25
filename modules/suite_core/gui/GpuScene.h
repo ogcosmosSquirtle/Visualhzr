@@ -3,12 +3,9 @@
 namespace suite::gpu
 {
 
-/** TEST: the worlds of eight themes (Night Drive, Fighter Jet, Hyperdrive, Tower Boot, Carbon, Lab Cream, Dusk and
-    Rust) drawn by the graphics card instead of the processor.
-
-    Off unless the user switches it on, and only until the program closes: a graphics driver that
-    crashes must never be able to stop the program (or a DAW project) from opening again. */
-inline std::atomic<bool> worldsByCard { false };
+/** This process, and whether that one still runs (a driver that crashes takes its program along). */
+juce::int64 thisProcess();
+bool processRuns (juce::int64 process);
 
 /** The names of this computer's graphics cards, the one the screen is on first.  Only on Windows; empty elsewhere,
     where the system decides which one draws. */
@@ -60,7 +57,9 @@ public:
         juce::String card;                  // the graphics card's own name
         juce::String why;                   // unavailable: the reason, in plain words
         float ms = 0.0f;                    // time per picture, everything included
-        float detail = 1.0f;                // pixels drawn per pixel shown, one way (0.34 .. 2)
+        float detail = 1.0f;                // pixels drawn per pixel shown, one way (0.34 .. 1.6)
+        int pictures = 0;                   // drawn since this scene began
+        bool tooSlow = false;               // unavailable because it could not keep up, as coarse as it may get
     };
     Status status() const;
 
@@ -71,6 +70,8 @@ public:
     static inline bool allowSoftware = false;
     /** Tests: a time per picture (ms) to keep to, for a stand-in as well.  0: a real card's own. */
     static inline float budgetForTests = 0.0f;
+    /** Tests: the time per picture (ms) that is too much, for a stand-in as well.  0: a real card's own. */
+    static inline float limitForTests = 0.0f;
 
 private:
     struct Impl;

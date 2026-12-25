@@ -119,6 +119,8 @@ struct Direct3D final : Device
         const D3D_FEATURE_LEVEL wanted[] = { D3D_FEATURE_LEVEL_11_0 };
         D3D_FEATURE_LEVEL got {};
         if (FAILED (lib.createDevice (adapter, type, nullptr, 0, wanted, 1, D3D11_SDK_VERSION, device.make(), &got, context.make()))) return false;
+        // everybody else's pictures first: a DAW, the desktop, a video next to us
+        if (Com<IDXGIDevice> ours; SUCCEEDED (device->QueryInterface (__uuidof (IDXGIDevice), (void**) ours.make()))) ours->SetGPUThreadPriority (-2);
         Code code;
         std::string why;
         if (! compile (-1, code, why) || FAILED (device->CreateVertexShader (code.bytes, code.size, nullptr, corners.make()))) return false;
