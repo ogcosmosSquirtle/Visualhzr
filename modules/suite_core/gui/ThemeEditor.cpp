@@ -355,6 +355,7 @@ public:
             s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
             s.setRange (lo, hi, step);
             s.setTooltip (tip);
+            s.setScrollWheelEnabled (false);            // (the wheel scrolls the list: over a slider it changed the theme)
             s.onValueChange = [this] { pushStyle(); };
             addAndMakeVisible (s);
         };

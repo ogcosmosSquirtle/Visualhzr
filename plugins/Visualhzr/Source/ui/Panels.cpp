@@ -464,6 +464,7 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
         sl.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 20);
         sl.setRange (lo, hi, step);
         sl.setTextValueSuffix (suffix);
+        sl.setScrollWheelEnabled (false);               // (the wheel scrolls the settings: over a slider it changed the target)
     };
     setupSlider (customLufs, -30.0, -5.0, 0.5, " LUFS");
     setupSlider (customCeiling, -6.0, 0.0, 0.1, " dBTP");

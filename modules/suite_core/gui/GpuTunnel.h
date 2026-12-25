@@ -86,9 +86,10 @@ vec4 shade (vec2 at)
         vec3 n = -normalize (vec3 (q, 0.0));
         // panels of dark glass between ribs of metal
         vec2 cell = vec2 (a / 6.28318 * 24.0, along / STEP * 2.0), f = fract (cell), id = floor (cell);
+        id.y = mod (id.y, 240.0);                               // (their pattern comes round a whole number of times in the tunnel's length)
         vec2 edge = min (f, 1.0 - f) * vec2 (6.28318 * 2.75 / 24.0, STEP * 0.5);
         float px = pixelAt (t) / max (abs (dot (rd, n)), 0.05), seam = min (edge.x, edge.y);
-        float rib = smoothstep (0.035 + px, 0.030 - px * 0.5, seam), rough_ = TILE (1, vec2 (a * 1.1, along * 0.16), 0.0).a;
+        float rib = smoothstep (0.035 + px, 0.030 - px * 0.5, seam), rough_ = TILE (1, vec2 (a * 1.1, along / STEP * 0.35), 0.0).a;
         n = normalize (n + vec3 (0.0, 0.0, 1.0) * (hash2 (id) - 0.5) * 0.05 + vec3 (rough_ - 0.5, 0.0, rough_ - 0.5) * 0.0025);
         // the tubes on both sides of this place light it
         float at_ = along / STEP, k = floor (at_), u = fract (at_), lift = 2.75 - radius (a);

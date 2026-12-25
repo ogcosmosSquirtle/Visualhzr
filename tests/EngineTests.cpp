@@ -687,6 +687,26 @@ static void lightGpuWorlds()
             std::printf ("change %.3f\n", change);
             expect ("other bands, other lights", change > 0.02);
         }
+        if (*world == gpu::World::tunnel)
+        {
+            // the tunnel's end is its beginning: no light changes its place there
+            juce::Image ends[2];
+            for (int k = 0; k < 2; ++k)
+            {
+                scene_.tunnelZ = k == 0 ? 0.0f : 3120.0f;
+                const auto before = card.latest (*world);
+                card.submit (scene::worldFrame (kind, area, theme, now, scene_, w, h));
+                const auto until = juce::Time::getMillisecondCounterHiRes() + patience;
+                while (juce::Time::getMillisecondCounterHiRes() < until && card.latest (*world) == before) juce::Thread::sleep (5);
+                ends[k] = card.latest (*world);
+            }
+            double jump = 0.0;
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                    jump += std::abs (ends[0].getPixelAt (x, y).getBrightness() - ends[1].getPixelAt (x, y).getBrightness()) / (double) (w * h);
+            std::printf ("from the end to the beginning: %.4f\n", jump);
+            expect ("the tunnel closes without a jump", jump < 0.006);
+        }
     }
 }
 
@@ -888,6 +908,110 @@ static void figuresAndUnits()
         }
 }
 
+/** The Art's figures and warnings at the sizes of small windows, and the theme editor under the mouse wheel. */
+static void artAndEditor()
+{
+    using namespace suite;
+    std::printf ("--- small Arts, and the theme editor ---\n");
+    juce::ScopedJuceInitialiser_GUI gui;
+    juce::SharedResourcePointer<Fonts> fonts;
+    auto expect = [] (const juce::String& what, bool ok) { std::printf ("%-52s %s\n", what.toRawUTF8(), ok ? "ok" : "FAILED"); if (! ok) ++failures; };
+    auto preset = [] (const juce::String& name) { Theme theme; for (auto& t : Theme::factoryPresets()) if (t.name == name) theme = t; return theme; };
+
+    // Amber: music that swells and falls. Never more contacts than there are bands
+    {
+        const auto theme = preset ("Amber");
+        scene::State st;
+        scene::Input in;
+        in.silent = false;
+        juce::Image img (juce::Image::RGB, 300, 200, true, juce::SoftwareImageType());
+        size_t most = 0;
+        for (int i = 0; i < 1500; ++i)
+        {
+            in.seconds += 1.0 / 60.0;
+            in.level = i % 300 < 150 ? 1.0f : 0.1f;
+            in.bands.fill (in.level > 0.5f ? 0.9f : 0.3f);
+            juce::Graphics g (img);
+            scene::paint (g, img.getBounds().toFloat(), theme, in, st, theme.artKind(), false);
+            most = std::max (most, st.notes.size());
+        }
+        std::printf ("contacts at most: %d\n", (int) most);
+        expect ("Amber: never more contacts than bands", most <= 24);
+
+        // a clip: said in every size
+        for (auto size : { juce::Point<int> (230, 120), { 300, 200 }, { 420, 440 }, { 160, 300 }, { 620, 420 }, { 940, 146 } })
+        {
+            int red = 0;
+            juce::Image pic (juce::Image::RGB, size.x, size.y, true, juce::SoftwareImageType());
+            for (int i = 0; i < 40; ++i)
+            {
+                in.seconds += 1.0 / 60.0;
+                in.clip = true;
+                juce::Graphics g (pic);
+                scene::paint (g, pic.getBounds().toFloat(), theme, in, st, theme.artKind(), false);
+                int now = 0;
+                for (int y = 0; y < size.y; ++y)
+                    for (int x = 0; x < size.x; ++x) { const auto c = pic.getPixelAt (x, y); now += c.getRed() > 130 && c.getRed() > 2 * c.getGreen() ? 1 : 0; }
+                red = std::max (red, now);
+            }
+            in.clip = false;
+            expect ("Amber says OVERLOAD at " + juce::String (size.x) + "x" + juce::String (size.y), red > 25);
+        }
+    }
+
+    // Lab Cream: the scale's first figure stands clear of the window's edge
+    for (auto size : { juce::Point<int> (420, 440), { 820, 300 }, { 620, 420 }, { 500, 460 } })
+    {
+        const auto theme = preset ("Lab Cream");
+        scene::State st;
+        scene::Input in;                    // (silence: no blocks, only the table and its scale)
+        juce::Image pic (juce::Image::RGB, size.x, size.y, true, juce::SoftwareImageType());
+        for (int i = 0; i < 30; ++i)
+        {
+            in.seconds += 1.0 / 60.0;
+            juce::Graphics g (pic);
+            scene::paint (g, pic.getBounds().toFloat(), theme, in, st, theme.artKind(), false);
+        }
+        int ink = 0;
+        for (int y = size.y / 4; y < size.y; ++y)
+            for (int x = 0; x < 4; ++x)
+                ink += pic.getPixelAt (x, y).getBrightness() > 0.35f ? 1 : 0;
+        expect ("Lab Cream " + juce::String (size.x) + "x" + juce::String (size.y) + ": no figure cut by the edge", ink == 0);
+    }
+
+    // the mouse wheel over the theme editor scrolls: it never changes the theme
+    {
+        ThemeEditor editor;
+        editor.setSize (330, 600);
+        std::vector<juce::Slider*> sliders;
+        std::function<void (juce::Component&)> look = [&] (juce::Component& c)
+        {
+            if (auto* s = dynamic_cast<juce::Slider*> (&c)) sliders.push_back (s);
+            for (auto* child : c.getChildren()) look (*child);
+        };
+        look (editor);
+        int changed = 0;
+        for (auto* s : sliders)
+        {
+            const auto before = s->getValue();
+            juce::MouseWheelDetails wheel;
+            wheel.deltaX = 0.0f; wheel.isReversed = wheel.isInertial = false; wheel.isSmooth = false;
+            const auto now = juce::Time::getCurrentTime();
+            for (float d : { 0.4f, -0.4f })
+            {
+                wheel.deltaY = d;
+                const juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), { 10.0f, 5.0f }, {}, juce::MouseInputSource::defaultPressure,
+                                          juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                                          juce::MouseInputSource::defaultTiltY, s, s, now + juce::RelativeTime::milliseconds (changed + (d > 0 ? 50 : 100)), { 10.0f, 5.0f }, now, 0, false);
+                s->mouseWheelMove (e, wheel);
+                if (! juce::exactlyEqual (s->getValue(), before)) { ++changed; s->setValue (before, juce::dontSendNotification); }
+            }
+        }
+        std::printf ("sliders %d, changed by the wheel %d times\n", (int) sliders.size(), changed);
+        expect ("the wheel leaves the theme alone", sliders.size() >= 6 && changed == 0);
+    }
+}
+
 int main (int argc, char** argv)
 {
     // unbuffered: if anything ever crashes, the log still shows how far it got
@@ -904,6 +1028,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--threads") { picturesBehindTheWindow(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--gpu") { gpuWorlds(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--themes") { themeFiles(); return failures == 0 ? 0 : 1; }
+    if (argc > 1 && juce::String (argv[1]) == "--art") { artAndEditor(); return failures == 0 ? 0 : 1; }
     if (argc > 1) return analyseFiles (argc, argv);
 
     const double twoPi = juce::MathConstants<double>::twoPi;
@@ -1502,6 +1627,7 @@ int main (int argc, char** argv)
     passing();
     framePacing();
     picturesBehindTheWindow();
+    artAndEditor();
     gpuWorlds();
     { bool ok = true; RendererTests::run (ok); if (! ok) ++failures; }
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL TESTS PASSED" : "SOME TESTS FAILED", failures, failures == 1 ? "" : "s");

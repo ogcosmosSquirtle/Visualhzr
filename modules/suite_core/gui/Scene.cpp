@@ -4548,7 +4548,7 @@ namespace
                 if (std::abs (far) < half)
                 {
                     z = half * 0.9f * std::sqrt (1.0f - far * far / (half * half)) + unit * 0.01f;
-                    if (std::abs (far) < half * 0.42f) z -= half * 0.42f;
+                    z -= half * 0.42f * juce::jlimit (0.0f, 1.0f, (half * 0.42f - std::abs (far)) / 2.5f);       // (its edge over a few points: a step showed as a dotted line)
                 }
                 height[(size_t) (y * (w + 1) + x)] = z;
             }
@@ -4954,7 +4954,7 @@ namespace
             g.setColour (t[Role::chassisEdge]);
             g.drawRect (box, 1.0f);
             const bool alarm = in.clip && std::fmod (draw::animClock (in.seconds) * 6.0f, 1.0f) < 0.5f;
-            g.setColour (alarm ? t[Role::bad] : t[Role::label]);
+            g.setColour (draw::readable (alarm ? t[Role::bad] : t[Role::label], dark.darker (0.6f)));
             g.setFont (sans (juce::jmax (8.0f, sh * 0.75f)));
             g.drawText (alarm ? "CONTAINMENT!" : "CORE OUTPUT", box.removeFromTop (box.getHeight() * 0.5f).reduced (4.0f, 0.0f), juce::Justification::centredLeft, false);
             const auto bar = box.reduced (4.0f, box.getHeight() * 0.25f);
@@ -5006,7 +5006,7 @@ namespace
             g.drawLine ({ gc, gc + Point<float> (std::sin (a), -std::cos (a)) * (gr * 0.8f) }, 1.8f);
             if (gr > 18.0f)
                 sceneText (g, { "PSI" }, Rectangle<float> (gr * 1.2f, 12.0f).withCentre (gc.translated (0.0f, gr * 0.48f)),
-                           sans (juce::jmax (9.5f, gr * 0.28f)), t[Role::label], juce::Justification::centred);
+                           sans (juce::jmax (9.5f, gr * 0.28f)), draw::readable (t[Role::label], dark.darker (0.6f)), juce::Justification::centred);
         }
         // (a small window: the reactor itself, whole, rather than an instrument over it)
         const float dw = juce::jlimit (92.0f, 150.0f, unit * 0.30f);
@@ -5561,7 +5561,9 @@ namespace
         {
             const auto p = iso ((float) k * 5.75f + 0.5f, (float) depth + 0.3f, 0.0f);
             if (cellW < 6.0f) break;
-            g.drawText (marks[k], Rectangle<float> (40.0f, 12.0f).withCentre (p.translated (-6.0f, 8.0f)), juce::Justification::centred, false);
+            // (whole inside the picture: a "40" cut by the edge read "0")
+            g.drawText (marks[k], Rectangle<float> (textWidth (g.getCurrentFont(), marks[k]) + 2.0f, 12.0f).withCentre (p.translated (-6.0f, 8.0f)).constrainedWithin (r.reduced (7.0f, 2.0f)),
+                        juce::Justification::centred, false);
         }
         g.drawText ("SPECTRUM / TIME", r.reduced (10.0f, 8.0f).removeFromTop (14.0f), juce::Justification::centredLeft, false);
         if (! strip && r.getWidth() > 380.0f && r.getHeight() > 260.0f)
@@ -7205,7 +7207,8 @@ namespace
             auto rows = r.reduced (10.0f, 8.0f);
             const bool lying = turbineLies (r);
             const auto line = rows.removeFromTop (f.getHeight() * 1.2f);
-            sceneText (g, { lying ? "SPECTRAL TURBINE  /  BASS LEFT - HIGHS RIGHT" : "SPECTRAL TURBINE  /  BASS FOOT - HIGHS TOP", "SPECTRAL TURBINE" }, line, f, t.caption(), juce::Justification::centredLeft);
+            sceneText (g, { lying ? "SPECTRAL TURBINE  /  BASS LEFT - HIGHS RIGHT" : "SPECTRAL TURBINE  /  BASS FOOT - HIGHS TOP", "SPECTRAL TURBINE" }, line, f,
+                       draw::readable (t.caption(), Colour (0xff3a3a3f)), juce::Justification::centredLeft);        // (the hall is dark in every theme)
             return;
         }
         const auto base = t[Role::screen];
@@ -7651,6 +7654,8 @@ namespace
             {
                 const float a = (float) b / 24.0f * 2.0f * pi + 0.13f, lvl = in.bands[(size_t) b];
                 if (! crossed (a) || lvl < 0.15f) continue;
+                // (a band is one contact: the one from the last turn, a little older or younger than this one, goes)
+                st.notes.erase (std::remove_if (st.notes.begin(), st.notes.end(), [&] (const State::Note& n) { return juce::exactlyEqual (n.x, a); }), st.notes.end());
                 State::Note blip;                   // x = bearing, y = range, kind = target?
                 blip.x = a; blip.y = 0.15f + 0.8f * (1.0f - lvl); blip.drift = lvl; blip.start = in.seconds;
                 blip.kind = (in.beat > 0.6f && lvl > 0.6f) ? 1 : 0;
@@ -7763,7 +7768,7 @@ namespace
             }
         }
         if (bg) return;
-        const auto text = amber.withAlpha (0.9f), faint = amber.withAlpha (0.55f);
+        const auto text = draw::readable (amber.withAlpha (0.9f), dark), faint = draw::readable (amber.withAlpha (0.62f), dark, 4.6f);
         const auto small = mono (juce::jlimit (9.0f, 12.0f, juce::jmin (W, H) * 0.028f));
         const float sh = small.getHeight() * 1.15f;
         auto frame = [&] (Rectangle<float> b)
@@ -7814,7 +7819,9 @@ namespace
                 const char* marks[] = { "40", "160", "630", "2.5k", "10k" };
                 g.setFont (small);
                 g.setColour (faint);
-                for (int k = 0; k < 5; ++k)
+                // (all five where they stand clear of each other, in a narrow column the first, the middle and the last)
+                const float widest = textWidth (small, "2.5k") + 4.0f, apart = plot.getWidth() * 23.0f / 24.0f;
+                for (int k = 0; k < 5; k += apart / 4.0f > widest + 6.0f ? 1 : (apart / 2.0f > widest ? 2 : 4))
                 {
                     const float w = textWidth (small, marks[k]), x = plot.getX() + plot.getWidth() * (0.5f + 23.0f * (float) k / 4.0f) / 24.0f;
                     g.drawText (marks[k], Rectangle<float> (w + 2.0f, foot.getHeight()).withPosition (juce::jlimit (plot.getX(), plot.getRight() - w - 2.0f, x - w * 0.5f), foot.getY()), juce::Justification::centred, false);
@@ -7841,6 +7848,12 @@ namespace
                 if (head.getWidth() > textWidth (f, "WARNING  OVERLOAD") + textWidth (f, contacts) + textWidth (f, "SWEEP 41.1 RPM") + 40.0f)
                     sceneText (g, { contacts }, head, f, text, juce::Justification::centred);
             }
+        }
+        else if (alarm)
+        {
+            // (no room for the figures: the warning takes the middle of the picture beside the tube, or of the tube)
+            const auto at = fallBox.getHeight() > fh ? fallBox : Rectangle<float> (R * 2.0f, R * 2.0f).withCentre (c);
+            sceneText (g, { "OVERLOAD", "OVER" }, at, f, draw::readable (t[Role::bad].brighter (0.2f), dark), juce::Justification::centred, dark);
         }
         // CRT scanlines
         crtDarken (g, st, r, 3, 0x22, 0);
@@ -8546,7 +8559,7 @@ namespace
         f.set (8, at.x, at.y, along.x, along.y);
         f.set (9, back.x, back.y, up.x, up.y);
         const float cell = juce::jmax (std::abs (along.x), std::abs (along.y));
-        f.set (10, (float) L.depth, L.gap, L.kind == IsoLook::field ? 0.62f : 0.70f, cell);
+        f.set (10, (float) L.depth, L.gap, (L.kind == IsoLook::field ? 0.62f : 0.70f) * (1.0f - 0.65f * t[Role::screen].getPerceivedBrightness()), cell);       // (on light paper the haze is light too: less of it, or the older rows are gone)
         // the blocks as they would be measured, a band's width being 1
         const float tall = L.kind == IsoLook::field ? up.getDistanceFromOrigin() / (std::sqrt (1.0f - L.slope * L.slope) * cell * 1.4142f) : up.getDistanceFromOrigin() / cell;
         const auto lamp = L.kind == IsoLook::tall ? r3d::V3 { 0.62f, 0.55f, -0.55f } : r3d::V3 { -0.52f, 0.74f, -0.42f };
