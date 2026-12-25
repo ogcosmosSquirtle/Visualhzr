@@ -200,7 +200,8 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto& p = preview;
-        const float scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+        // (the screen's own pixels: on a Windows screen set to 125 or 150 % the names stay sharp)
+        const float scale = juce::jlimit (1.0f, 2.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
         if (front.isNull() || ! juce::exactlyEqual (scale, frontScale)) make (scale);
         const auto r = getLocalBounds().toFloat();
         g.setOpacity (1.0f);
@@ -262,14 +263,15 @@ private:
         g.setColour (p[Role::screen]);
         g.fillRoundedRectangle (a, corner());
         const auto size = pictureSize (getWidth(), scale);
-        if (const auto img = thumbs->get (slot, p, size.x, size.y, true); img.isValid())
+        if (const auto img = thumbs->get (slot, p, size.x, size.y, true); img.isValid()) picture = img;
+        if (picture.isValid())          // (moved to a screen with other pixels: the one there was, until the right one comes)
         {
             juce::Graphics::ScopedSaveState ss (g);
             juce::Path window;
             window.addRoundedRectangle (a, corner());
             g.reduceClipRegion (window);
             g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-            g.drawImage (img, a, juce::RectanglePlacement::fillDestination);
+            g.drawImage (picture, a, juce::RectanglePlacement::fillDestination);
         }
         g.setColour (juce::Colours::black.withAlpha (0.45f));
         g.drawRoundedRectangle (a, corner(), 1.0f);
@@ -299,7 +301,7 @@ private:
     void resized() override                             { front = {}; }
 
     juce::SharedResourcePointer<detail::ThemeThumbCache> thumbs;
-    juce::Image front;
+    juce::Image front, picture;
     float frontScale = 0.0f;
     Theme preview;
     bool isUser = false;

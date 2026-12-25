@@ -107,7 +107,14 @@ bool VisualhzrEditor::updateSplash (double now)
         // once the window is up and running: the theme selector's pictures, in the background, so that it opens with them
         juce::Timer::callAfterDelay (1500, [sp = juce::Component::SafePointer<VisualhzrEditor> (this)]
         {
-            if (sp != nullptr) sp->themeThumbnails.prepare (sp->sidePanelWidth (suite::ThemeEditor::preferredWidth), juce::Component::getApproximateScaleFactorForComponent (sp));
+            if (sp == nullptr) return;
+            float scale = juce::Component::getApproximateScaleFactorForComponent (sp);
+           #if JUCE_MAC
+            if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (sp->getScreenBounds())) scale *= (float) d->scale;
+           #else
+            if (auto* p = sp->getPeer()) scale *= (float) p->getPlatformScaleFactor();
+           #endif
+            sp->themeThumbnails.prepare (sp->sidePanelWidth (suite::ThemeEditor::preferredWidth), scale);
         });
         return false;
     }
