@@ -4799,7 +4799,7 @@ namespace
         {
             const bool side = r.getWidth() > r.getHeight() * 1.25f;
             const bool strip = r.getWidth() > r.getHeight() * 2.4f;    // a wide, low window: the knobs in one row
-            if (strip)     { knobs = area.removeFromRight (juce::jmin (r.getWidth() * 0.45f, r.getHeight() * 3.6f)); crt = area.reduced (6.0f); }
+            if (strip)     { knobs = area.removeFromRight (juce::jmin (r.getWidth() * 0.39f, r.getHeight() * 3.2f)); crt = area.reduced (6.0f); }
             else if (side) { knobs = area.removeFromRight (juce::jmin (r.getWidth() * 0.3f, r.getHeight() * 0.75f)); crt = area.reduced (6.0f); }
             else      { knobs = area.removeFromBottom (r.getHeight() * 0.28f); crt = area.reduced (6.0f); }
         }
@@ -9966,6 +9966,8 @@ namespace
             if (st.noise.getWidth() != cw || st.noise.getHeight() != ch || st.noise.getFormat() != juce::Image::RGB) st.noise = juce::Image (juce::Image::RGB, cw, ch, false, juce::SoftwareImageType());
             const juce::Image::BitmapData small (st.noise, juce::Image::BitmapData::writeOnly);
             const float step = 1.0f / (closer * (float) coarse);
+            const int gain = juce::roundToInt (st.closeGain * 256.0f);
+            juce::int64 total = 0;
             for (int y = 0; y < ch; ++y)
             {
                 const float sy = juce::jlimit (0.0f, (float) f.h - 1.01f, eye.y + ((float) y - (float) ch * 0.5f) * step);
@@ -9977,10 +9979,14 @@ namespace
                     const float sx = juce::jlimit (0.0f, (float) f.w - 1.01f, eye.x + ((float) x - (float) cw * 0.5f) * step);
                     const int x0 = (int) sx, fx = (int) ((sx - (float) x0) * 256.0f);
                     const int v = ((a[x0] * (256 - fx) + a[x0 + 1] * fx) * (256 - fy) + (b[x0] * (256 - fx) + b[x0 + 1] * fx) * fy) >> 16;
-                    const auto grey = (uint8_t) juce::jlimit (0, 255, (v * 5 >> 2) - 26);
+                    total += v;
+                    const auto grey = (uint8_t) juce::jlimit (0, 255, (v * gain >> 8) - 24);
                     auto* p = out + x * small.pixelStride; p[0] = p[1] = p[2] = grey;
                 }
             }
+            // (like such a camera: it turns itself down when it looks into a fire)
+            const float mean = (float) ((double) total / (double) (cw * ch));
+            st.closeGain = smooth (st.closeGain, juce::jlimit (0.42f, 1.7f, 118.0f / juce::jmax (1.0f, mean)), st.dt, 110.0f);
         }
 
         // a helicopter crosses now and then: hot engine, the rotor a white-hot blur

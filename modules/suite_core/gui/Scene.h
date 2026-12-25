@@ -117,6 +117,7 @@ struct State
     std::array<float, 4> heatWaves { 9.0f, 9.0f, 9.0f, 9.0f };      // thermal: how far each beat's warmth has come over the roofs
     juce::Point<float> closeAt;                             // thermal: where the second, closer picture looks (in the city)
     int closeOn = -1;                                       // ...and at what
+    float closeGain = 1.2f;                                 // ...and how sensitive it is just now
     float heliSide = 1.0f;
     // op art: the work on show and the one that takes its place (from a growing circle), the three balls, waves of colour
     int opAct = 0, opNext = -1;
