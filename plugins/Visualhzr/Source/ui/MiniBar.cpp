@@ -5,7 +5,7 @@ namespace visualhzr
 using suite::Role;
 
 MiniBar::MiniBar (VisualhzrProcessor& p)
-    : proc (p), vblank (this, [this] { onFrame(); })
+    : proc (p), vblank (this, [this] (double seconds) { onFrame (1000.0 * seconds); })
 {
     setLookAndFeel (&lnf);
     setOpaque (true);
@@ -38,7 +38,7 @@ MiniBar::~MiniBar()
     setLookAndFeel (nullptr);
 }
 
-void MiniBar::onFrame()
+void MiniBar::onFrame (double refreshMs)
 {
     if ((++topCheck & 127) == 64 && isAlwaysOnTop()) ghost::keepOnTop (*this);   // every ~2 s
     proc.liquid.update (proc.getLiquidWindows());
@@ -46,7 +46,7 @@ void MiniBar::onFrame()
     const auto now = juce::Time::getMillisecondCounterHiRes();
     ++frameIndex;
     pacer.follow (*this);
-    if (pacer.due (now, proc.settings.getInt (id::fps) <= 30 ? 30.0 : 60.0))
+    if (pacer.due (refreshMs, proc.settings.getInt (id::fps) <= 30 ? 30.0 : 60.0))
     {
         proc.analyzer.requestSpectrum();
         proc.analyzer.tick();

@@ -101,6 +101,7 @@ void Stage::run()
         if (! got) { wait (-1); continue; }
         const juce::ScopedLock sl (drawing);
         if (resetRequested.exchange (false)) state = {};
+        if (j.first) j.first (state);
         draw (j);
     }
 }
@@ -182,6 +183,7 @@ juce::Image Stage::draw (const Job& j)
             else                                        c.g.drawImage (before, back.getBounds().toFloat());
         }
     }
+    if (j.then) j.then();
     juce::Image shown;
     const auto now = juce::Time::getMillisecondCounterHiRes();
     windowMs += now - t0;

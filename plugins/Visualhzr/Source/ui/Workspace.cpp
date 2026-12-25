@@ -1360,22 +1360,28 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        if (! proc.roam.isActive()) return;
-        const auto origin = getScreenPosition().toFloat();
-        g.addTransform (juce::AffineTransform::translation (-origin.x, -origin.y));
-        proc.roam.paint (g, getScreenBounds().toFloat());
+        const auto origin = getScreenPosition();
+        for (auto& guest : proc.guests)
+            if (const auto at = guest.area - origin; at.intersects (g.getClipBounds()))
+                g.drawImage (guest.picture, at.toFloat());
     }
+    juce::Rectangle<int> showing;           // where they stood in the last picture (this layer's coordinates)
 
 private:
     VisualhzrProcessor& proc;
 };
 
-void FloatingPanel::repaintRoam (juce::Rectangle<float> screenArea)
+/** With this window's own frame, so that it is painted once for both: the animals that came, moved or left. */
+void FloatingPanel::lookForGuests()
 {
-    if (roamLayer == nullptr || ! isShowing()) return;
-    const auto local = roamLayer->getLocalArea (nullptr, screenArea.getSmallestIntegerContainer())
-                           .getIntersection (roamLayer->getLocalBounds());
-    if (! local.isEmpty()) roamLayer->repaint (local);
+    if (roamLayer == nullptr || guestsSeen == proc.guestsSerial) return;
+    guestsSeen = proc.guestsSerial;
+    juce::Rectangle<int> now;
+    for (auto& guest : proc.guests)
+        if (const auto b = (guest.area - roamLayer->getScreenPosition()).getIntersection (roamLayer->getLocalBounds()); ! b.isEmpty()) now = now.isEmpty() ? b : now.getUnion (b);
+    const auto changed = now.isEmpty() ? roamLayer->showing : (roamLayer->showing.isEmpty() ? now : now.getUnion (roamLayer->showing));
+    roamLayer->showing = now;
+    if (! changed.isEmpty()) roamLayer->repaint (changed);
 }
 
 FloatingPanel::FloatingPanel (VisualhzrProcessor& p, const PanelSpec& s, juce::Rectangle<int> screenBounds, bool onTop)
@@ -1425,7 +1431,7 @@ FloatingPanel::FloatingPanel (VisualhzrProcessor& p, const PanelSpec& s, juce::R
     setAlwaysOnTop (onTop);              // the pin: above other apps, or an ordinary window
     ghost.apply();                       // see-through mode may already be on
     setVisible (true);
-    vblank = std::make_unique<juce::VBlankAttachment> (this, [this] { onFrame(); });
+    vblank = std::make_unique<juce::VBlankAttachment> (this, [this] (double seconds) { onFrame (1000.0 * seconds); });
 }
 
 FloatingPanel::~FloatingPanel()
@@ -1540,7 +1546,7 @@ void FloatingPanel::updateRecLeader()
     if (rec.isVisible() != show) rec.setVisible (show);
 }
 
-void FloatingPanel::onFrame()
+void FloatingPanel::onFrame (double refreshMs)
 {
     WindowGlider::step();               // window glides move with the screen's refresh
     if ((++recCheck & 15) == 0) updateRecLeader();
@@ -1560,16 +1566,16 @@ void FloatingPanel::onFrame()
     }
     proc.liquid.update (proc.getLiquidWindows());
     const bool liquidMoving = proc.liquid.isAnimating (this);
-    const auto now = juce::Time::getMillisecondCounterHiRes();
     pacer.follow (*this);
     // (moving liquid keeps the full rate, also at the 30 fps setting; without sound the window goes on at the same
     // pace, and each display decides whether it has something new to show)
-    if (! pacer.due (now, (proc.settings.getInt (id::fps) <= 30 && ! liquidMoving ? 30.0 : 60.0))) return;
+    if (! pacer.due (refreshMs, (proc.settings.getInt (id::fps) <= 30 && ! liquidMoving ? 30.0 : 60.0))) return;
     if (liquidMoving || liquidWasMoving) repaint();   // keep the liquid smooth (and clear it when done)
     liquidWasMoving = liquidMoving;
     ++frameIndex;
     proc.analyzer.tick();
     if (content.frame) content.frame (frameIndex % 2 == 0);
+    lookForGuests();
 }
 
 void FloatingPanel::dockBack()

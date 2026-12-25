@@ -7,7 +7,7 @@ using suite::Role;
 VisualhzrEditor::VisualhzrEditor (VisualhzrProcessor& p)
     : AudioProcessorEditor (p), proc (p), settings (p.settings),
       topBar (p), statusBar (p), workspace (p),
-      vblank (this, [this] { onFrame(); })
+      vblank (this, [this] (double seconds) { onFrame (1000.0 * seconds); })
 {
     setLookAndFeel (&lnf);
     setWantsKeyboardFocus (true);
@@ -120,7 +120,7 @@ bool VisualhzrEditor::updateSplash (double now)
     return false;
 }
 
-void VisualhzrEditor::onFrame()
+void VisualhzrEditor::onFrame (double refreshMs)
 {
     auto& an = proc.analyzer;
     if (updateSplash (juce::Time::getMillisecondCounterHiRes())) return;
@@ -130,7 +130,7 @@ void VisualhzrEditor::onFrame()
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
     pacer.follow (*this);
     // (the same pace without sound: only the meters rest then, each on its own)
-    if (! pacer.due (t0, settings.getInt (id::fps) <= 30 ? 30.0 : 60.0)) return;
+    if (! pacer.due (refreshMs, settings.getInt (id::fps) <= 30 ? 30.0 : 60.0)) return;
     ++frameIndex;
     const auto divider = 1u;
 

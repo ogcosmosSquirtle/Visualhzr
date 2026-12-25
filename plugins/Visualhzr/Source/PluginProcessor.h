@@ -70,6 +70,15 @@ public:
     ClipRecorder recorder;          // REC: what Visualhzr hears -> WAV clip (drag into the DAW)
     LiquidField liquid;             // "water drops" between floating windows that join
     suite::scene::Roam roam;        // Boi Burro's animals visiting the windows of a group
+    /** ...as the windows show them: each looks with its own frame whether there is something new. */
+    std::vector<suite::scene::Roam::Guest> guests;
+    unsigned guestsSerial = 0;
+    void showGuests (std::vector<suite::scene::Roam::Guest> g)
+    {
+        if (g.empty() && guests.empty()) return;
+        guests = std::move (g);
+        ++guestsSerial;
+    }
     juce::SharedResourcePointer<suite::Fonts> fonts;   // embedded typefaces live as long as the plugin
 
     /** Starts or stops a recording; `owner` is the control that shows the resulting clip. */

@@ -1223,25 +1223,7 @@ namespace
     //==========================================================================
     //  5  DOLPHIN: car-stereo dot display, a dolphin riding the sound waves
     //==========================================================================
-    /** The lit LCD dots of a frame, gathered by colour and filled one list per colour at the end: a few
-        fills instead of hundreds (each a full path fill in the rotated background layer). */
-    struct DotBatch
-    {
-        std::vector<std::pair<juce::uint32, juce::RectangleList<float>>> lists;
-        void add (Point<float> p, float d, Colour c)
-        {
-            const auto argb = c.getARGB();
-            for (auto& l : lists)
-                if (l.first == argb) { l.second.addWithoutMerging ({ p.x - d * 0.5f, p.y - d * 0.5f, d, d }); return; }
-            lists.push_back ({ argb, {} });
-            lists.back().second.addWithoutMerging ({ p.x - d * 0.5f, p.y - d * 0.5f, d, d });
-        }
-        void flush (juce::Graphics& g)
-        {
-            for (auto& l : lists) { g.setColour (Colour (l.first)); g.fillRectList (l.second); }
-            lists.clear();
-        }
-    };
+    using draw::DotBatch;
 
     void paintDolphinSea (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg, bool characters)
     {
@@ -9981,6 +9963,45 @@ void Roam::stop (State& st)
     lastDrawn = {};
     active = false;
     nextTrip = 0.0;
+}
+
+std::vector<Roam::Guest> Roam::guests (float homeScale) const
+{
+    std::vector<Guest> out;
+    if (! active || lastDrawn.isEmpty()) return out;
+    auto look = [&] (Rectangle<float> body, float scale)
+    {
+        // what stands in this window: the animals and birds there, not the whole stretch between them
+        Rectangle<float> there;
+        auto add = [&] (Rectangle<float> b) { b = b.getIntersection (body); if (! b.isEmpty()) there = there.isEmpty() ? b : there.getUnion (b); };
+        for (auto* w : { &ox, &donkey }) if (w->stage != 0) add (walkerBounds (*w));
+        for (auto& f : flyers) add (Rectangle<float> (24.0f * birdScale, 24.0f * birdScale).withCentre (homeBody.getTopLeft() + f.pos));
+        const auto area = there.getSmallestIntegerContainer();
+        if (area.isEmpty()) return;
+        juce::Image picture (juce::Image::ARGB, juce::jmax (1, juce::roundToInt ((float) area.getWidth() * scale)), juce::jmax (1, juce::roundToInt ((float) area.getHeight() * scale)), true, juce::SoftwareImageType());
+        {
+            Canvas c (picture);
+            c.g.addTransform (juce::AffineTransform::translation (-area.getPosition().toFloat())
+                                  .scaled ((float) picture.getWidth() / (float) area.getWidth(), (float) picture.getHeight() / (float) area.getHeight()));
+            paint (c.g, body);
+        }
+        out.push_back ({ area, picture });
+    };
+    look (homeBody, homeScale);
+    for (auto& w : neighbours) look (w.body, w.scale);
+    return out;
+}
+
+void Roam::show (const void* by, std::vector<Guest> g)
+{
+    const juce::ScopedLock sl (handover);
+    if (owner == by) finished = std::move (g);
+}
+
+std::vector<Roam::Guest> Roam::shown() const
+{
+    const juce::ScopedLock sl (handover);
+    return finished;
 }
 
 void Roam::paint (juce::Graphics& g, Rectangle<float> body) const

@@ -202,7 +202,7 @@ public:
     juce::Rectangle<int> body() const   { return getLocalBounds().reduced (margin); }
 
     /** Boi Burro's animals (processor's Roam) moved over this part of the screen: redraw it. */
-    void repaintRoam (juce::Rectangle<float> screenArea);
+    void lookForGuests();
 
     PanelSpec spec;
 
@@ -210,7 +210,7 @@ private:
     class Chrome;
     class RoamLayer;
     void themeChanged() override;
-    void onFrame();
+    void onFrame (double refreshMs);         // (when the screen was refreshed)
     void updateHover();
     void rebuildContent();
 
@@ -230,6 +230,7 @@ private:
     suite::draw::FramePacer pacer;
     bool hot = false, liquidWasMoving = false;
     uint32_t recCheck = 0;
+    unsigned guestsSeen = 0;
 };
 
 } // namespace visualhzr

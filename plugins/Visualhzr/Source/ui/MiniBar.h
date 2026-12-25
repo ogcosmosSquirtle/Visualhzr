@@ -33,7 +33,7 @@ private:
     GhostFollower ghost { *this };
 
     void themeChanged() override   { body.invalidate(); glass.invalidate(); repaint(); }
-    void onFrame();
+    void onFrame (double refreshMs);
     void snapToEdges();
     void showMenu();
     juce::Rectangle<float> closeArea() const;

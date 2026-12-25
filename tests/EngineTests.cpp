@@ -7,6 +7,7 @@
 #include <ui/Art3D.h>
 #include <cstdio>
 #include "RendererTests.h"
+#include "../tools/Preview/CountingContext.h"
 
 using visualhzr::MeterEngine;
 
@@ -978,6 +979,76 @@ static void figuresAndUnits()
         }
 }
 
+/** What the interface's thread asks of the graphics card stays small: things made of dots go over in one order per colour, and
+    the animals that visit the other windows arrive as finished pictures.  (A thousand single dots in the stereometer, two
+    thousand in the Dolphin's windows at rest: there the rate fell from 72 to 48 now and then.) */
+static void fewOrders()
+{
+    using namespace suite;
+    std::printf ("\n--- orders to the graphics card ---\n");
+    juce::ScopedJuceInitialiser_GUI gui;
+    juce::SharedResourcePointer<Fonts> fonts;
+    auto preset = [] (const juce::String& name) { Theme theme; for (auto& t : Theme::factoryPresets()) if (t.name == name) theme = t; return theme; };
+    const auto theme = preset ("Dolphin");
+    juce::Image image (juce::Image::RGB, 200, 150, true, juce::SoftwareImageType());
+    const auto area = image.getBounds().toFloat();
+    auto orders = [&] (const std::function<void (juce::Graphics&)>& paint)
+    {
+        CountingContext::Orders n;
+        scene::Canvas c (image);
+        CountingContext counting (*c.context, n);
+        juce::Graphics g (counting);
+        paint (g);
+        return n.all();
+    };
+    int most = 0;
+    juce::AffineTransform pose;
+    for (int i = 0; i < 60; ++i) most = juce::jmax (most, orders ([&] (juce::Graphics& g) { pose = draw::dolphin (g, area, 0.1 * i, theme[Role::beam], theme); }));
+    std::printf ("the dolphin at rest: %d at most\n", most);
+    expectThat ("the dolphin at rest: a handful of orders", most > 0 && most <= 12);
+    std::vector<float> wave (256, 0.3f);
+    most = 0;
+    for (float k : { 0.1f, 0.4f, 0.75f, 0.95f }) most = juce::jmax (most, orders ([&] (juce::Graphics& g) { draw::dolphinDissolve (g, area, pose, k, wave.data(), (int) wave.size(), theme[Role::beam], theme); }));
+    expectThat ("the dolphin's dots on their way into the wave", most > 0 && most <= 4);
+    expectThat ("the oscilloscope's graticule", orders ([&] (juce::Graphics& g) { draw::graticule (g, area, preset ("Oscilloscope")); }) <= 4);
+
+    // Boi Burro: the animals that are out, as pictures: what paint() draws in each window, no more and no less
+    const juce::Rectangle<float> home (380, 120, 440, 150), left (200, 120, 180, 150), right (820, 120, 160, 150);
+    std::vector<scene::Roam::Window> others { { left }, { right } };
+    scene::Roam roam;
+    int me = 0;
+    roam.owner = &me;
+    scene::State st;
+    scene::Input in;
+    in.silent = false; in.level = 0.6f; in.low = 0.9f; in.mid = 0.5f; in.high = 0.6f;
+    int compared = 0, visits = 0; bool same = true, inside = true;
+    for (int i = 0; i < 30 * 40; ++i)
+    {
+        in.seconds = 10.0 + i / 30.0;
+        in.beat = (i % 15 == 0) ? 1.0f : in.beat * 0.8f;
+        if (i % 3 == 0) { scene::Canvas c (image); scene::paint (c.g, home.withZeroOrigin(), preset ("Boi Burro"), in, st, scene::farm, false); }
+        roam.update (home.reduced (8.0f), home, others, in, st);
+        if (i % 20 != 0) continue;
+        const auto guests = roam.guests (1.0f);
+        visits += (int) guests.size();
+        juce::Image direct (juce::Image::ARGB, 1100, 300, true, juce::SoftwareImageType()), pasted (juce::Image::ARGB, 1100, 300, true, juce::SoftwareImageType());
+        { scene::Canvas c (direct); for (auto b : { home, left, right }) roam.paint (c.g, b); }
+        { scene::Canvas c (pasted); for (auto& guest : guests) { c.g.drawImageAt (guest.picture, guest.area.getX(), guest.area.getY()); inside = inside && (home.contains (guest.area.toFloat()) || left.contains (guest.area.toFloat()) || right.contains (guest.area.toFloat())); } }
+        const juce::Image::BitmapData a (direct, juce::Image::BitmapData::readOnly), b (pasted, juce::Image::BitmapData::readOnly);
+        int off = 0;
+        for (int y = 0; y < 300; ++y) for (int x = 0; x < 1100; ++x)
+            if (std::abs (a.getPixelColour (x, y).getAlpha() - b.getPixelColour (x, y).getAlpha()) > 40) ++off;
+        same = same && off < 12;
+        ++compared;
+    }
+    std::printf ("%d moments, %d pictures of visitors\n", compared, visits);
+    expectThat ("the animals that are out: as painted directly", same && visits > 20);
+    expectThat ("each picture inside its own window", inside);
+    int another = 0;
+    roam.show (&another, roam.guests (1.0f));
+    expectThat ("a monitor that is not home any more shows nothing", roam.shown().empty());
+}
+
 /** Another theme chosen: its scene looks as if it had been there from the start.  (The Free page's background kept the
     wall of Rust in nearly every theme chosen after it.) */
 static void anotherTheme()
@@ -1228,6 +1299,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--gpu") { gpuWorlds(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--themes") { themeFiles(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--3d") { art3d(); return failures == 0 ? 0 : 1; }
+    if (argc > 1 && juce::String (argv[1]) == "--orders") { fewOrders(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--change") { anotherTheme(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--art") { artAndEditor(); return failures == 0 ? 0 : 1; }
     if (argc > 1) return analyseFiles (argc, argv);
@@ -1830,6 +1902,7 @@ int main (int argc, char** argv)
     picturesBehindTheWindow();
     art3d();
     anotherTheme();
+    fewOrders();
     artAndEditor();
     gpuWorlds();
     { bool ok = true; RendererTests::run (ok); if (! ok) ++failures; }

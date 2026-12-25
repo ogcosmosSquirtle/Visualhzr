@@ -500,12 +500,9 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
     }
     if (mode != 1)
     {
-        g.setColour (t[Role::beam].withAlpha (mode == 2 ? 0.75f : 0.45f));
-        for (const auto& d : dots)
-        {
-            const auto p = pointAt (d.x, radiusFor (d.y));
-            g.fillRect (p.x - 0.8f, p.y - 0.8f, 1.6f, 1.6f);
-        }
+        suite::draw::DotBatch cloud;             // (a thousand of them: one order)
+        for (const auto& d : dots) cloud.add (pointAt (d.x, radiusFor (d.y)), 1.6f, t[Role::beam].withAlpha (mode == 2 ? 0.75f : 0.45f));
+        cloud.flush (g);
     }
 
     // ---- bars: correlation + balance --------------------------------------
@@ -624,7 +621,7 @@ void ArtDisplay::fillMenu (juce::PopupMenu& m)
 
 ArtDisplay::~ArtDisplay()
 {
-    endRoam (false);   // the other windows may be going away too: they clear themselves on their next frame
+    endRoam();         // (the other windows clear themselves with their next frame)
 }
 
 void ArtDisplay::layoutChanged()
@@ -723,7 +720,8 @@ void ArtDisplay::frame()
     if (stage->takeNewPicture())
     {
         adapt (stage->lastMs(), stage->lastFixedMs());
-        if (! roaming) repaint();
+        if (roaming) proc.showGuests (proc.roam.shown());
+        repaint();
     }
     // the next one with every frame of the screen (every 2nd at the 30 fps setting, or when the machine cannot
     // keep up), with or without sound.  Thresholds between frame lengths, so the rhythm stays even
@@ -732,50 +730,60 @@ void ArtDisplay::frame()
     if (now - lastPostMs < (half ? 25.0 : 8.0)) return;
     if (inner.isEmpty()) return;                         // not laid out yet
     lastPostMs = now;
-    updateRoam();
-    if (roaming) repaint();
-    else         stage->post (makeJob());
+    auto visit = nextVisit();
+    auto job = makeJob();
+    if (visit) { job.first = std::move (visit->first); job.then = std::move (visit->then); }
+    stage->post (std::move (job));
 }
 
-static void repaintRoamArea (VisualhzrProcessor& proc, juce::Rectangle<float> screenArea)
-{
-    if (screenArea.isEmpty()) return;
-    for (auto* w : proc.getFloatingWindows())
-        if (auto* fp = dynamic_cast<FloatingPanel*> (w))
-            fp->repaintRoam (screenArea);
-}
-
-void ArtDisplay::updateRoam()
+/** Boi Burro in a group of windows: what the scene's thread does about the animals that go visiting, with each picture.
+    (All of it used to be drawn on the interface's thread, the scene as well, and the other windows were painted twice.) */
+std::optional<ArtDisplay::Visit> ArtDisplay::nextVisit()
 {
     auto& roam = proc.roam;
     roaming = false;
-    if (roam.owner != nullptr && roam.owner != this) return;     // another Art monitor is home
-    if (getHeight() > getWidth() * 1.3f) { endRoam(); return; }  // a tall window shows the close-up: they stay home
+    if (roam.owner != nullptr && roam.owner != this) return {};     // another Art monitor is home
+    if (getHeight() > getWidth() * 1.3f) { endRoam(); return {}; }  // a tall window shows the close-up: they stay home
 
     auto* fp = findParentComponentOfClass<FloatingPanel>();
     std::vector<suite::scene::Roam::Window> others;
     if (fp != nullptr && isShowing() && theme().artKind() == suite::scene::farm)
         for (auto* c : WindowGroupDrag::groupOf (*fp, proc.getFloatingWindows()))
             if (c != fp && c->isShowing() && dynamic_cast<FloatingPanel*> (c) != nullptr)
-                others.push_back ({ WindowGroupDrag::bodyOf (*c).toFloat() });
+                others.push_back ({ WindowGroupDrag::bodyOf (*c).toFloat(), juce::jlimit (1.0f, 3.0f, suite::draw::pixelScale (*c)) });
 
-    if (others.empty()) { endRoam(); return; }
+    if (others.empty()) { endRoam(); return {}; }
     roam.owner = this;
     roaming = true;
-    stage->paintNow (makeJob(), [&] (suite::scene::State& state)
-    {
-        roam.update (localAreaToGlobal (inner), WindowGroupDrag::bodyOf (*fp).toFloat(), others, an.scene, state);
-    });
-    repaintRoamArea (proc, roam.dirty());
+    const float scale = juce::jlimit (1.0f, 3.0f, suite::draw::pixelScale (*this));
+    return Visit {
+        [&roam, me = (const void*) this, scene = localAreaToGlobal (inner), home = WindowGroupDrag::bodyOf (*fp).toFloat(), others, in = an.scene] (suite::scene::State& state)
+        {
+            const juce::ScopedLock sl (roam.lock);
+            if (roam.owner == me) roam.update (scene, home, others, in, state);      // (else: they were called home since)
+        },
+        [&roam, me = (const void*) this, scale]
+        {
+            const juce::ScopedLock sl (roam.lock);
+            if (roam.owner == me) roam.show (me, roam.guests (scale));
+        } };
 }
 
-void ArtDisplay::endRoam (bool repaintOthers)
+void ArtDisplay::endRoam()
 {
     auto& roam = proc.roam;
     if (roam.owner != this) return;
-    if (stage != nullptr) stage->withState ([&] (suite::scene::State& state) { roam.stop (state); });
-    roam.owner = nullptr;
-    if (repaintOthers) repaintRoamArea (proc, roam.dirty());
+    auto callHome = [&] (suite::scene::State& state)
+    {
+        const juce::ScopedLock sl (roam.lock);
+        roam.stop (state);
+        roam.show (this, {});
+        roam.owner = nullptr;
+    };
+    if (stage != nullptr) stage->withState (callHome);
+    else { suite::scene::State none; callHome (none); }
+    roaming = false;
+    proc.showGuests ({});
 }
 
 void ArtDisplay::adapt (float ms, float fixed)

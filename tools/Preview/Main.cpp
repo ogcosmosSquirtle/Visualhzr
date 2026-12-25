@@ -12,6 +12,7 @@
 #include <ui/WindowGroup.h>
 #include <ui/Art3D.h>
 #include <ui/GraphicsCard.h>
+#include "CountingContext.h"
 
 /** CPU time this process has used (user + system), in seconds: what a run really costs, whatever the
     screen or the X server make a frame wait for. */
@@ -51,7 +52,17 @@ struct PaintCounter final : juce::CachedComponentImage
     void paint (juce::Graphics& g) override
     {
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
-        c.paintEntireComponent (g, false);
+        if (counting)
+        {
+            CountingContext::Orders now;
+            CountingContext context (g.getInternalContext(), now);
+            juce::Graphics counted (context);
+            c.paintEntireComponent (counted, false);
+            orders.add (now);
+            if (now.all() > most.all()) most = now;
+        }
+        else
+            c.paintEntireComponent (g, false);
         const auto t1 = juce::Time::getMillisecondCounterHiRes();
         if (last > 0.0) gaps.push_back (t0 - last);
         last = t0;
@@ -60,13 +71,15 @@ struct PaintCounter final : juce::CachedComponentImage
     bool invalidateAll() override                              { return true; }
     bool invalidate (const juce::Rectangle<int>&) override      { return true; }
     void releaseResources() override                           {}
-    void restart()   { ms = worst = last = 0.0; count = 0; gaps.clear(); }
+    void restart()   { ms = worst = last = 0.0; count = 0; gaps.clear(); orders = most = {}; }
 
     juce::Component& c;
     juce::String name;
     double ms = 0.0, worst = 0.0, last = 0.0;
     int count = 0;
     std::vector<double> gaps;
+    static inline bool counting = false;             // --orders: what each picture asks of the graphics card
+    CountingContext::Orders orders, most;
 };
 
 /** A small 120 BPM groove: kick, snare, hats, bass and a stereo pad. */
@@ -74,7 +87,7 @@ class ProgrammeSignal
 {
 public:
     double sr = 48000.0;
-    bool hot = false, phaseIssue = false;
+    bool hot = false, phaseIssue = false, quiet = false;      // quiet: no sound at all
     juce::AudioBuffer<float> file;      // if set, this file is looped instead of the groove
     int filePos = 0;
 
@@ -92,6 +105,7 @@ public:
 
     void render (float* L, float* R, int n)
     {
+        if (quiet) { juce::FloatVectorOperations::clear (L, n); juce::FloatVectorOperations::clear (R, n); return; }
         if (file.getNumSamples() > 0)
         {
             for (int i = 0; i < n; ++i, filePos = (filePos + 1) % file.getNumSamples())
@@ -597,6 +611,7 @@ public:
         if (auto w = arg ("--wav"); w.isNotEmpty())
             signal.loadFile (juce::File::getCurrentWorkingDirectory().getChildFile (w));
         signal.hot = args.contains ("--hot");
+        signal.quiet = args.contains ("--quiet");
         if (args.contains ("--frozen")) juce::Timer::callAfterDelay (3000, [this] { proc->analyzer.frozen = true; });
         signal.phaseIssue = args.contains ("--phase");
         pump = std::make_unique<AudioPump> (*proc, signal);
@@ -1039,6 +1054,7 @@ public:
 
         if (args.contains ("--bench-fps"))
         {
+            PaintCounter::counting = args.contains ("--orders");
             // what the running program delivers: pictures per second and the longest gap between two, for every
             // window and display, with the screen's own refresh, plus the time the interface's thread is busy
             juce::Timer::callAfterDelay (1500, [this]
@@ -1076,6 +1092,11 @@ public:
                         auto at = [&g] (double q) { return g.empty() ? 0.0 : g[juce::jmin (g.size() - 1, (size_t) (q * (double) g.size()))]; };
                         std::printf ("  %-30s %5.1f per second   %.2f ms each (worst %.1f)   gap: typical %.0f, 1 in 20 over %.0f, worst %.0f ms\n", c->name.toRawUTF8(), c->count / dt,
                                      c->ms / juce::jmax (1, c->count), c->worst, at (0.5), at (0.95), g.empty() ? 0.0 : g.back());
+                        if (! PaintCounter::counting) continue;
+                        const double k = juce::jmax (1, c->count);
+                        std::printf ("  %-30s orders %5.0f a picture (most %d): rectangles %.0f, lists %.0f of %.0f, shapes %.0f and lines %.0f of %.0f points, pictures %.0f, texts %.0f, clips %.0f, layers %.0f\n", "",
+                                     c->orders.all() / k, c->most.all(), c->orders.rects / k, c->orders.lists / k, c->orders.listRects / k, c->orders.paths / k, (c->orders.strokes + c->orders.lines) / k,
+                                     c->orders.points / k, c->orders.images / k, c->orders.texts / k, c->orders.clips / k, c->orders.layers / k);
                     }
                     std::fflush (stdout);
                     quit();

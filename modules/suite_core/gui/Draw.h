@@ -158,6 +158,28 @@ bool  segmentCanShow (const juce::String& text);
 float segmentWidth (const juce::String& text, float height);
 
 /** Oscilloscope graticule: divisions, centre axes with minor ticks. */
+/** Many small dots in a few colours, gathered and handed over as one order per colour.  On Windows and the Mac every
+    single fillRect travels to the graphics card on its own, from the interface's thread: a thousand of them in a small
+    window cost more than all the rest of it. */
+struct DotBatch
+{
+    std::vector<std::pair<juce::uint32, juce::RectangleList<float>>> lists;
+    void add (juce::Rectangle<float> r, juce::Colour c)
+    {
+        const auto argb = c.getARGB();
+        for (auto& l : lists)
+            if (l.first == argb) { l.second.addWithoutMerging (r); return; }
+        lists.push_back ({ argb, {} });
+        lists.back().second.addWithoutMerging (r);
+    }
+    void add (juce::Point<float> p, float d, juce::Colour c)     { add ({ p.x - d * 0.5f, p.y - d * 0.5f, d, d }, c); }
+    void flush (juce::Graphics& g)
+    {
+        for (auto& l : lists) { g.setColour (juce::Colour (l.first)); g.fillRectList (l.second); }
+        lists.clear();
+    }
+};
+
 void graticule (juce::Graphics& g, juce::Rectangle<float> plot, const Theme& t, int divX = 10, int divY = 8);
 
 /** Background of floating light towers (late-90s console boot screen style). */

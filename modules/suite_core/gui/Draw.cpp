@@ -820,26 +820,27 @@ float segmentText (juce::Graphics& g, const juce::String& text, juce::Rectangle<
 void graticule (juce::Graphics& g, juce::Rectangle<float> plot, const Theme& t, int divX, int divY)
 {
     const auto col = t[Role::grid].brighter (0.35f);
-    // dotted division lines
-    g.setColour (col.withAlpha (0.55f));
+    // dotted division lines, centre axes with minor ticks (5 per division): two orders, not hundreds
+    DotBatch dots;
+    const auto faint = col.withAlpha (0.55f), strong = col.withAlpha (0.8f);
     for (int i = 1; i < divX; ++i)
     {
         const auto x = plot.getX() + plot.getWidth() * (float) i / (float) divX;
-        for (auto y = plot.getY(); y < plot.getBottom(); y += 4.0f) g.fillRect (x, y, 1.0f, 1.0f);
+        for (auto y = plot.getY(); y < plot.getBottom(); y += 4.0f) dots.add ({ x, y, 1.0f, 1.0f }, faint);
     }
     for (int i = 1; i < divY; ++i)
     {
         const auto y = plot.getY() + plot.getHeight() * (float) i / (float) divY;
-        for (auto x = plot.getX(); x < plot.getRight(); x += 4.0f) g.fillRect (x, y, 1.0f, 1.0f);
+        for (auto x = plot.getX(); x < plot.getRight(); x += 4.0f) dots.add ({ x, y, 1.0f, 1.0f }, faint);
     }
-    // centre axes with minor ticks (5 per division)
-    g.setColour (col.withAlpha (0.8f));
     const auto cx = plot.getCentreX(), cy = plot.getCentreY();
-    g.fillRect (plot.getX(), cy, plot.getWidth(), 1.0f);
-    g.fillRect (cx, plot.getY(), 1.0f, plot.getHeight());
+    dots.add ({ plot.getX(), cy, plot.getWidth(), 1.0f }, strong);
+    dots.add ({ cx, plot.getY(), 1.0f, plot.getHeight() }, strong);
     const auto stepX = plot.getWidth() / (float) (divX * 5), stepY = plot.getHeight() / (float) (divY * 5);
-    for (int i = 0; i <= divX * 5; ++i) g.fillRect (plot.getX() + stepX * (float) i, cy - 3.0f, 1.0f, 7.0f);
-    for (int i = 0; i <= divY * 5; ++i) g.fillRect (cx - 3.0f, plot.getY() + stepY * (float) i, 7.0f, 1.0f);
+    for (int i = 0; i <= divX * 5; ++i) dots.add ({ plot.getX() + stepX * (float) i, cy - 3.0f, 1.0f, 7.0f }, strong);
+    for (int i = 0; i <= divY * 5; ++i) dots.add ({ cx - 3.0f, plot.getY() + stepY * (float) i, 7.0f, 1.0f }, strong);
+    dots.flush (g);
+    g.setColour (strong);
     // frame
     g.drawRect (plot, 1.0f);
 }
@@ -1030,12 +1031,9 @@ juce::AffineTransform dolphin (juce::Graphics& g, juce::Rectangle<float> area, d
     const float dot = juce::jlimit (1.4f, 3.0f, size * 0.055f);
     // the water: a dotted line with ripples where the dolphin breaks the surface
     const auto ripple = [&] (float wx) { return std::exp (-std::pow ((wx - x) / (size * 0.9f), 2.0f)) * (leap > 0.02f && leap < 0.98f ? 0.0f : 3.0f); };
+    DotBatch dots;
     for (float wx = area.getX() + 4.0f; wx < area.getRight() - 4.0f; wx += dot * 2.6f)
-    {
-        const float wy = water + std::sin (wx * 0.05f + animClock (seconds) * 2.0f) * 1.2f - ripple (wx);
-        g.setColour (c.withAlpha (0.35f));
-        g.fillRect (wx, wy, dot, dot);
-    }
+        dots.add ({ wx, water + std::sin (wx * 0.05f + animClock (seconds) * 2.0f) * 1.2f - ripple (wx), dot, dot }, c.withAlpha (0.35f));
     // splashes when it leaves / re-enters the water
     for (float edge : { 0.0f, 1.0f })
     {
@@ -1046,25 +1044,23 @@ juce::AffineTransform dolphin (juce::Graphics& g, juce::Rectangle<float> area, d
         {
             const float a = juce::MathConstants<float>::pi * (0.15f + 0.7f * (float) i / 6.0f);
             const float rr = size * 0.6f * (1.0f - sp * 0.5f);
-            g.setColour (c.withAlpha (0.6f * sp));
-            g.fillRect (sx - std::cos (a) * rr, water - std::sin (a) * rr * sp, dot, dot);
+            dots.add ({ sx - std::cos (a) * rr, water - std::sin (a) * rr * sp, dot, dot }, c.withAlpha (0.6f * sp));
         }
     }
 
-    // the dolphin: dots above the water, faint below it
+    // the dolphin: dots above the water, faint below it, their glow beneath them all
+    const auto halo = c.withAlpha (0.16f * t.glow), lit = c.withAlpha (0.9f), deep = c.withAlpha (0.12f);
+    DotBatch halos;
     for (const auto& p0 : dolphinDots())
     {
         const auto p = p0.transformedBy (pose);
         if (p.x < area.getX() || p.x > area.getRight()) continue;
         const bool under = p.y > water;
-        if (t.glow > 0.01f && ! under)
-        {
-            g.setColour (c.withAlpha (0.16f * t.glow));
-            g.fillRect (p.x - dot, p.y - dot, dot * 2.0f, dot * 2.0f);
-        }
-        g.setColour (c.withAlpha (under ? 0.12f : 0.9f));
-        g.fillRect (p.x - dot * 0.5f, p.y - dot * 0.5f, dot, dot);
+        if (t.glow > 0.01f && ! under) halos.add (p, dot * 2.0f, halo);
+        dots.add (p, dot, under ? deep : lit);
     }
+    halos.flush (g);
+    dots.flush (g);
     // the eye
     const auto eye = juce::Point<float> (0.6f, -0.07f).transformedBy (pose);
     if (eye.y < water)
@@ -1080,6 +1076,7 @@ void dolphinDissolve (juce::Graphics& g, juce::Rectangle<float> area, const juce
 {
     const auto& dots = dolphinDots();
     if (dots.empty() || progress >= 1.0f) return;
+    DotBatch halos, lit;
     struct D { juce::Point<float> from; int index; };
     std::vector<D> list;
     list.reserve (dots.size());
@@ -1104,14 +1101,11 @@ void dolphinDissolve (juce::Graphics& g, juce::Rectangle<float> area, const juce
         const float swirl = std::sin ((float) list[(size_t) i].index * 1.7f) * 24.0f * std::sin (e * juce::MathConstants<float>::pi);
         const auto p = list[(size_t) i].from + (to - list[(size_t) i].from) * e + juce::Point<float> (0.0f, swirl);
         const float alpha = progress < 0.7f ? 1.0f : juce::jlimit (0.0f, 1.0f, 1.0f - (progress - 0.7f) / 0.3f);
-        if (t.glow > 0.01f)
-        {
-            g.setColour (c.withAlpha (0.18f * t.glow * alpha));
-            g.fillRect (p.x - dot, p.y - dot, dot * 2.0f, dot * 2.0f);
-        }
-        g.setColour (c.withAlpha (0.9f * alpha));
-        g.fillRect (p.x - dot * 0.5f, p.y - dot * 0.5f, dot, dot);
+        if (t.glow > 0.01f) halos.add (p, dot * 2.0f, c.withAlpha (0.18f * t.glow * alpha));
+        lit.add (p, dot, c.withAlpha (0.9f * alpha));
     }
+    halos.flush (g);
+    lit.flush (g);
 }
 
 juce::Colour brandColour (const Theme& t)

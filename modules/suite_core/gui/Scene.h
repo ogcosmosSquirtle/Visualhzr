@@ -279,7 +279,7 @@ juce::StringArray dashboardFaults (float width, float height);
 class Roam
 {
 public:
-    struct Window { juce::Rectangle<float> body; };
+    struct Window { juce::Rectangle<float> body; float scale = 1.0f; };       // (pixels per point of its screen)
 
     /** `scene`: where the Art scene is drawn (screen); `home`: that window's body;
         `others`: the other windows of its group.  Moves `st`'s animals out and back. */
@@ -290,11 +290,22 @@ public:
     /** Everything back home at once (theme changed, the group split, the monitor closed). */
     void stop (State&);
 
+    /** The animals that are out, as finished pictures, one for each window with something of them in it: made on the thread
+        that draws the scene, so that the interface's thread only copies them. */
+    struct Guest { juce::Rectangle<int> area; juce::Image picture; };        // (screen coordinates)
+    std::vector<Guest> guests (float homeScale) const;
+
+    /** The scene's thread hands them over, the interface's fetches them.  `by`: the Art monitor that drew them; one that is
+        not home any more is not listened to. */
+    void show (const void* by, std::vector<Guest>);
+    std::vector<Guest> shown() const;
+    juce::CriticalSection lock;       // update(), stop() and guests(): one monitor's thread at a time
+
     /** Screen area that changed since the last update (old + new positions): repaint it. */
     juce::Rectangle<float> dirty() const noexcept   { return dirtyArea; }
     bool isActive() const noexcept                  { return active; }
 
-    const void* owner = nullptr;      // the Art monitor that is "home" (one per plugin instance)
+    std::atomic<const void*> owner { nullptr };      // the Art monitor that is "home" (one per plugin instance)
 
     /** Something one of them says (speech bubble). */
     struct Line { bool ox = false; juce::String text; double start = 0, length = 0; };
@@ -331,6 +342,8 @@ private:
     std::vector<Line> lines;          // what they are saying right now
     bool active = false;
     juce::Random rng { 77 };
+    mutable juce::CriticalSection handover;
+    std::vector<Guest> finished;
 };
 
 } // namespace suite::scene

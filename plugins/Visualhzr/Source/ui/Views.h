@@ -294,14 +294,15 @@ protected:
     void layoutChanged() override;
 private:
     /** Boi Burro in a group of floating windows: the animals go and visit the others. */
-    void updateRoam();
-    void endRoam (bool repaintOthers = true);
+    struct Visit { std::function<void (suite::scene::State&)> first; std::function<void()> then; };
+    std::optional<Visit> nextVisit();
+    void endRoam();
     // the scene is drawn on a thread of its own (the meters never wait for it): every frame posts what to draw,
     // and shows the latest finished picture
     std::unique_ptr<suite::scene::Stage> stage;
     double lastPostMs = 0.0;
     juce::Rectangle<float> pictureArea;         // where the pictures go: the glass, out to whole pixels
-    bool roaming = false;        // the animals are visiting other windows: drawn right here, in step with those
+    bool roaming = false;        // this window is home to the animals that visit the others of its group
     suite::scene::Stage::Job makeJob();
     bool pictureReady() const;                  // there is a finished picture of this theme's scene
 

@@ -38,12 +38,12 @@ public:
     void showView (ViewType);
 
     /** Tools without a display refresh signal (headless previews) drive the animation with this. */
-    void driveFrame()   { onFrame(); }
+    void driveFrame()   { onFrame (juce::Time::getMillisecondCounterHiRes()); }
 
 private:
     enum class Overlay { none, theme, settings, help };
 
-    void onFrame();
+    void onFrame (double refreshMs);         // (when the screen was refreshed)
     void syncTabs();
     void setOverlay (Overlay);
     void layoutOverlay();

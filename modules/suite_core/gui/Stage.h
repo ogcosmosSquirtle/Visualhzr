@@ -48,6 +48,8 @@ public:
         bool background = false, characters = true;
         bool argb = false;                      // the finished picture as ARGB (still opaque): what the graphics card takes as it is
         std::shared_ptr<gpu::SceneRenderer> card;     // who draws the scene's world, when that is the graphics card
+        std::function<void (State&)> first;     // on the drawing thread, before the picture...
+        std::function<void()> then;             // ...and after it, before it is handed over
     };
 
     explicit Stage (const juce::String& name);

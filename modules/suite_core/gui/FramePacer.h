@@ -18,7 +18,10 @@ public:
         return juce::jmax (1, (int) (screenHz / (wanted * 0.83)));
     }
 
-    /** Call with every refresh; true when this one gets a picture. */
+    /** Call with every refresh; true when this one gets a picture.  `nowMs` is when the screen was refreshed, as the system
+        tells it - not when the word of it arrived: the interface's thread hears of a refresh late when it was busy, and a
+        picture that was started 4 ms late once made the next one, on time, look too early by those 4 ms.  It then waited
+        for another refresh (144 Hz: 48 pictures a second where there had been 72). */
     bool due (double nowMs, double wanted) noexcept
     {
         measure (nowMs);
