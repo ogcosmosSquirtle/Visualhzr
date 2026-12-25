@@ -104,6 +104,8 @@ struct State
     float doseNeedle = 0.0f;                                  // reactor: the dosimeter's needle (1 = 3.6 R/h, end of scale)
     juce::Image plasma;                                       // reactor: the core
     float gizmo = 0.6f;                    // reactor: the core's light on the wall
+    std::array<float, 36> pulse {};        // reactor: how loud it was, from now (the middle) outwards
+    float pulseStep = 0.0f;
     juce::Colour towerGlowC;               // towers: the colour the sky + floor glow image was made with
     juce::Image towerFog;                  // towers: cached ground fog
     juce::Colour towerFogC;

@@ -4567,76 +4567,273 @@ namespace
         return (at (i, j) * (1.0f - a) + at (i1, j) * a) * (1.0f - b) + (at (i, j1) * (1.0f - a) + at (i1, j1) * a) * b;
     }
 
-    /** The reactor's wall: riveted plates of rusted steel and the heavy ring around the core, twice - in the dark, and lit
-        by the core alone (its light is then as strong as the music).  `c` and `ring` in points of the picture. */
-    void reactorWall (juce::Image& darkWall, juce::Image& litWall, int w, int h, Point<float> c, float unit, float ringIn, float ringOut, const Theme& t)
+    /** Where the reactor's parts lie in a window, for the processor and for the graphics card. */
+    struct ReactorLook
+    {
+        float unit, stripe, ringIn, ringOut;
+        Point<float> c;
+        bool strip, tall;
+        Rectangle<float> rods[2];               // fuel rods: left and right of the ring, or one row under it
+        float pit = 0.0f, block = 0.0f, flange = 0.0f;          // the shaft inside the ring; a side of one of the blocks on its floor; the bolted edge around the ring
+    };
+    ReactorLook reactorLook (Rectangle<float> r, bool bg)
+    {
+        ReactorLook L;
+        L.unit = juce::jmin (r.getWidth(), r.getHeight());
+        L.stripe = juce::jlimit (5.0f, 14.0f, L.unit * 0.034f);         // (from the short side: a tall window must not get giant stripes)
+        L.ringIn = L.unit * 0.355f; L.ringOut = L.unit * 0.425f;
+        L.pit = L.ringIn * 0.985f; L.block = L.unit * 0.0520f; L.flange = L.ringOut + L.unit * 0.030f;
+        L.strip = r.getWidth() > r.getHeight() * 2.2f; L.tall = r.getHeight() > r.getWidth() * 1.35f;
+        L.c = r.getCentre().translated (0.0f, bg ? 0.0f : L.unit * 0.02f);
+        if (bg) return L;
+        // (a tall window: the ring under the readout, and room for the fuel rods under the ring)
+        if (L.tall) L.c.y = juce::jmin (L.c.y, r.getY() + L.unit * 0.62f + 18.0f);
+        const float dose = juce::jlimit (92.0f, 150.0f, L.unit * 0.30f);
+        if (L.strip)
+        {
+            const float beside = L.ringOut + L.unit * 0.05f, top = r.getY() + L.stripe + 5.0f, foot = r.getBottom() - L.stripe - 5.0f;
+            const float leftFrom = r.getX() + juce::jlimit (juce::jmin (r.getWidth() - 16.0f, 120.0f), 180.0f, r.getWidth() * 0.34f) + 22.0f;
+            const float each = juce::jmin (L.c.x - beside - leftFrom, r.getRight() - dose - 24.0f - L.c.x - beside);
+            if (each > 70.0f)
+            {
+                L.rods[0] = { L.c.x - beside - each, top, each, foot - top };
+                L.rods[1] = { L.c.x + beside, top, each, foot - top };
+            }
+        }
+        else if (L.tall)
+        {
+            const float top = L.c.y + L.ringOut + L.unit * 0.06f, foot = r.getBottom() - L.stripe - dose * 0.66f - 20.0f;
+            if (foot - top > 40.0f) L.rods[0] = { r.getX() + 12.0f, top, r.getWidth() - 24.0f, foot - top };
+        }
+        return L;
+    }
+    Path trefoil (Point<float> c, float R);
+
+    /** The pipes from the corners to four of the electrodes. */
+    std::array<Path, 4> reactorPipes (Rectangle<float> r, const ReactorLook& L)
+    {
+        const Point<float> corners[] = { r.getTopLeft(), r.getTopRight(), r.getBottomRight(), r.getBottomLeft() };
+        const int targets[] = { 4, 5, 0, 2 };
+        std::array<Path, 4> pipes;
+        for (size_t k = 0; k < 4 && ! L.strip; ++k)
+        {
+            const float a = (float) targets[k] / 6.0f * 2.0f * pi + pi / 6.0f;
+            const auto base = L.c + Point<float> (std::cos (a), std::sin (a)) * (L.flange * 0.985f);
+            const auto from = corners[k] + (L.c - corners[k]) * 0.02f;
+            pipes[k].startNewSubPath (from);
+            pipes[k].cubicTo (from + (L.c - from) * 0.35f + Point<float> (0.0f, (k < 2 ? 1.0f : -1.0f) * L.unit * 0.1f), base + (base - L.c) * 0.6f, base);
+        }
+        return pipes;
+    }
+
+    /** The middles of the blocks on the shaft's floor, in blocks from the core. */
+    const std::vector<juce::Point<int>>& reactorBlocks()
+    {
+        static const auto all = []
+        {
+            std::vector<juce::Point<int>> v;
+            constexpr float reach = 0.355f * 0.985f / 0.0520f - 0.62f;
+            for (int y = -7; y <= 7; ++y)
+                for (int x = -7; x <= 7; ++x)
+                    if (std::hypot ((float) x, (float) y) < reach) v.push_back ({ x, y });
+            return v;
+        }();
+        return all;
+    }
+
+    /** Everything that stands still: riveted plates, no two alike, the ring with its bolted flange, and inside it the shaft,
+        its floor laid with the blocks over the fuel.  Twice, as the weak lamp above shows it and with the core's light. */
+    void reactorWall (juce::Image& darkWall, juce::Image& litWall, int w, int h, const ReactorLook& L, const Theme& t)
     {
         darkWall = juce::Image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
         litWall = juce::Image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
-        const float plateW = unit * 0.40f, plateH = unit * 0.27f, seam = juce::jmax (1.2f, unit * 0.006f), rivet = juce::jmax (1.1f, unit * 0.0085f), inset = unit * 0.026f, apart = unit * 0.066f;
-        const float middle = (ringIn + ringOut) * 0.5f, half = (ringOut - ringIn) * 0.5f;
+        const float unit = L.unit;
+        const auto c = L.c;
+        const float plateW = unit * 0.52f, plateH = unit * 0.34f, seam = juce::jmax (1.2f, unit * 0.006f), rivet = juce::jmax (1.1f, unit * 0.0085f), inset = unit * 0.026f, apart = unit * 0.062f;
+        const float middle = (L.ringIn + L.ringOut) * 0.5f, half = (L.ringOut - L.ringIn) * 0.5f, B = L.block;
+
+        // what is painted on it: a sign and a number, stencilled on the wall beside the ring
+        juce::Image paintwork (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
+        {
+            Canvas pc (paintwork);
+            // (in a strip: between the instruments at its ends and the fuel rods)
+            const bool rods = L.strip && ! L.rods[0].isEmpty();
+            const float side = rods ? L.rods[0].getX() - 64.0f : c.x - L.flange, S = juce::jmin (side * 0.62f, unit * (L.strip ? 0.42f : 0.21f));
+            if (S > 16.0f && ! L.tall)
+            {
+                const auto left = Point<float> (rods ? 64.0f + side * 0.5f : side * 0.52f, c.y + unit * (L.strip ? 0.10f : 0.02f));
+                pc.g.setColour (Colour (0xffe2ad34));
+                pc.g.fillPath (trefoil (left, S * 0.5f));
+                pc.g.drawEllipse (Rectangle<float> (S * 1.22f, S * 1.22f).withCentre (left), S * 0.045f);
+                const auto right = Point<float> (rods ? L.rods[1].getRight() + ((float) w - 108.0f - L.rods[1].getRight()) * 0.5f : (float) w - side * 0.50f, c.y - unit * (L.strip ? 0.02f : 0.10f));
+                pc.g.setColour (Colour (0xffe6e0d2));
+                pc.g.setFont (labelFont (S * 0.52f, true));
+                pc.g.drawText ("R-04", Rectangle<float> (S * 2.2f, S * 0.6f).withCentre (right), juce::Justification::centred, false);
+                pc.g.setFont (labelFont (S * 0.17f, true));
+                pc.g.drawText ("KEEP CLEAR", Rectangle<float> (S * 2.2f, S * 0.24f).withCentre (right.translated (0.0f, S * 0.42f)), juce::Justification::centred, false);
+            }
+        }
+
+        struct Spot { int kind; float edge; int id; };          // 0 plate, 1 ring, 2 flange, 3 block, 4 the shaft around the blocks
         std::vector<float> height ((size_t) ((w + 1) * (h + 1)));
+        auto spotAt = [&] (float dx, float dy, float far)
+        {
+            if (far < L.pit)
+            {
+                const float gx = dx / B, gy = dy / B, ix = std::floor (gx + 0.5f), iy = std::floor (gy + 0.5f);
+                const float e = (0.5f - juce::jmax (std::abs (gx - ix), std::abs (gy - iy))) * B - B * 0.045f;
+                const bool one = std::hypot (ix, iy) < 0.355f * 0.985f / 0.0520f - 0.62f;
+                return Spot { one && e > 0.0f ? 3 : 4, e, (int) ix * 31 + (int) iy * 57 + 4000 };
+            }
+            if (far < L.ringOut) return Spot { 1, 0.0f, 0 };
+            if (far < L.flange)  return Spot { 2, 0.0f, 0 };
+            return Spot { 0, 0.0f, 0 };
+        };
         for (int y = 0; y <= h; ++y)
         {
-            const float fy = (float) y + 0.5f;
-            const int row = (int) std::floor (fy / plateH);
-            const float v = fy - (float) row * plateH, sv = juce::jmin (v, plateH - v);
+            const float fy = (float) y + 0.5f, dy = fy - c.y;
+            const int row = (int) std::floor ((fy + plateH * 0.35f) / plateH);
+            const float v = fy + plateH * 0.35f - (float) row * plateH, sv = juce::jmin (v, plateH - v);
             for (int x = 0; x <= w; ++x)
             {
-                const float fx = (float) x + 0.5f + (float) (row & 1) * plateW * 0.5f + 1000.0f * plateW;
-                const float u = std::fmod (fx, plateW), su = juce::jmin (u, plateW - u), edge = juce::jmin (su, sv);
-                float z = 0.55f * rough ((float) x * 0.21f, (float) y * 0.21f) * unit * 0.006f + juce::jmin (1.0f, edge / seam) * unit * 0.008f;
-                // rivets along the edges
-                if (edge < inset + rivet)
+                const float dx = (float) x + 0.5f - c.x, far = std::sqrt (dx * dx + dy * dy);
+                const float dents = 0.55f * rough ((float) x * 0.21f, (float) y * 0.21f) * unit * 0.006f;
+                const auto spot = spotAt (dx, dy, far);
+                float z = dents;
+                if (spot.kind == 3)
                 {
-                    const float along = sv < su ? u : v, off = std::abs (edge - inset), step = std::fmod (along, apart) - apart * 0.5f, d2 = off * off + step * step;
-                    if (d2 < rivet * rivet) z += std::sqrt (rivet * rivet - d2) * 1.1f;
+                    // a block: its bevelled edge, a round plug in its middle, some a little higher than others
+                    const float gx = dx / B, gy = dy / B, plug = std::hypot (gx - std::floor (gx + 0.5f), gy - std::floor (gy + 0.5f)) * B;
+                    z += juce::jmin (1.0f, spot.edge / juce::jmax (1.0f, B * 0.12f)) * unit * (0.010f + 0.006f * hash (spot.id)) + 0.0035f * unit * juce::jlimit (0.0f, 1.0f, (B * 0.27f - plug) / juce::jmax (1.0f, B * 0.06f));
                 }
-                // the ring: a round, heavy tube, with a slot along its middle for the elements
-                const float dx = (float) x + 0.5f - c.x, dy = fy - c.y, far = std::sqrt (dx * dx + dy * dy) - middle;
-                if (std::abs (far) < half)
+                else if (spot.kind == 1)
                 {
-                    z = half * 0.9f * std::sqrt (1.0f - far * far / (half * half)) + unit * 0.01f;
-                    z -= half * 0.42f * juce::jlimit (0.0f, 1.0f, (half * 0.42f - std::abs (far)) / 2.5f);       // (its edge over a few points: a step showed as a dotted line)
+                    // the ring: a round, heavy tube, with a slot along its middle for the elements
+                    const float off = far - middle;
+                    z = half * 0.9f * std::sqrt (juce::jmax (0.0f, 1.0f - off * off / (half * half))) + unit * 0.022f;
+                    z -= half * 0.42f * juce::jlimit (0.0f, 1.0f, (half * 0.42f - std::abs (off)) / 2.5f);       // (its edge over a few points: a step showed as a dotted line)
+                }
+                else if (spot.kind == 2)
+                {
+                    // the flange it is bolted on with
+                    z += unit * 0.016f * juce::jlimit (0.0f, 1.0f, (L.flange - far) / 2.0f);
+                    const float turn = std::atan2 (dy, dx) / (2.0f * pi) * 32.0f, on = (turn - std::floor (turn + 0.5f)) * 2.0f * pi * far / 32.0f, out = far - (L.ringOut + L.flange) * 0.5f - unit * 0.001f;
+                    const float d2 = on * on + out * out, R = juce::jmax (1.2f, unit * 0.0088f);
+                    if (d2 < R * R) z += std::sqrt (R * R - d2) * 1.2f;
+                }
+                else if (spot.kind == 0)
+                {
+                    const float fx = (float) x + 0.5f + (float) (row & 1) * plateW * 0.5f + 1000.0f * plateW + plateW * 0.27f;
+                    const float u = std::fmod (fx, plateW), su = juce::jmin (u, plateW - u), edge = juce::jmin (su, sv);
+                    z += juce::jmin (1.0f, edge / seam) * unit * 0.008f;
+                    // rivets along the edges
+                    if (edge < inset + rivet)
+                    {
+                        const float along = sv < su ? u : v, off = std::abs (edge - inset), step = std::fmod (along, apart) - apart * 0.5f, d2 = off * off + step * step;
+                        if (d2 < rivet * rivet) z += std::sqrt (rivet * rivet - d2) * 1.1f;
+                    }
                 }
                 height[(size_t) (y * (w + 1) + x)] = z;
             }
         }
-        auto light = [] (Colour col) { return std::array<float, 3> { std::pow (col.getFloatRed(), 2.2f), std::pow (col.getFloatGreen(), 2.2f), std::pow (col.getFloatBlue(), 2.2f) }; };
+        using Light = std::array<float, 3>;
+        auto light = [] (Colour col) { return Light { std::pow (col.getFloatRed(), 2.2f), std::pow (col.getFloatGreen(), 2.2f), std::pow (col.getFloatBlue(), 2.2f) }; };
         const auto steel = light (t[Role::chassisEdge].brighter (0.35f)), rust = light (Colour (0xff8a4a22).interpolatedWith (t[Role::accent], 0.18f)), flake = light (Colour (0xffc9792f).interpolatedWith (t[Role::beam], 0.3f));
         const auto core = light (t[Role::accent].interpolatedWith (t[Role::beam], 0.72f).interpolatedWith (juce::Colours::white, 0.12f)), lamp = light (t[Role::beamAlt].interpolatedWith (juce::Colours::white, 0.3f));
+        const Light coats[] = { light (Colour (0xff5d6a66)), light (Colour (0xff6d6a48)), light (Colour (0xff8d6b34)), light (Colour (0xff50606e)), light (Colour (0xff7c3d28)) };
         static const auto gamma = [] { std::array<uint8_t, 1025> g {}; for (size_t i = 0; i < g.size(); ++i) g[i] = (uint8_t) juce::roundToInt (255.0f * std::pow ((float) i / 1024.0f, 1.0f / 2.2f)); return g; }();
         auto shade = [] (float v) { v = v / (1.0f + v * 0.35f); return gamma[(size_t) juce::jlimit (0, 1024, (int) (v * 1024.0f))]; };
-        const juce::Image::BitmapData dd (darkWall, juce::Image::BitmapData::writeOnly), dl (litWall, juce::Image::BitmapData::writeOnly);
+        const juce::Image::BitmapData dd (darkWall, juce::Image::BitmapData::writeOnly), dl (litWall, juce::Image::BitmapData::writeOnly), dp (paintwork, juce::Image::BitmapData::readOnly);
         const float above = unit * 0.20f, reach = unit * 0.30f;
         for (int y = 0; y < h; ++y)
         {
             auto* a = reinterpret_cast<juce::PixelRGB*> (dd.getLinePointer (y));
             auto* b = reinterpret_cast<juce::PixelRGB*> (dl.getLinePointer (y));
             const auto* z = height.data() + y * (w + 1);
+            const int row = (int) std::floor (((float) y + 0.5f + plateH * 0.35f) / plateH);
             for (int x = 0; x < w; ++x)
             {
                 float nx = z[x] - z[x + 1], ny = z[x] - z[x + w + 1];
                 const float len = 1.0f / std::sqrt (nx * nx + ny * ny + 1.0f);
                 nx *= len; ny *= len;
-                const float nz = len, dx = c.x - (float) x - 0.5f, dy = c.y - (float) y - 0.5f, d2 = dx * dx + dy * dy + above * above, inv = 1.0f / std::sqrt (d2);
+                const float nz = len, dx = c.x - (float) x - 0.5f, dy = c.y - (float) y - 0.5f, flat = dx * dx + dy * dy, d2 = flat + above * above, inv = 1.0f / std::sqrt (d2), far = std::sqrt (flat);
                 const float facing = juce::jmax (0.0f, (nx * dx + ny * dy + nz * above) * inv), near_ = 1.0f / (1.0f + d2 / (reach * reach));
-                // what it is made of: steel, more rust in patches and where water has run down
+                const auto spot = spotAt (-dx, -dy, far);
+                // what it is made of: steel, more rust in patches and where water has run down; some plates and blocks once had a coat of paint
                 const float fx = (float) x, fy = (float) y;
                 const float patch = rough (fx * 0.55f + 30.0f, fy * 0.55f), run = rough (fx * 1.7f, fy * 0.12f + 77.0f), grain = rough (fx * 2.3f, fy * 2.3f);
-                const float rusty = juce::jlimit (0.0f, 1.0f, (patch * 0.65f + run * 0.55f - 0.44f) * 3.4f), loose = juce::jlimit (0.0f, 1.0f, (patch * run - 0.36f) * 9.0f);
-                const float bright = 0.55f + 0.9f * grain, spec = std::pow (facing, 24.0f) * (1.0f - 0.8f * rusty) * 0.5f;
+                const int plate = spot.kind == 0 ? (int) std::floor ((fx + 0.5f + (float) (row & 1) * plateW * 0.5f + 1000.0f * plateW + plateW * 0.27f) / plateW) * 71 + row * 311 : spot.id;
+                const float own = hash (plate * 13 + 5), coat = hash (plate * 29 + 1);
+                float rusty = patch * 0.65f + run * 0.55f - 0.44f;
+                float tone = 1.0f, shut = 1.0f;                     // how light it is; how much of the light gets there
+                const Light* skin = &steel;
+                if (spot.kind == 0)
+                {
+                    rusty += (own - 0.5f) * 0.16f; tone = 0.72f + 0.5f * own;
+                    if (coat > 0.66f) skin = &coats[coat > 0.83f ? 0 : 1];
+                    // the flange's shadow, and the corners of the room
+                    const float out = (far - L.flange) / (unit * 0.075f), cx = 2.0f * fx / (float) w - 1.0f, cy = 2.0f * fy / (float) h - 1.0f, corner = juce::jlimit (0.0f, 1.0f, (std::sqrt (cx * cx + cy * cy) - 0.62f) / 0.75f);
+                    shut = (0.30f + 0.70f * juce::jlimit (0.0f, 1.0f, out)) * (1.0f - 0.50f * corner);
+                }
+                else if (spot.kind == 3)
+                {
+                    rusty -= 0.10f; tone = 0.75f + 0.55f * own;
+                    if (coat > 0.62f) skin = &coats[(size_t) (hash (plate * 7 + 3) * 4.99f)];
+                    const float in3 = (L.pit - far) / (unit * 0.085f);
+                    shut = 0.22f + 0.78f * juce::jlimit (0.0f, 1.0f, in3);
+                }
+                else if (spot.kind == 4) { tone = 0.28f; shut = 0.35f + 0.65f * juce::jlimit (0.0f, 1.0f, (L.pit - far) / (unit * 0.085f)); }
+                else                     { rusty -= 0.06f; tone = 1.15f; }
+                rusty = juce::jlimit (0.0f, 1.0f, rusty * 3.4f);
+                const float loose = juce::jlimit (0.0f, 1.0f, (patch * run - 0.36f) * 9.0f) * (spot.kind == 0 ? 1.0f : 0.4f);
+                const float bright = (0.55f + 0.9f * grain) * tone, spec = std::pow (facing, 24.0f) * (1.0f - 0.8f * rusty) * 0.5f;
                 const float top = juce::jmax (0.0f, 0.55f * nz - 0.45f * nx - 0.7f * ny);
+                const auto mark = reinterpret_cast<const juce::PixelARGB*> (dp.getPixelPointer (x, y))->getAlpha();
+                const auto drawn = mark > 0 ? light (paintwork.getPixelAt (x, y)) : Light {};
+                const float painted = (float) mark / 255.0f * juce::jlimit (0.0f, 1.0f, 1.25f - rusty * 0.75f - loose) * (grain > 0.30f ? 0.80f : 0.25f);
                 float dark[3], lit[3];
                 for (size_t k = 0; k < 3; ++k)
                 {
-                    float col = steel[k] + (rust[k] - steel[k]) * rusty;
+                    float col = (*skin)[k] + (rust[k] - (*skin)[k]) * rusty;
                     col = (col + (flake[k] - col) * loose * 0.6f) * bright;
-                    dark[k] = col * (0.05f + 0.24f * top * (0.5f + 0.5f * lamp[k]));
-                    lit[k] = dark[k] + (col * facing * 3.4f + spec * 1.8f) * core[k] * near_ * 1.9f;
+                    col += (drawn[k] * 0.72f - col) * painted;
+                    dark[k] = col * (0.05f + 0.24f * top * (0.5f + 0.5f * lamp[k])) * shut;
+                    lit[k] = dark[k] + (col * facing * 3.4f + spec * 1.8f) * core[k] * near_ * 1.9f * shut;
                 }
                 a[x] = juce::PixelRGB (shade (dark[0]), shade (dark[1]), shade (dark[2]));
                 b[x] = juce::PixelRGB (shade (lit[0]), shade (lit[1]), shade (lit[2]));
+            }
+        }
+
+        // the pipes, with their shadows on the wall
+        const auto pipes = reactorPipes ({ 0.0f, 0.0f, (float) w, (float) h }, L);
+        for (auto* image : { &darkWall, &litWall })
+        {
+            Canvas canvas (*image);
+            auto& g = canvas.g;
+            const float gain = image == &litWall ? 1.0f : 0.46f, pw = unit * 0.040f;
+            const auto steelC = t[Role::chassisEdge].interpolatedWith (Colour (0xff8a4a22), 0.42f);
+            auto tone = [&] (float k) { return (k < 0.0f ? steelC.darker (-k) : steelC.brighter (k)).withMultipliedBrightness (gain); };
+            for (const auto& pipe : pipes)
+            {
+                if (pipe.isEmpty()) continue;
+                auto stroke = [&] (Colour col, float wide, Point<float> shift) { g.setColour (col); g.strokePath (pipe, juce::PathStrokeType (pw * wide, juce::PathStrokeType::curved, juce::PathStrokeType::butt), juce::AffineTransform::translation (shift.x * pw, shift.y * pw)); };
+                for (int k = 0; k < 3; ++k) stroke (juce::Colours::black.withAlpha (0.20f), 1.5f - 0.25f * (float) k, { 0.45f, 0.65f });
+                stroke (tone (-1.5f), 1.0f, {});
+                stroke (tone (-0.55f), 0.80f, { -0.05f, -0.05f });
+                stroke (tone (0.05f), 0.55f, { -0.10f, -0.10f });
+                stroke (tone (0.50f), 0.28f, { -0.16f, -0.16f });
+                stroke (tone (1.4f).withAlpha (0.55f), 0.08f, { -0.21f, -0.21f });
+                const float length = pipe.getLength();
+                for (int f = 1; f < 4; ++f)                         // flanges: a collar across the pipe, two bolts on it
+                {
+                    const float at = length * (float) f / 4.0f;
+                    const auto q = pipe.getPointAlongPath (at), ahead = pipe.getPointAlongPath (juce::jmin (length, at + 2.0f));
+                    const auto turn = juce::AffineTransform::rotation (std::atan2 (ahead.y - q.y, ahead.x - q.x)).translated (q);
+                    auto collar = [&] (float across, float thick, float shift, Colour col) { Path b; b.addRoundedRectangle (-thick * 0.5f * pw + shift * pw, -across * 0.5f * pw, thick * pw, across * pw, pw * 0.12f); g.setColour (col); g.fillPath (b, turn); };
+                    collar (1.62f, 0.62f, 0.06f, juce::Colours::black.withAlpha (0.45f));
+                    for (float side : { -0.17f, 0.17f }) { collar (1.50f, 0.26f, side, tone (-0.9f)); collar (1.02f, 0.24f, side - 0.01f, tone (0.0f)); collar (0.40f, 0.22f, side - 0.02f, tone (0.45f)); }
+                }
             }
         }
     }
@@ -4724,49 +4921,42 @@ namespace
         }
     }
 
-    /** Where the reactor's parts lie in a window, for the processor and for the graphics card. */
-    struct ReactorLook
-    {
-        float unit, stripe, ringIn, ringOut;
-        Point<float> c;
-        bool strip, tall;
-        Rectangle<float> rods[2];               // fuel rods: left and right of the ring, or one row under it
-    };
-    ReactorLook reactorLook (Rectangle<float> r, bool bg)
-    {
-        ReactorLook L;
-        L.unit = juce::jmin (r.getWidth(), r.getHeight());
-        L.stripe = juce::jlimit (6.0f, 18.0f, L.unit * 0.045f);         // (from the short side: a tall window must not get giant stripes)
-        L.ringIn = L.unit * 0.355f; L.ringOut = L.unit * 0.425f;
-        L.strip = r.getWidth() > r.getHeight() * 2.2f; L.tall = r.getHeight() > r.getWidth() * 1.35f;
-        L.c = r.getCentre().translated (0.0f, bg ? 0.0f : L.unit * 0.02f);
-        if (bg) return L;
-        // (a tall window: the ring under the readout, and room for the fuel rods under the ring)
-        if (L.tall) L.c.y = juce::jmin (L.c.y, r.getY() + L.unit * 0.62f + 18.0f);
-        const float dose = juce::jlimit (92.0f, 150.0f, L.unit * 0.30f);
-        if (L.strip)
-        {
-            const float beside = L.ringOut + L.unit * 0.05f, top = r.getY() + L.stripe + 5.0f, foot = r.getBottom() - L.stripe - 5.0f;
-            const float leftFrom = r.getX() + juce::jlimit (juce::jmin (r.getWidth() - 16.0f, 120.0f), 180.0f, r.getWidth() * 0.34f) + 22.0f;
-            const float each = juce::jmin (L.c.x - beside - leftFrom, r.getRight() - dose - 24.0f - L.c.x - beside);
-            if (each > 70.0f)
-            {
-                L.rods[0] = { L.c.x - beside - each, top, each, foot - top };
-                L.rods[1] = { L.c.x + beside, top, each, foot - top };
-            }
-        }
-        else if (L.tall)
-        {
-            const float top = L.c.y + L.ringOut + L.unit * 0.06f, foot = r.getBottom() - L.stripe - dose * 0.66f - 20.0f;
-            if (foot - top > 40.0f) L.rods[0] = { r.getX() + 12.0f, top, r.getWidth() - 24.0f, foot - top };
-        }
-        return L;
-    }
     constexpr float reactorEye = 2.2f, reactorCoreAt = 0.20f;                   // units before the wall
     /** From where the graphics card's version is seen: the eye wanders a little. */
     Point<float> reactorGaze (const Input& in)      { const float s = draw::animClock (in.seconds); return { 0.16f * std::sin (s * 0.23f), 0.10f * std::sin (s * 0.31f + 1.0f) }; }
     float reactorHeat (const Input& in)             { return in.silent ? 0.16f : 0.34f + 0.75f * in.level + 0.55f * in.low * in.beat; }
     float reactorCoreSize (const Input& in)         { return 0.068f + 0.035f * in.low + 0.02f * in.beat; }
+
+    /** What the core sends out over the blocks: its loudness now in the middle, and further out how loud it was a moment ago. */
+    void reactorPulse (const Input& in, State& st)
+    {
+        for (st.pulseStep = juce::jmin (0.1f, st.pulseStep + st.dt); st.pulseStep >= 0.014f; st.pulseStep -= 0.014f)
+        {
+            for (size_t k = st.pulse.size() - 1; k > 0; --k) st.pulse[k] = st.pulse[k - 1] * 0.988f;
+            const float now = in.silent ? 0.03f : juce::jlimit (0.0f, 1.0f, 0.22f * in.level + 0.85f * in.beat * (0.35f + 0.65f * in.low));
+            st.pulse[0] += (now - st.pulse[0]) * 0.55f;
+        }
+    }
+
+    /** A steel plate with its four screws, for something to be read on. */
+    void steelPlate (juce::Graphics& g, Rectangle<float> b, const Theme& t)
+    {
+        const auto steel = t[Role::chassisEdge];
+        const float k = b.getHeight(), corner = k * 0.10f;
+        g.setColour (juce::Colours::black.withAlpha (0.40f));
+        g.fillRoundedRectangle (b.translated (k * 0.05f, k * 0.09f), corner);
+        g.setGradientFill (juce::ColourGradient (steel.brighter (0.25f), 0.0f, b.getY(), steel.darker (0.75f), 0.0f, b.getBottom(), false));
+        g.fillRoundedRectangle (b, corner);
+        g.setGradientFill (juce::ColourGradient (steel.darker (1.3f), 0.0f, b.getY(), steel.darker (0.9f), 0.0f, b.getBottom(), false));
+        g.fillRoundedRectangle (b.reduced (k * 0.055f), corner * 0.7f);
+        for (auto at : { b.getTopLeft(), b.getTopRight(), b.getBottomLeft(), b.getBottomRight() })
+        {
+            const auto p = at + (b.getCentre() - at) / juce::jmax (1.0f, std::abs (b.getCentreX() - at.x)) * (k * 0.13f);
+            const auto q = Point<float> (p.x, at.y + (at.y < b.getCentreY() ? k * 0.13f : -k * 0.13f));
+            g.setColour (steel.brighter (0.9f));
+            g.fillEllipse (Rectangle<float> (k * 0.10f, k * 0.10f).withCentre (q));
+        }
+    }
 
     void paintReactor (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
@@ -4782,6 +4972,7 @@ namespace
         st.gear   = std::fmod (st.gear   + st.dt * (0.3f + 2.2f * in.low), 20.0f * pi);
         st.piston = std::fmod (st.piston + st.dt * (0.4f + 2.6f * in.mid), 2.0f * pi);
         st.gauge  = std::fmod (st.gauge  + st.dt * (0.5f + 3.0f * in.high), 4.0f * pi);
+        reactorPulse (in, st);
         auto lightningFrom = c;
         if (card)
         {
@@ -4803,7 +4994,9 @@ namespace
         if (skyNeedsUpdate (st, r) || st.bakedC != t[Role::accent])
         {
             st.bakedC = t[Role::accent];
-            reactorWall (st.sky, st.skyNight, juce::jmax (1, r.toNearestInt().getWidth()), juce::jmax (1, r.toNearestInt().getHeight()), c - r.getPosition(), unit, ringIn, ringOut, t);
+            auto from0 = L;
+            from0.c = c - r.getPosition();
+            reactorWall (st.sky, st.skyNight, juce::jmax (1, r.toNearestInt().getWidth()), juce::jmax (1, r.toNearestInt().getHeight()), from0, t);
         }
         st.gizmo = smooth (st.gizmo, in.silent ? 0.12f : 0.30f + 0.45f * in.level + 0.35f * in.low * in.beat, st.dt, 90.0f);
         g.setOpacity (1.0f);
@@ -4811,7 +5004,20 @@ namespace
         g.setOpacity (juce::jlimit (0.0f, 1.0f, st.gizmo));
         g.drawImageAt (st.skyNight, (int) r.getX(), (int) r.getY());
         g.setOpacity (1.0f);
-        softGlow (g, st, c, unit * (0.34f + 0.08f * in.low), hot.withAlpha (0.10f + 0.14f * in.level));
+        // the blocks over the fuel: each beat leaves the core and runs outwards over them, as bright as it was loud
+        for (const auto& at : reactorBlocks())
+        {
+            const float far = std::hypot ((float) at.x, (float) at.y) * L.block / L.pit, own = hash (at.x * 31 + at.y * 57 + 900);
+            const float v = st.pulse[(size_t) juce::jlimit (0, 35, (int) (far * 35.0f))] * (0.62f + 0.55f * own);
+            if (v < 0.10f) continue;
+            const auto body = Rectangle<float> (L.block * 0.80f, L.block * 0.80f).withCentre (c + Point<float> ((float) at.x, (float) at.y) * L.block);
+            const auto col = glowing (0.30f + 0.62f * v, t);
+            g.setColour (col.withAlpha (juce::jmin (0.62f, v * 0.70f)));
+            g.fillRect (body);
+            g.setColour (glowing (0.45f + 0.65f * v, t).withAlpha (juce::jmin (0.95f, v)));
+            g.fillEllipse (Rectangle<float> (L.block * 0.40f, L.block * 0.40f).withCentre (body.getCentre()));
+        }
+        softGlow (g, st, c, unit * (0.30f + 0.08f * in.low), hot.withAlpha (0.10f + 0.14f * in.level));
 
         // the ring's elements: the spectrum, low at the foot and up both ways to the highs at the top
         const float slot = (ringIn + ringOut) * 0.5f, slotW = (ringOut - ringIn) * 0.34f;
@@ -4859,48 +5065,22 @@ namespace
             g.fillEllipse (Rectangle<float> (unit * 0.012f, unit * 0.012f).withCentre (tip));
         }
 
-        // coolant pipes from the walls to four electrodes, energy packets racing in along them
+        // the pipes stand still, on the wall: what runs along them to the electrodes does not
+        st.alleyZ += st.dt * (0.20f + 1.0f * in.level + 0.8f * in.beat);
+        if (! strip)
         {
-            const Point<float> corners[] = { r.getTopLeft(), r.getTopRight(), r.getBottomRight(), r.getBottomLeft() };
-            const int targets[] = { 4, 5, 0, 2 };
-            const float outside = ringOut * 1.02f;
-            st.alleyZ += st.dt * (0.25f + 1.4f * in.level + 1.2f * in.beat);
-            for (int k = strip ? 4 : 0; k < 4; ++k)
+            const auto pipes = reactorPipes (r, L);
+            const float pw = unit * 0.040f;
+            for (size_t k = 0; k < pipes.size(); ++k)
             {
-                const float a = (float) targets[k] / (float) electrodes * 2.0f * pi + pi / 6.0f;
-                const auto base = c + Point<float> (std::cos (a), std::sin (a)) * outside;
-                const auto from = corners[k] + (c - corners[k]) * 0.02f;
-                Path pipe;
-                pipe.startNewSubPath (from);
-                pipe.cubicTo (from + (c - from) * 0.35f + Point<float> (0.0f, (k < 2 ? 1.0f : -1.0f) * unit * 0.1f),
-                              base + (base - c) * 0.6f, base);
-                const float pw = unit * 0.034f;
-                g.setColour (juce::Colours::black.withAlpha (0.35f));               // its shadow on the wall
-                g.strokePath (pipe, juce::PathStrokeType (pw * 1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::butt), juce::AffineTransform::translation (pw * 0.35f, pw * 0.5f));
-                const auto steel = t[Role::chassisEdge].interpolatedWith (Colour (0xff8a4a22), 0.35f);
-                for (auto [wide, brighten, shift] : { std::array<float, 3> { 1.0f, -0.55f, 0.0f }, std::array<float, 3> { 0.74f, 0.0f, -0.08f }, std::array<float, 3> { 0.42f, 0.35f, -0.14f }, std::array<float, 3> { 0.14f, 0.9f, -0.20f } })
+                const float len = pipes[k].getLength();
+                for (int q = 0; q < 4; ++q)
                 {
-                    g.setColour (brighten < 0.0f ? steel.darker (-brighten) : steel.brighter (brighten));
-                    g.strokePath (pipe, juce::PathStrokeType (pw * wide, juce::PathStrokeType::curved, juce::PathStrokeType::butt), juce::AffineTransform::translation (pw * shift, pw * shift));
-                }
-                const float len = pipe.getLength();
-                for (int f = 1; f < 4; ++f)          // flanges
-                {
-                    const auto p = pipe.getPointAlongPath (len * (float) f / 4.0f);
-                    g.setColour (steel.darker (0.7f));
-                    g.fillEllipse (Rectangle<float> (pw * 1.55f, pw * 1.55f).withCentre (p));
-                    g.setColour (steel.brighter (0.15f));
-                    g.fillEllipse (Rectangle<float> (pw * 1.2f, pw * 1.2f).withCentre (p.translated (-pw * 0.07f, -pw * 0.07f)));
-                }
-                for (int q = 0; q < 5; ++q)          // packets
-                {
-                    const float u = std::fmod (st.alleyZ * 0.6f + (float) q / 5.0f + (float) k * 0.13f, 1.0f);
-                    const auto p = pipe.getPointAlongPath (len * u);
-                    const float glow = 0.4f + 0.6f * u;
-                    g.setColour (alt.withAlpha (0.25f * glow));
-                    g.fillEllipse (Rectangle<float> (pw * 1.6f, pw * 1.6f).withCentre (p));
-                    g.setColour (juce::Colours::white.interpolatedWith (alt, 0.4f).withAlpha (glow));
-                    g.fillEllipse (Rectangle<float> (pw * 0.55f, pw * 0.55f).withCentre (p));
+                    const float u = std::fmod (st.alleyZ * 0.5f + (float) q / 4.0f + (float) k * 0.13f, 1.0f), glow = 0.35f + 0.65f * u;
+                    const auto at = pipes[k].getPointAlongPath (len * u);
+                    softGlow (g, st, at, pw * 1.7f, alt.withAlpha (0.42f * glow));
+                    g.setColour (juce::Colours::white.interpolatedWith (alt, 0.35f).withAlpha (glow));
+                    g.fillEllipse (Rectangle<float> (pw * 0.34f, pw * 0.34f).withCentre (at));
                 }
             }
         }
@@ -4994,23 +5174,36 @@ namespace
             fuelRods (g, L.rods[0], 0, L.rods[1].isEmpty() ? 24 : 12, in, t);
             if (! L.rods[1].isEmpty()) fuelRods (g, L.rods[1], 12, 24, in, t);
         }
-        hazardStripes (g, r.withHeight (sh), yellow, dark.darker (0.6f), st.tunnelZ);
-        hazardStripes (g, r.withTop (r.getBottom() - sh), yellow, dark.darker (0.6f), -st.tunnelZ);
+        for (bool top : { true, false })
         {
-            auto box = Rectangle<float> (juce::jlimit (juce::jmin (r.getWidth() - 16.0f, 120.0f), 180.0f, r.getWidth() * 0.34f), sh * 2.2f).withPosition (r.getX() + 8.0f, r.getY() + sh + 6.0f);
-            g.setColour (dark.darker (0.6f).withAlpha (0.85f));
-            g.fillRect (box);
-            g.setColour (t[Role::chassisEdge]);
-            g.drawRect (box, 1.0f);
+            const auto band = top ? r.withHeight (sh) : r.withTop (r.getBottom() - sh);
+            hazardStripes (g, band, yellow, dark.darker (0.6f), top ? st.tunnelZ : -st.tunnelZ);
+            // a painted steel bar: round, its edge in shadow
+            g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.16f), 0.0f, band.getY(), juce::Colours::black.withAlpha (0.50f), 0.0f, band.getBottom(), false));
+            g.fillRect (band);
+            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            g.fillRect (band.getX(), top ? band.getBottom() : band.getY() - 1.5f, band.getWidth(), 1.5f);
+        }
+        {
+            // how hard the core works: a steel plate with 24 lamps
+            const auto plate = Rectangle<float> (juce::jlimit (juce::jmin (r.getWidth() - 16.0f, 120.0f), 190.0f, r.getWidth() * 0.32f), juce::jlimit (24.0f, 40.0f, unit * 0.095f)).withPosition (r.getX() + 8.0f, r.getY() + sh + 7.0f);
+            steelPlate (g, plate, t);
             const bool alarm = in.clip && std::fmod (draw::animClock (in.seconds) * 6.0f, 1.0f) < 0.5f;
-            g.setColour (draw::readable (alarm ? t[Role::bad] : t[Role::label], dark.darker (0.6f)));
-            g.setFont (sans (juce::jmax (8.0f, sh * 0.75f)));
-            g.drawText (alarm ? "CONTAINMENT!" : "CORE OUTPUT", box.removeFromTop (box.getHeight() * 0.5f).reduced (4.0f, 0.0f), juce::Justification::centredLeft, false);
-            const auto bar = box.reduced (4.0f, box.getHeight() * 0.25f);
-            g.setColour (t[Role::chassisEdge].darker (0.3f));
-            g.fillRect (bar);
-            g.setColour (in.level > 0.85f ? t[Role::bad] : hot);
-            g.fillRect (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, in.level)));
+            auto inside = plate.reduced (plate.getHeight() * 0.24f, plate.getHeight() * 0.13f);
+            const auto f = labelFont (juce::jlimit (9.5f, 13.0f, plate.getHeight() * 0.36f), true);
+            sceneText (g, { alarm ? "CONTAINMENT" : "CORE OUTPUT", alarm ? "CONTAIN" : "OUTPUT" }, inside.removeFromTop (inside.getHeight() * 0.52f), f,
+                       draw::readable (alarm ? t[Role::bad].brighter (0.2f) : t[Role::label], dark.darker (0.3f)), juce::Justification::centredLeft);
+            const auto lamps = inside.withTrimmedTop (inside.getHeight() * 0.18f);
+            g.setColour (Colour (0xff070504));
+            g.fillRect (lamps.expanded (1.5f, 1.5f));
+            const float each = lamps.getWidth() / 24.0f;
+            const int lit = juce::roundToInt (juce::jlimit (0.0f, 1.0f, in.level) * 24.0f);
+            for (int k = 0; k < 24; ++k)
+            {
+                const auto col = k < 15 ? t[Role::good] : (k < 20 ? t[Role::warn] : t[Role::bad]);
+                g.setColour (k < lit ? col : col.withMultipliedBrightness (0.20f));
+                g.fillRect (lamps.getX() + each * (float) k + 0.6f, lamps.getY(), each - 1.2f, lamps.getHeight());
+            }
         }
         // the warning beacon: turns when it runs hot, flashes red on a clip
         {
@@ -5037,25 +5230,51 @@ namespace
             g.setColour (lamp.withAlpha (active ? 1.0f : 0.35f));
             g.fillEllipse (Rectangle<float> (br * 2.0f, br * 1.8f).withCentre (bc));
         }
-        // pressure gauge, bottom left
+        // the pressure gauge, bottom left: a steel rim, a scale, a needle over it and its shadow, glass
         {
-            const float gr = juce::jmin (unit * 0.09f, 40.0f);
-            const auto gc = Point<float> (r.getX() + gr + 10.0f, r.getBottom() - sh - gr - 8.0f);
-            g.setColour (dark.darker (0.6f));
-            g.fillEllipse (Rectangle<float> (gr * 2.0f, gr * 2.0f).withCentre (gc));
-            g.setColour (t[Role::chassisEdge].brighter (0.2f));
-            g.drawEllipse (Rectangle<float> (gr * 2.0f, gr * 2.0f).withCentre (gc), 2.0f);
+            const float gr = juce::jlimit (13.0f, 46.0f, unit * 0.098f);
+            const auto gc = Point<float> (r.getX() + gr + 10.0f, r.getBottom() - sh - gr - 9.0f);
+            auto disc = [&] (float radius) { return Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (gc); };
+            g.setColour (juce::Colours::black.withAlpha (0.40f));
+            g.fillEllipse (disc (gr * 1.05f).translated (gr * 0.07f, gr * 0.10f));
+            g.setGradientFill (juce::ColourGradient (t[Role::chassisEdge].brighter (1.6f), gc.x - gr * 0.7f, gc.y - gr * 0.7f, t[Role::chassisEdge].darker (1.0f), gc.x + gr * 0.7f, gc.y + gr * 0.7f, false));
+            g.fillEllipse (disc (gr));
+            g.setColour (Colour (0xff0b0807));
+            g.fillEllipse (disc (gr * 0.87f));
+            const auto face = Colour (0xffe6dcc3);
+            g.setGradientFill (juce::ColourGradient (face, gc.x, gc.y - gr * 0.5f, face.darker (0.35f), gc.x, gc.y + gr * 0.8f, false));
+            g.fillEllipse (disc (gr * 0.83f));
             Path red;
-            red.addCentredArc (gc.x, gc.y, gr * 0.78f, gr * 0.78f, 0.0f, pi * 0.45f, pi * 0.75f, true);
-            g.setColour (t[Role::bad].withAlpha (0.8f));
-            g.strokePath (red, juce::PathStrokeType (gr * 0.12f));
+            red.addCentredArc (gc.x, gc.y, gr * 0.72f, gr * 0.72f, 0.0f, pi * 0.42f, pi * 0.75f, true);
+            g.setColour (Colour (0xffc22d1c));
+            g.strokePath (red, juce::PathStrokeType (gr * 0.13f));
+            const auto ink = Colour (0xff1b1512);
+            for (int k = 0; k <= 20; ++k)
+            {
+                const bool major = k % 4 == 0;
+                if (! major && gr < 24.0f) continue;
+                const float a = -pi * 0.75f + pi * 1.5f * (float) k / 20.0f;
+                const auto dir = Point<float> (std::sin (a), -std::cos (a));
+                g.setColour (ink.withAlpha (major ? 1.0f : 0.65f));
+                g.drawLine ({ gc + dir * (gr * 0.78f), gc + dir * (gr * (major ? 0.62f : 0.69f)) }, juce::jmax (0.8f, gr * (major ? 0.045f : 0.025f)));
+            }
             st.morph = smooth (st.morph, in.level, st.dt, 250.0f);
+            if (gr > 20.0f)
+                sceneText (g, { "PSI" }, Rectangle<float> (gr * 1.2f, gr * 0.36f).withCentre (gc.translated (0.0f, gr * 0.42f)), labelFont (juce::jmax (9.0f, gr * 0.27f), true), ink, juce::Justification::centred);
             const float a = -pi * 0.75f + pi * 1.5f * juce::jlimit (0.0f, 1.0f, st.morph);
-            g.setColour (t[Role::label]);
-            g.drawLine ({ gc, gc + Point<float> (std::sin (a), -std::cos (a)) * (gr * 0.8f) }, 1.8f);
-            if (gr > 18.0f)
-                sceneText (g, { "PSI" }, Rectangle<float> (gr * 1.2f, 12.0f).withCentre (gc.translated (0.0f, gr * 0.48f)),
-                           sans (juce::jmax (9.5f, gr * 0.28f)), draw::readable (t[Role::label], dark.darker (0.6f)), juce::Justification::centred);
+            const auto dir = Point<float> (std::sin (a), -std::cos (a)), nrm = Point<float> (-dir.y, dir.x) * (gr * 0.055f);
+            Path needle;
+            needle.addTriangle (gc - dir * (gr * 0.20f) + nrm, gc - dir * (gr * 0.20f) - nrm, gc + dir * (gr * 0.70f));
+            g.setColour (juce::Colours::black.withAlpha (0.28f));
+            g.fillPath (needle, juce::AffineTransform::translation (gr * 0.05f, gr * 0.07f));
+            g.setColour (ink);
+            g.fillPath (needle);
+            g.setColour (Colour (0xff4a403a));
+            g.fillEllipse (disc (gr * 0.11f));
+            Path glass;
+            glass.addPieSegment (disc (gr * 0.82f), -pi * 0.42f, pi * 0.10f, 0.62f);
+            g.setColour (juce::Colours::white.withAlpha (0.16f));
+            g.fillPath (glass);
         }
         // (a small window: the reactor itself, whole, rather than an instrument over it)
         const float dw = juce::jlimit (92.0f, 150.0f, unit * 0.30f);
@@ -8704,7 +8923,8 @@ namespace
         if (! L.rods[1].isEmpty())      f.set (11, across (L.rods[1].getX()), across (L.rods[1].getRight()), above (L.rods[1].getBottom()), above (L.rods[1].getY()));
         else if (! L.rods[0].isEmpty()) f.set (12, across (L.rods[0].getX()), across (L.rods[0].getRight()), above (L.rods[0].getBottom()), above (L.rods[0].getY()));
         f.light (13, t[Role::chassisEdge].brighter (0.35f));
-        f.set (14, L.ringIn / L.unit, L.ringOut / L.unit, L.ringIn * 0.78f / L.unit);
+        f.set (14, L.ringIn / L.unit, L.ringOut / L.unit, L.ringIn * 0.78f / L.unit, L.flange / L.unit);
+        for (int k = 0; k < 9; ++k) f.numbers[(size_t) (15 + k)] = { st.pulse[(size_t) (k * 4)], st.pulse[(size_t) (k * 4 + 1)], st.pulse[(size_t) (k * 4 + 2)], st.pulse[(size_t) (k * 4 + 3)] };
     }
 } // namespace
 

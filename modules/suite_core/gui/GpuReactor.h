@@ -14,8 +14,11 @@ static const char* const reactorWorld = R"CODE(
 #define uRods uData[11]             /* fuel rods: how far from the middle they begin and end, their foot and top (0: none) */
 #define uRodsTall uData[12]         /* ...and in a tall window: left, right, foot, top (all in units from the core, y up) */
 #define uSteel uData[13].xyz
-#define uRing uData[14]             /* the ring: inner and outer radius, the electrodes' tips, unused */
+#define uRing uData[14]             /* the ring: inner and outer radius, the electrodes' tips, the flange around it */
+#define uPulse(i) uData[15 + (i) / 4][(i) % 4]     /* 15 .. 23: how loud it was, from now (0) back (35) */
 CONSTANT float CORE = 0.20;         /* how far the core floats before the wall */
+CONSTANT float DEEP = 0.085;        /* the shaft's floor, behind it */
+CONSTANT float BLOCK = 0.052;       /* a side of a block on that floor */
 
 vec3 glowing (float v)              // an element's light: from nothing over red to nearly white
 {
@@ -25,16 +28,29 @@ vec3 glowing (float v)              // an element's light: from nothing over red
 
 float ridge (float x, float w)      { return smoothstep (w, 0.0, abs (x)); }
 
-// the wall: how far it stands out, plates with seams and rivets
-float plates (vec2 p, float px)
+CONSTANT vec2 PLATE = vec2 (0.52, 0.34);
+vec2 plateOf (vec2 p)               // which plate this is on
 {
-    vec2 size = vec2 (0.40, 0.27);
+    float row = floor (p.y / PLATE.y);
+    return vec2 (floor ((p.x + mod (row, 2.0) * PLATE.x * 0.5) / PLATE.x), row);
+}
+
+// the wall: how far it stands out, plates with seams and rivets; around the ring the flange with its bolts
+float plates (vec2 p, vec2 fromCore, float px)
+{
+    float far = length (fromCore), dents = 0.007 * TILE (1, p * 0.9, 0.0).r;
+    if (far < uRing.w)
+    {
+        float turn = atan2_ (fromCore.y, fromCore.x) * 5.092958, on = (turn - floor (turn + 0.5)) * far / 5.092958, out_ = far - 0.5 * (uRing.y + uRing.w) - 0.001, b2 = on * on + out_ * out_;
+        return dents + 0.016 * smoothstep (0.0, 0.003 + px, uRing.w - far) + (b2 < 0.0000774 ? sqrt (0.0000774 - b2) * 1.2 : 0.0);
+    }
+    vec2 size = PLATE;
     float row = floor (p.y / size.y);
     vec2 q = vec2 (p.x + mod (row, 2.0) * size.x * 0.5, p.y), f = fract (q / size) * size, e = min (f, size - f);
-    float edge = min (e.x, e.y), h = 0.007 * smoothstep (0.0, 0.006 + px, edge) + 0.007 * TILE (1, p * 0.9, 0.0).r;
+    float edge = min (e.x, e.y), h = 0.007 * smoothstep (0.0, 0.006 + px, edge) + dents;
     // rivets along the edges
     vec2 along = e.y < e.x ? vec2 (f.x, e.y) : vec2 (f.y, e.x);
-    vec2 d = vec2 (mod (along.x, 0.066) - 0.033, along.y - 0.026);
+    vec2 d = vec2 (mod (along.x, 0.062) - 0.031, along.y - 0.026);
     float r2 = dot (d, d), R = 0.0085;
     return h + (r2 < R * R ? sqrt (R * R - r2) : 0.0);
 }
@@ -147,7 +163,7 @@ vec4 shade (vec2 at)
     // what stands before the wall
     float t = (0.44 - ro.z) / rd.z, what = 0.0;
     vec2 near_ = (ro + rd * t).xy;
-    if (length (near_) < uRing.y + 0.07)
+    if (length (near_) < uRing.y + 0.09)
         LOOP for (int i = 0; i < 64; ++i)
         {
             vec2 h = machine (ro + rd * t);
@@ -191,17 +207,62 @@ vec4 shade (vec2 at)
     }
     else
     {
+        float inner = uRing.x * 0.985;
+        if (length (p.xy) < inner)
+        {
+            // the shaft inside the ring: down to its floor, laid with the blocks over the fuel, or to its side
+            vec3 q = ro + rd * ((-DEEP - ro.z) / rd.z);
+            float grainy = TILE (1, q.xy * 2.6, 0.0).a;
+            if (length (q.xy) < inner)
+            {
+                vec2 id = floor (q.xy / BLOCK + 0.5), f = q.xy / BLOCK - id, a = abs (f);
+                float own = hash2 (id + 40.0), coat = hash2 (id * 1.7 + 11.0), edge = 0.5 - max (a.x, a.y) - 0.045, soft = px / BLOCK;
+                bool one = length (id) * BLOCK < inner - 0.62 * BLOCK && edge > 0.0;
+                float shut = 0.22 + 0.78 * smoothstep (0.0, 0.10, inner - length (q.xy));
+                if (one)
+                {
+                    vec3 n = vec3 (0.0, 0.0, 1.0);
+                    float slope = smoothstep (0.12 + soft, 0.12 - soft, edge), r = length (f), rim = smoothstep (0.06 + soft, 0.03, abs (r - 0.27));
+                    n.xy += (a.x > a.y ? vec2 (sign (f.x), 0.0) : vec2 (0.0, sign (f.y))) * slope * 0.9 + f / max (r, 0.01) * rim * 0.7;
+                    n = normalize (n + vec3 (TILE (1, q.xy * 0.9, 0.0).rb - 0.5, 0.0) * 0.12);
+                    vec3 skin = coat < 0.62 ? uSteel * 1.5 : (coat < 0.72 ? vec3 (0.075, 0.088, 0.080) : (coat < 0.82 ? vec3 (0.27, 0.150, 0.036) : (coat < 0.91 ? vec3 (0.075, 0.115, 0.150) : vec3 (0.20, 0.050, 0.022))));
+                    float rusty = clamp ((TILE (1, q.xy * 0.8 + 0.3, 0.0).r - 0.40) * 3.4, 0.0, 1.0);
+                    skin = mix (skin, vec3 (0.24, 0.085, 0.028), rusty * 0.8) * (0.75 + 0.55 * own) * (0.45 + 1.1 * grainy);
+                    c = metal (skin * 1.5, rusty, vec3 (q.xy, 0.0), n, rd) * shut;
+                    // each beat leaves the core and runs outwards over them
+                    float at_ = clamp (length (id) * BLOCK / inner, 0.0, 1.0) * 35.0, v = mix (uPulse (int (at_)), uPulse (min (int (at_) + 1, 35)), fract (at_)) * (0.62 + 0.55 * own);
+                    c += glowing (0.30 + 0.70 * v) * v * (0.30 + 0.9 * smoothstep (0.24, 0.16, r)) * (1.0 - 0.6 * slope) * 0.9;
+                }
+                else c = metal (uSteel * 0.35 * (0.5 + grainy), 0.5, vec3 (q.xy, 0.0), vec3 (0.0, 0.0, 1.0), rd) * shut;
+            }
+            else
+            {
+                float qa = dot (rd.xy, rd.xy), qb = dot (ro.xy, rd.xy), qc = dot (ro.xy, ro.xy) - inner * inner, k = (-qb + sqrt (max (qb * qb - qa * qc, 0.0))) / max (qa, 1e-5);
+                vec3 u = ro + rd * k;
+                c = metal (uSteel * 1.2 * (0.5 + TILE (1, vec2 (atan2_ (u.y, u.x) * 2.0, u.z * 3.0), 0.0).a), 0.4, vec3 (u.xy * 0.99, u.z), vec3 (-normalize (u.xy), 0.0), rd) * smoothstep (-DEEP * 1.1, 0.0, u.z);
+            }
+        }
+        else
+        {
         // the wall
         vec2 w = p.xy + vec2 (17.0, 11.0);
-        float e = max (px, 0.0010), h0 = plates (w, px), hx = plates (w + vec2 (e, 0.0), px), hy = plates (w + vec2 (0.0, e), px);
+        float e = max (px, 0.0010), h0 = plates (w, p.xy, px), hx = plates (w + vec2 (e, 0.0), p.xy + vec2 (e, 0.0), px), hy = plates (w + vec2 (0.0, e), p.xy + vec2 (0.0, e), px);
         vec3 n = normalize (vec3 (h0 - hx, h0 - hy, e));
         float patch_ = TILE (1, w * 0.55, 0.0).r, run = TILE (1, vec2 (w.x * 1.6, w.y * 0.11), 0.0).b, grain = TILE (1, w * 2.6, 0.0).a;
         float rusty = clamp ((patch_ * 0.9 + run * 0.9 - 0.80) * 4.2, 0.0, 1.0), loose = clamp ((patch_ * run - 0.24) * 14.0, 0.0, 1.0);
-        vec3 base = mix (uSteel * 1.35 + vec3 (0.010, 0.014, 0.018), vec3 (0.30, 0.095, 0.026), rusty);
+        // no two plates alike, some once painted
+        bool flange = length (p.xy) < uRing.w;
+        vec2 id = plateOf (w);
+        float own = flange ? 0.6 : hash2 (id + 3.0), coat = flange ? 0.0 : hash2 (id * 1.3 + 9.0);
+        vec3 skin = coat < 0.60 ? uSteel * 1.35 + vec3 (0.010, 0.014, 0.018) : (coat < 0.80 ? vec3 (0.070, 0.085, 0.078) : vec3 (0.095, 0.088, 0.045));
+        vec3 base = mix (skin, vec3 (0.30, 0.095, 0.026), rusty * (0.80 + 0.35 * own)) * (0.70 + 0.55 * own);
         base = mix (base, vec3 (0.52, 0.22, 0.055), loose * 0.7) * (0.45 + 1.1 * grain);
         c = metal (base * 1.5, rusty, vec3 (p.xy, 0.0), n, rd);
-        // the ring stands on it
-        c *= smoothstep (0.0, 0.05, length (p.xy) - uRing.y) * 0.75 + 0.25 + step (length (p.xy), uRing.x) * 0.75;
+        // the flange stands on it, and the corners of the room are dark
+        if (! flange) c *= 0.30 + 0.70 * smoothstep (0.0, 0.07, length (p.xy) - uRing.w);
+        vec2 corner = at / uRes.xy * 2.0 - 1.0;
+        c *= 1.0 - 0.50 * smoothstep (0.62, 1.37, length (corner));
+        }
     }
 
     // fuel rods, where there is room for them: before the wall, their light on it
