@@ -7464,14 +7464,16 @@ namespace
         if (cab.radio.getRight() < view.getRight() + 1.0f)
         {
             juce::Graphics::ScopedSaveState behindTheWheel (g);
-            if (card)
+            // (the card drew the wheel already: nothing of the screen over its rim, where the rim passes there at all)
+            const float rimEnd = cab.rim + 0.027f * cab.dash.getHeight() + 2.0f;
+            if (card && cab.radio.getConstrainedPoint (cab.wheel).getDistanceSquaredFrom (cab.wheel) < rimEnd * rimEnd)
             {
-                // (the card drew the wheel already: nothing of the screen over its rim)
                 Path seenPast;
                 seenPast.setUsingNonZeroWinding (false);
                 seenPast.addRectangle (cab.radio.expanded (2.0f));
                 const float dashH = cab.dash.getHeight();
                 for (float edge : { 0.027f, -0.027f }) seenPast.addEllipse (Rectangle<float> (2.0f * (cab.rim + edge * dashH), 2.0f * (cab.rim + edge * dashH)).withCentre (cab.wheel));
+                g.reduceClipRegion (cab.radio.expanded (2.0f).getSmallestIntegerContainer());        // (first: the circles are worked out only as far as the radio)
                 g.reduceClipRegion (seenPast);
             }
             const auto screen = cab.radio.reduced (H * 0.008f, H * 0.006f);
@@ -7934,13 +7936,13 @@ namespace
             };
             const float height = small.getHeight() * 1.1f, apart = lying ? place (0).getDistanceFrom (place (1)) - textWidth (small, "2.5k") : place (0).getDistanceFrom (place (1)) - height;
             // (a narrow one that stands leaves no room beside it: no scale rather than one across the engine)
-            const bool room = lying || r.getX() + L.centre * r.getHeight() + 1.34f * L.focal / L.away * r.getHeight() < r.getRight() - 40.0f;
+            const bool room = lying || r.getX() + L.centre * r.getHeight() + 1.34f * L.focal / L.away * r.getHeight() < r.getRight() - 36.0f;
             if (r.getHeight() > 100.0f && room)
                 for (int k = 0; k < 5; k += apart > 14.0f ? 1 : 2)
                 {
                     const auto p = place (k);
                     const auto box = lying ? Rectangle<float> (46.0f, height).withCentre (p.translated (0.0f, height * 0.5f)) : Rectangle<float> (46.0f, height).withPosition (p.x + 4.0f, p.y - height * 0.5f);
-                    if (r.reduced (2.0f).contains (box)) sceneText (g, { Bands::marks[(size_t) k].text }, box, small, draw::readable (t.caption(), Colour (0xff2a2a2e)), lying ? juce::Justification::centred : juce::Justification::centredLeft, Colour (0xb0101013));
+                    if (r.reduced (2.0f).contains (box)) sceneText (g, { Bands::marks[(size_t) k].text }, box, small, draw::readable (t.caption(), Colour (0xff2a2a2e)), lying ? juce::Justification::centred : juce::Justification::centredRight, Colour (0xb0101013));
                 }
             return;
         }
