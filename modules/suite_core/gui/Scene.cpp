@@ -7768,7 +7768,7 @@ namespace
             }
         }
         if (bg) return;
-        const auto text = draw::readable (amber.withAlpha (0.9f), dark), faint = draw::readable (amber.withAlpha (0.62f), dark, 4.6f);
+        const auto text = draw::readable (amber.withAlpha (0.9f), dark);       // (the scanlines still take some of it: the scale has the headings' light)
         const auto small = mono (juce::jlimit (9.0f, 12.0f, juce::jmin (W, H) * 0.028f));
         const float sh = small.getHeight() * 1.15f;
         auto frame = [&] (Rectangle<float> b)
@@ -7818,7 +7818,7 @@ namespace
             {
                 const char* marks[] = { "40", "160", "630", "2.5k", "10k" };
                 g.setFont (small);
-                g.setColour (faint);
+                g.setColour (text);
                 // (all five where they stand clear of each other, in a narrow column the first, the middle and the last)
                 const float widest = textWidth (small, "2.5k") + 4.0f, apart = plot.getWidth() * 23.0f / 24.0f;
                 for (int k = 0; k < 5; k += apart / 4.0f > widest + 6.0f ? 1 : (apart / 2.0f > widest ? 2 : 4))
