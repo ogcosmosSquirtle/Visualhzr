@@ -1,7 +1,8 @@
 // Carbon's world for the graphics card: a jet engine of carbon fibre without its cowl.  Twenty-four bladed discs on one
 // axis, from the fan (bass) to the turbine at its other end (highs), each as wide as its band is loud; between them the
-// light of the core, behind them a flame as long as it is loud.  The casing's hoops stand where a band at full level
-// would reach.  A wide window lays the engine down on its stands, a tall one stands it up.
+// light of the core, behind them a nozzle whose petals open and a flame that grows as it gets loud.  The casing's hoops
+// stand where a band at full level would reach.  A wide window lays the engine down on its stands; in a tall one it stands
+// on its flame, nose up, and rises from the floor with the music.  An overload makes it cough: fire out of the fan.
 #pragma once
 #include "GpuWorld.h"
 
@@ -12,9 +13,13 @@ static const char* const turbineWorld = R"CODE(
 #define uAxis uData[8]              /* the axis' direction; half its length */
 #define uSide uData[9]              /* a direction across it; how far it has turned */
 #define uEye uData[10]              /* the camera's distance, its height, the floor, stands under it (1) */
-#define uJet uData[11]              /* the flame: its length, its strength; unused */
+#define uJet uData[11]              /* the flame: its length, its strength; how far the nozzle is open; the cough (0 none .. 1) */
 CONSTANT float NOSE = 0.56;         /* the cones at both ends */
 CONSTANT float TAIL = 0.50;
+CONSTANT float NOZZLE = 0.62;       /* the petals behind the turbine */
+
+float exitOf()                { return 0.27 + 0.20 * uJet.z; }
+float petalOf (float k)       { return mix (0.66, exitOf(), k * k * (3.0 - 2.0 * k) * 0.5 + 0.5 * k); }       // its radius, from the turbine to its end
 
 vec3 studio (vec3 d)
 {
@@ -78,6 +83,9 @@ vec2 machine (vec2 q)
     {
         float r = coreOf (23.0) * 1.15 * pow (max (1.0 - back, 0.0), 0.75), d = max ((q.y - r) * 0.72, back < 0.0 ? -back * TAIL : (back - 1.0) * TAIL);
         if (d < best.x) best = vec2 (d, -300.0);
+        // the nozzle: a thin shell of petals
+        float k = clamp ((q.x - uAxis.w - 0.05) / NOZZLE, 0.0, 1.0), shell = max ((abs (q.y - petalOf (k)) - 0.018) * 0.88, abs (q.x - uAxis.w - 0.05 - 0.5 * NOZZLE) - 0.5 * NOZZLE);
+        if (shell < best.x) best = vec2 (shell, -400.0);
     }
     return best;
 }
@@ -89,6 +97,8 @@ float casing (vec3 p, vec2 q)
     float s = clamp (floor (q.x / every + 0.5), -2.0, 2.0) * every, wide = abs (s) > half_ * 0.9 ? 0.050 : 0.026;
     vec2 e = abs (vec2 (q.x - s, q.y - caseOf (clamp ((s / half_ + 1.0) * 12.0 - 0.5, 0.0, 23.0)))) - vec2 (wide, 0.016) + 0.008;
     float d = length (max (e, all2 (0.0))) + min (max (e.x, e.y), 0.0) - 0.008;
+    // the intake's polished lip
+    d = min (d, length (vec2 ((q.x + half_ + 0.03) * 0.62, q.y - caseOf (0.0))) - 0.062);
     // the rails: seen along the axis at three places round it
     vec3 out_ = (p - uAxis.xyz * q.x) / max (q.y, 1e-3), b = uSide.xyz, c = cross (uAxis.xyz, uSide.xyz);
     float near_ = max (max (dot (out_, b * -0.766 + c * 0.643), dot (out_, b * -0.766 - c * 0.643)), dot (out_, b * 0.94 + c * 0.342 * sign (c.z)));
@@ -114,7 +124,7 @@ vec2 trace (vec3 ro, vec3 rd, int steps)
     float A = max (dot (d, d), 1e-5), B = dot (q, d), C = dot (q, q) - 1.72 * 1.72, D = B * B - A * C;
     if (D < 0.0) return vec2 (-1.0, 0.0);
     D = sqrt (D);
-    float inv = 1.0 / (abs (a) < 1e-4 ? 1e-4 : a), s0 = (-uAxis.w - NOSE - o) * inv, s1 = (uAxis.w + TAIL - o) * inv;
+    float inv = 1.0 / (abs (a) < 1e-4 ? 1e-4 : a), s0 = (-uAxis.w - NOSE - o) * inv, s1 = (uAxis.w + NOZZLE + 0.06 - o) * inv;
     float t = max (max ((-B - D) / A, min (s0, s1)), 0.0), last = min ((-B + D) / A, max (s0, s1));
     LOOP for (int i = 0; i < steps; ++i)
     {
@@ -154,6 +164,16 @@ vec3 surface (vec3 ro, vec3 rd, vec2 hit)
         vec3 o = (p - uAxis.xyz * q.x) / max (q.y, 1e-3), n = normalize (uAxis.xyz * a.x + o * a.y);
         float facing_ = max (dot (n, -rd), 0.0), round2 = atan2_ (dot (o, cross (uAxis.xyz, uSide.xyz)), dot (o, uSide.xyz)) + uSide.w;
         vec3 seen_ = studio (reflect (rd, n)) * (0.06 + 0.94 * pow (1.0 - facing_, 5.0)) * 1.8;
+        if (hit.y < -350.0)                 // the petals: each its own sheet, straw, purple and blue from the heat; inside they glow
+        {
+            float k = clamp ((q.x - uAxis.w - 0.05) / NOZZLE, 0.0, 1.0), at = fract (round2 * 16.0 / 6.28318) - 0.5, seam = smoothstep (0.44, 0.49, abs (at)), brushed = TILE (1, vec2 (q.x * 1.6, round2 * 1.3), 0.0).a;
+            vec3 tint = mix (vec3 (0.80, 0.62, 0.42), mix (vec3 (0.62, 0.42, 0.72), vec3 (0.36, 0.52, 0.95), smoothstep (0.45, 0.8, k)), smoothstep (0.15, 0.5, k));
+            bool within = q.y < petalOf (k);
+            vec3 m = vec3 (0.050, 0.048, 0.050) * (0.4 + 0.8 * brushed) * (0.35 + 0.65 * max (n.y, 0.0)) + seen_ * (1.2 + 1.2 * brushed) * tint * (1.0 + 0.8 * at);
+            if (within) m = m * 0.3 + mix (vec3 (1.0, 0.24, 0.04), mix (uAlt, all3 (1.0), 0.5), k * k) * uJet.y * (0.035 + 0.75 * k * k) * (0.6 + 0.8 * abs (at));
+            else m += vec3 (1.0, 0.26, 0.05) * uJet.y * uJet.y * smoothstep (0.55, 1.0, k) * 0.30;                // (its end red-hot when it is loud)
+            return m * (1.0 - 0.85 * seam);
+        }
         if (hit.y < -250.0)                 // the tail: metal gone blue and brown in the heat
         {
             float k = clamp ((q.x - uAxis.w) / TAIL, 0.0, 1.0);
@@ -235,6 +255,13 @@ vec4 shade (vec2 at)
             float s = clamp (dot (p, uAxis.xyz) / uAxis.w, -1.0, 1.0), lit = bandsAt (s * 0.5 + 0.5);
             float away = length (p - uAxis.xyz * s * uAxis.w - vec3 (0.0, uEye.z, 0.0) * (1.0 - abs (uAxis.y)));
             vec3 floor_ = vec3 (0.009, 0.009, 0.010) * smoothstep (0.0, 2.2, away) + heat (lit) * lit * lit * 0.055 / (0.6 + away * away);
+            if (uEye.w < 0.5)
+            {
+                // the flame strikes the floor: a white spot, and what runs off from it in rings
+                vec2 o = p.xz - uAxis.xz / max (-uAxis.y, 0.2) * -uEye.z;
+                float r2 = length (o), reach = clamp ((uJet.x + uAxis.w + NOZZLE + uEye.z) / 0.9 + 0.75, 0.0, 1.0), ring = 0.6 + 0.4 * sin (r2 * 9.0 - uTime.x * 13.0) * TILE (1, vec2 (atan2_ (o.x, o.y) * 0.32, r2 * 0.2 - uTime.x * 0.4), 0.0).b * 1.6;
+                floor_ += (mix (uAlt, vec3 (0.35, 0.55, 1.0), 0.45) * exp (-r2 * 1.5) * 1.1 * ring + mix (uAlt, all3 (1.0), 0.75) * exp (-r2 * r2 * 7.0) * 2.2) * uJet.y * reach;
+            }
             c = mix (floor_ + seen * mirror * 2.0, c, far);
         }
     }
@@ -242,15 +269,33 @@ vec4 shade (vec2 at)
     float b = dot (rd, uAxis.xyz), e0 = dot (ro, uAxis.xyz), on = (e0 - b * dot (rd, ro)) / max (1.0 - b * b, 1e-3), s = clamp (on, -uAxis.w, uAxis.w), lvl = bandsAt (s / uAxis.w * 0.5 + 0.5);
     float t2 = max (dot (uAxis.xyz * s - ro, rd), 0.0), gap = length (ro + rd * t2 - uAxis.xyz * s);
     c += heat (lvl) * lvl * lvl * (0.030 + 0.05 * uSound.w) * exp (-gap * 1.9);
-    // the flame: a white heart in blue, knots of light standing in it
-    float from = uAxis.w + 0.06, z = clamp (on, from, from + uJet.x);
+    // the flame: a white heart in blue, tight and wide by turns, a bright knot standing in every waist
+    float from = uAxis.w + NOZZLE - 0.10, z = clamp (on, from, from + uJet.x);
     t2 = max (dot (uAxis.xyz * z - ro, rd), 0.0);
-    if (hit.x < 0.0 || hit.x > t2 - 0.25)
+    if (hit.x < 0.0 || hit.x > t2 - 0.12)
     {
-        gap = length (ro + rd * t2 - uAxis.xyz * z);
-        float k = (z - from) / max (uJet.x, 0.05), R = 0.20 * (1.0 - 0.72 * k) + 0.012, knots = 0.80 + 0.35 * sin (k * 26.0 - uTime.x * 9.0) * (1.0 - k), flick = 0.85 + 0.30 * TILE (1, vec2 (z * 0.4 - uTime.x * 0.9, uTime.x * 0.35), 0.0).b;
-        vec3 flame = mix (uAlt, vec3 (0.35, 0.55, 1.0), 0.45) * exp (-gap * gap / (R * R)) * 0.85 + mix (uAlt, all3 (1.0), 0.75) * exp (-gap * gap / (R * R * 0.16)) * 1.5 * knots;
-        c += (flame * (1.0 - k) * (1.0 - k * 0.4) + mix (uAlt, vec3 (0.35, 0.55, 1.0), 0.45) * 0.06 * exp (-gap * 2.6)) * uJet.y * flick;
+        vec3 near_ = ro + rd * t2 - uAxis.xyz * z;
+        gap = length (near_);
+        float k = (z - from) / max (uJet.x, 0.05), apart = 0.30 + 0.16 * uJet.z, wave_ = 0.5 + 0.5 * cos ((z - from) * 6.28318 / apart);
+        float torn = TILE (1, vec2 (z * 0.55 - uTime.x * 1.7, dot (near_, uSide.xyz) * 0.8 + 0.3), 0.0).b - 0.5;
+        float R = exitOf() * (0.92 - 0.62 * k) * (0.74 + 0.30 * (1.0 - wave_) * (1.0 - k)) * (1.0 + 0.55 * torn * (0.35 + k)) + 0.012;
+        float knots = pow (wave_, 5.0) * exp (-k * 1.6), flick = 0.86 + 0.28 * TILE (1, vec2 (uTime.x * 0.9, uTime.x * 0.35), 0.0).b, x = gap / R;
+        vec3 blue = mix (uAlt, vec3 (0.35, 0.55, 1.0), 0.45), hot_ = mix (uAlt, all3 (1.0), 0.75);
+        vec3 flame = blue * exp (-x * x) * 0.75 + vec3 (1.0, 0.36, 0.09) * exp (-(x - 1.0) * (x - 1.0) * 9.0) * 0.30 * (1.0 - k) + hot_ * exp (-x * x * 6.0) * (0.55 + 3.2 * knots) + hot_ * knots * exp (-x * x * 2.2) * 0.7;
+        c += (flame * (1.0 - k * k) * 1.25 + blue * 0.07 * exp (-gap * 2.2)) * uJet.y * flick;
+    }
+    // the cough: fire rolls out of the fan
+    if (uJet.w > 0.01)
+    {
+        z = clamp (on, -uAxis.w - 1.3 * uJet.w, -uAxis.w + 0.10);
+        t2 = max (dot (uAxis.xyz * z - ro, rd), 0.0);
+        if (hit.x < 0.0 || hit.x > t2 - 0.9)
+        {
+            vec3 near_ = ro + rd * t2 - uAxis.xyz * z;
+            gap = length (near_);
+            float k = (-uAxis.w + 0.10 - z) / (1.4 * uJet.w), n = TILE (1, vec2 (z * 0.45 + uTime.x * 1.1, dot (near_, uSide.xyz) * 0.55 + dot (near_, cross (uAxis.xyz, uSide.xyz)) * 0.4), 0.0).b, R = (0.62 + 0.55 * k) * (0.55 + 0.9 * n);
+            c += mix (vec3 (1.0, 0.30, 0.05), vec3 (1.0, 0.80, 0.45), exp (-gap * 3.0)) * exp (-gap * gap / (R * R)) * (1.0 - k * 0.7) * 2.4 * uJet.w * (0.4 + 1.2 * n);
+        }
     }
     return vec4 (max (c, all3 (0.0)), 0.0);
 }

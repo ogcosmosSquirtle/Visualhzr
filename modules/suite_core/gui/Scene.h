@@ -112,7 +112,14 @@ struct State
     int flareNext = 0;
     double heliT = -100.0;                                  // thermal: the helicopter's last pass
     float heliSide = 1.0f;
-    float opPhase = 0.0f, opSpin = 0.0f, opBulge = 0.3f, opDir = 1.0f;   // op art
+    // op art: the work on show and the one that takes its place (from a growing circle), the three balls, waves of colour
+    int opAct = 0, opNext = -1;
+    double opSince = 0.0;
+    float opWipe = 0.0f, opPhase = 0.0f, opTurn = 0.0f, opWasBeat = 0.0f;
+    juce::Point<float> opFrom;
+    std::array<float, 3> opBall {};          // how loud the bass, the middle and the highs are, eased
+    std::array<float, 24> opBands {};
+    std::array<float, 4> opWaves { 9.0f, 9.0f, 9.0f, 9.0f };       // how far each beat's wave has come
     float bearX = 0.0f, fishBite = 0.0f, fishJump = -10.0f;   // arctic: the polar bear, the fisherman
     float pengWalk = 0.0f;                                      // arctic: the penguin pacing by the fisherman
     struct Seed { float x, y, vx, vy, age; };

@@ -921,6 +921,20 @@ namespace
         }
     };
 
+    /** An opaque RGB picture made for `r` at the target's own pixels (Baked::keyFor): plain row copies where that can be. */
+    void showOpaque (juce::Graphics& g, State& st, const juce::Image& img, Rectangle<float> r, Rectangle<float> key)
+    {
+        const bool direct = st.target != nullptr && st.target->getFormat() == juce::Image::RGB && st.target->getPixelData()->createType()->getTypeID() == juce::SoftwareImageType().getTypeID();
+        if (key == r || ! direct) { g.drawImage (img, r); return; }
+        const auto at = key.getPosition().toInt();
+        const auto dst = juce::Rectangle<int> (at.x, at.y, img.getWidth(), img.getHeight()).getIntersection (st.target->getBounds());
+        if (dst.isEmpty()) return;
+        const juce::Image::BitmapData sd (img, juce::Image::BitmapData::readOnly);
+        juce::Image::BitmapData dd (*st.target, dst.getX(), dst.getY(), dst.getWidth(), dst.getHeight(), juce::Image::BitmapData::writeOnly);
+        for (int y = 0; y < dst.getHeight(); ++y)
+            std::memcpy (dd.getLinePointer (y), sd.getPixelPointer (dst.getX() - at.x, dst.getY() - at.y + y), (size_t) (dst.getWidth() * sd.pixelStride));
+    }
+
     /** A caption inside a scene: the first of the wordings (longest first) that fits `area` whole - none if none
         does - on a plate when `behind` is given, so that it reads over the picture. */
     void sceneText (juce::Graphics& g, std::initializer_list<juce::String> wordings, Rectangle<float> area, const juce::Font& f,
@@ -4628,21 +4642,7 @@ namespace
                     }
                 }
             }
-            if (key != r && directTarget (st))
-            {
-                // an opaque picture at the target's own pixels: plain row copies
-                const auto at = key.getPosition().toInt();
-                const auto dst = juce::Rectangle<int> (at.x, at.y, st.scopeImg.getWidth(), st.scopeImg.getHeight()).getIntersection (st.target->getBounds());
-                if (! dst.isEmpty())
-                {
-                    const juce::Image::BitmapData sd (st.scopeImg, juce::Image::BitmapData::readOnly);
-                    juce::Image::BitmapData dd (*st.target, dst.getX(), dst.getY(), dst.getWidth(), dst.getHeight(), juce::Image::BitmapData::writeOnly);
-                    for (int y = 0; y < dst.getHeight(); ++y)
-                        std::memcpy (dd.getLinePointer (y), sd.getPixelPointer (dst.getX() - at.x, dst.getY() - at.y + y), (size_t) (dst.getWidth() * sd.pixelStride));
-                }
-            }
-            else
-                g.drawImage (st.scopeImg, r);
+            showOpaque (g, st, st.scopeImg, r, key);
         }
 
         // what moves, inside the tube
@@ -8408,7 +8408,8 @@ namespace
     bool turbineLies (Rectangle<float> r)       { return r.getWidth() > r.getHeight() * 0.95f; }    // the card's version: its axis lies, but in tall windows
 
     /** Carbon (GpuTurbine.h): how the engine stands in a window: lying along a wide one, its fan turned to us in a shorter
-        one, upright in a tall one.  One place for the card and for the figures that are written along it. */
+        one; in a tall one it stands on its flame, nose up and leaning a little towards us, and rises with the music.  One
+        place for the card and for the figures that are written along it. */
     struct TurbineLook
     {
         bool lying;
@@ -8433,15 +8434,18 @@ namespace
         L.lying = turbineLies (r);
         const float corner = juce::jlimit (0.0f, 1.0f, (3.6f - L.aspect) / 1.8f);                   // a shorter window: seen from a corner, the fan towards us
         const float turned = L.lying ? corner * (0.62f + 0.07f * std::sin (s * 0.17f)) : 0.0f;
-        const float size = L.lying ? 0.285f - 0.045f * corner : juce::jmin (0.27f, 0.295f * L.aspect);       // of a radius of 1 on the picture
-        L.half = L.lying ? (0.385f + 0.045f * corner) * L.aspect / size - 0.62f : juce::jlimit (1.0f, 3.0f, 0.39f / size - 0.55f);
+        const float size = L.lying ? 0.280f - 0.045f * corner : juce::jmin (0.25f, 0.292f * L.aspect);       // of a radius of 1 on the picture
+        L.half = L.lying ? (0.350f + 0.050f * corner) * L.aspect / size - 0.62f : juce::jlimit (0.8f, 2.6f, 0.335f / size - 0.60f);
+        // how hard it works: it shakes on the bass, is pushed back by its flame, and upright it leaves the floor
+        const float loud = in.silent ? 0.0f : in.level, shake = in.silent ? 0.0f : 0.0035f * in.low * in.low * (0.4f + in.beat);
+        const float lift = L.lying ? 0.0f : 0.42f * loud + 0.14f * (in.silent ? 0.0f : in.beat);
         L.focal = juce::jmax (1.7f, L.aspect * 0.62f);
         L.away = L.focal / size;
-        L.high = L.lying ? 0.9f + 0.9f * corner : 0.55f;
-        L.ground = L.lying ? -1.60f : -(L.half + 0.70f);
-        L.horizon = L.lying ? 0.485f : 0.515f;
-        L.centre = L.aspect * (L.lying ? 0.5f : 0.455f);               // (upright: room for the scale on its right)
-        const r3d::V3 a = L.lying ? r3d::V3 { std::cos (turned), 0.0f, std::sin (turned) } : r3d::V3 { 0.05f * std::sin (s * 0.21f), 1.0f, 0.10f };
+        L.high = L.lying ? 0.9f + 0.9f * corner : 1.35f;
+        L.ground = L.lying ? -1.60f : -(L.half + 1.25f + lift);
+        L.horizon = (L.lying ? 0.485f : 0.480f - (lift - 0.18f) * size) + shake * std::sin (s * 61.0f);
+        L.centre = L.aspect * (L.lying ? 0.485f : 0.455f) + shake * std::sin (s * 47.0f + 1.0f) - (L.lying ? 0.10f * size * loud * (0.4f + (in.silent ? 0.0f : in.beat)) : 0.0f);      // (upright: room for the scale on its right)
+        const r3d::V3 a = L.lying ? r3d::V3 { std::cos (turned), 0.0f, std::sin (turned) } : r3d::V3 { 0.07f * std::sin (s * 0.21f), -1.0f, 0.20f + 0.05f * std::sin (s * 0.13f) };
         const float len = std::sqrt (a.x * a.x + a.y * a.y + a.z * a.z);
         L.axis = { a.x / len, a.y / len, a.z / len };
         // (any direction across it)
@@ -8451,6 +8455,36 @@ namespace
     }
 
 
+    /** Sparks out of the engine's nozzle: the highs throw them, they fall and go out. */
+    void turbineSparks (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st)
+    {
+        const auto L = turbineLook (r, in);
+        const float size = L.focal / L.away * r.getHeight();                       // of a radius of 1 on the picture
+        const auto mouth = L.seen (r, 1.0f + 0.62f / L.half, 0.0f), before = L.seen (r, 1.0f, 0.0f);
+        auto way = mouth - before;
+        way = way / juce::jmax (1.0f, way.getDistanceFromOrigin());
+        if (! in.silent && st.sparks.size() < 26 && st.rng.nextFloat() < st.dt * (2.0f + 46.0f * in.high * in.high + 22.0f * in.beat * in.level))
+        {
+            const float aside = 2.0f * st.rng.nextFloat() - 1.0f, fast = size * (2.2f + 3.6f * st.rng.nextFloat());
+            const auto v = way * fast + Point<float> (-way.y, way.x) * (aside * size * 1.1f);
+            st.sparks.push_back ({ mouth.x - way.y * aside * size * 0.25f, mouth.y + way.x * aside * size * 0.25f, v.x, v.y, in.seconds });
+        }
+        const float floor_ = L.lying ? r.getBottom() + 50.0f : L.seen (r, 0.0f, -L.ground).y;
+        for (auto& p : st.sparks)
+        {
+            p.vy += size * 5.5f * st.dt;
+            p.x += p.vx * st.dt; p.y += p.vy * st.dt;
+            if (p.y > floor_ && p.vy > 0.0f) { p.y = floor_; p.vy *= -0.38f; p.vx *= 1.25f; }
+            const float left = 1.0f - (float) (in.seconds - p.start) / 0.9f;
+            if (left <= 0.0f) continue;
+            const float w = juce::jlimit (0.8f, 2.4f, size * 0.022f);
+            g.setColour (Colour (0xffffb65c).interpolatedWith (Colour (0xffff4a18), 1.0f - left).withAlpha (juce::jmin (1.0f, left * 1.8f)));
+            g.drawLine (p.x, p.y, p.x - p.vx * 0.022f, p.y - p.vy * 0.022f, w);
+        }
+        st.sparks.erase (std::remove_if (st.sparks.begin(), st.sparks.end(), [&] (const State::Spark& p) { return in.seconds - p.start > 0.9 || in.seconds < p.start; }), st.sparks.end());
+        juce::ignoreUnused (t);
+    }
+
     void paintSphere (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         if (! bg && st.world.isValid())
@@ -8458,11 +8492,13 @@ namespace
             // (ten whole turns: the discs that turn against it, at 0.6 of its pace, have then gone six)
             st.spin = std::fmod (st.spin + st.dt * (0.35f + 1.5f * in.level), 20.0f * pi);
             showWorld (g, r, st);
+            if (in.clip && in.seconds - st.lastClip > 1.4) st.lastClip = in.seconds;           // (it coughs once, not all through an overload)
+            turbineSparks (g, r, t, in, st);
             const auto f = labelFont (juce::jlimit (10.5f, 15.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.03f));
             auto rows = r.reduced (10.0f, 8.0f);
             const bool lying = turbineLies (r);
             const auto line = rows.removeFromTop (f.getHeight() * 1.2f);
-            sceneText (g, { lying ? "SPECTRAL TURBINE  /  BASS LEFT - HIGHS RIGHT" : "SPECTRAL TURBINE  /  BASS FOOT - HIGHS TOP", "SPECTRAL TURBINE" }, line, f,
+            sceneText (g, { lying ? "SPECTRAL TURBINE  /  BASS LEFT - HIGHS RIGHT" : "SPECTRAL TURBINE  /  BASS TOP - HIGHS FOOT", "SPECTRAL TURBINE" }, line, f,
                        draw::readable (t.caption(), Colour (0xff3a3a3f)), juce::Justification::centredLeft);        // (the hall is dark in every theme)
             // the scale along the engine: under it, or beside one that stands (five marks, three where they would touch)
             const auto small = labelFont (juce::jlimit (9.5f, 13.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.026f));
@@ -9613,10 +9649,149 @@ namespace
     }
 
     //==========================================================================
-    //  OP ART (Signal): black and white stripes bent by a lens that swells
-    //  with the bass, rippling with the waveform; inside the lens a turning
-    //  sunburst.  High contrast, no colour but one accent ring on the beat.
+    //  OP ART (Signal): a gallery of five works in black and white that take turns, each another way to see the sound:
+    //  stripes over which three balls roll (bass, middle, highs); a wall of spheres that swell like the bars of an
+    //  equaliser; a chequered tunnel whose wall is the spectrum; two families of circles in each other's way; a floor
+    //  and a ceiling without an end, waving with the sound.  Colour only where the music puts it.
+    //  Every work is two numbers per place, u and v: a point is ink where the whole parts of both add up to an even
+    //  number.  They are worked out every few points and run straight between those.
     //==========================================================================
+    struct OpWork
+    {
+        enum Name { balls, wall, tunnel, circles, floor, count };
+        int act; Rectangle<float> r; const State& st; const Input& in;
+        float W, H, S, t;
+        struct Ball { Point<float> at; float R, push; };
+        std::array<Ball, 3> ball {};
+        int cols = 12, rows = 8;                        // the wall
+        Point<float> eye;                               // the tunnel's end
+        Point<float> pair[2];                           // the two centres
+        float dense = 1.0f;
+
+        OpWork (int a, Rectangle<float> area, const State& s, const Input& i) : act (a), r (area), st (s), in (i), W (area.getWidth()), H (area.getHeight()), S (juce::jmin (W, H)), t (draw::animClock (i.seconds))
+        {
+            const float strip = W / juce::jmax (1.0f, H);
+            for (int k = 0; k < 3; ++k)
+            {
+                const float e = s.opBall[(size_t) k], w = t * (0.21f + 0.07f * (float) k) + 2.1f * (float) k + s.opTurn * 0.5f;
+                ball[(size_t) k] = { { r.getCentreX() + W * (0.40f * std::sin (w) + 0.05f * std::sin (w * 2.7f)), r.getCentreY() + H * (strip > 2.4f ? 0.10f : 0.29f) * std::sin (w * 1.37f + 1.7f * (float) k) }, S * ((strip > 2.4f ? 0.30f : 0.19f) - 0.030f * (float) k + 0.13f * e), 0.35f + 0.42f * e };
+            }
+            cols = strip > 2.4f ? 24 : (strip < 0.8f ? 8 : 12);
+            rows = juce::jlimit (3, 18, juce::roundToInt (H / (W / (float) cols)));
+            eye = { r.getCentreX() + W * 0.10f * std::sin (t * 0.31f), r.getCentreY() + H * 0.10f * std::sin (t * 0.43f + 1.0f) };
+            const float apart = S * (0.10f + 0.16f * s.opBall[0]);
+            for (int k = 0; k < 2; ++k) { const float w = t * 0.35f + s.opTurn + pi * (float) k; pair[k] = r.getCentre() + Point<float> (std::cos (w) * apart * juce::jmin (3.0f, juce::jmax (1.0f, strip * 0.8f)), std::sin (w) * apart * 0.8f); }
+            dense = juce::jmax (9.0f, S / 26.0f);        // how wide a stripe is
+        }
+
+        float band (float x01) const                    // 0..1 across the spectrum
+        {
+            const float p = juce::jlimit (0.0f, 22.999f, x01 * 23.0f); const auto k = (size_t) p;
+            return st.opBands[k] + (st.opBands[k + 1] - st.opBands[k]) * (p - (float) k);
+        }
+        /** How far the sphere of the wall's field (column, row from the foot) has swollen. */
+        float swollen (int c, int up) const
+        {
+            float v = 0.0f; const int each = 24 / cols;
+            for (int k = 0; k < each; ++k) v = juce::jmax (v, st.opBands[(size_t) juce::jlimit (0, 23, c * each + k)]);
+            return juce::jlimit (0.0f, 1.0f, v * 1.06f * (float) rows - (float) up);
+        }
+
+        void at (float x, float y, float& u, float& v) const
+        {
+            switch (act)
+            {
+                case balls:
+                {
+                    float px = x, py = y;
+                    for (size_t i = 3; i-- > 0;)                // (the one in front alone: two at once folded the stripes over)
+                    {
+                        const auto& b = ball[i];
+                        const float dx = x - b.at.x, dy = y - b.at.y, d = (dx * dx + dy * dy) / (b.R * b.R);
+                        if (d >= 1.0f) continue;
+                        const float k = b.push * (1.0f - d) * (1.0f - d * 0.35f);        // a magnifier with a round edge
+                        px -= dx * k; py -= dy * k;
+                        break;
+                    }
+                    const float w = (px - r.getX()) / W;
+                    u = (py - r.getY()) / dense + (0.9f + 1.1f * st.opBall[1]) * std::sin (w * 6.5f * juce::jmax (1.0f, W / H * 0.45f) + st.opPhase) + 0.55f * std::sin (w * 15.0f - st.opPhase * 0.7f);
+                    v = 0.5f;
+                    break;
+                }
+                case wall:
+                {
+                    const float cw = W / (float) cols, ch = H / (float) rows;
+                    const float fx = (x - r.getX()) / cw, fy = (y - r.getY()) / ch;
+                    const int c = juce::jlimit (0, cols - 1, (int) fx), w = juce::jlimit (0, rows - 1, (int) fy);
+                    float dx = fx - (float) c - 0.5f, dy = fy - (float) w - 0.5f;
+                    const float d = (dx * dx + dy * dy) / (0.49f * 0.49f), big = swollen (c, rows - 1 - w);
+                    if (d < 1.0f) { const float k = 0.74f * big * (1.0f - d); dx -= dx * k; dy -= dy * k; }
+                    const float per = 3.0f;
+                    u = ((float) c + 0.5f + dx) * per; v = ((float) w + 0.5f + dy) * per;
+                    break;
+                }
+                case tunnel:
+                {
+                    const float dx = x - eye.x, dy = y - eye.y, a = std::atan2 (dy, dx) / (2.0f * pi) + 0.5f;       // 0..1 round
+                    const float far = std::abs (a * 2.0f - 1.0f);                                                    // (the same on both sides: no seam)
+                    const float d = std::sqrt (dx * dx + dy * dy) / (S * 0.5f) * (1.0f + 0.42f * band (far)) + 1.0e-3f;
+                    u = 3.6f * std::log (d) - st.opPhase * 1.6f;
+                    v = a * 24.0f + 1.1f * std::log (d) + st.opTurn * 1.3f;
+                    break;
+                }
+                case circles:
+                {
+                    const float step = dense * 0.92f;
+                    u = (pair[0] - Point<float> (x, y)).getDistanceFromOrigin() / step - st.opPhase * 0.8f;
+                    v = (pair[1] - Point<float> (x, y)).getDistanceFromOrigin() / step - st.opPhase * 0.8f;
+                    break;
+                }
+                default:
+                {
+                    // a floor and a ceiling towards one horizon; the sound's last wave runs along it
+                    const float w = (x - r.getX()) / W, mid = r.getCentreY() + H * (0.07f * std::sin (w * 5.0f + st.opPhase * 0.6f) * (0.35f + st.opBall[0]) + 0.03f * std::sin (w * 11.0f - st.opPhase) * st.opBall[1]);
+                    const float away = juce::jmax (0.02f, std::abs (y - mid) / (H * 0.5f)), z = 0.62f / away;
+                    u = (x - r.getCentreX() - W * 0.12f * std::sin (t * 0.23f)) / (S * 0.5f) * z * 1.55f;
+                    v = 1.9f * z + st.opPhase * 1.4f + (y < mid ? 1.0f : 0.0f);
+                    break;
+                }
+            }
+        }
+
+        /** Where a row is not plain ink: calls paint (from, to, colour) in scene units; colours 1..3 of the palette. */
+        template <typename Paint> void colours (float y, Paint&& paint) const
+        {
+            auto disc = [&] (Point<float> c, float R, int colour) { const float dy = y - c.y, q = R * R - dy * dy; if (q > 0.0f) { const float w = std::sqrt (q); paint (c.x - w, c.x + w, colour); } };
+            if (act == balls) for (int k = 0; k < 3; ++k) disc (ball[(size_t) k].at, ball[(size_t) k].R, k + 1);
+            else if (act == wall)
+            {
+                const float cw = W / (float) cols, ch = H / (float) rows;
+                const int up = rows - 1 - juce::jlimit (0, rows - 1, (int) ((y - r.getY()) / ch));
+                const float share = (float) up / (float) rows, cy = r.getY() + ch * ((float) (rows - 1 - up) + 0.5f);
+                if (share < 0.45f) return;
+                for (int c = 0; c < cols; ++c)
+                    if (const float s = swollen (c, up); s > 0.10f)
+                    {
+                        const float dy = (y - cy) / (ch * 0.49f), q = 1.0f - dy * dy;
+                        if (q <= 0.0f) continue;
+                        const float w = std::sqrt (q) * cw * 0.49f, x = r.getX() + cw * ((float) c + 0.5f);
+                        paint (x - w, x + w, share > 0.70f ? 3 : 1);
+                    }
+            }
+            else if (act == tunnel || act == circles)
+                for (float w : st.opWaves)
+                {
+                    if (w > 1.6f) continue;
+                    // each beat a ring of colour, outwards
+                    const auto c = act == tunnel ? eye : (pair[0] + pair[1]) * 0.5f;
+                    const float out_ = S * (0.10f + 1.15f * w * w), in_ = out_ * 0.78f, dy = y - c.y, qo = out_ * out_ - dy * dy, qi = in_ * in_ - dy * dy;
+                    if (qo <= 0.0f) continue;
+                    const float wo = std::sqrt (qo), wi = qi > 0.0f ? std::sqrt (qi) : 0.0f;
+                    if (wi > 0.0f) { paint (c.x - wo, c.x - wi, 1); paint (c.x + wi, c.x + wo, 1); } else paint (c.x - wo, c.x + wo, 1);
+                }
+        }
+    };
+
     void paintOpArt (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         auto ink = t[Role::label], paper = t[Role::screen];
@@ -9625,99 +9800,169 @@ namespace
             ink = juce::Colours::white;
             paper = juce::Colours::black;
         }
-        const float W = r.getWidth(), H = r.getHeight(), S = juce::jmin (W, H);
-        if (bg) ink = ink.interpolatedWith (paper, 0.62f);     // behind the panels: the same stripes, softer
-        g.setColour (paper);
-        g.fillRect (r);
+        if (bg) ink = ink.interpolatedWith (paper, 0.62f);     // behind the panels: the same works, softer
 
-        // motion: slow drift in silence, livelier with the music
-        st.opPhase += st.dt * (0.4f + 2.2f * in.level);
-        st.opSpin += st.dt * (0.15f + 1.2f * in.mid) * (st.opDir < 0.0f ? -1.0f : 1.0f);
-        if (in.beat > 0.95f && ! in.silent && hash ((int) (in.seconds * 3.0)) > 0.8f) st.opDir = -st.opDir;   // now and then, reverse
-        st.opBulge = smooth (st.opBulge, in.silent ? 0.3f : 0.45f + 1.4f * in.low, st.dt, 120.0f);
-        const float ts = draw::animClock (in.seconds);
-        const Point<float> lens { r.getCentreX() + W * 0.18f * std::sin (ts * 0.23f), r.getCentreY() + H * 0.16f * std::sin (ts * 0.31f + 1.0f) };
-        const float R = S * (0.34f + 0.06f * in.beat);
-
-        // the stripes: boundaries bent away from the lens centre (a magnifier), rippling with the wave
-        const int N = juce::jlimit (16, 60, (int) (H / 10.0f));
-        const int M = juce::jlimit (24, 72, (int) (W / 10.0f));
-        const float band = H / (float) N;
-        auto yAt = [&] (int k, float x)
+        // motion: a slow drift in silence, livelier with the music
+        const float lvl = in.silent ? 0.0f : in.level, dt = st.dt;
+        st.opPhase = std::fmod (st.opPhase + dt * (0.25f + 1.9f * lvl), 400.0f * pi);
+        st.opTurn = std::fmod (st.opTurn + dt * (0.05f + 0.55f * (in.silent ? 0.0f : in.mid)), 400.0f * pi);
+        const float loud[] = { in.low, in.mid, in.high };
+        for (size_t k = 0; k < 3; ++k) st.opBall[k] = smooth (st.opBall[k], in.silent ? 0.0f : loud[k], dt, loud[k] > st.opBall[k] ? 50.0f : 240.0f);
+        for (size_t b = 0; b < 24; ++b) st.opBands[b] = smooth (st.opBands[b], in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.bands[b]), dt, in.bands[b] > st.opBands[b] ? 35.0f : 200.0f);
+        const bool hit = ! in.silent && in.beat > 0.7f && st.opWasBeat <= 0.7f;
+        st.opWasBeat = in.beat;
+        for (auto& w : st.opWaves) w += dt * 0.95f;
+        if (hit) *std::max_element (st.opWaves.begin(), st.opWaves.end()) = 0.0f;
+        // the next work: on a beat, once this one has been seen for a while
+        if (st.opSince <= 0.0 || in.seconds < st.opSince) st.opSince = in.seconds;
+        const double seen = in.seconds - st.opSince;
+        if (st.opNext < 0 && ((hit && seen > 13.0) || seen > 32.0))
         {
-            const float base = r.getY() + band * (float) k;
-            const float dx = x - lens.x, dy = base - lens.y;
-            const float f = std::exp (-(dx * dx + dy * dy) / (R * R * 1.6f));
-            const int wi = juce::jlimit (0, 63, (int) ((x - r.getX()) / W * 63.0f));
-            const float ripple = std::sin ((x - r.getX()) / W * 9.0f + st.opPhase + (float) k * 0.35f) * band * 0.22f
-                               + in.wave[(size_t) wi] * band * 0.5f * in.mid;
-            return base + dy * f * st.opBulge + ripple;
+            st.opNext = (st.opAct + 1 + st.rng.nextInt (OpWork::count - 2)) % OpWork::count;
+            st.opWipe = 0.0f;
+            st.opFrom = { 0.2f + 0.6f * st.rng.nextFloat(), 0.25f + 0.5f * st.rng.nextFloat() };
+        }
+        if (st.opNext >= 0)
+        {
+            st.opWipe += dt / 0.9f;
+            if (st.opWipe >= 1.0f) { st.opAct = st.opNext; st.opNext = -1; st.opSince = in.seconds; }
+        }
+
+        // at the pixels it is shown at
+        const auto key = Baked::keyFor (st, r);
+        const int w = juce::jmax (1, (int) key.getWidth()), h = juce::jmax (1, (int) key.getHeight());
+        if (st.layer.getWidth() != w || st.layer.getHeight() != h || st.layer.getFormat() != juce::Image::RGB) st.layer = juce::Image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
+        const float sx = r.getWidth() / (float) w, sy = r.getHeight() / (float) h;
+        const bool invert = in.clip || in.seconds - st.lastClip < 0.12;           // an overload: a flash in negative
+        if (in.clip) st.lastClip = in.seconds;
+
+        // ink of four colours, by how much of a point it covers
+        const Colour tints[] = { ink, t[Role::accent], t[Role::beamAlt], t[Role::meterHigh] };
+        const float strength[] = { 0.0f, 0.15f + 0.85f * st.opBall[0], 0.15f + 0.85f * st.opBall[1], 0.15f + 0.85f * st.opBall[2] };
+        std::array<std::array<juce::PixelRGB, 256>, 4> look;
+        for (size_t k = 0; k < 4; ++k)
+        {
+            const auto c = k == 0 ? ink : ink.interpolatedWith (tints[k], juce::jmin (1.0f, strength[k] * 1.25f) * (bg ? 0.5f : 1.0f));
+            for (int i = 0; i < 256; ++i) look[k][(size_t) i].set (paper.interpolatedWith (c, (float) (invert ? 255 - i : i) / 255.0f).getPixelARGB());
+        }
+
+        // one work, one row at a time: u, v and how fast they change, between the corners of a grid
+        struct Layer { OpWork work; int cell; std::vector<float> top, foot; int row = -9; std::vector<float> u, v, ku, kv, cover; };
+        auto columns = [w] (const Layer& L) { return (w + L.cell - 1) / L.cell + 1; };
+        auto corners = [&] (Layer& L, int gyRow, std::vector<float>& into)
+        {
+            const int gx = columns (L);
+            into.resize ((size_t) gx * 2);
+            const float y = r.getY() + (float) (gyRow * L.cell) * sy;
+            for (int i = 0; i < gx; ++i) L.work.at (r.getX() + (float) (i * L.cell) * sx, y, into[(size_t) i * 2], into[(size_t) i * 2 + 1]);
         };
+        std::array<int, 4> lit { -1, -1, -1, -1 };              // the floor's rows that a beat has coloured
+        for (size_t k = 0; k < 4; ++k) if (st.opWaves[k] < 1.0f) lit[k] = (int) std::floor (1.9f * 0.62f / juce::jmax (0.05f, st.opWaves[k] * st.opWaves[k] * 1.1f) + st.opPhase * 1.4f);
+        auto rowOf = [&] (Layer& L, int y)
         {
-            Path stripes;
-            for (int k = 0; k < N; k += 2)
+            const int cell = L.cell, gx = columns (L), gyRow = y / cell;
+            if (L.row != gyRow)
             {
-                for (int i = 0; i <= M; ++i)
-                {
-                    const float x = r.getX() + W * (float) i / (float) M;
-                    if (i == 0) stripes.startNewSubPath (x, yAt (k, x)); else stripes.lineTo (x, yAt (k, x));
-                }
-                for (int i = M; i >= 0; --i)
-                {
-                    const float x = r.getX() + W * (float) i / (float) M;
-                    stripes.lineTo (x, yAt (k + 1, x));
-                }
-                stripes.closeSubPath();
+                if (L.row == gyRow - 1) std::swap (L.top, L.foot); else corners (L, gyRow, L.top);
+                corners (L, gyRow + 1, L.foot);
+                L.row = gyRow;
             }
-            juce::Graphics::ScopedSaveState s (g);
+            const size_t wide = (size_t) (gx * cell);
+            for (auto* a : { &L.u, &L.v, &L.ku, &L.kv, &L.cover }) a->resize (wide);
+            const float fy = ((float) (y % cell) + 0.5f) / (float) cell, each = 1.0f / (float) cell;
+            for (int i = 0; i + 1 < gx; ++i)
+            {
+                const auto* a = &L.top[(size_t) i * 2]; const auto* b = &L.foot[(size_t) i * 2];
+                const float u0 = a[0] + (b[0] - a[0]) * fy, u1 = a[2] + (b[2] - a[2]) * fy;
+                float v0 = a[1] + (b[1] - a[1]) * fy, v1 = a[3] + (b[3] - a[3]) * fy, dvy = (b[1] - a[1]) * each;
+                if (L.work.act == OpWork::tunnel && (std::abs (a[1] - a[3]) > 12.0f || std::abs (a[1] - b[1]) > 12.0f || std::abs (a[1] - b[3]) > 12.0f))
+                {
+                    // (once round: 24 fields, an even number, so that nothing shows where the count begins again)
+                    auto near_ = [&] (float q) { return q - 24.0f * std::round ((q - a[1]) / 24.0f); };
+                    const float b1 = near_ (b[1]), a3 = near_ (a[3]), b3 = near_ (b[3]);
+                    v0 = a[1] + (b1 - a[1]) * fy; v1 = a3 + (b3 - a3) * fy; dvy = (b1 - a[1]) * each;
+                }
+                const float du = (u1 - u0) * each, dv = (v1 - v0) * each, duy = (b[0] - a[0]) * each;
+                const float ku = juce::jmin (64.0f, 2.0f / (std::sqrt (du * du + duy * duy) + 1.0e-4f)), kv = juce::jmin (64.0f, 2.0f / (std::sqrt (dv * dv + dvy * dvy) + 1.0e-4f));
+                const size_t at = (size_t) (i * cell);
+                for (int x = 0; x < cell; ++x)
+                {
+                    const float k = (float) x + 0.5f;
+                    L.u[at + (size_t) x] = u0 + du * k; L.v[at + (size_t) x] = v0 + dv * k;
+                    L.ku[at + (size_t) x] = ku; L.kv[at + (size_t) x] = kv;
+                }
+            }
+            // how far to the nearest edge, in points: the ink's share.  (Plain steps on whole rows: the compiler takes four at a time)
+            const float* const u = L.u.data(); const float* const v = L.v.data(); const float* const ku = L.ku.data(); const float* const kv = L.kv.data();
+            float* const out = L.cover.data();
+            constexpr float big = 32768.0f;
+            for (int x = 0; x < w; ++x)
+            {
+                const float un = u[x] + (big + 0.5f), vn = v[x] + (big + 0.5f);
+                const int n = (int) un - (int) big, m = (int) vn - (int) big;
+                const float a = (u[x] - (float) n) * ku[x], b = (v[x] - (float) m) * kv[x];
+                // (held between -1 and 1 without a comparison: with one the loop goes point by point)
+                out[x] = 0.25f * (std::abs (a + 1.0f) - std::abs (a - 1.0f)) * (std::abs (b + 1.0f) - std::abs (b - 1.0f)) * (float) (1 - 2 * ((n + m) & 1));
+            }
+            if (L.work.act == OpWork::floor)                    // far away it gets dark, not grey
+            {
+                const float level = st.opPhase * 1.4f + 9.0f;
+                for (int x = 0; x < w; ++x)
+                {
+                    const float least = 0.5f * (ku[x] + kv[x] - std::abs (ku[x] - kv[x])), a = (v[x] - level) * 0.15f, b = 1.45f - 0.28f * least;
+                    const float most = 0.5f * (a + b + std::abs (a - b)), far = 0.5f * (std::abs (most) - std::abs (most - 1.0f)) + 0.5f;         // (held between 0 and 1)
+                    out[x] = out[x] * (1.0f - far) - far;
+                }
+            }
+        };
+        std::vector<Layer> layers;
+        auto layerOf = [&] (int act) { Layer L { OpWork (act, r, st, in), act == OpWork::wall ? 4 : 6, {}, {}, -9, {}, {}, {}, {}, {} }; return L; };
+        layers.push_back (layerOf (st.opAct));
+        if (st.opNext >= 0) layers.push_back (layerOf (st.opNext));
+        const float open = st.opNext < 0 ? 0.0f : std::hypot (r.getWidth(), r.getHeight()) * st.opWipe * st.opWipe * (3.0f - 2.0f * st.opWipe);
+        const Point<float> from = r.getPosition() + Point<float> (st.opFrom.x * r.getWidth(), st.opFrom.y * r.getHeight());
+        std::vector<uint8_t> tint ((size_t) w);
+        {
+            juce::Image::BitmapData px (st.layer, juce::Image::BitmapData::writeOnly);
+            for (int y = 0; y < h; ++y)
+            {
+                const float ys = r.getY() + ((float) y + 0.5f) * sy;
+                // where the circle of the next work runs through this row
+                int a = w, b = w;
+                if (st.opNext >= 0) { const float dy = ys - from.y, q = open * open - dy * dy; if (q > 0.0f) { const float half = std::sqrt (q); a = juce::jlimit (0, w, (int) ((from.x - half - r.getX()) / sx)); b = juce::jlimit (0, w, (int) ((from.x + half - r.getX()) / sx)); } }
+                std::fill (tint.begin(), tint.end(), (uint8_t) 0);
+                auto* line = px.getLinePointer (y);
+                for (size_t k = 0; k < layers.size(); ++k)
+                {
+                    if (k == 0 ? (a == 0 && b == w) : a >= b) continue;
+                    const int f0 = k == 0 ? 0 : a, f1 = k == 0 ? w : b;
+                    rowOf (layers[k], y);
+                    if (k == 1) std::fill (tint.begin() + a, tint.begin() + b, (uint8_t) 0);
+                    layers[k].work.colours (ys, [&] (float x0, float x1, int c)
+                    {
+                        const int i0 = juce::jlimit (f0, f1, juce::roundToInt ((x0 - r.getX()) / sx)), i1 = juce::jlimit (f0, f1, juce::roundToInt ((x1 - r.getX()) / sx));
+                        for (int i = i0; i < i1; ++i) tint[(size_t) i] = (uint8_t) c;
+                    });
+                    if (layers[k].work.act == OpWork::floor && lit != std::array<int, 4> { -1, -1, -1, -1 })
+                    {
+                        const float* const v = layers[k].v.data();
+                        uint8_t* const to = tint.data();
+                        for (int x = f0; x < f1; ++x) { const int row = (int) (v[x] + 1.0f) - 1; to[x] = (uint8_t) ((row == lit[0]) | (row == lit[1]) | (row == lit[2]) | (row == lit[3])); }
+                    }
+                    const auto* cover = layers[k].cover.data();
+                    for (int x = f0; x < f1; ++x)
+                        *reinterpret_cast<juce::PixelRGB*> (line + x * px.pixelStride) = look[tint[(size_t) x]][(size_t) (127.5f + 127.4f * cover[x])];
+                }
+            }
+        }
+        showOpaque (g, st, st.layer, r, key);
+        if (st.opNext >= 0 && ! bg)
+        {
+            // the edge of the next work, in the accent's colour
+            juce::Graphics::ScopedSaveState ss (g);
             g.reduceClipRegion (r.toNearestInt());
-            g.setColour (ink);
-            g.fillPath (stripes);
-        }
-        if (bg) return;
-
-        // the lens: a turning sunburst, its wedges as many as the bands are loud
-        const float lr = R * 0.62f;
-        {
-            juce::Graphics::ScopedSaveState s (g);
-            Path disc;
-            disc.addEllipse (Rectangle<float> (lr * 2.0f, lr * 2.0f).withCentre (lens));
-            g.reduceClipRegion (disc);
-            g.setColour (paper);
-            g.fillPath (disc);
-            const int wedges = 24 + 2 * (int) (8.0f * in.high);
-            Path burst;
-            for (int k = 0; k < wedges; k += 2)
-            {
-                const float a0 = st.opSpin + juce::MathConstants<float>::twoPi * (float) k / (float) wedges;
-                const float a1 = st.opSpin + juce::MathConstants<float>::twoPi * (float) (k + 1) / (float) wedges;
-                burst.startNewSubPath (lens);
-                burst.lineTo (lens + Point<float> (std::cos (a0), std::sin (a0)) * lr * 1.1f);
-                burst.lineTo (lens + Point<float> (std::cos (a1), std::sin (a1)) * lr * 1.1f);
-                burst.closeSubPath();
-            }
-            g.setColour (ink);
-            g.fillPath (burst);
-            // a paper core with three ink rings, like a target
-            for (int k = 0; k < 4; ++k)
-            {
-                const float rr = lr * (0.34f - 0.08f * (float) k) * (1.0f + 0.15f * in.beat);
-                g.setColour ((k % 2) == 0 ? paper : ink);
-                g.fillEllipse (Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (lens));
-            }
-        }
-        // the only colour: a ring of the accent on the beat
-        if (in.beat > 0.05f && ! in.silent)
-        {
-            g.setColour (t[Role::accent].withAlpha (juce::jmin (1.0f, in.beat)));
-            const float rr = lr * (1.0f + 0.5f * (1.0f - in.beat));
-            g.drawEllipse (Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (lens), juce::jmax (2.0f, S * 0.012f));
-        }
-        if (in.clip)
-        {
-            // clipping: the picture inverts for a moment
-            g.setColour (ink.withAlpha (0.85f));
-            g.fillRect (r);
+            g.setColour (t[Role::accent]);
+            g.drawEllipse (Rectangle<float> (open * 2.0f, open * 2.0f).withCentre (from), juce::jmax (2.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.014f));
         }
     }
 
@@ -10094,7 +10339,8 @@ namespace
         f.set (9, L.side.x, L.side.y, L.side.z, st.spin);
         f.set (10, L.away, L.high, L.ground, L.lying ? 1.0f : 0.0f);
         const float loud = in.silent ? 0.0f : in.level;
-        f.set (11, (L.lying ? 0.35f + 1.9f * loud : 0.25f + 1.0f * loud) + 0.35f * in.beat, in.silent ? 0.05f : 0.25f + 0.85f * loud + 0.45f * in.beat);
+        const float since = (float) (in.seconds - st.lastClip), cough = since < 0.0f || since > 0.7f ? 0.0f : std::sin (std::sqrt (since / 0.7f) * pi);
+        f.set (11, (L.lying ? 0.55f + 2.9f * loud : 0.60f + 1.2f * loud) + 0.45f * in.beat, in.silent ? 0.06f : 0.25f + 0.85f * loud + 0.45f * in.beat, juce::jlimit (0.0f, 1.0f, 0.1f + 1.0f * loud + 0.2f * in.beat), cough);
     }
 
     /** Lab Cream (GpuBlocks.h). */
