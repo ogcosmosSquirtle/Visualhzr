@@ -4297,11 +4297,14 @@ namespace
     //==========================================================================
     using Wire = std::vector<std::pair<r3d::V3, r3d::V3>>;
 
-    const std::array<Wire, 4>& wireShapes()
+    constexpr size_t wireCount = 8;
+    const char* const wireNames[wireCount] = { "CUBE", "TREFOIL", "SATURN", "ICOSAHEDRON", "HELIX", "TORUS", "LOTUS", "MICROPHONE" };
+
+    const std::array<Wire, wireCount>& wireShapes()
     {
-        static const std::array<Wire, 4> shapes = []
+        static const std::array<Wire, wireCount> shapes = []
         {
-            std::array<Wire, 4> s;
+            std::array<Wire, wireCount> s;
             // cube
             for (int i = 0; i < 8; ++i)
                 for (int b = 0; b < 3; ++b)
@@ -4319,7 +4322,7 @@ namespace
                 for (auto& q : v) q = q.normalized();
                 for (size_t a = 0; a < v.size(); ++a)
                     for (size_t b = a + 1; b < v.size(); ++b)
-                        if ((v[a] - v[b]).length() < 1.1f) s[1].push_back ({ v[a], v[b] });
+                        if ((v[a] - v[b]).length() < 1.1f) s[3].push_back ({ v[a], v[b] });
             }
             // torus
             {
@@ -4332,27 +4335,48 @@ namespace
                 for (int u = 0; u < nu; ++u)
                     for (int v2 = 0; v2 < nv; ++v2)
                     {
-                        s[2].push_back ({ at (u, v2), at ((u + 1) % nu, v2) });
-                        s[2].push_back ({ at (u, v2), at (u, (v2 + 1) % nv) });
+                        s[5].push_back ({ at (u, v2), at ((u + 1) % nu, v2) });
+                        s[5].push_back ({ at (u, v2), at (u, (v2 + 1) % nv) });
                     }
             }
-            // globe
+            auto ring = [&s] (size_t to, int n, auto&& at) { for (int k = 0; k < n; ++k) s[to].push_back ({ at ((float) k / (float) n), at ((float) (k + 1) / (float) n) }); };
+            // a trefoil knot: two strands side by side and the rungs between them
             {
-                for (int lat = -2; lat <= 2; ++lat)
-                    for (int k = 0; k < 24; ++k)
-                    {
-                        const float y = (float) lat / 3.0f, rr = std::sqrt (1.0f - y * y);
-                        const float a0 = (float) k / 24.0f * 2.0f * pi, a1 = (float) (k + 1) / 24.0f * 2.0f * pi;
-                        s[3].push_back ({ { rr * std::cos (a0), y, rr * std::sin (a0) }, { rr * std::cos (a1), y, rr * std::sin (a1) } });
-                    }
-                for (int m = 0; m < 6; ++m)
-                    for (int k = 0; k < 16; ++k)
-                    {
-                        const float a = (float) m / 6.0f * pi;
-                        const float b0 = (float) k / 16.0f * 2.0f * pi, b1 = (float) (k + 1) / 16.0f * 2.0f * pi;
-                        s[3].push_back ({ { std::sin (b0) * std::cos (a), std::cos (b0), std::sin (b0) * std::sin (a) },
-                                          { std::sin (b1) * std::cos (a), std::cos (b1), std::sin (b1) * std::sin (a) } });
-                    }
+                auto at = [] (float u, float side)
+                {
+                    const float a = u * 2.0f * pi, x = std::sin (a) + 2.0f * std::sin (2.0f * a), y = std::cos (a) - 2.0f * std::cos (2.0f * a), z = -std::sin (3.0f * a);
+                    const float k = 0.325f * (1.0f + side * 0.10f);
+                    return r3d::V3 { x * k, y * k, z * 0.34f + side * 0.09f * std::cos (3.0f * a) };
+                };
+                for (float side : { -1.0f, 1.0f }) ring (1, 90, [&] (float u) { return at (u, side); });
+                for (int k = 0; k < 36; ++k) s[1].push_back ({ at ((float) k / 36.0f, -1.0f), at ((float) k / 36.0f, 1.0f) });
+            }
+            // a planet with its rings
+            {
+                for (int lat = -2; lat <= 2; ++lat) { const float y = (float) lat / 3.0f, rr = std::sqrt (1.0f - y * y) * 0.58f; ring (2, 18, [&] (float u) { return r3d::V3 { rr * std::cos (u * 2.0f * pi), y * 0.58f, rr * std::sin (u * 2.0f * pi) }; }); }
+                for (int m = 0; m < 4; ++m) { const float a = (float) m / 4.0f * pi; ring (2, 16, [&] (float u) { const float b = u * 2.0f * pi; return r3d::V3 { 0.58f * std::sin (b) * std::cos (a), 0.58f * std::cos (b), 0.58f * std::sin (b) * std::sin (a) }; }); }
+                for (float rr : { 0.84f, 0.97f, 1.10f }) ring (2, 30, [&] (float u) { return r3d::V3 { rr * std::cos (u * 2.0f * pi), 0.34f * rr * std::cos (u * 2.0f * pi), rr * std::sin (u * 2.0f * pi) }; });
+            }
+            // a double helix
+            {
+                auto at = [] (float u, float side) { const float a = u * 4.6f * pi + (side > 0.0f ? pi : 0.0f); return r3d::V3 { 0.42f * std::cos (a), 2.1f * (u - 0.5f), 0.42f * std::sin (a) }; };
+                for (float side : { -1.0f, 1.0f }) ring (4, 72, [&] (float u) { return at (u, side); });
+                for (int k = 0; k <= 22; ++k) s[4].push_back ({ at ((float) k / 22.0f, -1.0f), at ((float) k / 22.0f, 1.0f) });
+            }
+            // a flower: petals of a wave laid round a ball, one ring inside the other
+            for (int layer = 0; layer < 4; ++layer)
+            {
+                const float up = 0.62f - 0.34f * (float) layer, open_ = 0.26f + 0.19f * (float) layer;
+                ring (6, 60, [&] (float u) { const float a = u * 2.0f * pi, p = open_ * (1.0f + 0.27f * std::cos (6.0f * a + (float) (layer % 2) * pi)); return r3d::V3 { p * std::cos (a), up * 0.75f + 0.16f * std::cos (6.0f * a + (float) (layer % 2) * pi), p * std::sin (a) }; });
+            }
+            // a microphone: the grille's ball, its collar, the tapering handle
+            {
+                const r3d::V3 mid { 0.0f, 0.62f, 0.0f };
+                const float q = 0.40f;
+                for (int lat = -2; lat <= 2; ++lat) { const float y = (float) lat / 3.0f, rr = std::sqrt (1.0f - y * y) * q; ring (7, 16, [&] (float u) { return mid + r3d::V3 { rr * std::cos (u * 2.0f * pi), y * q, rr * std::sin (u * 2.0f * pi) }; }); }
+                for (int m = 0; m < 6; ++m) { const float a = (float) m / 6.0f * pi; ring (7, 14, [&] (float u) { const float b = u * 2.0f * pi; return mid + r3d::V3 { q * std::sin (b) * std::cos (a), q * std::cos (b), q * std::sin (b) * std::sin (a) }; }); }
+                for (auto [y, rr] : { std::pair (0.24f, 0.26f), std::pair (0.12f, 0.26f), std::pair (-0.42f, 0.18f), std::pair (-1.05f, 0.14f) }) ring (7, 14, [&] (float u) { return r3d::V3 { rr * std::cos (u * 2.0f * pi), y, rr * std::sin (u * 2.0f * pi) }; });
+                for (int m = 0; m < 7; ++m) { const float a = (float) m / 7.0f * 2.0f * pi; s[7].push_back ({ { 0.26f * std::cos (a), 0.12f, 0.26f * std::sin (a) }, { 0.14f * std::cos (a), -1.05f, 0.14f * std::sin (a) } }); }
             }
             return s;
         }();
@@ -4361,19 +4385,19 @@ namespace
 
     /** One front-panel knob: `face` draws the still parts (scale, skirt, cap, knurling, label), `pointer`
         the line that turns with `value01` (the faces are made once into the panel's picture). */
-    /** The four wireframes, each cut into the same number of short segments (the longest edges into the
+    /** The wireframes, each cut into the same number of short segments (the longest edges into the
         most pieces) and put in one order - by the direction of each segment from the centre, in bands of
         latitude, along longitude - so that segment i of one shape lies where segment i of the next will
         be: moving each segment from one to the other turns one shape smoothly into the next. */
-    const std::array<Wire, 4>& morphShapes()
+    const std::array<Wire, wireCount>& morphShapes()
     {
-        static const std::array<Wire, 4> shapes = []
+        static const std::array<Wire, wireCount> shapes = []
         {
             const auto& raw = wireShapes();
             size_t K = 0;
             for (auto& w : raw) K = juce::jmax (K, w.size());
-            std::array<Wire, 4> out;
-            for (size_t si = 0; si < 4; ++si)
+            std::array<Wire, wireCount> out;
+            for (size_t si = 0; si < wireCount; ++si)
             {
                 const auto& w = raw[si];
                 std::vector<float> len (w.size());
@@ -4416,16 +4440,16 @@ namespace
         ends swapped if that is shorter.  Each segment takes the nearest free one (by midpoint), so pieces
         travel short ways and the shape seems to turn into the next, not to scatter and regather. */
     struct MorphPair { std::vector<int> target; std::vector<bool> flip; };
-    const std::array<MorphPair, 4>& morphPairs()
+    const std::array<MorphPair, wireCount>& morphPairs()
     {
-        static const std::array<MorphPair, 4> pairs = []
+        static const std::array<MorphPair, wireCount> pairs = []
         {
             const auto& sh = morphShapes();
-            std::array<MorphPair, 4> out;
-            for (size_t si = 0; si < 4; ++si)
+            std::array<MorphPair, wireCount> out;
+            for (size_t si = 0; si < wireCount; ++si)
             {
                 const auto& A = sh[si];
-                const auto& B = sh[(si + 1) % 4];
+                const auto& B = sh[(si + 1) % wireCount];
                 const size_t n = juce::jmin (A.size(), B.size());
                 std::vector<bool> used (n, false);
                 auto& mp = out[si];
@@ -4649,33 +4673,64 @@ namespace
         {
         juce::Graphics::ScopedSaveState clip (g);
         g.reduceClipRegion (crt.toNearestInt());
-        // the wireframe: one shape at a time, turning calmly.  Every motion is eased (raw levels made it
-        // lurch), the waveform swells it as a whole (pushing each edge's ends by different samples tore the
-        // shape apart), and a change of shape fades the old one out before the new one fades in (both at
-        // full brightness read as two shapes mixed)
-        // it follows the music in the open, every motion eased (quick up, slower down) so it never lurches:
-        // the size breathes with the level and jumps a little on the beat, the bass ripples it, each vertex
-        // reaches out with the band of the spectrum it points at, the spin speeds up with the mids
+        // the wireframe: one shape at a time, turning calmly.  Every motion is eased (quick up, slower down: raw levels made
+        // it lurch); the size breathes with the level and jumps a little on the beat, the spin speeds up with the mids.  The
+        // shape itself stays itself: only a slight ripple (pulled out far by the spectrum a cube looked dented); what a beat
+        // does to it is thrown off as an echo.  Behind it lies the spectrum of the last seconds, ridge after ridge
         auto follow = [&] (float cur, float target, float upMs, float downMs) { return smooth (cur, target, st.dt, target > cur ? upMs : downMs); };
         const float lvl = in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.level);
         st.wireSpeed  = follow (st.wireSpeed, 0.25f + 1.3f * in.mid, 250.0f, 700.0f);
         st.wireSize   = follow (st.wireSize, 0.22f + 0.11f * lvl, 70.0f, 300.0f);
-        st.wireWobble = follow (st.wireWobble, 0.03f + 0.17f * juce::jlimit (0.0f, 1.0f, in.low), 60.0f, 260.0f);
+        st.wireWobble = follow (st.wireWobble, 0.012f + 0.050f * juce::jlimit (0.0f, 1.0f, in.low), 60.0f, 260.0f);
         st.wireKick   = juce::jmax (in.silent ? 0.0f : in.beat, st.wireKick - st.dt * 3.0f);
         st.wireGlow   = juce::jmax (in.beat, st.wireGlow - st.dt * 2.5f);
         for (size_t b = 0; b < 24; ++b)
             st.wireBands[b] = follow (st.wireBands[b], in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.bands[b]), 60.0f, 220.0f);
-        st.morph += st.dt * 0.055f;                      // a new shape every ~18 s
+        st.morph = std::fmod (st.morph + st.dt * 0.085f, (float) wireCount);                      // a new shape every ~12 s
         st.spin += st.dt * st.wireSpeed;
         // one shape turns into the next: every segment slides from where it is in this shape to where it is in
         // the next (over ~4 s, eased in and out), the whole swelling a little on the way
         const auto& shapes = morphShapes();
-        const int sA = ((int) std::floor (st.morph)) % 4, sB = (sA + 1) % 4;
+        const int sA = juce::jlimit (0, (int) wireCount - 1, (int) st.morph), sB = (sA + 1) % (int) wireCount;
         float mf = juce::jlimit (0.0f, 1.0f, (std::fmod (st.morph, 1.0f) - 0.78f) / 0.22f);
         mf = mf * mf * mf * (mf * (mf * 6.0f - 15.0f) + 10.0f);                  // smootherstep
         const float ax = st.spin * 0.55f, ay = st.spin, az = st.spin * 0.21f;
-        const float scale = juce::jmin (grat.getWidth(), grat.getHeight()) * st.wireSize * (1.0f + 0.12f * st.wireKick * st.wireKick);
-        const auto cc = grat.getCentre();
+        const bool low_ = grat.getWidth() > grat.getHeight() * 2.2f, high_ = grat.getHeight() > grat.getWidth() * 1.2f;
+        const float scale = juce::jmin (grat.getWidth(), grat.getHeight() * (low_ ? 1.42f : 1.10f)) * st.wireSize * (1.0f + 0.12f * st.wireKick * st.wireKick);
+        const auto cc = Point<float> (grat.getCentreX(), grat.getY() + grat.getHeight() * (low_ ? 0.47f : (high_ ? 0.40f : 0.42f)));
+
+        // the ridges: the spectrum now in front, what it was going away behind it, each hiding what lies further back
+        {
+            constexpr float every = 0.115f;
+            for (st.ridgeStep += st.dt; st.ridgeStep >= every; st.ridgeStep -= every) { st.ridges.insert (st.ridges.begin(), st.wireBands); if (st.ridges.size() > 15) st.ridges.pop_back(); }
+            const int rows = juce::jmin ((int) st.ridges.size(), low_ ? 9 : 14), points = juce::jlimit (36, 110, (int) (grat.getWidth() / 5.5f));
+            const float front = grat.getBottom() - grat.getHeight() * 0.045f, back = grat.getY() + grat.getHeight() * (low_ ? 0.36f : 0.54f), tall_ = grat.getHeight() * (low_ ? 0.46f : 0.27f);
+            const auto ground = screen.interpolatedWith (phos, 0.045f);
+            for (int k = rows; k >= 0; --k)
+            {
+                const auto& row = k == 0 ? st.wireBands : st.ridges[(size_t) (k - 1)];
+                const float far = k == 0 ? 0.0f : juce::jlimit (0.0f, 1.0f, ((float) (k - 1) + st.ridgeStep / every) / (float) (low_ ? 9 : 14));
+                const float persp = 1.0f / (1.0f + 1.7f * far), near_ = (persp - 1.0f / 2.7f) / (1.0f - 1.0f / 2.7f), y0 = back + (front - back) * near_, half = grat.getWidth() * 0.5f * (0.52f + 0.48f * persp);
+                Path ridge;
+                for (int q = 0; q <= points; ++q)
+                {
+                    const float u = (float) q / (float) points, at = juce::jlimit (0.0f, 22.999f, u * 24.0f - 0.5f), f = at - std::floor (at), e = f * f * (3.0f - 2.0f * f);
+                    const float v = row[(size_t) at] + (row[(size_t) at + 1] - row[(size_t) at]) * e, rim = juce::jmin (1.0f, juce::jmin (u, 1.0f - u) * 16.0f);
+                    const Point<float> p (grat.getCentreX() + (2.0f * u - 1.0f) * half, y0 - tall_ * persp * rim * v * (0.35f + 0.65f * v));
+                    if (q == 0) ridge.startNewSubPath (p); else ridge.lineTo (p);
+                }
+                {
+                    Path body = ridge;
+                    body.lineTo (grat.getCentreX() + half, y0 + 2.0f); body.lineTo (grat.getCentreX() - half, y0 + 2.0f); body.closeSubPath();
+                    g.setColour (ground);
+                    g.fillPath (body);
+                }
+                const float fresh = (1.0f - far) * (1.0f - far);
+                if (k == 0) { g.setColour (phos.withAlpha (0.18f)); g.strokePath (ridge, juce::PathStrokeType (4.0f)); }
+                g.setColour (phos.withAlpha (k == 0 ? 0.95f : 0.12f + 0.62f * fresh));
+                g.strokePath (ridge, juce::PathStrokeType (k == 0 ? 1.5f : 1.0f));
+            }
+        }
         auto project = [&] (r3d::V3 v, float grow)
         {
             // a ripple round the shape and the spectrum pulling each vertex out along its direction: both depend
@@ -4686,13 +4741,13 @@ namespace
             const float bandPos = juce::jlimit (0.0f, 22.999f, (0.5f + 0.5f * v.y) * 11.0f + u * 12.0f);
             const int bi = (int) bandPos;
             const float band = st.wireBands[(size_t) bi] + (st.wireBands[(size_t) bi + 1] - st.wireBands[(size_t) bi]) * (bandPos - (float) bi);
-            v = v * (grow * (1.0f + st.wireWobble * ripple + 0.22f * band));
+            v = v * (grow * (1.0f + st.wireWobble * ripple + 0.05f * band));
             v = v.rotatedX (ax).rotatedY (ay).rotatedZ (az);
-            const float persp = 1.0f / (1.0f + v.z * 0.25f);
-            return Point<float> (cc.x + v.x * scale * persp, cc.y - v.y * scale * persp);
+            const float persp = 1.0f / (1.0f + v.z * 0.32f);
+            return std::pair (Point<float> (cc.x + v.x * scale * persp, cc.y - v.y * scale * persp), v.z);
         };
         Path wire;
-        const float wireAlpha = 1.0f;
+        std::array<Path, 3> deep;                  // the same lines by how far away they are: the far side dimmer
         {
             const auto& A = shapes[(size_t) sA];
             const auto& B = shapes[(size_t) sB];
@@ -4702,30 +4757,49 @@ namespace
             {
                 const auto& b = B[(size_t) mp.target[i]];
                 const auto b0 = mp.flip[i] ? b.second : b.first, b1 = mp.flip[i] ? b.first : b.second;
-                const auto p0 = mf <= 0.0f ? A[i].first  : A[i].first  + (b0 - A[i].first)  * mf;
-                const auto p1 = mf <= 0.0f ? A[i].second : A[i].second + (b1 - A[i].second) * mf;
-                wire.startNewSubPath (project (p0, swell));
-                wire.lineTo (project (p1, swell));
+                const auto [p0, z0] = project (mf <= 0.0f ? A[i].first  : A[i].first  + (b0 - A[i].first)  * mf, swell);
+                const auto [p1, z1] = project (mf <= 0.0f ? A[i].second : A[i].second + (b1 - A[i].second) * mf, swell);
+                wire.startNewSubPath (p0); wire.lineTo (p1);
+                auto& at = deep[(size_t) juce::jlimit (0, 2, (int) ((z0 + z1) * 0.5f * 1.6f + 1.5f))];          // (0 the nearest)
+                at.startNewSubPath (p0); at.lineTo (p1);
             }
         }
 
-        // afterglow: the last few frames' traces fade like phosphor
+        // what a beat throws off: the figure again, larger and fainter
+        const bool struck = ! in.silent && in.beat > 0.75f && st.scopeBeat <= 0.75f;
+        st.scopeBeat = in.beat;
+        for (auto& e : st.echoes) e += st.dt * 1.7f;
+        if (struck) *std::max_element (st.echoes.begin(), st.echoes.end()) = 0.0f;
+        for (float e : st.echoes)
+        {
+            if (e >= 1.0f) continue;
+            const float size = 1.0f + 0.95f * (1.0f - (1.0f - e) * (1.0f - e));
+            g.setColour (phos.withAlpha (0.34f * (1.0f - e) * (1.0f - e)));
+            g.strokePath (wire, juce::PathStrokeType (1.0f / size), juce::AffineTransform::scale (size, size, cc.x, cc.y));
+        }
+        // afterglow: the last frames' traces fade like phosphor
         st.trails.insert (st.trails.begin(), wire);
-        if (st.trails.size() > 4) st.trails.resize (4);
+        if (st.trails.size() > 3) st.trails.resize (3);
         for (size_t i = st.trails.size(); i-- > 1;)
         {
-            g.setColour (phos.withAlpha (0.16f * (1.0f - (float) i / 4.0f) * t.persistence * wireAlpha));
+            g.setColour (phos.withAlpha (0.16f * (1.0f - (float) i / 3.0f) * t.persistence));
             g.strokePath (st.trails[i], juce::PathStrokeType (1.2f));
         }
-        g.setColour (phos.withAlpha ((0.14f + 0.1f * st.wireGlow) * (0.4f + t.glow) * wireAlpha));
-        g.strokePath (wire, juce::PathStrokeType (5.0f));
-        g.setColour (phos.interpolatedWith (juce::Colours::white, 0.3f + 0.15f * st.wireGlow).withMultipliedAlpha (wireAlpha));
-        g.strokePath (wire, juce::PathStrokeType (1.3f));
+        const auto bright = phos.interpolatedWith (juce::Colours::white, 0.30f + 0.20f * st.wireGlow);
+        g.setColour (phos.withAlpha ((0.12f + 0.1f * st.wireGlow) * (0.4f + t.glow)));
+        g.strokePath (deep[0], juce::PathStrokeType (5.0f));
+        for (size_t k = 3; k-- > 0;)
+        {
+            g.setColour (bright.withAlpha (k == 0 ? 1.0f : (k == 1 ? 0.66f : 0.30f)));
+            g.strokePath (deep[k], juce::PathStrokeType (k == 0 ? 1.6f : 1.1f));
+        }
+        if (! bg)          // what it is, as such a tube would write it
+            sceneText (g, { wireNames[mf > 0.5f ? sB : sA] }, grat.reduced (6.0f, 4.0f).removeFromTop (14.0f), labelFont (juce::jlimit (8.5f, 11.5f, grat.getHeight() * 0.035f)), phos.withAlpha (0.75f), juce::Justification::topRight);
 
-        // the input trace along the bottom division, like channel 2
+        // the input's own trace along the top division, like channel 2
         {
             Path trace;
-            const float y0 = grat.getY() + grat.getHeight() * 0.875f;
+            const float y0 = grat.getY() + grat.getHeight() * 0.125f;
             for (size_t k = 0; k < in.wave.size(); ++k)
             {
                 const float x = grat.getX() + grat.getWidth() * (float) k / (float) (in.wave.size() - 1);
@@ -9269,6 +9343,8 @@ namespace
             st.flareT[(size_t) st.flareNext] = in.seconds;
             st.flareNext = (st.flareNext + 1) % (int) st.flareAt.size();
         }
+        for (auto& w : st.heatWaves) w += st.dt * 0.85f;
+        if (newBeat) *std::max_element (st.heatWaves.begin(), st.heatWaves.end()) = 0.0f;
 
         // the sensor: a point of it is one or two of the picture's
         const bool straight = directTarget (st);
@@ -9369,7 +9445,49 @@ namespace
                 flat ({ b.getX() + k * block, b.getBottom() + street * 0.5f - 0.4f, 6.0f, 0.8f }, 0.235f);
             }
         }
+        // ships on the river, their engines warm, their wake behind them
+        for (int i = i0; i <= i1; ++i)
+            for (int k = 0; k < 2 && river (i); ++k)
+            {
+                constexpr float every = 330.0f;
+                float y = now * (k == 0 ? 6.5f : -5.0f) + every * hash (i * 13 + k * 7);
+                y -= every * std::round ((y - camY) / every);
+                const float x = (float) i * pitch + (k == 0 ? 11.0f : 30.0f), way = k == 0 ? 1.0f : -1.0f;
+                for (float s : { -1.0f, 1.0f }) { const Point<float> wake[] = { P (x + s * 2.6f, y - way * 10.0f), P (x + s * 3.6f, y - way * 10.0f), P (x + s * 10.5f, y - way * 52.0f), P (x + s * 9.0f, y - way * 52.0f) }; f.fill (wake, 4, 0.095f); }
+                const Point<float> hull[] = { P (x - 3.4f, y - way * 13.0f), P (x + 3.4f, y - way * 13.0f), P (x + 3.6f, y + way * 9.0f), P (x, y + way * 16.0f), P (x - 3.6f, y + way * 9.0f) };
+                f.fill (hull, 5, 0.27f);
+                for (int n = 0; n < 4; ++n) flat (Rectangle<float> (5.0f, 3.6f).withCentre ({ x, y + way * (8.0f - 4.6f * (float) n) }), 0.33f + 0.35f * in.bands[(size_t) (n * 5 + k)]);
+                flat (Rectangle<float> (5.2f, 4.0f).withCentre ({ x, y - way * 10.0f }), 0.62f);
+                f.glow (P (x, y - way * 10.5f), 7.0f * px, 0.5f);
+            }
+        // a railway above the streets, and its trains
+        auto railway = [] (int j) { return ((j % 7) + 7) % 7 == 3; };
+        for (int j = j0; j <= j1; ++j)
+        {
+            if (! railway (j)) continue;
+            const float y = (float) j * pitch - street * 0.5f, x0 = (float) i0 * pitch, x1 = (float) (i1 + 1) * pitch;
+            flat (Rectangle<float>::leftTopRightBottom (x0, y - 3.4f, x1, y + 3.4f), 0.255f);
+            for (float o : { -2.1f, -0.7f, 0.7f, 2.1f }) flat (Rectangle<float>::leftTopRightBottom (x0, y + o - 0.25f, x1, y + o + 0.25f), 0.345f);
+            for (int k = 0; k < 2; ++k)
+            {
+                constexpr float every = 620.0f;
+                const float way = k == 0 ? 1.0f : -1.0f, line = y + (k == 0 ? -1.5f : 1.5f);
+                float head = way * now * 38.0f + every * hash (j * 29 + k * 3);
+                head -= every * std::round ((head - camX) / every);
+                for (int n = 0; n < 7; ++n)
+                {
+                    const float x = head - way * 15.5f * (float) n;
+                    flat (Rectangle<float> (14.2f, 2.6f).withCentre ({ x, line }), 0.40f + 0.42f * in.bands[(size_t) (n * 3 + 1)]);
+                    flat (Rectangle<float> (3.0f, 1.3f).withCentre ({ x + way * 2.5f, line }), 0.80f);
+                }
+                flat (Rectangle<float> (2.0f, 2.6f).withCentre ({ head + way * 6.2f, line }), 0.98f);
+                f.glow (P (head + way * 13.0f, line), 11.0f * px, 0.34f);
+            }
+        }
         // traffic: hot engines along the streets, the exhaust behind them; more with the level
+        struct Seen { Point<float> at; int id, kmh; };
+        std::array<Seen, 3> followed {};
+        int numFollowed = 0;
         for (int i = i0; i <= i1; ++i)
             for (int k = 0; k < 2 + (int) (3.0f * in.level); ++k)
             {
@@ -9382,6 +9500,9 @@ namespace
                 f.glow (P (x, y + (down ? -7.0f : 7.0f)), 4.0f * px, 0.16f);
                 flat (Rectangle<float> (3.6f, 7.0f).withCentre ({ x, y }), 0.52f);
                 flat (Rectangle<float> (3.0f, 2.4f).withCentre ({ x, y + (down ? 2.2f : -2.2f) }), 0.95f);
+                // some of them the sensor follows
+                const int id = ((i * 37 + k * 11) % 97 + 97) % 97;
+                if (id % 4 == 1 && numFollowed < 3 && std::abs (q.x - middle.x) < 0.42f * (float) f.w && std::abs (q.y - middle.y) < 0.34f * (float) f.h) followed[(size_t) numFollowed++] = { { x, y }, id, juce::roundToInt (speed * 3.6f) };
             }
         // the city, from the edges of the picture to its middle: what stands nearer hides what is behind it
         std::sort (sites.begin(), sites.end(), [] (const Site& a, const Site& b) { return a.d > b.d; });
@@ -9392,8 +9513,22 @@ namespace
             const auto b = Rectangle<float> ((float) s.i * pitch, (float) s.j * pitch, block, block);
             const float kind = hash (id + 5), base = 0.27f + 0.18f * hash (id + 3);
             const int band = (int) (hash (id) * 24.0f) % 24;
-            auto warm = [&] (int k) { return base + 0.52f * in.bands[(size_t) ((band + k) % 24)] * (0.6f + 0.4f * hash (id + k)); };      // each roof has "its" band
-            if (kind < 0.10f)
+            // the last beats run over the roofs as a wave of warmth
+            float wave = 0.0f;
+            for (float w : st.heatWaves)
+                if (w < 1.0f) { const float off = (std::sqrt (s.d) - w * 0.62f * std::hypot ((float) f.w, (float) f.h)) / (pitch * px * 0.95f); wave = juce::jmax (wave, (1.0f - w) * std::exp (-off * off)); }
+            auto warm = [&] (int k) { return base + 0.52f * in.bands[(size_t) ((band + k) % 24)] * (0.6f + 0.4f * hash (id + k)) + 0.38f * wave; };      // each roof has "its" band
+            if (kind < 0.024f)
+            {
+                // a stadium: its stands are the spectrum, bass in the lowest rows; floodlights, players on cool grass
+                const auto foot = P (b.getCentreX(), b.getCentreY());
+                flat (b, 0.20f);
+                for (int k = 0; k < 7; ++k) f.disc (lean (foot, 0.075f - 0.011f * (float) k), (19.6f - 1.75f * (float) k) * px, k == 0 ? 0.30f : 0.24f + 0.72f * in.bands[(size_t) (23 - k * 3)] + 0.3f * wave);
+                f.disc (foot, 7.6f * px, 0.11f);
+                for (int k = 0; k < 8; ++k) { const float a = now * 0.25f + (float) k * 0.8f; f.disc (P (b.getCentreX() + 5.2f * std::sin (a * 1.3f + (float) k), b.getCentreY() + 5.2f * std::cos (a + 2.0f * (float) k)), juce::jmax (0.7f, 0.6f * px), 0.85f); }
+                for (int k = 0; k < 4; ++k) { const auto mast = lean (P (b.getX() + (k % 2 == 0 ? 2.5f : 37.5f), b.getY() + (k / 2 == 0 ? 2.5f : 37.5f)), 0.13f); f.disc (mast, 1.8f * px, 1.0f); f.glow (mast, 12.0f * px, 0.35f + 0.30f * in.beat); }
+            }
+            else if (kind < 0.10f)
             {
                 // a park: cool grass, trees that keep the day's warmth, a pond, people on the path
                 flat (b, 0.115f);
@@ -9559,6 +9694,44 @@ namespace
             if (own) { g.setOpacity (1.0f); g.drawImage (st.layer, r); }
         }
 
+        // the second picture, closer and in plain black and white: what the camera has its eye on - the newest flare, else a
+        // car that it follows
+        Rectangle<float> close;
+        const bool lowWindow = r.getWidth() > r.getHeight() * 2.2f;
+        const auto font = mono (juce::jlimit (10.5f, 14.0f, unit * 0.035f));
+        const float line = font.getHeight() * 1.15f;
+        constexpr float closer = 2.6f;
+        if (! bg && r.getWidth() > 280.0f && r.getHeight() > 110.0f)
+        {
+            const float high = lowWindow ? r.getHeight() - 2.0f * line - 26.0f : unit * 0.30f, wide = lowWindow ? high * 1.5f : high * 1.15f;
+            close = Rectangle<float> (wide, high).withPosition (r.getRight() - wide - 9.0f, r.getBottom() - high - line - 13.0f);
+            const auto k = (size_t) ((st.flareNext + (int) st.flareAt.size() - 1) % (int) st.flareAt.size());
+            const bool flare = in.seconds - st.flareT[k] >= 0.0 && in.seconds - st.flareT[k] < 2.2;
+            const int on = flare ? 1000 + (int) k : (numFollowed > 0 ? followed[0].id : -1);
+            const auto want = flare ? st.flareAt[k] : (numFollowed > 0 ? followed[0].at : Point<float> (camX, camY));
+            if (on != st.closeOn) { st.closeOn = on; st.closeAt = want; } else st.closeAt += (want - st.closeAt) * juce::jmin (1.0f, st.dt * 12.0f);
+            const auto eye = st.closeAt.transformedBy (toSensor);
+            const int cw = juce::jmax (2, juce::roundToInt (close.getWidth() * scale)), ch = juce::jmax (2, juce::roundToInt (close.getHeight() * scale));
+            if (st.noise.getWidth() != cw || st.noise.getHeight() != ch || st.noise.getFormat() != juce::Image::RGB) st.noise = juce::Image (juce::Image::RGB, cw, ch, false, juce::SoftwareImageType());
+            const juce::Image::BitmapData small (st.noise, juce::Image::BitmapData::writeOnly);
+            const float step = 1.0f / (closer * (float) coarse);
+            for (int y = 0; y < ch; ++y)
+            {
+                const float sy = juce::jlimit (0.0f, (float) f.h - 1.01f, eye.y + ((float) y - (float) ch * 0.5f) * step);
+                const int y0 = (int) sy, fy = (int) ((sy - (float) y0) * 256.0f);
+                const auto* a = f.v.data() + (size_t) (y0 * f.w); const auto* b = f.v.data() + (size_t) (juce::jmin (f.h - 1, y0 + 1) * f.w);
+                auto* out = small.getLinePointer (y);
+                for (int x = 0; x < cw; ++x)
+                {
+                    const float sx = juce::jlimit (0.0f, (float) f.w - 1.01f, eye.x + ((float) x - (float) cw * 0.5f) * step);
+                    const int x0 = (int) sx, fx = (int) ((sx - (float) x0) * 256.0f);
+                    const int v = ((a[x0] * (256 - fx) + a[x0 + 1] * fx) * (256 - fy) + (b[x0] * (256 - fx) + b[x0 + 1] * fx) * fy) >> 16;
+                    const auto grey = (uint8_t) juce::jlimit (0, 255, (v * 5 >> 2) - 26);
+                    auto* p = out + x * small.pixelStride; p[0] = p[1] = p[2] = grey;
+                }
+            }
+        }
+
         // a helicopter crosses now and then: hot engine, the rotor a white-hot blur
         if (! in.silent && in.seconds - st.heliT > 16.0 && in.level > 0.3f) { st.heliT = in.seconds; st.heliSide = st.rng.nextBool() ? 1.0f : -1.0f; }
         {
@@ -9604,6 +9777,44 @@ namespace
                 g.drawLine (corner.x, corner.y, corner.x - (float) qx * rl, corner.y, 1.2f);
                 g.drawLine (corner.x, corner.y, corner.x, corner.y - (float) qy * rl, 1.2f);
             }
+        // the cars that it follows: brackets round them, their number and pace
+        {
+            const auto tiny = mono (juce::jlimit (9.5f, 11.5f, unit * 0.028f));
+            for (int k = 0; k < numFollowed; ++k)
+            {
+                const auto p = followed[(size_t) k].at.transformedBy (toScreen);
+                const float q = juce::jlimit (6.0f, 13.0f, 7.0f * zoom);
+                if (close.expanded (q + 2.0f).contains (p) || ! r.reduced (q + 4.0f, q + line + 6.0f).contains (p)) continue;
+                g.setColour (hudC.withAlpha (0.9f));
+                for (float sx : { -1.0f, 1.0f }) for (float sy : { -1.0f, 1.0f }) { g.fillRect (Rectangle<float>::leftTopRightBottom (juce::jmin (p.x + sx * q, p.x + sx * q * 0.45f), p.y + sy * q - 0.6f, juce::jmax (p.x + sx * q, p.x + sx * q * 0.45f), p.y + sy * q + 0.6f)); g.fillRect (Rectangle<float>::leftTopRightBottom (p.x + sx * q - 0.6f, juce::jmin (p.y + sy * q, p.y + sy * q * 0.45f), p.x + sx * q + 0.6f, juce::jmax (p.y + sy * q, p.y + sy * q * 0.45f))); }
+                const auto name = "V" + juce::String (followed[(size_t) k].id).paddedLeft ('0', 2);
+                const auto row = Rectangle<float> (90.0f, tiny.getHeight()).withPosition (p.x + q + 4.0f, p.y - q);
+                if (r.getWidth() > 280.0f && row.getRight() < r.getRight() - 4.0f && ! row.intersects (close)) sceneText (g, { name + " " + juce::String (followed[(size_t) k].kmh) + "KM/H", name }, row, tiny, hudC, juce::Justification::centredLeft, juce::Colours::black.withAlpha (0.45f));
+            }
+        }
+        if (! close.isEmpty())
+        {
+            g.setOpacity (1.0f);
+            g.drawImage (st.noise, close);
+            g.setColour (hudC);
+            g.drawRect (close.expanded (1.0f), 1.0f);
+            const auto m = close.getCentre();
+            const float q = close.getHeight() * 0.10f;
+            g.fillRect (m.x - q, m.y - 0.5f, q * 2.0f, 1.0f); g.fillRect (m.x - 0.5f, m.y - q, 1.0f, q * 2.0f);
+            sceneText (g, { "WHT-HOT x" + juce::String (juce::roundToInt (4.0f * closer)), "x" + juce::String (juce::roundToInt (4.0f * closer)) }, close.reduced (4.0f, 2.0f).removeFromTop (line), mono (juce::jlimit (9.5f, 11.5f, unit * 0.028f)), juce::Colours::white, juce::Justification::centredLeft, juce::Colours::black.withAlpha (0.5f));
+        }
+        // the colours' scale, with a mark where the loudness is
+        if (r.getWidth() > 280.0f && r.getHeight() > 110.0f)
+        {
+            const float high = lowWindow ? r.getHeight() - 2.0f * line - 30.0f : unit * 0.42f;
+            const auto bar = Rectangle<float> (juce::jlimit (5.0f, 9.0f, unit * 0.018f), high).withPosition (r.getX() + 10.0f, r.getCentreY() - high * 0.5f);
+            g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRect (bar.expanded (2.0f));
+            for (int k = 0; k < 24; ++k) { g.setColour (ironbow (((float) k + 0.5f) / 24.0f)); g.fillRect (bar.getX(), bar.getBottom() - bar.getHeight() * (float) (k + 1) / 24.0f, bar.getWidth(), bar.getHeight() / 24.0f + 0.4f); }
+            st.gauge = smooth (st.gauge, in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.level), st.dt, 90.0f);
+            const float y = bar.getBottom() - bar.getHeight() * st.gauge;
+            Path mark; mark.addTriangle (bar.getRight() + 3.0f, y, bar.getRight() + 9.0f, y - 4.0f, bar.getRight() + 9.0f, y + 4.0f);
+            g.setColour (hudC); g.fillPath (mark);
+        }
         // on a strong beat: lock on to the newest flare, follow it as the city drifts, lase it
         if (newBeat) st.lastFlight = in.seconds;
         st.hwBeat = in.beat;
@@ -9619,20 +9830,19 @@ namespace
             g.drawLine (tb.getCentreX(), tb.getBottom() + 4.0f, tb.getCentreX(), tb.getBottom() - box * 0.5f, 1.2f);
             const float dash[] = { 4.0f, 3.0f };
             g.drawDashedLine ({ c, target }, dash, 2, 1.0f);           // the laser from the reticle
-            const auto font = mono (juce::jlimit (10.0f, 14.0f, unit * 0.035f), true);
+            const auto bold = mono (juce::jlimit (10.0f, 14.0f, unit * 0.035f), true);
             const int range = 800 + (int) (target.getDistanceFrom (c) / unit * 1400.0f);
             const auto track = "TRACK " + juce::String ((int) (st.lastFlight * 10.0) % 100).paddedLeft ('0', 2);
             // beside the box, on the side that has the room
             const float roomRight = r.getRight() - tb.getRight() - 10.0f, roomLeft = tb.getX() - r.getX() - 10.0f;
             const bool right = roomRight >= roomLeft;
-            const auto row = Rectangle<float> (juce::jmax (0.0f, right ? roomRight : roomLeft), font.getHeight() * 1.2f)
-                                 .withPosition (right ? tb.getRight() + 5.0f : r.getX() + 5.0f, juce::jmax (r.getY() + 2.0f, tb.getY() - font.getHeight() * 1.2f));
-            sceneText (g, { track + "  LASE " + juce::String (range) + "M", track }, row, font, juce::Colours::white.withAlpha (juce::jmin (1.0f, a * 1.5f)),
+            const auto row = Rectangle<float> (juce::jmax (0.0f, right ? roomRight : roomLeft), bold.getHeight() * 1.2f)
+                                 .withPosition (right ? tb.getRight() + 5.0f : r.getX() + 5.0f, juce::jmax (r.getY() + 2.0f, tb.getY() - bold.getHeight() * 1.2f));
+            sceneText (g, { track + "  LASE " + juce::String (range) + "M", track }, row, bold, juce::Colours::white.withAlpha (juce::jmin (1.0f, a * 1.5f)),
                        right ? juce::Justification::centredLeft : juce::Justification::centredRight, juce::Colours::black.withAlpha (0.55f * juce::jmin (1.0f, a * 1.5f)));
         }
         {
             // telemetry in the corners, on dark plates: the picture under it is as bright as the text
-            const auto font = mono (juce::jlimit (10.5f, 14.0f, unit * 0.035f));
             const auto info = r.reduced (9.0f, 7.0f);
             const float fh = font.getHeight() * 1.15f;
             const auto top = info.withHeight (fh), foot = info.withTop (info.getBottom() - fh);
@@ -9640,7 +9850,7 @@ namespace
             const auto white = juce::Colours::white.withAlpha (0.95f);
             const auto alt = juce::String (1200 + juce::roundToInt (in.low * 300.0f)) + " FT";
             const float half = info.getWidth() * 0.5f - 8.0f;
-            sceneText (g, { "IR  WHT-HOT", "IR" }, top.withWidth (half), font, white, juce::Justification::centredLeft, under);
+            sceneText (g, { "IR  IRONBOW", "IR" }, top.withWidth (half), font, white, juce::Justification::centredLeft, under);
             sceneText (g, { "ALT " + alt, alt }, top.withLeft (top.getRight() - half), font, white, juce::Justification::centredRight, under);
             sceneText (g, { "HDG " + juce::String (juce::roundToInt (std::fmod (st.spin * 57.3f + 360.0f, 360.0f))).paddedLeft ('0', 3) },
                        foot.withWidth (half), font, white, juce::Justification::centredLeft, under);

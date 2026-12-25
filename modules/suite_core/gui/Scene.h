@@ -101,6 +101,9 @@ struct State
     float wireKick = 0.0f;                                                          // vector scope: the beat's push
     std::array<float, 24> wireBands {};                                             // vector scope: eased spectrum
     std::array<float, 6> knobs {};                  // vector scope: the front panel knobs
+    std::vector<std::array<float, 24>> ridges;      // vector scope: the spectrum of the last seconds, the newest first...
+    float ridgeStep = 0.0f, scopeBeat = 0.0f;       // ...and how far the next one is
+    std::array<float, 3> echoes { 9.0f, 9.0f, 9.0f };       // vector scope: what a beat throws off the figure, since when
     float spin = 0.0f, tunnelZ = 0.0f, gear = 0.0f, piston = 0.0f, gauge = 0.0f;
     juce::Point<float> wave { 99.0f, 0.0f };        // tunnel: a beat's wave of light (how far on, how strong)
     struct Spark { float x = 0, y = 0, vx = 0, vy = 0; double start = 0; };
@@ -111,6 +114,9 @@ struct State
     std::array<double, 4> flareT { -10.0, -10.0, -10.0, -10.0 };
     int flareNext = 0;
     double heliT = -100.0;                                  // thermal: the helicopter's last pass
+    std::array<float, 4> heatWaves { 9.0f, 9.0f, 9.0f, 9.0f };      // thermal: how far each beat's warmth has come over the roofs
+    juce::Point<float> closeAt;                             // thermal: where the second, closer picture looks (in the city)
+    int closeOn = -1;                                       // ...and at what
     float heliSide = 1.0f;
     // op art: the work on show and the one that takes its place (from a growing circle), the three balls, waves of colour
     int opAct = 0, opNext = -1;
