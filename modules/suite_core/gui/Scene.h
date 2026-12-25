@@ -118,10 +118,10 @@ struct State
     float sweep = 0.0f;                      // radar: the beam's bearing
 
     // highway
-    struct Car { float x = 0, z = 0, v = 0, brake = 0; int lane = 0, seed = 0; };
+    struct Car { float x = 0, z = 0, v = 0, brake = 0; int lane = 0, seed = 0; float want = 0; };     // z: its rear bumper; want: its own pace
     std::vector<Car> cars;
     float travelled = 0.0f, speed = 20.0f, camX = 1.8f, steer = 0.0f, lean = 0.0f, rpm = 1.0f, spawnAcc = 0.0f;
-    float dice = 0.0f, diceV = 0.0f, lastCamX = 1.8f, hwBeat = 0.0f, needleL = 0.0f, needleR = 0.0f;
+    float dice = 0.0f, diceV = 0.0f, sideV = 0.0f, hwBeat = 0.0f, needleL = 0.0f, needleR = 0.0f;
     juce::Image dashImg;                       // night drive: the dashboard's still parts, at the target's pixels
     juce::Rectangle<float> dashFor;            // ...made for this area (target pixels or scene units)
     juce::Colour dashC;
@@ -208,6 +208,9 @@ void paint (juce::Graphics&, juce::Rectangle<float> area, const Theme&, const In
 /** Night Drive as painted last into `area` with this state, ready for the graphics card (gpu::RoadRenderer):
     the same traffic and the same camera. */
 gpu::RoadFrame roadFrame (juce::Rectangle<float> area, const Theme&, const Input&, const State&, int width, int height);
+
+/** Night Drive's traffic and our own car, one step further, without drawing anything (paint does the same). */
+void drive (const Input&, State&, float seconds);
 
 /** Night Drive's dashboard in a window of this size: what of its figures and its radio falls on one another, on the
     dials or out of the window.  Nothing, at any size (for the tests). */

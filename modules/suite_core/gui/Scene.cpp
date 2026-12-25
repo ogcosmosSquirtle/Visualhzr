@@ -5223,6 +5223,121 @@ namespace
         return Colour (c[(size_t) seed % 8]);
     }
 
+    //------------------------------------------------------------------ the traffic
+    // z of a car is its rear bumper, in metres ahead of the driver's eyes; it reaches forward from there
+    bool  isLorry (const State::Car& c)      { return c.seed % 5 == 2; }
+    float carLength (const State::Car& c)    { return isLorry (c) ? 11.8f : 4.5f; }
+    float carHalf (const State::Car& c)      { return isLorry (c) ? 1.30f : 1.0f; }
+    constexpr float ourFront = 1.9f, ourRear = -2.4f, ourHalf = 0.95f;
+
+    /** The fastest one may go and still stop behind whatever is `gap` metres ahead and does `itsSpeed`. */
+    float speedBehind (float itsSpeed, float gap, float brakes)
+    {
+        return itsSpeed + (gap > 0.0f ? std::sqrt (2.0f * brakes * gap) : gap * 3.0f);
+    }
+
+    /** One short step: everybody keeps a distance from which they can still stop, so nobody ever drives through anybody. */
+    void driveOn (const Input& in, State& st, float dt, bool hit)
+    {
+        constexpr float ourBrakes = 20.0f, theirBrakes = 7.0f, ourRoom = 4.0f, theirRoom = 3.5f, side = 0.45f;
+        // who is in the way of our car while it is anywhere between `from` and `to`
+        auto between = [&] (const State::Car& c, float from, float to)
+        {
+            const float room = carHalf (c) + ourHalf + side;
+            return c.x > juce::jmin (from, to) - room && c.x < juce::jmax (from, to) + room;
+        };
+        auto isAhead = [] (const State::Car& c) { return c.z + 0.5f * carLength (c) > 0.5f * (ourFront + ourRear); };
+
+        const float wantV = in.silent ? 19.0f : 25.0f + 38.0f * in.level + 8.0f * in.low;   // m/s: 70 .. 250 km/h
+        // the nearest one ahead in a lane, and the seconds until we would have to brake for it
+        struct Ahead { float gap = 400.0f, v = 100.0f, time = 60.0f; };
+        auto aheadIn = [&] (float from, float to)
+        {
+            Ahead n;
+            for (auto& c : st.cars)
+                if (isAhead (c) && between (c, from, to))
+                {
+                    const float gap = c.z - ourFront - ourRoom;
+                    if (gap < n.gap) { n.gap = gap; n.v = c.v; }
+                    const float closing = juce::jmax (wantV, st.speed) - c.v;
+                    if (closing > 0.5f) n.time = juce::jmin (n.time, (gap - closing * closing / (2.0f * ourBrakes)) / closing);
+                }
+            return n;
+        };
+        // a lane is free if nobody is beside us there, now or before we have arrived, nobody comes up from behind
+        // faster than they can brake, and we need not brake hard for the next one
+        auto laneFree = [&] (int lane)
+        {
+            const float x = laneX (lane), arrive = 0.9f;
+            for (auto& c : st.cars)
+            {
+                if (! between (c, st.camX, x) || c.lane == st.myLane) continue;
+                const float closing = st.speed - c.v;
+                if (isAhead (c))
+                {
+                    const float gap = c.z - ourFront - ourRoom;
+                    if (gap < 1.0f || (closing > 0.0f && closing * closing / (2.0f * ourBrakes) > gap - 1.0f)) return false;
+                }
+                else
+                {
+                    const float gap = ourRear - theirRoom - (c.z + carLength (c));
+                    if (gap < 0.5f || gap + closing * arrive < 0.5f) return false;
+                    if (closing < 0.0f && closing * closing / (2.0f * theirBrakes) > gap) return false;
+                }
+            }
+            return true;
+        };
+
+        // cutting up: out of the lane when someone is in the way, and on the beats just because
+        const auto here = aheadIn (st.camX, laneX (st.myLane));
+        const bool blocked = here.time < 0.9f || (here.gap < 25.0f && here.v < wantV - 2.0f);
+        const bool settled = std::abs (st.camX - laneX (st.myLane)) < 0.5f;
+        if (settled && in.seconds - st.lastLane > 0.6 && (blocked || (hit && ! st.cars.empty() && st.rng.nextFloat() < 0.45f)))
+        {
+            int best = -1;
+            float bestTime = blocked ? here.time + 0.25f : 1.2f;
+            for (int l : { st.myLane - 1, st.myLane + 1 })
+                if (l >= 0 && l < 4 && laneFree (l))
+                {
+                    const float time = juce::jmin (12.0f, aheadIn (laneX (l), laneX (l)).time);
+                    if (time > bestTime || (best >= 0 && std::abs (time - bestTime) < 0.01f && st.rng.nextBool())) { best = l; bestTime = time; }
+                }
+            if (best >= 0) { st.myLane = best; st.lastLane = in.seconds; }
+        }
+
+        // our pace: what the music asks for, never more than still lets us stop behind the next one
+        const auto next = aheadIn (st.camX, laneX (st.myLane));
+        st.speed += juce::jlimit (-14.0f * dt, 28.0f * dt, smooth (st.speed, wantV, dt, wantV < st.speed ? 700.0f : 1500.0f) - st.speed);
+        if (next.gap < 399.0f) st.speed = juce::jmin (st.speed, speedBehind (next.v, next.gap, ourBrakes));
+        st.speed = juce::jmax (0.0f, st.speed);
+        st.travelled += st.speed * dt;
+
+        // theirs: each keeps its own pace until it comes up behind another, or behind us
+        for (auto& c : st.cars)
+        {
+            float most = c.want;
+            for (auto& o : st.cars)
+                if (&o != &c && o.lane == c.lane && (o.z > c.z || (juce::exactlyEqual (o.z, c.z) && o.seed < c.seed)))
+                    most = juce::jmin (most, speedBehind (o.v, o.z - (c.z + carLength (c)) - theirRoom, theirBrakes));
+            if (! isAhead (c) && between (c, st.camX, laneX (st.myLane)))
+                most = juce::jmin (most, speedBehind (st.speed, ourRear - (c.z + carLength (c)) - theirRoom, theirBrakes));
+            c.v = juce::jmax (0.0f, juce::jmin (most, c.v + 3.0f * dt));
+        }
+        for (auto& c : st.cars)
+        {
+            c.z -= (st.speed - c.v) * dt;
+            // the ones we are closing in on light up their brakes
+            c.brake = smooth (c.brake, c.lane == st.myLane && c.z > 0.0f && c.z < 28.0f ? 1.0f : 0.0f, dt, 150.0f);
+        }
+        // gone once all of it is behind us, or lost in the haze far ahead
+        st.cars.erase (std::remove_if (st.cars.begin(), st.cars.end(), [] (const State::Car& c) { return c.z + carLength (c) < -14.0f || c.z > 260.0f; }), st.cars.end());
+
+        // the car swings into its lane: off gently, there gently
+        constexpr float w = 7.5f;
+        st.sideV += (w * w * (laneX (st.myLane) - st.camX) - 2.0f * w * st.sideV) * dt;
+        st.camX += st.sideV * dt;
+    }
+
     void stepTraffic (const Input& in, State& st)
     {
         const float dt = st.dt;
@@ -5238,101 +5353,23 @@ namespace
             State::Car c;
             c.lane = st.rng.nextInt (4);
             c.x = laneX (c.lane) + (st.rng.nextFloat() - 0.5f) * 0.3f;
-            c.z = 150.0f + 40.0f * st.rng.nextFloat();
+            c.z = 200.0f + 40.0f * st.rng.nextFloat();
             c.v = 13.0f + 10.0f * st.rng.nextFloat();
             c.seed = st.carSeed++;
-            if (c.seed % 5 == 2) c.v -= 4.0f;          // trucks are slower
+            if (isLorry (c)) c.v -= 4.0f;          // trucks are slower
+            c.want = c.v;
             bool free = true;
             for (auto& o : st.cars)
-                if (o.lane == c.lane && std::abs (o.z - c.z) < 30.0f) free = false;
+                if (o.lane == c.lane && o.z < c.z + carLength (c) + 32.0f && c.z < o.z + carLength (o) + 32.0f) free = false;
             if (free) st.cars.push_back (c);
         }
 
-        auto gapIn = [&] (int lane, float from)
-        {
-            float gap = 1.0e9f;
-            for (auto& c : st.cars) if (c.lane == lane && c.z > from) gap = juce::jmin (gap, c.z);
-            return gap;
-        };
-        auto clearIn = [&] (int lane, float behind, float ahead)
-        {
-            for (auto& c : st.cars) if (c.lane == lane && c.z > -behind && c.z < ahead) return false;
-            return true;
-        };
+        // (a picture that comes late is several short steps, not one long leap)
+        const int steps = juce::jmax (1, (int) std::ceil (dt * 120.0f));
+        for (int i = 0; i < steps; ++i) driveOn (in, st, dt / (float) steps, hit && i == 0);
 
-        const float wantV = in.silent ? 19.0f : 25.0f + 38.0f * in.level + 8.0f * in.low;   // m/s: 70 .. 250 km/h
-        const float gap = gapIn (st.myLane, 1.0f);
-        const float safe = 14.0f + st.speed * 0.7f;
-        // cutting up: out of the lane when someone is in the way, and on the beats just because
-        if (in.seconds - st.lastLane > 0.6 && (gap < safe || (hit && ! st.cars.empty() && st.rng.nextFloat() < 0.45f)))
-        {
-            int best = -1;
-            float bestGap = gap < safe ? gap + 2.0f : 0.0f;
-            for (int l : { st.myLane - 1, st.myLane + 1 })
-                if (l >= 0 && l < 4 && clearIn (l, 7.0f, 9.0f + st.speed * 0.45f))
-                {
-                    const float g2 = juce::jmin (400.0f, gapIn (l, -7.0f));
-                    if (g2 > bestGap || (best >= 0 && std::abs (g2 - bestGap) < 0.01f && st.rng.nextBool())) { best = l; bestGap = g2; }
-                }
-            if (best >= 0) { st.myLane = best; st.lastLane = in.seconds; }
-        }
-        // boxed in: brake behind it
-        float targetV = wantV;
-        const State::Car* ahead = nullptr;
-        for (auto& c : st.cars)
-            if (c.lane == st.myLane && c.z > 0.5f && (ahead == nullptr || c.z < ahead->z)) ahead = &c;
-        if (ahead != nullptr && ahead->z < safe)
-            targetV = juce::jmin (targetV, ahead->v + (ahead->z - 9.0f) * 0.6f);
-        st.speed = smooth (st.speed, juce::jmax (6.0f, targetV), dt, targetV < st.speed ? 300.0f : 1500.0f);
-        st.travelled += st.speed * dt;
-
-        // nobody drives through anybody: a car catching up with the one ahead in its lane slows to its
-        // pace and keeps a gap (a car is ~5 m long, a lorry ~12)
-        for (int lane = 0; lane < 4; ++lane)
-        {
-            std::vector<State::Car*> inLane;
-            for (auto& c : st.cars) if (c.lane == lane) inLane.push_back (&c);
-            std::sort (inLane.begin(), inLane.end(), [] (auto* a, auto* b) { return a->z < b->z; });
-            for (size_t i = 0; i + 1 < inLane.size(); ++i)
-            {
-                auto* nearCar = inLane[i];
-                auto* farCar = inLane[i + 1];
-                const float len = (farCar->seed % 5 == 2 ? 12.0f : 5.0f) + 4.0f;
-                if (farCar->z - nearCar->z < len + 10.0f && nearCar->v > farCar->v)
-                    nearCar->v = juce::jmax (farCar->v, nearCar->v - 6.0f * dt);
-            }
-        }
-        for (auto& c : st.cars)
-        {
-            c.z -= (st.speed - c.v) * dt;
-            // the ones we are closing in on light up their brakes
-            c.brake = smooth (c.brake, (c.lane == st.myLane && c.z > 0.0f && c.z < 28.0f) ? 1.0f : 0.0f, dt, 150.0f);
-        }
-        // and never closer than bumper to bumper
-        for (int lane = 0; lane < 4; ++lane)
-        {
-            std::vector<State::Car*> inLane;
-            for (auto& c : st.cars) if (c.lane == lane) inLane.push_back (&c);
-            std::sort (inLane.begin(), inLane.end(), [] (auto* a, auto* b) { return a->z < b->z; });
-            for (size_t i = inLane.size(); i-- > 1;)
-            {
-                auto* farCar = inLane[i];
-                auto* nearCar = inLane[i - 1];
-                const float len = (farCar->seed % 5 == 2 ? 12.0f : 5.0f) + 3.0f;
-                if (farCar->z - nearCar->z < len)
-                {
-                    nearCar->z = farCar->z - len;
-                    nearCar->v = juce::jmin (nearCar->v, farCar->v);
-                }
-            }
-        }
-        st.cars.erase (std::remove_if (st.cars.begin(), st.cars.end(), [] (const State::Car& c) { return c.z < -8.0f; }), st.cars.end());
-
-        // the camera glides into the lane, leans into the move; the wheel turns
-        st.lastCamX = st.camX;
-        st.camX = smooth (st.camX, laneX (st.myLane), dt, 220.0f);
-        const float lateral = (st.camX - st.lastCamX) / juce::jmax (0.001f, dt);
-        st.steer = smooth (st.steer, juce::jlimit (-1.0f, 1.0f, lateral / 9.0f), dt, 80.0f);
+        // it leans into the move; the wheel turns
+        st.steer = smooth (st.steer, juce::jlimit (-1.0f, 1.0f, st.sideV / 9.0f), dt, 80.0f);
         st.lean  = smooth (st.lean, -st.steer * 0.035f, dt, 140.0f);
 
         // fuzzy dice: a pendulum pushed by the turns and the kicks of the beat
@@ -5381,6 +5418,18 @@ namespace
         return img;
     }
 
+    /** 0..1: how low a window is (150 high still 0.4, 110 and less 1): there the dashboard comes closer, or it is a stripe. */
+    float lowWindow (Rectangle<float> r)
+    {
+        return r.getWidth() > r.getHeight() * 1.25f ? juce::jlimit (0.0f, 1.0f, (180.0f - r.getHeight()) / 70.0f) : 0.0f;
+    }
+
+    /** How far the picture leans in the turns: the ends of a long strip would swing far up and down with the same angle. */
+    float leanIn (Rectangle<float> r, const State& st)
+    {
+        return st.lean * juce::jmin (1.0f, 2.4f * r.getHeight() / juce::jmax (1.0f, r.getWidth()));
+    }
+
     struct RoadLens { bool tallView; float horizon, f, cx; };
     RoadLens roadLens (Rectangle<float> r, bool bg)
     {
@@ -5388,7 +5437,7 @@ namespace
         // the horizon a little lower, so the road runs off into the distance under a big night sky
         const bool tallView = ! bg && r.getHeight() > r.getWidth() * 1.3f;
         return { tallView,
-                 r.getY() + r.getHeight() * (bg ? 0.46f : (tallView ? 0.5f : 0.43f)),
+                 r.getY() + r.getHeight() * (bg ? 0.46f : (tallView ? 0.5f : 0.43f - 0.085f * lowWindow (r))),
                  tallView ? juce::jmin (r.getHeight() * 0.95f, r.getWidth() * 1.45f) : r.getHeight() * (bg ? 0.8f : 0.95f),
                  r.getCentreX() + (bg ? 0.0f : -r.getWidth() * 0.06f) };           // we sit on the left (LHD)
     }
@@ -5456,7 +5505,7 @@ namespace
 
         juce::Graphics::ScopedSaveState world (g);
         g.reduceClipRegion (r.toNearestInt());
-        g.addTransform (juce::AffineTransform::rotation (st.lean, cx, horizon + r.getHeight() * 0.3f));
+        g.addTransform (juce::AffineTransform::rotation (leanIn (r, st), cx, horizon + r.getHeight() * 0.3f));
         // No linear gradients in the leaning world: JUCE's software renderer gets a gradient that is *almost*
         // vertical on screen wrong (it collapses to one colour - the road flashed darker as the car leaned).
         // Surfaces that fade into the haze are drawn as slices of solid colour instead.
@@ -5488,8 +5537,15 @@ namespace
         }
 
         // ground and road
+        // (the land beside it: the city's haze lies over what is far, the near is dark)
         g.setColour (Colour (0xff07080a));
         g.fillRect (wide.withTop (horizon));
+        for (float z : { 260.0f, 130.0f, 80.0f, 52.0f, 34.0f, 22.0f })
+        {
+            const float y = horizon + camH * f / z, next = z > 200.0f ? horizon : horizon + camH * f / (z * (z > 100.0f ? 2.0f : 1.6f));
+            g.setColour (Colour (0xff07080a).interpolatedWith (fogC, juce::jlimit (0.0f, 0.75f, 0.10f + z / 260.0f)));
+            g.fillRect (wide.withTop (next).withBottom (y + 0.6f));
+        }
         for (int i = 0; i < slices; ++i)
         {
             const float za = sliceZ (i), zb = sliceZ (i + 1) * 1.004f;          // a hair of overlap: no seams
@@ -5547,19 +5603,20 @@ namespace
         }
         // the median barrier (left) and the guard rail (right), reflectors flicking by
         {
-            Path barrier, rail;
-            for (float z : { nearZ, farZ }) juce::ignoreUnused (z);
             for (int i = 0; i < slices; ++i)
             {
                 const float za = sliceZ (i), zb = sliceZ (i + 1) * 1.004f;
                 g.setColour (fogged (Colour (0xff3a3b40), std::sqrt (za * zb)));
                 g.fillPath (wall (-7.9f, 0.0f, 0.85f, za, zb));
             }
-            juce::ignoreUnused (barrier);
-            rail.startNewSubPath (P (8.3f, 0.55f, nearZ)); rail.lineTo (P (8.3f, 0.55f, farZ));
-            rail.lineTo (P (8.3f, 0.8f, farZ)); rail.lineTo (P (8.3f, 0.8f, nearZ)); rail.closeSubPath();
-            g.setColour (Colour (0xff55585e));
-            g.fillPath (rail);
+            for (int i = 0; i < slices; ++i)                  // two waves of steel, the upper one catching the light
+            {
+                const float za = sliceZ (i), zb = sliceZ (i + 1) * 1.004f, zm = std::sqrt (za * zb);
+                g.setColour (fogged (Colour (0xff2e3036), zm));
+                g.fillPath (wall (8.3f, 0.50f, 0.66f, za, zb));
+                g.setColour (fogged (Colour (0xff5b5e65), zm));
+                g.fillPath (wall (8.3f, 0.66f, 0.82f, za, zb));
+            }
             const float period = 8.0f, offset = period - std::fmod (st.travelled, period);
             for (float z = offset; z < 120.0f; z += period)
             {
@@ -5796,32 +5853,48 @@ namespace
             const float Wv = W / juce::jlimit (0.34f, 0.6f, 0.34f + (W / H - 0.2f) * 0.6f), Hv = Wv * 0.62f;
             c.dash = { r.getX() + W * 0.5f - Wv * 0.34f, r.getBottom() - Hv, Wv, Hv };
         }
+        const float low = lowWindow (r);
+        if (low > 0.0f)
+        {
+            // a low one: we sit closer, so that dials, wheel and radio keep a size one can read
+            const float Hv = H * (1.0f + 0.42f * low * juce::jlimit (0.0f, 1.0f, (W / H - 1.4f) / 0.8f));
+            c.dash = { r.getX(), r.getBottom() - Hv, W, Hv };
+        }
         const auto& d = c.dash;
         const float h = d.getHeight(), wide = d.getWidth() / h;
         auto at = [&] (float x, float y) { return Point<float> (d.getX() + x * h, d.getY() + y * h); };
         const float apart = juce::jmin (0.1f * wide, 0.215f);
         c.dial = 0.095f * h;
         c.inside = c.dial >= 28.0f;
-        // the little displays need room between the window's edge, the dials and the radio's vent: all of it, or no figures
-        c.beside = ! c.inside && 0.34f * wide - 1.08f > 0.052f * wide + 0.08f && 0.34f * wide + 1.10f < 0.62f * wide - 0.18f;
+        // the wheel in front of us: in a wide strip never far from where the road runs to
+        const float us = juce::jmax (0.34f * wide, 0.44f * wide - 0.28f);
+        float radio = 0.72f * wide;
+        // the little displays need room between the window's edge, the dials and the radio's vent (which may move over a little): all of it, or no figures
+        if (! c.inside && us - 1.08f > 0.052f * wide + 0.08f)
+        {
+            const float over = juce::jmax (radio, us + 1.30f + 0.1f * wide);
+            c.beside = over + 0.1f * wide + 0.19f < 0.950f * wide - 0.08f;
+            if (c.beside) radio = over;
+        }
         for (int i = 0; i < 2; ++i)
         {
             const float side = i == 0 ? -1.0f : 1.0f;
-            c.dials[i] = at (0.34f * wide + side * apart, 0.860f);
-            c.figures[i] = Rectangle<float> (0.44f * h, 0.112f * h).withCentre (at (0.34f * wide + side * 0.86f, 0.860f));
+            c.dials[i] = at (us + side * apart, 0.860f);
+            c.figures[i] = Rectangle<float> (0.44f * h, 0.112f * h).withCentre (at (us + side * 0.86f, 0.860f));
         }
-        c.radio = Rectangle<float> (0.2f * wide * h, 0.11f * h).withCentre (at (0.72f * wide, 0.868f));
-        c.wheel = at (0.34f * wide, 1.262f);
+        c.radio = Rectangle<float> (0.2f * wide * h, 0.11f * h).withCentre (at (radio, 0.868f));
+        c.wheel = at (us, 1.262f);
         c.rim = 0.587f * h;
         c.lip = at (0.0f, 0.750f).y;
         // the mirror and the dice: sizes from a landscape height, so a tall window gets normal ones
         const float Hs = juce::jmin (H, W * 0.75f);
-        c.mirror = Rectangle<float> (W * 0.2f, Hs * 0.075f).withCentre ({ r.getX() + W * 0.56f, r.getY() + H * 0.05f + Hs * 0.05f });
-        c.hang = { c.mirror.getCentreX() - W * 0.06f, c.mirror.getBottom() };
+        const float mirrorH = Hs * (0.075f + 0.035f * low);
+        c.mirror = Rectangle<float> (juce::jmin (W * 0.2f, mirrorH * 6.0f), mirrorH).withCentre ({ r.getX() + W * 0.44f + juce::jmin (W * 0.12f, H * 0.62f), r.getY() + H * 0.05f + mirrorH * 0.67f });
+        c.hang = { c.mirror.getCentreX() - c.mirror.getWidth() * 0.3f, c.mirror.getBottom() };
         // in a tall window they hang lower and bigger, down into the view, instead of hiding at the top
-        const bool low = H > W * 1.3f;
-        const float len = low ? W * 0.34f : Hs * 0.12f;
-        c.dieSize = low ? W * 0.1f : Hs * 0.045f;
+        const bool tall = H > W * 1.3f;
+        const float len = tall ? W * 0.34f : Hs * (0.12f + 0.03f * low);
+        c.dieSize = tall ? W * 0.1f : Hs * (0.045f + 0.030f * low);
         for (int i = 0; i < 2; ++i)
         {
             const float a = st.dice * (1.0f + 0.25f * (float) i) + (i == 0 ? -0.08f : 0.1f);
@@ -6062,6 +6135,7 @@ namespace
         // two rows of stitches along it
         for (float down : { 0.0150f, 0.0235f })
         {
+            if (h < 230.0f && down < 0.02f) continue;        // small: one row, or they run into each other
             Path dashes;
             const float on = juce::jmax (2.0f, 0.0105f * h), off = juce::jmax (1.5f, 0.0055f * h);
             const float steps[] = { on, off };
@@ -7575,7 +7649,7 @@ gpu::RoadFrame roadFrame (juce::Rectangle<float> r, const Theme& t, const Input&
     f.horizon = (lens.horizon - r.getY()) / H;
     f.focal = lens.f / H;
     f.pivotY = f.horizon + 0.3f;
-    f.lean = st.lean; f.camX = st.camX; f.travelled = st.travelled; f.speed = st.speed;
+    f.lean = leanIn (r, st); f.camX = st.camX; f.travelled = st.travelled; f.speed = st.speed;
     f.seconds = draw::animClock (in.seconds);
     f.level = in.silent ? 0.0f : in.level; f.low = in.low; f.high = in.high; f.beat = in.beat;
     f.bands = in.bands;
@@ -7988,6 +8062,12 @@ void Roam::paint (juce::Graphics& g, Rectangle<float> body) const
         const auto p = O + f.pos;
         bird (g, p, birdScale, f.phase, f.stage != 2, f.dir, sceneArea.contains (p) ? Colour (0xff2b2420) : Colour (0xffeee3cc));
     }
+}
+
+void drive (const Input& in, State& st, float seconds)
+{
+    st.dt = juce::jlimit (0.0f, 0.2f, seconds);
+    stepTraffic (in, st);
 }
 
 juce::StringArray dashboardFaults (float width, float height)

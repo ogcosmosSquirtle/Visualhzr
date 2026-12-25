@@ -253,6 +253,80 @@ static void legibility (bool table)
 }
 
 /** Theme files: a theme the user made is never lost, the same file is always the same theme, failures are reported. */
+/** Night Drive: nobody drives through anybody, whatever the music does and however unevenly the pictures come. */
+static void traffic()
+{
+    using namespace suite;
+    // our car: 1.9 m wide, from 2.2 m behind the driver's eyes to 1.9 m ahead of them; a car is 4.5 m long, a lorry 11.8
+    auto lorry = [] (const scene::State::Car& c)    { return c.seed % 5 == 2; };
+    auto length = [&] (const scene::State::Car& c)  { return lorry (c) ? 11.8f : 4.5f; };
+    auto half = [&] (const scene::State::Car& c)    { return lorry (c) ? 1.27f : 0.95f; };
+    long steps = 0, ours = 0, theirs = 0, vanished = 0, jumps = 0;
+    double driven = 0.0, metres = 0.0, laneChanges = 0.0, closest = 1.0e9, hardest = 0.0;
+    float fastest = 0.0f;
+    for (int song = 0; song < 60; ++song)
+    {
+        scene::State st;
+        st.rng.setSeed (song * 7919 + 1);
+        juce::Random rng (song + 1);
+        scene::Input in;
+        in.silent = false;
+        const float loud = (float) (song % 6) / 5.0f, bpm = 80.0f + 12.0f * (float) (song % 9);
+        double t = 0.0, lastBeat = 0.0;
+        int lane = st.myLane;
+        std::vector<scene::State::Car> before;
+        while (t < 150.0)
+        {
+            // a steady screen; one that stutters; a slow one
+            const float dt = song % 3 == 0 ? 1.0f / 60.0f : song % 3 == 1 ? (rng.nextFloat() < 0.03f ? 0.2f : 1.0f / 72.0f) : 0.033f + 0.05f * rng.nextFloat();
+            t += dt;
+            in.seconds = t;
+            in.beat = in.beat * std::exp (-dt / 0.18f);
+            if (t - lastBeat >= 60.0 / bpm) { lastBeat = t; in.beat = 1.0f; }
+            // the music rises and falls, and stops now and then
+            const bool pause = std::fmod (t, 50.0) > 46.0;
+            in.silent = pause;
+            in.level = pause ? 0.0f : juce::jlimit (0.0f, 1.0f, loud + 0.35f * std::sin ((float) t * 0.21f + (float) song) + 0.2f * (rng.nextFloat() - 0.5f));
+            in.low = juce::jlimit (0.0f, 1.0f, in.level * (0.6f + 0.4f * in.beat));
+            const float speedBefore = st.speed;
+            before = st.cars;
+            scene::drive (in, st, dt);
+            ++steps; driven += dt; metres += st.speed * dt; fastest = juce::jmax (fastest, st.speed);
+            hardest = juce::jmax (hardest, (double) (speedBefore - st.speed) / dt);
+            if (st.myLane != lane) { lane = st.myLane; laneChanges += 1.0; }
+            for (size_t i = 0; i < st.cars.size(); ++i)
+            {
+                const auto& c = st.cars[i];
+                const bool beside = std::abs (c.x - st.camX) < half (c) + 0.95f;
+                const float gap = c.z > -2.2f ? c.z - 1.9f : -2.2f - (c.z + length (c));
+                if (beside) { closest = juce::jmin (closest, (double) gap); if (gap < 0.0f) ++ours; }
+                for (size_t k = i + 1; k < st.cars.size(); ++k)
+                {
+                    const auto& o = st.cars[k];
+                    if (std::abs (o.x - c.x) < half (c) + half (o) && c.z < o.z + length (o) && o.z < c.z + length (c)) ++theirs;
+                }
+            }
+            for (auto& b : before)
+            {
+                const scene::State::Car* now = nullptr;
+                for (auto& c : st.cars) if (c.seed == b.seed) now = &c;
+                if (now == nullptr) { if (b.z + length (b) > -1.0f && b.z < 180.0f) ++vanished; }         // gone while it can still be seen
+                else if (std::abs ((now->z - b.z) + (st.speed - b.v) * dt) > 1.5f + 12.0f * dt) ++jumps;   // moved by more than its speed
+            }
+        }
+    }
+    std::printf ("night drive: %.0f min, %ld steps: through us %ld, through each other %ld, vanished in sight %ld, jumped %ld\n",
+                 driven / 60.0, steps, ours, theirs, vanished, jumps);
+    std::printf ("  closest %.2f m, hardest braking %.0f m/s2, lane changes %.1f a minute, average %.0f km/h, fastest %.0f km/h\n",
+                 closest, hardest, laneChanges / (driven / 60.0), metres / driven * 3.6, (double) fastest * 3.6);
+    check ("night drive: pictures with a car through ours", (double) ours, 0.0, 0.0);
+    check ("night drive: pictures with a car through another", (double) theirs, 0.0, 0.0);
+    check ("night drive: metres to the nearest one in our way (2.5 or more)", juce::jmin (2.5, closest), 2.5, 0.0);
+    check ("night drive: cars that vanish in sight", (double) vanished, 0.0, 0.0);
+    check ("night drive: cars that jump", (double) jumps, 0.0, 0.0);
+    check ("night drive: it still cuts through the traffic (8 lane changes a minute or more)", juce::jmin (8.0, laneChanges / (driven / 60.0)), 8.0, 0.0);
+}
+
 static void themeFiles()
 {
     using suite::Theme;
@@ -527,6 +601,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--legibility") { legibility (true); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--renderer") { bool ok = true; RendererTests::run (ok, argc > 2 ? juce::String (argv[2]).getDoubleValue() : 1.0); return ok ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--figures") { figuresAndUnits(); dashboardFigures(); return failures == 0 ? 0 : 1; }
+    if (argc > 1 && juce::String (argv[1]) == "--traffic") { traffic(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--rhythm") { framePacing(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--gpu") { gpuRoad(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--themes") { themeFiles(); return failures == 0 ? 0 : 1; }
@@ -1124,6 +1199,7 @@ int main (int argc, char** argv)
 
     figuresAndUnits();
     dashboardFigures();
+    traffic();
     framePacing();
     gpuRoad();
     { bool ok = true; RendererTests::run (ok); if (! ok) ++failures; }
