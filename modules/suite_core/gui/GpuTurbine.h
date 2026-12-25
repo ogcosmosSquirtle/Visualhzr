@@ -1,6 +1,7 @@
-// Carbon's world for the graphics card: the spectral sphere as a machine part of carbon fibre, twenty-four discs on one
-// axis (bass at one end, highs at the other), each as wide as its band is loud; between them the light of the core.
-// A wide window lays the axis down and stretches it along the picture, a tall one stands it up.
+// Carbon's world for the graphics card: a jet engine of carbon fibre without its cowl.  Twenty-four bladed discs on one
+// axis, from the fan (bass) to the turbine at its other end (highs), each as wide as its band is loud; between them the
+// light of the core, behind them a flame as long as it is loud.  The casing's hoops stand where a band at full level
+// would reach.  A wide window lays the engine down on its stands, a tall one stands it up.
 #pragma once
 #include "GpuWorld.h"
 
@@ -10,7 +11,10 @@ namespace suite::gpu::shaders
 static const char* const turbineWorld = R"CODE(
 #define uAxis uData[8]              /* the axis' direction; half its length */
 #define uSide uData[9]              /* a direction across it; how far it has turned */
-#define uEye uData[10]              /* the camera's distance, its height, the floor, unused */
+#define uEye uData[10]              /* the camera's distance, its height, the floor, stands under it (1) */
+#define uJet uData[11]              /* the flame: its length, its strength; unused */
+CONSTANT float NOSE = 0.56;         /* the cones at both ends */
+CONSTANT float TAIL = 0.50;
 
 vec3 studio (vec3 d)
 {
@@ -35,10 +39,18 @@ vec3 studio (vec3 d)
 }
 
 float bandLevel (float i)     { return bandAt (int (clamp (i, 0.0, 23.0))); }
-float ballOf (float i)        { float m = (i + 0.5) / 12.0 - 1.0; return sqrt (max (1.0 - m * m, 0.02)); }
-float wideOf (float i)        { return ballOf (i) * (0.76 + 0.44 * bandLevel (i)) * (1.0 + 0.05 * uSound.w); }
+// the engine's waist: a wide fan, narrow in its middle, wider again at the turbine
+float ballOf (float i)
+{
+    float u = clamp (i / 23.0, 0.0, 1.0), a = 1.0 - min (u / 0.55, 1.0);
+    return 0.60 + 0.40 * a * sqrt (a) + 0.20 * smoothstep (0.55, 0.85, u) - 0.08 * smoothstep (0.90, 1.0, u);
+}
+float wideOf (float i)        { return ballOf (i) * (0.62 + 0.60 * bandLevel (i)) * (1.0 + 0.03 * uSound.w); }
+float coreOf (float i)        { return 0.36 * ballOf (i); }
+float caseOf (float i)        { return 1.29 * ballOf (i) + 0.045; }
 
-// q: along the axis, away from it.  Returns the distance and which disc (or, less by a hundred, the shaft within)
+// q: along the axis, away from it.  Returns the distance and which disc (less by a hundred: the shaft within; -200: the
+// nose, -300: the tail)
 vec2 machine (vec2 q)
 {
     float thick = uAxis.w / 12.0, at = floor (q.x / thick + 12.0);
@@ -53,8 +65,42 @@ vec2 machine (vec2 q)
         float s = length (max (d, all2 (0.0))) + min (max (d.x, d.y), 0.0) - round_;
         if (s < best.x) best = vec2 (s, i);
     }
-    float shaft = max (q.y - 0.40 * ballOf (clamp (at, 0.0, 23.0)), abs (q.x) - uAxis.w);
-    return shaft < best.x ? vec2 (shaft, clamp (at, 0.0, 23.0) - 100.0) : best;
+    float i = clamp (at, 0.0, 23.0), shaft = max (q.y - coreOf (i), abs (q.x) - uAxis.w);
+    if (shaft < best.x) best = vec2 (shaft, i - 100.0);
+    // the cones: a round nose before the fan, a slender one behind the turbine
+    float front = (-uAxis.w - q.x) / NOSE, back = (q.x - uAxis.w) / TAIL;
+    if (front > -0.25)
+    {
+        float r = coreOf (0.0) * 1.10 * sqrt (max (1.0 - front * front, 0.0)), d = max ((q.y - r) * 0.72, front < 0.0 ? -front * NOSE : (front - 1.0) * NOSE);
+        if (d < best.x) best = vec2 (d, -200.0);
+    }
+    if (back > -0.25)
+    {
+        float r = coreOf (23.0) * 1.15 * pow (max (1.0 - back, 0.0), 0.75), d = max ((q.y - r) * 0.72, back < 0.0 ? -back * TAIL : (back - 1.0) * TAIL);
+        if (d < best.x) best = vec2 (d, -300.0);
+    }
+    return best;
+}
+
+// what holds it: hoops around it, three rails along them, two stands on the floor
+float casing (vec3 p, vec2 q)
+{
+    float half_ = uAxis.w, i = clamp ((q.x / half_ + 1.0) * 12.0 - 0.5, -0.6, 23.6), R = caseOf (i), every = half_ * 2.0 / 4.0;
+    float s = clamp (floor (q.x / every + 0.5), -2.0, 2.0) * every, wide = abs (s) > half_ * 0.9 ? 0.050 : 0.026;
+    vec2 e = abs (vec2 (q.x - s, q.y - caseOf (clamp ((s / half_ + 1.0) * 12.0 - 0.5, 0.0, 23.0)))) - vec2 (wide, 0.016) + 0.008;
+    float d = length (max (e, all2 (0.0))) + min (max (e.x, e.y), 0.0) - 0.008;
+    // the rails: seen along the axis at three places round it
+    vec3 out_ = (p - uAxis.xyz * q.x) / max (q.y, 1e-3), b = uSide.xyz, c = cross (uAxis.xyz, uSide.xyz);
+    float near_ = max (max (dot (out_, b * -0.766 + c * 0.643), dot (out_, b * -0.766 - c * 0.643)), dot (out_, b * 0.94 + c * 0.342 * sign (c.z)));
+    float round_ = sqrt (max (2.0 - 2.0 * near_, 0.0)) * q.y;
+    d = min (d, max (length (vec2 (round_, q.y - R)) - 0.024, abs (q.x) - half_) * 0.9);
+    if (uEye.w > 0.5)
+    {
+        float k = abs (abs (q.x) - half_ * 0.5), h = clamp ((p.y - uEye.z) / max (-caseOf (q.x > 0.0 ? 18.0 : 6.0) - uEye.z, 0.05), 0.0, 1.2), lat = abs (dot (p, normalize (vec3 (-uAxis.z, 0.0, uAxis.x))));
+        float leg = max (max (k - 0.050, abs (lat - 0.30 + 0.16 * h) - 0.045), max (uEye.z - p.y, p.y + caseOf (q.x > 0.0 ? 18.0 : 6.0) * 0.90));
+        d = min (d, min (leg * 0.8, max (max (k - 0.11, lat - 0.44), abs (p.y - uEye.z - 0.02) - 0.02)));
+    }
+    return d;
 }
 
 vec2 profile (vec3 p)         { float s = dot (p, uAxis.xyz); return vec2 (s, length (p - uAxis.xyz * s)); }
@@ -65,15 +111,18 @@ vec2 trace (vec3 ro, vec3 rd, int steps)
     // inside a barrel around it all
     float a = dot (rd, uAxis.xyz), o = dot (ro, uAxis.xyz);
     vec3 d = rd - uAxis.xyz * a, q = ro - uAxis.xyz * o;
-    float A = max (dot (d, d), 1e-5), B = dot (q, d), C = dot (q, q) - 1.36 * 1.36, D = B * B - A * C;
+    float A = max (dot (d, d), 1e-5), B = dot (q, d), C = dot (q, q) - 1.72 * 1.72, D = B * B - A * C;
     if (D < 0.0) return vec2 (-1.0, 0.0);
     D = sqrt (D);
-    float inv = 1.0 / (abs (a) < 1e-4 ? 1e-4 : a), s0 = (-uAxis.w - 0.05 - o) * inv, s1 = (uAxis.w + 0.05 - o) * inv;
+    float inv = 1.0 / (abs (a) < 1e-4 ? 1e-4 : a), s0 = (-uAxis.w - NOSE - o) * inv, s1 = (uAxis.w + TAIL - o) * inv;
     float t = max (max ((-B - D) / A, min (s0, s1)), 0.0), last = min ((-B + D) / A, max (s0, s1));
     LOOP for (int i = 0; i < steps; ++i)
     {
         if (t > last) break;
-        vec2 h = machine (profile (ro + rd * t));
+        vec3 p = ro + rd * t;
+        vec2 at = profile (p), h = machine (at);
+        float held = casing (p, at);
+        if (held < h.x) h = vec2 (held, 50.0);
         if (h.x < 0.0012 * t) return vec2 (t, h.y);
         t += max (h.x * 0.85, 0.0015 * t);
     }
@@ -84,6 +133,36 @@ vec3 surface (vec3 ro, vec3 rd, vec2 hit)
 {
     vec3 p = ro + rd * hit.x;
     vec2 q = profile (p), e = vec2 (0.002, 0.0);
+    if (hit.y > 40.0)
+    {
+        // the frame: dark titanium, lit by the bands next to it
+        vec3 n = all3 (0.0);
+        LOOP for (int k = 0; k < 4; ++k)
+        {
+            vec3 o = 0.002 * vec3 (k == 0 || k == 3 ? 1.0 : -1.0, k >= 2 ? 1.0 : -1.0, k == 1 || k == 3 ? 1.0 : -1.0);
+            n += o * casing (p + o, profile (p + o));
+        }
+        n = normalize (n);
+        float l = bandsAt (clamp (q.x / uAxis.w * 0.5 + 0.5, 0.0, 1.0)), facing_ = max (dot (n, -rd), 0.0), brushed = TILE (1, vec2 (q.x * 0.35, q.y * 3.0), 0.0).a;
+        vec3 in_ = -normalize (p - uAxis.xyz * q.x);
+        vec3 metal_ = vec3 (0.030, 0.031, 0.034) * (0.5 + 0.8 * brushed) * (0.35 + 0.65 * max (n.y, 0.0)) + studio (reflect (rd, n)) * (0.16 + 0.60 * pow (1.0 - facing_, 5.0)) * (0.6 + 0.6 * brushed);
+        return metal_ + heat (l) * l * l * 0.55 * max (dot (n, in_), 0.0);
+    }
+    if (hit.y < -150.0)
+    {
+        vec2 a = vec2 (machine (q + e.xy).x - machine (q - e.xy).x, machine (q + e.yx).x - machine (q - e.yx).x);
+        vec3 o = (p - uAxis.xyz * q.x) / max (q.y, 1e-3), n = normalize (uAxis.xyz * a.x + o * a.y);
+        float facing_ = max (dot (n, -rd), 0.0), round2 = atan2_ (dot (o, cross (uAxis.xyz, uSide.xyz)), dot (o, uSide.xyz)) + uSide.w;
+        vec3 seen_ = studio (reflect (rd, n)) * (0.06 + 0.94 * pow (1.0 - facing_, 5.0)) * 1.8;
+        if (hit.y < -250.0)                 // the tail: metal gone blue and brown in the heat
+        {
+            float k = clamp ((q.x - uAxis.w) / TAIL, 0.0, 1.0);
+            return vec3 (0.045, 0.040, 0.042) * (0.4 + 0.6 * max (n.y, 0.0)) + seen_ * 1.6 * mix (vec3 (0.75, 0.55, 0.40), vec3 (0.45, 0.55, 0.95), k) + mix (uAlt, all3 (1.0), 0.3) * uJet.y * (0.06 + 0.5 * k * k);
+        }
+        // the nose: lacquered, with the white swirl that shows it turning
+        float k = clamp ((-uAxis.w - q.x) / NOSE, 0.0, 1.0), swirl = abs (fract (round2 / 6.28318 + k * 0.85) - 0.5), line_ = smoothstep (0.055 + 0.03 * k, 0.035, swirl * (1.0 - k * 0.55)) * smoothstep (0.03, 0.12, k) * smoothstep (1.0, 0.93, k);
+        return vec3 (0.012, 0.012, 0.014) * (0.35 + 0.65 * max (n.y, 0.0)) + seen_ + line_ * vec3 (0.62, 0.62, 0.60) * (0.25 + 0.75 * max (dot (n, normalize (vec3 (-0.35, 1.0, -0.45))), 0.0));
+    }
     bool shaft = hit.y < -1.0;
     float i = shaft ? hit.y + 100.0 : hit.y, lvl = bandLevel (i), thick = uAxis.w / 12.0;
     vec3 glow = heat (lvl) * (0.05 + 2.6 * lvl * lvl);
@@ -96,11 +175,16 @@ vec3 surface (vec3 ro, vec3 rd, vec2 hit)
     }
     vec2 g = vec2 (machine (q + e.xy).x - machine (q - e.xy).x, machine (q + e.yx).x - machine (q - e.yx).x);
     vec3 out_ = (p - uAxis.xyz * q.x) / max (q.y, 1e-3), n = normalize (uAxis.xyz * g.x + out_ * g.y), round_ = cross (uAxis.xyz, out_);
+    // its blades: swept back towards the rim, each turned a little, light from behind between them
+    float inner = coreOf (i), wide = max (wideOf (i), inner + 0.05), u = clamp ((q.y - inner) / (wide - inner), 0.0, 1.0);
     // the weave: two over, two under; each thread shines across its own direction
-    float turn = atan2_ (dot (out_, cross (uAxis.xyz, uSide.xyz)), dot (out_, uSide.xyz)) + uSide.w;
-    float flat_ = abs (dot (n, uAxis.xyz)), fine = pixelAt (hit.x) * 30.0;
-    vec2 w = vec2 (turn * 120.0 / 6.28318, mix (q.x, q.y, step (0.7, flat_)) * 30.0), cell = floor (w), f = fract (w);
+    float turn = atan2_ (dot (out_, cross (uAxis.xyz, uSide.xyz)), dot (out_, uSide.xyz)) + uSide.w * (mod (i, 2.0) < 0.5 ? 1.0 : -0.6);      // (every other one turns against it)
+    float flat_ = abs (dot (n, uAxis.xyz)), fine = pixelAt (hit.x) * 20.0;
+    vec2 w = vec2 (turn * 84.0 / 6.28318, mix (q.x, q.y, step (0.7, flat_)) * 20.0), cell = floor (w), f = fract (w);
     float over = step (1.5, mod (cell.x + cell.y, 4.0)), coarse = smoothstep (0.10, 0.36, fine);
+    float many = i < 0.5 ? 18.0 : 26.0, blade = fract ((turn + u * u * (i < 0.5 ? 0.62 : 0.34)) * many / 6.28318) - 0.5, thin = smoothstep (0.45, 0.16, pixelAt (hit.x) * many / (6.28318 * max (q.y, 0.1)));
+    float face = step (0.7, flat_) * thin, slot = smoothstep (0.33, 0.42, abs (blade)) * smoothstep (0.03, 0.09, u) * smoothstep (0.97, 0.90, u) * face;
+    n = normalize (n + round_ * blade * 1.5 * face * smoothstep (0.02, 0.10, u));
     vec3 along = over > 0.5 ? round_ : (flat_ > 0.7 ? out_ : uAxis.xyz), v = -rd, l = normalize (vec3 (-0.35, 1.0, -0.45)), h = normalize (l + v);
     float bow = over > 0.5 ? f.y - 0.5 : f.x - 0.5, th = dot (normalize (along + n * bow * 0.5), h);
     float thread = pow (max (1.0 - th * th, 0.0), 26.0) * (1.0 - smoothstep (0.35, 0.5, abs (bow)) * 0.7);
@@ -110,10 +194,13 @@ vec3 surface (vec3 ro, vec3 rd, vec2 hit)
     float facing = max (dot (n, v), 0.0), mirror = 0.045 + 0.955 * pow (1.0 - facing, 5.0);
     c += studio (reflect (rd, n)) * mirror * 1.9;
     // the light from between the discs on their faces, deeper in the stronger; and nothing else reaches in there
-    float depth = q.y - 0.40 * ballOf (i), open = clamp ((q.y / max (wideOf (i), 0.05) - 0.55) * 2.4, 0.06, 1.0);
+    float depth = q.y - inner, open = clamp ((q.y / max (wideOf (i), 0.05) - 0.55) * 2.4, 0.06, 1.0);
     c *= mix (1.0, open, step (0.7, flat_));
     float other = bandLevel (i + (dot (n, uAxis.xyz) > 0.0 ? 1.0 : -1.0));
-    c += (glow * 0.7 + heat (other) * 1.6 * other * other) * exp (-max (depth, 0.0) * 7.0) * step (0.5, flat_) * 0.42;
+    c += (glow * 0.7 + heat (other) * 1.6 * other * other) * exp (-max (depth, 0.0) * 5.0) * step (0.5, flat_) * 0.42;
+    // between two blades one looks into the engine
+    c = mix (c, heat (other) * (0.02 + 1.5 * other * other) * (0.30 + 0.70 * exp (-max (depth, 0.0) * 2.6)), slot * 0.92);
+    c += vec3 (0.20, 0.20, 0.21) * smoothstep (0.045, 0.0, abs (blade + 0.335)) * face * smoothstep (0.05, 0.2, u) * (0.25 + 0.75 * max (dot (n, l), 0.0)) * (0.4 + 1.2 * thread);       // the blade's cut edge
     // a line of light set into the rim, in dashes: one sees it turn
     float rim = smoothstep (0.30, 0.16, abs (q.x - (i - 11.5) * thick) / min (thick * 0.21, 0.075)) * step (0.8, g.y / max (length (g), 1e-5));
     float dash = smoothstep (0.06, 0.10, abs (fract (turn * 12.0 / 6.28318 + i * 0.37) - 0.5));
@@ -151,11 +238,20 @@ vec4 shade (vec2 at)
             c = mix (floor_ + seen * mirror * 2.0, c, far);
         }
     }
-    // its light in the air
-    vec3 near_ = ro + rd * clamp (dot (-ro, rd), 0.0, 40.0);
-    float s = clamp (dot (near_, uAxis.xyz) / uAxis.w, -1.0, 1.0), lvl = bandsAt (s * 0.5 + 0.5);
-    float gap = length (near_ - uAxis.xyz * s * uAxis.w);
+    // its light in the air: where the ray passes nearest to the axis
+    float b = dot (rd, uAxis.xyz), e0 = dot (ro, uAxis.xyz), on = (e0 - b * dot (rd, ro)) / max (1.0 - b * b, 1e-3), s = clamp (on, -uAxis.w, uAxis.w), lvl = bandsAt (s / uAxis.w * 0.5 + 0.5);
+    float t2 = max (dot (uAxis.xyz * s - ro, rd), 0.0), gap = length (ro + rd * t2 - uAxis.xyz * s);
     c += heat (lvl) * lvl * lvl * (0.030 + 0.05 * uSound.w) * exp (-gap * 1.9);
+    // the flame: a white heart in blue, knots of light standing in it
+    float from = uAxis.w + 0.06, z = clamp (on, from, from + uJet.x);
+    t2 = max (dot (uAxis.xyz * z - ro, rd), 0.0);
+    if (hit.x < 0.0 || hit.x > t2 - 0.25)
+    {
+        gap = length (ro + rd * t2 - uAxis.xyz * z);
+        float k = (z - from) / max (uJet.x, 0.05), R = 0.20 * (1.0 - 0.72 * k) + 0.012, knots = 0.80 + 0.35 * sin (k * 26.0 - uTime.x * 9.0) * (1.0 - k), flick = 0.85 + 0.30 * TILE (1, vec2 (z * 0.4 - uTime.x * 0.9, uTime.x * 0.35), 0.0).b;
+        vec3 flame = mix (uAlt, vec3 (0.35, 0.55, 1.0), 0.45) * exp (-gap * gap / (R * R)) * 0.85 + mix (uAlt, all3 (1.0), 0.75) * exp (-gap * gap / (R * R * 0.16)) * 1.5 * knots;
+        c += (flame * (1.0 - k) * (1.0 - k * 0.4) + mix (uAlt, vec3 (0.35, 0.55, 1.0), 0.45) * 0.06 * exp (-gap * 2.6)) * uJet.y * flick;
+    }
     return vec4 (max (c, all3 (0.0)), 0.0);
 }
 )CODE";

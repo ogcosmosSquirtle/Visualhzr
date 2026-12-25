@@ -7847,11 +7847,56 @@ namespace
     //==========================================================================
     bool turbineLies (Rectangle<float> r)       { return r.getWidth() > r.getHeight() * 0.95f; }    // the card's version: its axis lies, but in tall windows
 
+    /** Carbon (GpuTurbine.h): how the engine stands in a window: lying along a wide one, its fan turned to us in a shorter
+        one, upright in a tall one.  One place for the card and for the figures that are written along it. */
+    struct TurbineLook
+    {
+        bool lying;
+        float aspect, half, focal, away, high, ground, horizon, centre;       // (centre, horizon: / the height)
+        r3d::V3 axis, side;
+        /** Where a place on the picture is: `along` the axis (-1 the fan .. 1 the turbine), so far below it. */
+        Point<float> seen (Rectangle<float> r, float along, float below) const
+        {
+            const r3d::V3 eye { 0.0f, high, -away };
+            const float len = std::hypot (eye.y, eye.z);
+            const r3d::V3 front { 0.0f, -eye.y / len, -eye.z / len }, up { 0.0f, front.z, -front.y };
+            const float s = along * half, x = axis.x * s - eye.x, y = axis.y * s - eye.y - below, z = axis.z * s - eye.z, deep = y * front.y + z * front.z;
+            const float H = r.getHeight();
+            return { r.getX() + (centre + x / deep * focal) * H, r.getY() + (horizon - (y * up.y + z * up.z) / deep * focal) * H };
+        }
+    };
+    TurbineLook turbineLook (Rectangle<float> r, const Input& in)
+    {
+        TurbineLook L;
+        const float s = draw::animClock (in.seconds);
+        L.aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight());
+        L.lying = turbineLies (r);
+        const float corner = juce::jlimit (0.0f, 1.0f, (3.6f - L.aspect) / 1.8f);                   // a shorter window: seen from a corner, the fan towards us
+        const float turned = L.lying ? corner * (0.62f + 0.07f * std::sin (s * 0.17f)) : 0.0f;
+        const float size = L.lying ? 0.285f - 0.045f * corner : juce::jmin (0.27f, 0.295f * L.aspect);       // of a radius of 1 on the picture
+        L.half = L.lying ? (0.385f + 0.045f * corner) * L.aspect / size - 0.62f : juce::jlimit (1.0f, 3.0f, 0.39f / size - 0.55f);
+        L.focal = juce::jmax (1.7f, L.aspect * 0.62f);
+        L.away = L.focal / size;
+        L.high = L.lying ? 0.9f + 0.9f * corner : 0.55f;
+        L.ground = L.lying ? -1.60f : -(L.half + 0.70f);
+        L.horizon = L.lying ? 0.485f : 0.515f;
+        L.centre = L.aspect * (L.lying ? 0.5f : 0.455f);               // (upright: room for the scale on its right)
+        const r3d::V3 a = L.lying ? r3d::V3 { std::cos (turned), 0.0f, std::sin (turned) } : r3d::V3 { 0.05f * std::sin (s * 0.21f), 1.0f, 0.10f };
+        const float len = std::sqrt (a.x * a.x + a.y * a.y + a.z * a.z);
+        L.axis = { a.x / len, a.y / len, a.z / len };
+        // (any direction across it)
+        const float flat = std::hypot (L.axis.x, L.axis.y);
+        L.side = L.lying ? r3d::V3 { 0.0f, 1.0f, 0.0f } : r3d::V3 { L.axis.y / flat, -L.axis.x / flat, 0.0f };
+        return L;
+    }
+
+
     void paintSphere (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         if (! bg && st.world.isValid())
         {
-            st.spin = std::fmod (st.spin + st.dt * (0.15f + 0.4f * in.level), 2.0f * pi);
+            // (ten whole turns: the discs that turn against it, at 0.6 of its pace, have then gone six)
+            st.spin = std::fmod (st.spin + st.dt * (0.35f + 1.5f * in.level), 20.0f * pi);
             showWorld (g, r, st);
             const auto f = labelFont (juce::jlimit (10.5f, 15.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.03f));
             auto rows = r.reduced (10.0f, 8.0f);
@@ -7859,6 +7904,25 @@ namespace
             const auto line = rows.removeFromTop (f.getHeight() * 1.2f);
             sceneText (g, { lying ? "SPECTRAL TURBINE  /  BASS LEFT - HIGHS RIGHT" : "SPECTRAL TURBINE  /  BASS FOOT - HIGHS TOP", "SPECTRAL TURBINE" }, line, f,
                        draw::readable (t.caption(), Colour (0xff3a3a3f)), juce::Justification::centredLeft);        // (the hall is dark in every theme)
+            // the scale along the engine: under it, or beside one that stands (five marks, three where they would touch)
+            const auto small = labelFont (juce::jlimit (9.5f, 13.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.026f));
+            const char* marks[] = { "40", "160", "630", "2.5k", "10k" };
+            const auto L = turbineLook (r, in);
+            auto place = [&] (int k)
+            {
+                const float along = ((float) k * 5.75f + 0.5f) / 12.0f - 1.0f, u = (float) k / 4.0f, w = 1.0f - juce::jmin (u / 0.55f, 1.0f), rise = juce::jlimit (0.0f, 1.0f, (u - 0.55f) / 0.30f);
+                const float around = 1.29f * (0.60f + 0.40f * w * std::sqrt (w) + 0.20f * rise * rise * (3.0f - 2.0f * rise)) + 0.05f;       // (ballOf and caseOf there)
+                if (lying) return L.seen (r, along, around + 0.13f);
+                return Point<float> (r.getRight() - 54.0f, L.seen (r, along, 0.0f).y);         // (one under the other, at the picture's edge)
+            };
+            const float height = small.getHeight() * 1.1f, apart = lying ? place (0).getDistanceFrom (place (1)) - textWidth (small, "2.5k") : place (0).getDistanceFrom (place (1)) - height;
+            if (r.getHeight() > 100.0f)
+                for (int k = 0; k < 5; k += apart > 14.0f ? 1 : 2)
+                {
+                    const auto p = place (k);
+                    const auto box = lying ? Rectangle<float> (46.0f, height).withCentre (p.translated (0.0f, height * 0.5f)) : Rectangle<float> (46.0f, height).withPosition (p.x + 4.0f, p.y - height * 0.5f);
+                    if (r.reduced (2.0f).contains (box)) sceneText (g, { marks[k] }, box, small, draw::readable (t.caption(), Colour (0xff2a2a2e)), lying ? juce::Justification::centred : juce::Justification::centredLeft, Colour (0xb0101013));
+                }
             return;
         }
         const auto base = t[Role::screen];
@@ -9459,26 +9523,17 @@ namespace
             }
     }
 
-    /** Carbon (GpuTurbine.h): the axis along a wide window, upright in the others, and as long as the picture allows. */
     void turbineFrame (gpu::Frame& f, Rectangle<float> r, const Theme& t, const Input& in, const State& st)
     {
-        const float aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight());
-        const bool lying = turbineLies (r);
-        const float size = lying ? 0.30f : juce::jmin (0.29f, 0.35f * aspect);         // of a radius of 1 on the picture
-        const float turned = lying ? juce::jlimit (0.0f, 1.0f, (3.2f - aspect) / 1.4f) * (0.42f + 0.10f * std::sin (draw::animClock (in.seconds) * 0.17f)) : 0.0f;     // a shorter one: seen from a corner
-        const float half = lying ? 0.425f * aspect / size : juce::jlimit (1.0f, 3.0f, 0.41f / size);
-        const float focal = juce::jmax (1.7f, aspect * 0.62f);
+        const auto L = turbineLook (r, in);
         f.world = gpu::World::turbine;
-        commonFrame (f, t, in, aspect * 0.5f, lying ? 0.47f : 0.485f, focal, aspect);
+        commonFrame (f, t, in, L.centre, L.horizon, L.focal, L.aspect);
         f.set (3, f.seconds);
-        auto axis = lying ? r3d::V3 { std::cos (turned), 0.0f, -std::sin (turned) } : r3d::V3 { 0.06f * std::sin (f.seconds * 0.21f), 1.0f, -0.10f };
-        const float len = std::sqrt (axis.x * axis.x + axis.y * axis.y + axis.z * axis.z);
-        axis = { axis.x / len, axis.y / len, axis.z / len };
-        // (any direction across it)
-        const auto side = lying ? r3d::V3 { 0.0f, 1.0f, 0.0f } : r3d::V3 { axis.y / std::hypot (axis.x, axis.y), -axis.x / std::hypot (axis.x, axis.y), 0.0f };
-        f.set (8, axis.x, axis.y, axis.z, half);
-        f.set (9, side.x, side.y, side.z, st.spin);
-        f.set (10, focal / size, lying ? 0.9f + 1.1f * turned : 0.30f, lying ? -1.36f : -(half + 0.34f));
+        f.set (8, L.axis.x, L.axis.y, L.axis.z, L.half);
+        f.set (9, L.side.x, L.side.y, L.side.z, st.spin);
+        f.set (10, L.away, L.high, L.ground, L.lying ? 1.0f : 0.0f);
+        const float loud = in.silent ? 0.0f : in.level;
+        f.set (11, (L.lying ? 0.35f + 1.9f * loud : 0.25f + 1.0f * loud) + 0.35f * in.beat, in.silent ? 0.05f : 0.25f + 0.85f * loud + 0.45f * in.beat);
     }
 
     /** Lab Cream (GpuBlocks.h). */
