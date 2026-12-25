@@ -195,8 +195,10 @@ juce::Image still (const Theme& theme, int width, int height, const std::functio
     for (size_t k = 0; k < in.left.size(); ++k) { in.left[k] = 0.7f * std::sin ((float) k * 0.15f); in.right[k] = 0.6f * std::sin ((float) k * 0.1f + 0.6f); }
     in.vuL = -6.0f; in.vuR = -7.0f;
     const auto area = img.getBounds().toFloat();
+    const auto patience = juce::Time::getMillisecondCounterHiRes() + 8000.0;
     for (int f = 0; f < 24 && ! stop(); ++f)          // let the scene settle (smoothing, things in motion)
     {
+        if (f == 23 && stillEmpty (st) && juce::Time::getMillisecondCounterHiRes() < patience) { juce::Thread::sleep (10); --f; }
         in.seconds = 12.0 + f / 30.0;
         in.beat = (f % 12 == 0) ? 1.0f : in.beat * 0.8f;
         Canvas c (img);         // (never the table of letters that JUCE shares between threads)

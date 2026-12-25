@@ -455,7 +455,7 @@ static void picturesBehindTheWindow()
     std::printf ("\n--- pictures made in the background while the window writes ---\n");
     juce::ScopedJuceInitialiser_GUI gui;
     juce::SharedResourcePointer<Fonts> fonts;
-    std::atomic<bool> stop { false };
+    std::atomic<bool> stop { false }, empty { false };
     std::atomic<int> made { 0 };
     std::vector<std::thread> makers;
     for (int k = 0; k < juce::SystemStats::getNumCpus() + 3; ++k)
@@ -466,7 +466,14 @@ static void picturesBehindTheWindow()
             {
                 // (those that write the most, more often)
                 const auto& t = i % 2 == 0 ? themes[i / 2 % themes.size()] : *std::find_if (themes.begin(), themes.end(), [] (const Theme& x) { return x.name == "Phosphor"; });
-                if (scene::still (t, 180, 60, [&] { return stop.load(); }).isValid() && ! stop.load()) ++made;
+                const auto picture = scene::still (t, 180, 60, [&] { return stop.load(); });
+                if (stop.load()) return;
+                ++made;
+                // (a picture taken before the scene had anything to show would stay in the theme selector for good)
+                float low = 1.0f, high = 0.0f;
+                for (int y = 0; y < picture.getHeight(); y += 3)
+                    for (int x = 0; x < picture.getWidth(); x += 3) { const float b = picture.getPixelAt (x, y).getBrightness(); low = juce::jmin (low, b); high = juce::jmax (high, b); }
+                if (high - low < 0.15f && ! empty.exchange (true)) std::printf ("%s: an empty picture\n", t.name.toRawUTF8());
             }
         });
     juce::Image page (juce::Image::ARGB, 400, 300, true, juce::SoftwareImageType());
@@ -483,7 +490,8 @@ static void picturesBehindTheWindow()
     std::printf ("%d pictures of themes made meanwhile\n", made.load());
     const bool ok = made.load() > 5;
     std::printf ("%-52s %s\n", "still standing", ok ? "ok" : "FAILED");
-    if (! ok) ++failures;
+    std::printf ("%-52s %s\n", "no picture is empty", empty.load() ? "FAILED" : "ok");
+    if (! ok || empty.load()) ++failures;
 }
 
 static void gpuWorlds()

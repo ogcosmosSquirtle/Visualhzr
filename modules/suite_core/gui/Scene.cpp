@@ -7959,6 +7959,8 @@ gpu::Frame worldFrame (int kind, juce::Rectangle<float> area, const Theme& t, co
 }
 
 //==============================================================================
+bool stillEmpty (const State& st)       { return st.dive != nullptr && st.dive->shown.image.isNull(); }
+
 void paint (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, const Input& in, State& st, int kind, bool asBackground, bool characters)
 {
     st.dt = st.lastSeconds > 0.0 ? (float) juce::jlimit (0.0, 0.2, in.seconds - st.lastSeconds) : 0.016f;
