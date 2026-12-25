@@ -2049,6 +2049,19 @@ namespace
         fillStroke (g, hoof, Colour (0xff2a211c), line, lw);
     }
 
+    /** Light on a body's back, shade under it: `body` as drawn, its height (in its own frame) from `top` down. */
+    void shadedBody (juce::Graphics& g, const Path& body, juce::AffineTransform xf, float top, float height)
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (body);
+        const auto a = Point<float> (0.0f, top).transformedBy (xf), b = Point<float> (0.0f, top + height).transformedBy (xf);
+        juce::ColourGradient light (juce::Colours::white.withAlpha (0.20f), a, juce::Colours::black.withAlpha (0.26f), b, false);
+        light.addColour (0.34, juce::Colours::white.withAlpha (0.0f));
+        light.addColour (0.62, juce::Colours::black.withAlpha (0.0f));
+        g.setGradientFill (light);
+        g.fillRect (body.getBounds());
+    }
+
     /** Ox facing right, feet at the origin, ~150 units tall.  Wide lyre horns and a painted yoke. */
     void drawOx (juce::Graphics& g, juce::AffineTransform xf, const OxPose& pose)
     {
@@ -2078,6 +2091,7 @@ namespace
         body.addRoundedRectangle (-74.0f, -100.0f, 130.0f, 56.0f, 26.0f);
         body.addEllipse (16.0f, -112.0f, 44.0f, 30.0f);
         fillStroke (g, T (body), hide, line, lw);
+        shadedBody (g, T (body), xf, -112.0f, 68.0f);
         Path bellyP; bellyP.addEllipse (-50.0f, -60.0f, 80.0f, 16.0f);
         g.setColour (belly.withAlpha (0.8f)); g.fillPath (T (bellyP));
         // near legs
@@ -2181,6 +2195,7 @@ namespace
         Path body;
         body.addRoundedRectangle (-56.0f, -84.0f, 98.0f, 42.0f, 20.0f);
         fillStroke (g, T (body), coat, line, lw);
+        shadedBody (g, T (body), xf, -84.0f, 42.0f);
         Path fur;
         for (int i = 0; i < 9; ++i)
         {
@@ -2365,10 +2380,88 @@ namespace
     }
 
 
-    void makeHills (State& st, Rectangle<int> size)
+    /** A cork oak far away, with its shadow. */
+    void farOak (juce::Graphics& g, Point<float> p, float s, float haze)
     {
-        st.hills = newImage (st, juce::Image::ARGB, size, true);
+        const auto air = Colour (0xffcfd0b4);
+        g.setColour (Colour (0xff3e4a22).withAlpha (0.28f * (1.0f - haze)));
+        g.fillEllipse (Rectangle<float> (30.0f * s, 6.0f * s).withCentre (p.translated (-8.0f * s, 1.0f * s)));
+        g.setColour (Colour (0xff5a4636).interpolatedWith (air, haze));
+        g.fillRect (p.x - 1.6f * s, p.y - 11.0f * s, 3.2f * s, 11.0f * s);
+        const auto leaf = Colour (0xff4a6332).interpolatedWith (air, haze);
+        g.setColour (leaf.darker (0.25f));
+        g.fillEllipse (Rectangle<float> (30.0f * s, 13.0f * s).withCentre (p.translated (0.0f, -14.0f * s)));
+        g.setColour (leaf);
+        g.fillEllipse (Rectangle<float> (21.0f * s, 11.0f * s).withCentre (p.translated (-3.0f * s, -17.5f * s)));
+        g.setColour (leaf.brighter (0.22f));
+        g.fillEllipse (Rectangle<float> (11.0f * s, 5.5f * s).withCentre (p.translated (4.0f * s, -19.5f * s)));
+    }
+
+    /** A whitewashed village on its hill: houses with a blue foot and tiled roofs, the church among them. */
+    void village (juce::Graphics& g, Point<float> p, float s)
+    {
+        const auto wall = Colour (0xfff7f2e4), shade = Colour (0xffdcd5c4), tile = Colour (0xffc0673f), blue = Colour (0xff4f7fb5), dark = Colour (0xff5b5248);
+        auto house = [&] (float x, float y, float w, float h)
+        {
+            const auto b = Rectangle<float> (w * s, h * s).withPosition (p.x + x * s, p.y + (y - h) * s);
+            g.setColour (wall);  g.fillRect (b);
+            g.setColour (shade); g.fillRect (b.withTrimmedLeft (b.getWidth() * 0.70f));
+            g.setColour (blue);  g.fillRect (b.withTop (b.getBottom() - 1.4f * s));
+            Path roof; roof.addQuadrilateral (b.getX() - 0.8f * s, b.getY(), b.getX() + 1.8f * s, b.getY() - 3.2f * s, b.getRight() - 1.8f * s, b.getY() - 3.2f * s, b.getRight() + 0.8f * s, b.getY());
+            g.setColour (tile);  g.fillPath (roof);
+            g.setColour (dark);
+            g.fillRect (b.getX() + b.getWidth() * 0.22f, b.getY() + 2.0f * s, 1.3f * s, 1.7f * s);
+            g.fillRect (b.getX() + b.getWidth() * 0.52f, b.getY() + 2.0f * s, 1.3f * s, 1.7f * s);
+        };
+        house (-30, -4, 11, 6); house (-14, -6, 9, 6); house (13, -5, 11, 7); house (26, -2, 10, 6);
+        // the church: its nave, its tower with the bell and a small dome
+        const auto nave = Rectangle<float> (13.0f * s, 11.0f * s).withPosition (p.x - 5.0f * s, p.y - 15.0f * s), tower = Rectangle<float> (6.0f * s, 20.0f * s).withPosition (p.x - 9.0f * s, p.y - 24.0f * s);
+        g.setColour (wall); g.fillRect (nave); g.fillRect (tower);
+        g.setColour (shade); g.fillRect (nave.withTrimmedLeft (nave.getWidth() * 0.75f)); g.fillRect (tower.withTrimmedLeft (tower.getWidth() * 0.68f));
+        Path gable; gable.addTriangle (nave.getX(), nave.getY(), nave.getRight(), nave.getY(), nave.getCentreX(), nave.getY() - 5.0f * s);
+        g.setColour (tile); g.fillPath (gable);
+        g.setColour (blue); g.fillRect (tower.withHeight (1.2f * s)); g.fillRect (tower.withTop (tower.getBottom() - 1.5f * s)); g.fillRect (nave.withTop (nave.getBottom() - 1.5f * s));
+        Path dome; dome.addPieSegment (Rectangle<float> (6.0f * s, 7.0f * s).withCentre ({ tower.getCentreX(), tower.getY() }), -pi * 0.5f, pi * 0.5f, 0.0f);
+        g.setColour (wall.darker (0.06f)); g.fillPath (dome);
+        g.setColour (dark); g.fillRect (tower.getCentreX() - 1.1f * s, tower.getY() + 3.0f * s, 2.2f * s, 3.4f * s);
+        g.fillRect (tower.getCentreX() - 0.35f * s, tower.getY() - 6.6f * s, 0.7f * s, 3.4f * s); g.fillRect (tower.getCentreX() - 1.2f * s, tower.getY() - 5.8f * s, 2.4f * s, 0.6f * s);
+        g.fillRect (nave.getCentreX() - 1.0f * s, nave.getBottom() - 4.2f * s, 2.0f * s, 4.2f * s);
+        house (-37, 0, 10, 6); house (-23, 0, 12, 7); house (9, 0, 12, 7); house (23, 1, 9, 6); house (34, 1, 11, 6);
+    }
+
+    /** Where the village and the windmill stand: on the hills, between the animals if there is room, else over the ox. */
+    struct FarmFar { Point<float> village, mill; float scale; };
+
+    int farmLandFrom (int height)       { return (int) ((float) height * 0.42f); }
+
+    /** Everything of the farm that stands still, from the far ridges to the meadow at our feet. */
+    void makeHills (State& st, Rectangle<int> size, float groundY, float s, FarmFar far)
+    {
+        // (only from where the first ridge stands: laying the empty sky over the sky cost as much as the land)
+        const int from = farmLandFrom (size.getHeight());
+        st.hills = newImage (st, juce::Image::ARGB, size.withHeight (juce::jmax (1, size.getHeight() - from)), true);
         Canvas gCanvas (st.hills); auto& g = gCanvas.g;
+        g.addTransform (juce::AffineTransform::translation (0.0f, (float) -from));
+        const float W = (float) size.getWidth(), H = (float) size.getHeight();
+        // ridges, blue with distance
+        for (int k = 0; k < 2; ++k)
+        {
+            Path ridge;
+            ridge.startNewSubPath (-2.0f, H * 0.70f);
+            const float u0 = juce::jmax (1.0f, W / H);
+            for (int i = 0; i <= 48; ++i)
+            {
+                const float u = (float) i / 48.0f * u0;
+                ridge.lineTo (W * (float) i / 48.0f + (i == 48 ? 2.0f : 0.0f), H * ((k == 0 ? 0.475f : 0.515f) - 0.030f * std::sin (u * (3.1f + (float) k) + (float) k * 2.0f) - 0.014f * std::sin (u * 7.7f + 1.0f + (float) k)));
+            }
+            ridge.lineTo (W + 2.0f, H * 0.70f);
+            ridge.closeSubPath();
+            g.setColour (k == 0 ? Colour (0xffa9bcc0) : Colour (0xffb3bd9f));
+            g.fillPath (ridge);
+        }
+        // the plain between them and the meadow
+        g.setGradientFill (juce::ColourGradient (Colour (0x00b9bd8c), 0.0f, H * 0.54f, Colour (0xffb5a95c), 0.0f, H * 0.66f, false));
+        g.fillRect (0.0f, H * 0.54f, W, groundY - H * 0.54f);
         r3d::Camera cam;
         cam.view = size.withZeroOrigin().toFloat();
         if (size.getHeight() > size.getWidth())
@@ -2416,6 +2509,208 @@ namespace
         light.fogNear = 18.0f;
         light.fogFar = 60.0f;
         r3d::drawTriangles (g, cam, tris, light);
+
+        // vines in their rows, a track to the village, cork oaks here and there
+        auto rows = [&] (Point<float> at, float w, float h, float lean, Colour earth, Colour vine, int n)
+        {
+            Path field; field.addQuadrilateral (at.x, at.y, at.x + w, at.y - h * 0.10f, at.x + w * 1.10f + lean, at.y + h, at.x - w * 0.16f + lean, at.y + h * 1.06f);
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (field);
+            g.setColour (earth); g.fillRect (Rectangle<float> (at.x - w, at.y - h, w * 4.0f, h * 4.0f));
+            g.setColour (vine);
+            for (int i = -1; i <= n; ++i)
+            {
+                const float u = (float) i / (float) n;
+                Path row; row.addQuadrilateral (at.x + w * u, at.y - h * 0.2f, at.x + w * (u + 0.42f / (float) n), at.y - h * 0.2f, at.x + w * (-0.16f + 1.26f * (u + 0.55f / (float) n)) + lean, at.y + h * 1.1f, at.x + w * (-0.16f + 1.26f * u) + lean, at.y + h * 1.1f);
+                g.fillPath (row);
+            }
+        };
+        const float gap = juce::jmax (1.0f, W / H / 1.5f);              // (a wide window has room for more of it)
+        for (int k = 0; k < (int) (1.6f * gap); ++k)
+        {
+            const float x = W * (0.05f + 0.90f * ((float) k + 0.5f) / (1.6f * gap));
+            const bool vines = k % 2 == 0;
+            rows ({ x, H * (0.665f + 0.02f * hash (k + 3)) }, 78.0f * s, 34.0f * s, (hash (k) - 0.5f) * 60.0f * s, vines ? Colour (0xffb99a5a) : Colour (0xffd2b765), vines ? Colour (0xff6f8a3a) : Colour (0xffc3a552), vines ? 9 : 14);
+        }
+        {
+            Path track;
+            const auto gate = Point<float> (far.village.x + 40.0f * s, groundY), to = far.village.translated (4.0f * far.scale, 1.0f);
+            track.startNewSubPath (gate.x - 9.0f * s, gate.y);
+            track.cubicTo (gate.x - 60.0f * s, gate.y - (gate.y - to.y) * 0.45f, to.x + 46.0f * s, to.y + (gate.y - to.y) * 0.35f, to.x - 1.0f, to.y);
+            track.lineTo (to.x + 1.5f, to.y);
+            track.cubicTo (to.x + 54.0f * s, to.y + (gate.y - to.y) * 0.35f, gate.x - 38.0f * s, gate.y - (gate.y - to.y) * 0.45f, gate.x + 11.0f * s, gate.y);
+            track.closeSubPath();
+            g.setColour (Colour (0xffe3cf9c).withAlpha (0.85f));
+            g.fillPath (track);
+        }
+        village (g, far.village, far.scale);
+        const int oaks = juce::jlimit (9, 40, (int) (15.0f * gap));
+        for (int i = 0; i < oaks; ++i)
+        {
+            const float near_ = ((float) i + 0.5f) / (float) oaks;       // from far to near
+            const Point<float> at (W * hash (i * 13 + 5), H * (0.575f + 0.19f * near_ * near_ + 0.02f * hash (i + 70)));
+            if (std::abs (at.x - far.village.x) < 52.0f * far.scale && at.y < far.village.y + 10.0f * s) continue;
+            farOak (g, at, s * (0.32f + 0.72f * near_), 0.42f * (1.0f - near_));
+        }
+
+        // the meadow: darker towards us, with flowers, stones and tufts
+        g.setGradientFill (juce::ColourGradient (Colour (0xff93a548), 0.0f, groundY - 4.0f, Colour (0xff5c6f2a), 0.0f, H, false));
+        g.fillRect (0.0f, groundY - 4.0f, W, H - groundY + 4.0f);
+        const float deep = juce::jmax (4.0f, H - groundY - 4.0f);
+        const int many = juce::jlimit (30, 260, (int) (W / 5.0f));
+        for (int i = 0; i < many; ++i)
+        {
+            const float v = hash (i * 7 + 2), big = juce::jmax (0.9f, s * (1.1f + 1.7f * v));
+            const Point<float> at (W * hash (i * 11 + 1), groundY + 2.0f + deep * v);
+            if (i % 3 == 0)
+            {
+                Path tuft;
+                for (int k = -1; k <= 1; ++k) tuft.addTriangle (at.x + (float) k * big - big * 0.4f, at.y, at.x + (float) k * big + big * 0.4f, at.y, at.x + (float) k * big * 2.0f, at.y - big * 3.0f);
+                g.setColour (Colour (0xff50632a).withAlpha (0.75f)); g.fillPath (tuft);
+                continue;
+            }
+            const Colour petals[] = { Colour (0xfff6d64a), Colour (0xfffaf6ea), Colour (0xffa678c8), Colour (0xffd8322a) };
+            g.setColour (petals[(size_t) (hash (i * 3 + 9) * 3.99f)]);
+            g.fillEllipse (Rectangle<float> (big * 1.5f, big * 1.2f).withCentre (at));
+            if (big > 1.6f) { g.setColour (Colour (0xffe39a2a)); g.fillEllipse (Rectangle<float> (big * 0.55f, big * 0.45f).withCentre (at)); }
+        }
+        for (int i = 0; i < juce::jmax (3, (int) (5.0f * gap)); ++i)
+        {
+            const float v = hash (i * 19 + 4), big = s * (5.0f + 7.0f * v);
+            const Point<float> at (W * hash (i * 23 + 8), groundY + 4.0f + deep * 0.85f * v);
+            g.setColour (Colour (0x30202810)); g.fillEllipse (Rectangle<float> (big * 1.9f, big * 0.6f).withCentre (at.translated (0.0f, big * 0.34f)));
+            g.setColour (Colour (0xff9a9482)); g.fillEllipse (Rectangle<float> (big * 1.5f, big * 0.9f).withCentre (at));
+            g.setColour (Colour (0xffc2bca8)); g.fillEllipse (Rectangle<float> (big * 0.9f, big * 0.42f).withCentre (at.translated (-big * 0.15f, -big * 0.16f)));
+        }
+    }
+
+    /** Three clouds, each painted once: heaped, white above, blue-grey below. */
+    void makeClouds (State& st, float unit)
+    {
+        st.clouds.clear();
+        for (int k = 0; k < 3; ++k)
+        {
+            const int w = juce::jmax (12, juce::roundToInt (unit * (0.30f + 0.09f * (float) k))), h = juce::jmax (6, juce::roundToInt ((float) w * 0.36f));
+            juce::Image image (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
+            {
+                Canvas canvas (image); auto& g = canvas.g;
+                Path heap;
+                const float fw = (float) w, fh = (float) h;
+                heap.addRoundedRectangle (fw * 0.04f, fh * 0.62f, fw * 0.92f, fh * 0.34f, fh * 0.17f);
+                for (int i = 0; i < 6; ++i)
+                {
+                    const float u = 0.14f + 0.72f * (float) i / 5.0f, R = fh * (0.22f + 0.24f * std::sin (u * pi) * (0.7f + 0.5f * hash (k * 9 + i)));
+                    heap.addEllipse (Rectangle<float> (R * 2.0f, R * 2.0f).withCentre ({ fw * u, fh * 0.70f - R * 0.45f }));
+                }
+                heap.setUsingNonZeroWinding (true);
+                g.setGradientFill (juce::ColourGradient (Colour (0xffffffff), 0.0f, fh * 0.15f, Colour (0xffcfdce2), 0.0f, fh * 0.96f, false));
+                g.fillPath (heap);
+            }
+            st.clouds.push_back (image);
+        }
+    }
+
+    /** A sheep, from the side, looking left; `graze`: 0 looks up .. 1 its head in the grass. */
+    void sheep (juce::Graphics& g, Point<float> p, float s, float graze, bool faceRight)
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        g.addTransform (juce::AffineTransform::scale (faceRight ? -s : s, s).translated (p));
+        g.setColour (Colour (0x30202810)); g.fillEllipse (-17.0f, -2.5f, 34.0f, 5.0f);
+        const auto dark = Colour (0xff3a3029), wool = Colour (0xfff3ecdc);
+        g.setColour (dark);
+        for (float x : { -9.0f, -4.0f, 6.0f, 10.0f }) g.fillRect (x, -9.0f, 2.4f, 9.0f);
+        g.setColour (wool.darker (0.18f));
+        g.fillEllipse (-15.0f, -22.0f, 30.0f, 15.0f);
+        g.setColour (wool);
+        for (int i = 0; i < 5; ++i) g.fillEllipse (-15.0f + 5.4f * (float) i, -24.0f - (i % 2 == 0 ? 0.0f : 2.0f), 9.5f, 10.0f);
+        const float hx = -16.0f - 2.0f * graze, hy = -21.0f + 15.0f * graze;
+        g.setColour (dark);
+        g.fillEllipse (hx - 4.5f, hy - 3.5f, 10.0f, 7.5f);
+        g.fillEllipse (hx + 2.0f, hy - 5.5f, 6.0f, 3.0f);
+        g.setColour (juce::Colours::white); g.fillEllipse (hx - 1.6f, hy - 1.8f, 1.8f, 1.8f);
+    }
+
+    /** A hen (or, small and yellow, a chick), looking right; `peck`: 0 .. 1 its beak on the ground. */
+    void hen (juce::Graphics& g, Point<float> p, float s, float peck, bool faceLeft, bool chick)
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        g.addTransform (juce::AffineTransform::rotation (0.75f * peck, 2.0f, -5.0f).scaled (faceLeft ? -s : s, s).translated (p));
+        const auto body = chick ? Colour (0xfff7d358) : Colour (0xffb5552e), line = Colour (0xff22180f), beak = Colour (0xffeda73a);
+        g.setColour (beak);
+        g.fillRect (-1.5f, -5.0f, 1.0f, 5.0f); g.fillRect (2.0f, -5.0f, 1.0f, 5.0f);
+        Path b;
+        if (chick) b.addEllipse (-5.0f, -12.0f, 10.0f, 9.0f);
+        else       { b.startNewSubPath (-13.0f, -20.0f); b.quadraticTo (-9.0f, -4.0f, 1.0f, -4.5f); b.quadraticTo (10.0f, -5.0f, 9.0f, -15.0f); b.lineTo (6.0f, -22.0f); b.quadraticTo (2.0f, -13.0f, -5.0f, -14.0f); b.closeSubPath(); }
+        fillStroke (g, b, body, line, chick ? 0.7f : 1.1f);
+        const Point<float> head = chick ? Point<float> (5.0f, -14.0f) : Point<float> (7.5f, -23.0f);
+        const float R = chick ? 3.6f : 4.0f;
+        if (! chick)
+        {
+            Path wing; wing.addEllipse (-6.0f, -13.5f, 10.0f, 6.0f); g.setColour (body.darker (0.35f)); g.fillPath (wing);
+            Path comb; for (int i = 0; i < 3; ++i) comb.addEllipse (head.x - 4.0f + 2.4f * (float) i, head.y - 7.0f - (i == 1 ? 1.0f : 0.0f), 3.0f, 4.0f);
+            g.setColour (Colour (0xffd8322a)); g.fillPath (comb); g.fillEllipse (head.x + 1.5f, head.y + 2.0f, 2.4f, 4.0f);
+        }
+        Path nib; nib.addTriangle (head.x + R - 0.6f, head.y - 1.4f, head.x + R - 0.6f, head.y + 1.6f, head.x + R + 3.2f, head.y + 0.4f);
+        fillStroke (g, nib, beak, line, 0.5f);
+        Path h; h.addEllipse (head.x - R, head.y - R, R * 2.0f, R * 2.0f);
+        fillStroke (g, h, body.brighter (chick ? 0.1f : 0.12f), line, chick ? 0.7f : 1.0f);
+        g.setColour (line); g.fillEllipse (head.x + 0.6f, head.y - 1.4f, 1.6f, 1.6f);
+    }
+
+    /** A small red tractor, driving right; `puff`: how hard it works. */
+    void tractor (juce::Graphics& g, Point<float> p, float s, float turn, float puff, double seconds, bool faceLeft)
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        g.addTransform (juce::AffineTransform::scale (faceLeft ? -s : s, s).translated (p));
+        const auto line = Colour (0xff22180f), red = Colour (0xffc8382a), tyre = Colour (0xff2b2622);
+        for (int i = 0; i < 4; ++i)
+        {
+            const float u = std::fmod (draw::animClock (seconds) * 0.55f + (float) i * 0.25f, 1.0f), R = 2.0f + 6.0f * u;
+            g.setColour (Colour (0xff6d675f).withAlpha ((0.16f + 0.34f * puff) * (1.0f - u)));
+            g.fillEllipse (Rectangle<float> (R * 2.0f, R * 2.0f).withCentre ({ 13.0f - 20.0f * u, -33.0f - 16.0f * u }));
+        }
+        g.setColour (Colour (0x30202810)); g.fillEllipse (-22.0f, -2.5f, 46.0f, 5.0f);
+        Path body; body.addRoundedRectangle (-6.0f, -22.0f, 26.0f, 11.0f, 2.5f); fillStroke (g, body, red, line, 1.2f);
+        Path pipe; pipe.addRectangle (12.0f, -32.0f, 2.2f, 10.0f); g.setColour (line); g.fillPath (pipe);
+        // its driver: a hat and a check shirt
+        Path back; back.addRoundedRectangle (-12.0f, -29.0f, 9.0f, 12.0f, 3.0f); fillStroke (g, back, Colour (0xff3f6fa8), line, 1.0f);
+        Path head; head.addEllipse (-11.0f, -37.0f, 8.0f, 8.0f); fillStroke (g, head, Colour (0xffe2b48c), line, 1.0f);
+        Path hat; hat.addEllipse (-14.0f, -37.5f, 14.0f, 3.2f); hat.addRoundedRectangle (-11.0f, -41.0f, 8.0f, 4.5f, 1.5f); hat.setUsingNonZeroWinding (true); fillStroke (g, hat, Colour (0xffd9b45c), line, 0.9f);
+        auto wheel = [&] (Point<float> c, float R)
+        {
+            g.setColour (tyre); g.fillEllipse (Rectangle<float> (R * 2.0f, R * 2.0f).withCentre (c));
+            g.setColour (Colour (0xffe8b93c)); g.fillEllipse (Rectangle<float> (R * 1.1f, R * 1.1f).withCentre (c));
+            g.setColour (tyre);
+            for (int i = 0; i < 3; ++i) { const float a = turn / R * 8.0f + (float) i * pi / 3.0f; const auto d = Point<float> (std::cos (a), std::sin (a)) * R * 0.55f; g.drawLine ({ c - d, c + d }, R * 0.16f); }
+        };
+        wheel ({ -9.0f, -10.0f }, 10.5f); wheel ({ 16.0f, -6.0f }, 6.0f);
+    }
+
+    /** A stork on its nest, up on a pole; `clap`: how far its beak is open. */
+    void stork (juce::Graphics& g, Point<float> p, float s, float clap)
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        g.addTransform (juce::AffineTransform::scale (s).translated (p));
+        const auto line = Colour (0xff22180f), wood = Colour (0xff6b4a2b), red = Colour (0xffe2542c);
+        g.setColour (wood); g.fillRect (-2.0f, -96.0f, 4.0f, 96.0f);
+        g.setColour (Colour (0x30202810)); g.fillEllipse (-14.0f, -2.5f, 28.0f, 5.0f);
+        // looking up while it claps, as they do
+        const float up = -0.55f * clap;
+        g.setColour (red); g.drawLine (-1.0f, -100.0f, -1.0f, -112.0f, 1.3f); g.drawLine (3.0f, -100.0f, 3.0f, -112.0f, 1.3f);
+        Path body; body.addEllipse (-13.0f, -124.0f, 25.0f, 14.0f); fillStroke (g, body, Colour (0xfff8f4ea), line, 1.1f);
+        Path wing; wing.startNewSubPath (-16.0f, -112.0f); wing.quadraticTo (-8.0f, -122.0f, 3.0f, -118.0f); wing.quadraticTo (-3.0f, -110.0f, -16.0f, -112.0f); wing.closeSubPath(); g.setColour (line); g.fillPath (wing);
+        Path neck; neck.startNewSubPath (9.0f, -118.0f); neck.quadraticTo (15.0f, -126.0f, 11.0f, -135.0f); g.setColour (line); g.strokePath (neck, juce::PathStrokeType (5.4f)); g.setColour (Colour (0xfff8f4ea)); g.strokePath (neck, juce::PathStrokeType (3.6f));
+        const auto turn = juce::AffineTransform::rotation (up, 11.0f, -137.0f);
+        for (float half : { -1.0f, 1.0f }) { Path beak; beak.addTriangle (13.0f, -138.5f, 13.0f, -135.5f, 31.0f, -136.0f); beak.applyTransform (juce::AffineTransform::rotation (half * 0.16f * clap, 13.0f, -137.0f).followedBy (turn)); g.setColour (half < 0.0f ? red : red.darker (0.25f)); g.fillPath (beak); }
+        Path head; head.addEllipse (6.5f, -141.5f, 9.0f, 9.0f); head.applyTransform (turn); fillStroke (g, head, Colour (0xfff8f4ea), line, 1.0f);
+        Path eye; eye.addEllipse (11.5f, -139.0f, 1.8f, 1.8f); eye.applyTransform (turn); g.setColour (line); g.fillPath (eye);
+        // the nest, in front of its feet
+        for (int i = 0; i < 16; ++i)
+        {
+            g.setColour (i % 3 == 0 ? wood.brighter (0.35f) : wood.darker (0.2f * hash (i)));
+            const float y = -103.0f + 8.0f * hash (i + 3), x = -17.0f + 30.0f * hash (i * 5 + 1);
+            g.drawLine (x - 7.0f, y + 2.0f * hash (i), x + 9.0f, y + 3.0f * hash (i + 9) - 1.0f, 1.7f);
+        }
     }
 
     void corkOak (juce::Graphics& g, Point<float> base, float s, float sway)
@@ -2850,6 +3145,19 @@ namespace
         const Point<float> orb { r.getX() + r.getWidth() * 0.78f, r.getY() + r.getHeight() * (0.2f + 0.08f * night) };
         if (night < 0.98f)
         {
+            // its rays turn slowly and reach out on the beat
+            {
+                Path rays;
+                const float turn = draw::animClock (in.seconds) * 0.06f;
+                for (int i = 0; i < 12; ++i)
+                {
+                    const float a = turn + (float) i * pi / 6.0f, far = R * (i % 2 == 0 ? 3.3f : 2.6f) * (1.0f + 0.14f * in.beat);
+                    auto at = [&] (float angle, float radius) { return orb + Point<float> (std::cos (angle), std::sin (angle)) * radius; };
+                    rays.addTriangle (at (a - 0.11f, R * 1.25f), at (a + 0.11f, R * 1.25f), at (a, far));
+                }
+                g.setColour (Colour (0xfffff0b8).withAlpha (0.42f * (1.0f - night)));
+                g.fillPath (rays);
+            }
             g.setColour (Colour (0xffffe08a).withAlpha (1.0f - night));
             g.fillEllipse (Rectangle<float> (R * 2.0f, R * 2.0f).withCentre (orb));
             g.setColour (Colour (0x40ffe08a).withMultipliedAlpha (1.0f - night));
@@ -2881,29 +3189,71 @@ namespace
             }
         }
 
-        // low-poly hills (3D, cached)
+        // the land (3D hills, the village, the meadow: painted once)
         const auto key = r.toNearestInt();
+        const float groundY = L.groundY;
+        const bool tallWindow = r.getHeight() > r.getWidth() * 1.2f;
+        FarmFar far;
+        far.scale = juce::jmin (r.getHeight() / 270.0f, r.getWidth() / (bg ? 900.0f : (tallWindow ? 300.0f : 520.0f))) * 0.62f;
+        {
+            // on the hill between the donkey and the ox when the window is wide enough to leave a gap; otherwise over the ox's back
+            const float gapL = L.donkeyAt.x + 90.0f * L.s * 0.92f, gapR = L.oxAt.x - 126.0f * L.s;
+            const bool gap = gapR - gapL > 60.0f * far.scale + 20.0f, room = gapR - gapL > 190.0f * far.scale;
+            const float hill = r.getY() + r.getHeight() * 0.6f;
+            far.mill = { gap ? (room ? gapL + (gapR - gapL) * 0.72f : (gapL + gapR) * 0.5f) : r.getX() + r.getWidth() * 0.93f, hill };
+            far.village = { room ? gapL + (gapR - gapL) * 0.27f : (gap ? (L.treeX + L.donkeyAt.x) * 0.5f : r.getX() + r.getWidth() * (tallWindow ? 0.80f : 0.70f)), hill - (room ? 0.0f : r.getHeight() * 0.025f) };
+        }
         if (! st.hills.isValid() || st.cachedFor.getWidth() != key.getWidth() || st.cachedFor.getHeight() != key.getHeight())
         {
             st.cachedFor = key;
-            makeHills (st, key);
+            auto here = far;
+            here.village -= r.getPosition(); here.mill -= r.getPosition();
+            makeHills (st, key, groundY - r.getY(), L.s, here);
+            makeClouds (st, juce::jmin (r.getHeight(), r.getWidth()) * 1.0f);
         }
-        g.drawImageAt (st.hills, key.getX(), key.getY());
-
-        // windmill on a far hill: its sails turn faster the louder it gets
+        // clouds drift by behind the hills
+        if (night < 0.95f)
         {
-            const float ms = juce::jmin (r.getHeight() / 270.0f, r.getWidth() / (bg ? 900.0f : 520.0f)) * 0.55f;
-            st.millAngle += st.dt * (in.silent ? 0.15f : 0.4f + 5.0f * in.level + 3.0f * in.beat);
-            // on the far hill between the donkey and the ox when the window is wide enough to leave a gap
-            // (the barn stands at the right, past the ox), otherwise at the right, above the barn
-            const float gapL = L.donkeyAt.x + 90.0f * L.s * 0.92f, gapR = L.oxAt.x - 126.0f * L.s;
-            const float millX = gapR - gapL > 60.0f * ms + 20.0f ? (gapL + gapR) * 0.5f : r.getX() + r.getWidth() * 0.9f;
-            windmill (g, { millX, r.getY() + r.getHeight() * 0.6f }, ms, st.millAngle);
+            const int n = juce::jlimit (3, 8, (int) (2.6f * r.getWidth() / r.getHeight()));
+            const float unit = juce::jmin (r.getHeight(), r.getWidth()), span = r.getWidth() + unit * 0.6f, speed = r.getHeight() * 0.010f;
+            for (int i = 0; i < n; ++i)
+            {
+                // (each in its own share of the sky, all at one pace: they never slide over each other)
+                const auto& cloud = st.clouds[(size_t) i % st.clouds.size()];
+                const float share = span / (float) n, x = r.getX() - unit * 0.55f + std::fmod (((float) i + 0.55f * hash (i * 3 + 1) * juce::jmax (0.0f, 1.0f - (float) cloud.getWidth() / share)) * share + draw::animClock (in.seconds) * speed, span);
+                g.setOpacity (0.94f * (1.0f - night));
+                g.drawImageTransformed (cloud, juce::AffineTransform::translation (x, r.getY() + r.getHeight() * (0.045f + 0.17f * hash (i * 7 + 2))));
+            }
         }
-        // meadow in front, grass swaying with the music
-        const float groundY = L.groundY;
-        g.setColour (Colour (0xff7b8c3c));
-        g.fillRect (r.withTop (groundY - 4.0f));
+        g.setOpacity (1.0f);
+        g.drawImageAt (st.hills, key.getX(), key.getY() + farmLandFrom (key.getHeight()));
+
+        // the windmill: its sails turn faster the louder it gets
+        st.millAngle += st.dt * (in.silent ? 0.15f : 0.4f + 5.0f * in.level + 3.0f * in.beat);
+        windmill (g, far.mill, far.scale * 0.9f, st.millAngle);
+
+        // a tractor on the far track, now one way, now the other; it smokes on the beat
+        {
+            const float way = r.getWidth() + 120.0f * L.s;
+            st.tractorX += st.dt * L.s * (in.silent ? 3.0f : 9.0f + 10.0f * in.level) * (1.0f - night);
+            const float lap = std::fmod (st.tractorX + way * 0.35f, way * 2.0f);
+            const bool back = lap > way;
+            if (night < 0.9f && ! tallWindow) tractor (g, { r.getX() - 60.0f * L.s + (back ? way * 2.0f - lap : lap), groundY - 36.0f * L.s }, L.s * 0.72f, st.tractorX / juce::jmax (0.05f, L.s) * 0.14f, in.beat, in.seconds, back);
+        }
+        // sheep behind the fence, looking up when the bass hits
+        if (! tallWindow)
+        {
+            const float gapL = L.donkeyAt.x + 74.0f * L.s, gapR = L.oxAt.x - 118.0f * L.s, wide = gapR - gapL;
+            const int flock = wide > 150.0f * L.s ? 5 : 2;
+            for (int i = 0; i < flock; ++i)
+            {
+                const float u = ((float) i + 0.5f + 0.5f * (hash (i + 31) - 0.5f)) / (float) flock;
+                const float x = flock == 2 ? (i == 0 ? L.treeX + 62.0f * L.s : r.getRight() - 34.0f * L.s) : gapL + wide * u;
+                const float up = juce::jlimit (0.0f, 1.0f, st.nod * 1.4f * (hash (i * 3 + 2) > 0.35f ? 1.0f : 0.3f)), chew = 0.06f * std::sin (draw::animClock (in.seconds) * 5.0f + (float) i * 2.0f);
+                sheep (g, { x, groundY - (14.0f + 10.0f * hash (i + 8)) * L.s }, L.s * (0.62f + 0.1f * hash (i)), juce::jlimit (0.0f, 1.0f, 1.0f - up + chew) , hash (i * 5) > 0.5f);
+            }
+        }
+        // grass at the meadow's edge, swaying with the music
         {
             Path grass;
             const float sway = std::sin (draw::animClock (in.seconds) * 2.5f) * 2.0f + in.level * 6.0f;
@@ -2917,10 +3267,12 @@ namespace
             g.setColour (Colour (0xff5f7030));
             g.strokePath (grass, juce::PathStrokeType (1.4f));
         }
+        auto shadowUnder = [&] (Point<float> p, float w) { g.setColour (Colour (0x38202810)); g.fillEllipse (Rectangle<float> (w, juce::jmax (3.0f, w * 0.085f)).withCentre (p)); };
 
         // animals and props scale with the scene
         const float s = L.s;
         const float treeX = L.treeX;
+        shadowUnder ({ treeX + 6.0f * s, groundY + 2.0f }, 120.0f * s);
         corkOak (g, { treeX, groundY }, s * 1.5f, std::sin (draw::animClock (in.seconds) * 0.8f) * 3.0f + in.level * 4.0f);
         // the name, on a tile plaque nailed to the cork oak
         tilePlaque (g, Rectangle<float> (96.0f * s, 27.0f * s).withCentre ({ treeX, groundY - 34.0f * s }), "BOI BURRO");
@@ -3035,6 +3387,10 @@ namespace
                 base = { juce::jmin (x0 + 24.0f * bs, r.getRight() - 4.0f - 132.0f * bs), groundY + 1.0f };
             }
             barn (g, base, bs, night, in, st);
+            // a wide window: a stork on its pole past the barn, clapping its beak with the highs
+            if (! tallView && r.getRight() - (base.x + 132.0f * bs) > 60.0f * s)
+                stork (g, { base.x + 132.0f * bs + 34.0f * s, groundY + 2.0f }, s * 0.95f,
+                       sleeping || in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.high * 1.5f) * (0.5f + 0.5f * std::sin (draw::animClock (in.seconds) * 34.0f)));
         }
 
         // reactions
@@ -3081,8 +3437,29 @@ namespace
             bank.cubicTo (r.getX() + r.getWidth() * 0.3f, topY - bulge * 0.4f, r.getX() + r.getWidth() * 0.7f, topY - bulge * 0.2f, r.getRight() + 4.0f, topY + bulge * 0.8f);
             bank.lineTo (r.getRight() + 4.0f, r.getBottom() + 4.0f);
             bank.closeSubPath();
-            g.setColour (Colour (0xff7b8c3c).interpolatedWith (Colour (0xff1a2230), 0.5f * night));
+            g.setGradientFill (juce::ColourGradient (Colour (0xff93a548).interpolatedWith (Colour (0xff1a2230), 0.5f * night), 0.0f, topY, Colour (0xff566a28).interpolatedWith (Colour (0xff141a24), 0.5f * night), 0.0f, topY + r.getHeight() * 0.42f, false));
             g.fillPath (bank);
+            for (int i = 0; i < 34; ++i)
+            {
+                // flowers and tufts all over it
+                const int k = i * 7 + (int) seed * 101;
+                const float v = hash (k + 2), big = r.getWidth() * (0.006f + 0.010f * v);
+                const Point<float> at (r.getX() + r.getWidth() * hash (k + 1), topY + bulge + 14.0f + (r.getBottom() - topY - bulge) * v);
+                if (at.y > r.getBottom()) continue;
+                const Colour petals[] = { Colour (0xfff6d64a), Colour (0xfffaf6ea), Colour (0xffa678c8) };
+                if (i % 2 == 0)
+                {
+                    Path tuft;
+                    for (int m = -1; m <= 1; ++m) tuft.addTriangle (at.x + (float) m * big - big * 0.4f, at.y, at.x + (float) m * big + big * 0.4f, at.y, at.x + (float) m * big * 2.0f, at.y - big * 3.0f);
+                    g.setColour (Colour (0xff50632a).withAlpha (0.75f)); g.fillPath (tuft);
+                }
+                else
+                {
+                    g.setColour (petals[(size_t) (hash (k + 9) * 2.99f)].interpolatedWith (Colour (0xff1a2230), 0.5f * night));
+                    g.fillEllipse (Rectangle<float> (big * 1.5f, big * 1.2f).withCentre (at));
+                    g.setColour (Colour (0xffe39a2a)); g.fillEllipse (Rectangle<float> (big * 0.5f, big * 0.42f).withCentre (at));
+                }
+            }
             Path blades;
             const float sway = std::sin (draw::animClock (in.seconds) * 2.5f + seed) * 2.0f + in.level * 6.0f;
             for (int i = 0; i < (int) (r.getWidth() / 6.0f); ++i)
@@ -3097,6 +3474,11 @@ namespace
             g.setColour (Colour (0xff5f7030).interpolatedWith (Colour (0xff141a24), 0.5f * night));
             g.strokePath (blades, juce::PathStrokeType (1.6f));
         };
+        if (! closeUp)
+        {
+            if (donkeyHere) shadowUnder (donkeyAt.translated (-6.0f * s, 1.0f), 128.0f * s);
+            if (oxHere)     shadowUnder (oxAt.translated (6.0f * s, 1.0f), 176.0f * s);
+        }
         if (donkeyHere)
         {
             DonkeyPose dp; dp.ear = st.ear; dp.jaw = st.donkeyJaw; dp.tail = st.tail; dp.sleeping = sleeping;
@@ -3117,6 +3499,20 @@ namespace
             grassBank (oxHead.y + 70.0f * sO, 14.0f, 2.0f);                 // and the ox below its chest
             poppies (g, r.withTrimmedLeft (r.getWidth() * 0.45f), oxHead.y + 70.0f * sO, 14.0f, 2, in, night);
             closeUpExtras (g, r, in, st, night);
+        }
+        // a hen with her chicks in front of it all, pecking on the beat
+        if (characters && night < 0.6f)
+        {
+            const float hs = closeUp ? r.getWidth() / 260.0f : s * 0.92f, stroll = std::sin (draw::animClock (in.seconds) * 0.13f);
+            const bool left = std::cos (draw::animClock (in.seconds) * 0.13f) < 0.0f;
+            const auto home = closeUp ? Point<float> (r.getX() + r.getWidth() * 0.20f, r.getBottom() - r.getHeight() * 0.045f)
+                                      : Point<float> ((L.donkeyAt.x + L.oxAt.x) * 0.5f, groundY + juce::jmin (17.0f * s, (r.getBottom() - groundY) * 0.55f));
+            const float roam = closeUp ? r.getWidth() * 0.10f : juce::jmin (70.0f * s, (L.oxAt.x - L.donkeyAt.x) * 0.2f);
+            auto at = [&] (float behind, float down) { return home + Point<float> (roam * stroll + (left ? behind : -behind) * hs, down * hs); };
+            hen (g, at (0.0f, 0.0f), hs, juce::jlimit (0.0f, 1.0f, st.nod * 1.2f), left, false);
+            for (int i = 0; i < 3; ++i)
+                hen (g, at (20.0f + 11.0f * (float) i, 2.0f + 2.0f * (float) (i % 2)).translated (0.0f, -std::abs (std::sin (draw::animClock (in.seconds) * 6.0f + (float) i * 1.7f)) * 1.8f * hs * (0.3f + in.high)), hs * 0.72f,
+                     juce::jlimit (0.0f, 1.0f, st.nod * (i == 1 ? 1.3f : 0.6f)), left, true);
         }
 
 

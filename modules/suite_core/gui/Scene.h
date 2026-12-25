@@ -189,6 +189,8 @@ struct State
 
     // farm
     juce::Image hills;
+    std::vector<juce::Image> clouds;
+    float tractorX = 0.0f;
     float night = 0.0f, silentFor = 0.0f, nod = 0.0f, ear = 0.0f, donkeyJaw = 0.0f, tail = 0.0f;
     double brayStart = -10.0, mooStart = -10.0, lastMoo = -10.0;
     struct Bird { float x = 0, y = 0, vx = 0, vy = 0, phase = 0, homeX = 0, homeY = 0; int mode = 0; double since = 0; };
