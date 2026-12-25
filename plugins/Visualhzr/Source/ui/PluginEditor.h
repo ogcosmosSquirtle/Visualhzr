@@ -77,7 +77,7 @@ private:
     juce::VBlankAttachment vblank;
     uint32_t frameIndex = 0;
     suite::draw::FramePacer pacer;
-    bool wasStandby = false, constructed = false, pagesDirty = false;
+    bool constructed = false, pagesDirty = false;
 
     // performance overlay (D)
     float workMs = 0.0f, measuredFps = 0.0f;

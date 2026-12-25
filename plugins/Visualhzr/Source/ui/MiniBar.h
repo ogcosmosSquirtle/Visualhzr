@@ -3,6 +3,7 @@
 #include "../PluginProcessor.h"
 #include "WindowGroup.h"
 #include "GhostMode.h"
+#include "Rest.h"
 
 namespace visualhzr
 {
@@ -45,9 +46,10 @@ private:
     juce::VBlankAttachment vblank;
     uint32_t topCheck = 0;
     uint32_t frameIndex = 0;
-    bool overClose = false, wasStandby = false;
+    bool overClose = false;
     bool placed = false;                 // from here on, wherever it goes is where it opens next time
     suite::draw::FramePacer pacer;
+    Rest rest;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MiniBar)
 };

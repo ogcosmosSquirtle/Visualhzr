@@ -43,16 +43,14 @@ void MiniBar::onFrame()
     if ((++topCheck & 127) == 64 && isAlwaysOnTop()) ghost::keepOnTop (*this);   // every ~2 s
     proc.liquid.update (proc.getLiquidWindows());
     const bool liquidMoving = proc.liquid.isAnimating (this);
-    const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby() && ! liquidMoving;
     const auto now = juce::Time::getMillisecondCounterHiRes();
     ++frameIndex;
     pacer.follow (*this);
-    if (pacer.due (now, standby ? 11.0 : (proc.settings.getInt (id::fps) <= 30 ? 30.0 : 60.0)) || standby != wasStandby)
+    if (pacer.due (now, proc.settings.getInt (id::fps) <= 30 ? 30.0 : 60.0))
     {
-        wasStandby = standby;
         proc.analyzer.requestSpectrum();
         proc.analyzer.tick();
-        repaint();
+        if (liquidMoving || ! rest.skips (proc.analyzer, proc.settings, now)) repaint();
     }
 }
 

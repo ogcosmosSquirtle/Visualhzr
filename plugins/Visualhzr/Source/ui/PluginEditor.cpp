@@ -120,22 +120,18 @@ void VisualhzrEditor::onFrame()
     auto& an = proc.analyzer;
     if (updateSplash (juce::Time::getMillisecondCounterHiRes())) return;
 
-    // cheap check every vblank (two atomics) so we wake up instantly on signal;
-    // the real work only happens on frames that are drawn
-    const bool standby = settings.getBool (id::standby) && an.peekStandby();
-
     // a whole number of refreshes from one picture to the next: a 165 Hz screen neither costs 165 paints a
     // second nor gets them unevenly
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
     pacer.follow (*this);
-    if (! pacer.due (t0, standby ? 11.0 : (settings.getInt (id::fps) <= 30 ? 30.0 : 60.0)) && standby == wasStandby) return;
-    wasStandby = standby;
+    // (the same pace without sound: only the meters rest then, each on its own)
+    if (! pacer.due (t0, settings.getInt (id::fps) <= 30 ? 30.0 : 60.0)) return;
     ++frameIndex;
     const auto divider = 1u;
 
     an.tick();
     const bool evenFrame = (frameIndex / divider) % 2 == 0;
-    workspace.frame (evenFrame || standby);
+    workspace.frame (evenFrame);
     const auto work = (float) (juce::Time::getMillisecondCounterHiRes() - t0);
     workMs += (work - workMs) * 0.1f;
 

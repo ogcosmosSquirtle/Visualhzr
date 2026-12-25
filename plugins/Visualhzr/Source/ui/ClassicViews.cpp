@@ -683,14 +683,14 @@ void ArtDisplay::frame()
     if (stage == nullptr) stage = std::make_unique<suite::scene::Stage> ("Visualhzr art");
     if (stage->takeNewPicture())
     {
-        if (! an.isStandby()) adapt (stage->lastMs());
+        adapt (stage->lastMs());
         if (! roaming) repaint();
     }
     // the next one with every frame of the screen (every 2nd at the 30 fps setting, or when the machine cannot
-    // keep up; ~10 a second in standby).  Thresholds between frame lengths, so the rhythm stays even
+    // keep up), with or without sound.  Thresholds between frame lengths, so the rhythm stays even
     const auto now = juce::Time::getMillisecondCounterHiRes();
     const bool half = settings.getInt (id::fps) <= 30 || quality >= 3;
-    if (now - lastPostMs < (an.isStandby() ? 90.0 : (half ? 25.0 : 8.0))) return;
+    if (now - lastPostMs < (half ? 25.0 : 8.0)) return;
     if (inner.isEmpty()) return;                         // not laid out yet
     lastPostMs = now;
     updateRoam();

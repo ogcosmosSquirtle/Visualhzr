@@ -213,7 +213,7 @@ PanelContent createPanelContent (const PanelSpec& spec, VisualhzrProcessor& proc
             auto d = createDisplay ((ViewType) spec.type, proc);
             auto* raw = d.get();
             c.display = raw;
-            c.frame = [raw] (bool) { raw->frame(); };
+            c.frame = [raw] (bool) { raw->nextFrame(); };
             c.component = std::move (d);
             break;
         }
@@ -221,7 +221,10 @@ PanelContent createPanelContent (const PanelSpec& spec, VisualhzrProcessor& proc
         {
             auto l = std::make_unique<LevelsPanel> (proc);
             auto* raw = l.get();
-            c.frame = [raw] (bool) { raw->repaint(); };
+            c.frame = [raw, &proc, rest = Rest()] (bool) mutable
+            {
+                if (! rest.skips (proc.analyzer, proc.settings, juce::Time::getMillisecondCounterHiRes())) raw->repaint();
+            };
             c.component = std::move (l);
             break;
         }
@@ -229,7 +232,10 @@ PanelContent createPanelContent (const PanelSpec& spec, VisualhzrProcessor& proc
         {
             auto b = std::make_unique<MeterBlock> (proc, (MeterBlock::Kind) spec.type);
             auto* raw = b.get();
-            c.frame = [raw] (bool fullRate) { if (fullRate) raw->repaint(); };   // numbers: 30 fps is plenty
+            c.frame = [raw, &proc, rest = Rest()] (bool fullRate) mutable                       // numbers: 30 fps is plenty
+            {
+                if (fullRate && ! rest.skips (proc.analyzer, proc.settings, juce::Time::getMillisecondCounterHiRes())) raw->repaint();
+            };
             c.component = std::move (b);
             break;
         }
@@ -717,8 +723,8 @@ void Workspace::frame (bool fullRate)
     }
 
     // ask for the next one with every frame of the screen; every 2nd (~30 a second) at the 30 fps setting, or
-    // when a picture takes this machine too long (sooner when the page's Art monitor has a scene to draw as well);
-    // ~10 a second in standby.  A page packed with panels keeps a still picture
+    // when a picture takes this machine too long (sooner when the page's Art monitor has a scene to draw as well),
+    // with or without sound.  A page packed with panels keeps a still picture
     bool pageHasArt = false;
     for (auto* f : frames)
         if (f->spec.kind == PanelKind::display && f->spec.type == (int) ViewType::art) pageHasArt = true;
@@ -740,7 +746,7 @@ void Workspace::frame (bool fullRate)
     if (sceneCost > most && ! sceneHeavy) { sceneHeavy = true; heavySinceMs = now; }
     if (sceneCost < most * 0.9f && now - heavySinceMs > 3000.0) sceneHeavy = false;
     const bool half = proc.settings.getInt (id::fps) <= 30 || sceneHeavy;
-    if (now - lastSceneMs < (proc.analyzer.isStandby() ? 90.0 : (half ? 25.0 : 8.0))) return;
+    if (now - lastSceneMs < (half ? 25.0 : 8.0)) return;
     int64_t visible = 0;
     for (auto& r : gaps) visible += (int64_t) r.getWidth() * r.getHeight();
     if ((double) visible < 0.1 * (double) getWidth() * (double) getHeight()) return;
@@ -1529,11 +1535,11 @@ void FloatingPanel::onFrame()
     }
     proc.liquid.update (proc.getLiquidWindows());
     const bool liquidMoving = proc.liquid.isAnimating (this);
-    const bool standby = proc.settings.getBool (id::standby) && proc.analyzer.peekStandby() && ! liquidMoving;
     const auto now = juce::Time::getMillisecondCounterHiRes();
     pacer.follow (*this);
-    // (moving liquid keeps the full rate, also at the 30 fps setting)
-    if (! pacer.due (now, standby ? 11.0 : (proc.settings.getInt (id::fps) <= 30 && ! liquidMoving ? 30.0 : 60.0))) return;
+    // (moving liquid keeps the full rate, also at the 30 fps setting; without sound the window goes on at the same
+    // pace, and each display decides whether it has something new to show)
+    if (! pacer.due (now, (proc.settings.getInt (id::fps) <= 30 && ! liquidMoving ? 30.0 : 60.0))) return;
     if (liquidMoving || liquidWasMoving) repaint();   // keep the liquid smooth (and clear it when done)
     liquidWasMoving = liquidMoving;
     ++frameIndex;

@@ -2,6 +2,7 @@
 
 #include "../PluginProcessor.h"
 #include "../dsp/TempoKey.h"
+#include "Rest.h"
 
 namespace visualhzr
 {
@@ -21,6 +22,10 @@ public:
 
     /** Called once per frame after the analyser has been updated. */
     virtual void frame()                        { repaint(); }
+    /** The same, but a meter with nothing left to move is not drawn again and again: a moment after the sound has
+        stopped it rests (~10 pictures a second), and wakes with the first frame of sound.  What does move without
+        sound (the pictures, the dolphin, a read-out that follows the mouse) keeps the rhythm of the screen. */
+    void nextFrame();
     virtual ViewType type() const = 0;
 
     void paint (juce::Graphics&) override;
@@ -90,6 +95,7 @@ private:
     juce::AffineTransform mascotPose;
     bool wasStandby = false, hadMascot = false;
     double dissolveStartMs = -1.0;
+    Rest rest;
 };
 
 std::unique_ptr<Display> createDisplay (ViewType, VisualhzrProcessor&);

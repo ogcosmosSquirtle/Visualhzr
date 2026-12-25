@@ -89,6 +89,13 @@ float Display::frozenTag() const
     return an.frozen ? suite::textWidth (suite::labelFont (smallText()), "FROZEN") + 12.0f : 0.0f;
 }
 
+void Display::nextFrame()
+{
+    const bool still = dimsInStandby() && ! hovering && theme().mascot == 0;
+    if (still && rest.skips (an, settings, juce::Time::getMillisecondCounterHiRes())) return;
+    frame();
+}
+
 juce::String Display::standbyText() const
 {
     using Source = VisualhzrProcessor::Source;

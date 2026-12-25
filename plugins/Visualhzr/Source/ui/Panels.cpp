@@ -472,7 +472,7 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
 
     autoReset.setTooltip ("Every time you press play in the DAW, the integrated loudness starts fresh");
     smart.setTooltip ("Visualhzr watches peaks, phase, balance and loudness and tells you when something needs attention");
-    standby.setTooltip ("Displays sleep after a moment of silence (less CPU) and wake instantly on signal");
+    standby.setTooltip ("Without sound the meters rest (less CPU) and wake with the first sound; the pictures keep moving");
     autoReset.onClick = [this] { proc.settings.set (id::autoReset, autoReset.getToggleState()); };
     smart.onClick     = [this] { proc.settings.set (id::smart, smart.getToggleState()); };
     standby.onClick   = [this] { proc.settings.set (id::standby, standby.getToggleState()); };
