@@ -100,8 +100,9 @@ struct State
     float pengWalk = 0.0f;                                      // arctic: the penguin pacing by the fisherman
     struct Seed { float x, y, vx, vy, age; };
     std::vector<Seed> seeds;                                  // farm close-up: dandelion seeds
-    float doseNeedle = 0.0f;
-    float gizmo = 0.6f;                    // iso spectrum: the turning axis gizmo               // reactor: the dosimeter's needle (1 = 3.6 R/h, end of scale)
+    float doseNeedle = 0.0f;                                  // reactor: the dosimeter's needle (1 = 3.6 R/h, end of scale)
+    juce::Image plasma;                                       // reactor: the core
+    float gizmo = 0.6f;                    // reactor: the core's light on the wall
     juce::Colour towerGlowC;               // towers: the colour the sky + floor glow image was made with
     juce::Image towerFog;                  // towers: cached ground fog
     juce::Colour towerFogC;
@@ -117,6 +118,16 @@ struct State
     float termAcc = 0.0f;
     int termCount = 0;
     float sweep = 0.0f;                      // radar: the beam's bearing
+    struct Radar
+    {
+        static constexpr int bearings = 512, ranges = 128, rows = 96;
+        std::vector<float> glow;                    // the phosphor, by bearing and range: what the beam left, fading
+        std::vector<std::array<uint16_t, 3>> look;  // for every pixel of the tube: bearing, range, share of the next bearing (of 256)
+        juce::Image tube, fall;                     // the round picture; the spectrum's last six seconds
+        juce::Point<float> ship;                    // where we are off the coast
+        double nextRow = 0.0;
+        std::array<float, 24> trace {};
+    } radar;
 
     // highway
     struct Car { float x = 0, z = 0, v = 0, brake = 0; int lane = 0, seed = 0; float want = 0; };     // z: its rear bumper; want: its own pace
