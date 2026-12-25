@@ -6313,6 +6313,7 @@ namespace
         bool inside = false;                    // dials big enough to hold a figure
         bool beside = false;                    // smaller ones: it stands on a little display beside them, if there is room for one
         Rectangle<float> figures[2], radio, mirror;
+        Rectangle<float> vents[2];              // left and right of the radio (empty: no room for one)
         Point<float> hang, die[2];              // the dice: where they hang from, and each one's middle
         float dieAngle[2] {}, dieSize = 0.0f;
         bool bonnet = false;
@@ -6361,6 +6362,32 @@ namespace
             const float side = i == 0 ? -1.0f : 1.0f;
             c.dials[i] = at (us + side * apart, 0.860f);
             c.figures[i] = Rectangle<float> (0.44f * h, 0.112f * h).withCentre (at (us + side * 0.86f, 0.860f));
+        }
+        // the console, from the hood over the dials (or the little display) to the round vent at its end: the radio, and
+        // beside it the vents that there is room for, as wide as there is room for
+        {
+            constexpr float rim = 0.012f, gap = 0.015f, full = 0.064f, least = 0.030f;
+            const float from = us + (c.beside ? 0.86f + 0.22f + rim * 2.0f : apart + 0.095f + 0.075f + rim), to = 0.950f * wide - 0.067f - rim;
+            const float body = 0.1f * wide + 0.017f, room = to - from - 2.0f * body;
+            auto takes = [&] (float half) { return half > 0.0f ? gap + 2.0f * (half + rim) : 0.0f; };
+            float half[2];
+            half[0] = half[1] = juce::jmin (full, (room * 0.5f - gap) * 0.5f - rim);
+            if (c.bonnet)                               // (the radio's side runs off the window: a vent fills what is seen of it)
+            {
+                half[0] = full; half[1] = 0.0f;
+            }
+            else if (half[0] < least)
+            {
+                // only one: on the left, behind the wheel, and the radio in full view
+                half[1] = 0.0f;
+                half[0] = juce::jmin (full, (room - gap - 0.008f) * 0.5f - rim);
+                if (half[0] < least) half[0] = 0.0f;
+            }
+            const float first = from + takes (half[0]) + body, last = juce::jmax (first, to - takes (half[1]) - body);
+            radio = half[1] > 0.0f || c.bonnet ? juce::jlimit (first, last, radio) : (half[0] > 0.0f ? last : (first + last) * 0.5f);
+            for (int i = 0; i < 2; ++i)
+                if (half[i] > 0.0f)
+                    c.vents[i] = Rectangle<float> (2.0f * half[i] * h, 0.108f * h).withCentre (at (radio + (i == 0 ? -1.0f : 1.0f) * (body + gap + rim + half[i]), 0.868f));
         }
         c.radio = Rectangle<float> (0.2f * wide * h, 0.11f * h).withCentre (at (radio, 0.868f));
         c.wheel = at (us, 1.262f);
@@ -6658,15 +6685,15 @@ namespace
         // the console: vents on both sides of the radio, a round one at each end, two knobs
         for (float side : { -1.0f, 1.0f })
         {
-            const auto vent = Rectangle<float> (0.128f * h, 0.108f * h).withCentre ({ cab.radio.getCentreX() + side * (cab.radio.getWidth() * 0.5f + 0.105f * h), cab.radio.getCentreY() });
-            frame (vent, 0.016f * h, Colour (0xff030304));
-            for (int i = 1; i < 5; ++i)
+            const auto vent = cab.vents[side < 0.0f ? 0 : 1];
+            if (! vent.isEmpty()) frame (vent, 0.016f * h, Colour (0xff030304));
+            for (int i = 1; i < 5 && ! vent.isEmpty(); ++i)
             {
                 const float y = vent.getY() + vent.getHeight() * (float) i / 5.0f;
                 g.setGradientFill (juce::ColourGradient (Colour (0xff3c3e46), 0.0f, y - 0.004f * h, Colour (0xff101114), 0.0f, y + 0.006f * h, false));
                 g.fillRect (vent.getX() + 0.004f * h, y - 0.004f * h, vent.getWidth() - 0.008f * h, juce::jmax (1.5f, 0.010f * h));
             }
-            const auto c = at ((side < 0.0f ? 0.052f : 0.950f) * wide, 0.872f);
+            const auto c = at ((side < 0.0f ? 0.048f : 0.950f) * wide, 0.872f);
             g.setColour (Colour (0xff030304));
             g.fillEllipse (Rectangle<float> (0.11f * h, 0.11f * h).withCentre (c));
             for (int i = 0; i < 12; ++i)
@@ -6803,8 +6830,8 @@ namespace
                 sceneText (g, { figures[i] }, cab.figures[i], sans (juce::jlimit (11.0f, 18.0f, cab.figures[i].getHeight() * 0.78f)), glowC, juce::Justification::centred);
         }
 
-        // car radio: the music on its little screen
-        if (cab.radio.getX() < view.getRight())
+        // car radio: the music on its little screen (whole, or not at all: a slice of it at the window's edge said nothing)
+        if (cab.radio.getRight() < view.getRight() + 1.0f)
         {
             const auto screen = cab.radio.reduced (H * 0.008f, H * 0.006f);
             const float bw = screen.getWidth() / 24.0f, gap = juce::jlimit (0.6f, 2.0f, bw * 0.22f);
@@ -8369,6 +8396,8 @@ namespace
             side = red > 0.0001f ? side / red : 0.0f;
             const float length = std::sqrt (side * side + 0.0025f + 1.0f);
             cabin[9] = { side / length, 0.05f / length, 1.0f / length, juce::jmin (0.12f, 0.09f * red) };
+            for (size_t i = 0; i < 2; ++i)
+                if (const auto& vent = cab.vents[i]; ! vent.isEmpty()) { cabin[11][i * 2] = x01 (vent.getCentreX()); cabin[11][i * 2 + 1] = vent.getWidth() * 0.5f / h; }
             if (cab.bonnet) cabin[10] = { X (cab.crown.x), Yy (cab.crown.y), cab.rise / H, 0.0f };
         }
         // the nearest ones, if there are ever more than the card is told about
@@ -8658,8 +8687,34 @@ gpu::Frame worldFrame (int kind, juce::Rectangle<float> area, const Theme& t, co
 //==============================================================================
 bool stillEmpty (const State& st)       { return st.dive != nullptr && st.dive->shown.image.isNull(); }
 
+void State::dropPictures()
+{
+    for (auto* image : { &layer, &layer2, &plasma, &towerFog, &glowSprite, &noise, &radar.tube, &radar.fall, &dashImg, &scopeImg, &skyline, &intruderImg, &halftone, &hills, &sky, &skyNight })
+        *image = {};
+    fogBanks.clear();
+    skyFor = cachedFor = gridBakedFor = fogBanksFor = {};
+    dashFor = scopeFor = darkFor = {};
+}
+
 void paint (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, const Input& in, State& st, int kind, bool asBackground, bool characters)
 {
+    // another theme: nothing of the one before (skies and walls are kept by their size alone)
+    if (st.madeFor != kind)
+    {
+        State next;
+        next.softwareImages = st.softwareImages;
+        next.target = st.target;
+        next.targetXf = st.targetXf;
+        next.world = st.world;
+        next.madeFor = kind;
+        next.look = t;
+        st = std::move (next);
+    }
+    else if (st.look.colours != t.colours || ! juce::exactlyEqual (st.look.grit, t.grit) || st.look.scanlines != t.scanlines || st.look.hud != t.hud)
+    {
+        st.dropPictures();
+        st.look = t;
+    }
     st.dt = st.lastSeconds > 0.0 ? (float) juce::jlimit (0.0, 0.2, in.seconds - st.lastSeconds) : 0.016f;
     st.lastSeconds = in.seconds;
 
@@ -9040,10 +9095,15 @@ juce::StringArray dashboardFaults (float width, float height)
     parts.push_back ({ "radio", cab.radio.expanded (0.012f * h) });
     for (float side : { -1.0f, 1.0f })
     {
-        parts.push_back ({ "vent", Rectangle<float> (0.152f * h, 0.132f * h).withCentre ({ cab.radio.getCentreX() + side * (cab.radio.getWidth() * 0.5f + 0.105f * h), cab.radio.getCentreY() }) });
-        parts.push_back ({ "round vent", Rectangle<float> (0.134f * h, 0.134f * h).withCentre ({ cab.dash.getX() + (side < 0.0f ? 0.052f : 0.950f) * wide * h, cab.dash.getY() + 0.872f * h }) });
+        if (const auto& vent = cab.vents[side < 0.0f ? 0 : 1]; ! vent.isEmpty()) parts.push_back ({ "vent", vent.expanded (0.012f * h) });
+        parts.push_back ({ "round vent", Rectangle<float> (0.134f * h, 0.134f * h).withCentre ({ cab.dash.getX() + (side < 0.0f ? 0.048f : 0.950f) * wide * h, cab.dash.getY() + 0.872f * h }) });
     }
+    parts.push_back ({ "hood", Rectangle<float> (cab.dials[1].x - cab.dials[0].x + 2.0f * cab.dial + 0.15f * h, 0.37f * h).withCentre ((cab.dials[0] + cab.dials[1]) * 0.5f) });
     juce::StringArray faults;
+    for (size_t i = 0; i < parts.size(); ++i)
+        for (size_t k = i + 1; k < parts.size(); ++k)
+            if (parts[i].area.reduced (0.5f).intersects (parts[k].area.reduced (0.5f)) && ! (parts[k].name == "hood" && parts[i].name.endsWith ("dial")))
+                faults.add ("the " + parts[i].name + " on the " + parts[k].name);
     if (cab.beside)
         for (int i = 0; i < 2; ++i)
         {

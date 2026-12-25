@@ -209,12 +209,18 @@ struct State
     // pre-rendered skies (big gradients are expensive to fill every frame)
     juce::Image sky, skyNight;
     juce::Rectangle<int> skyFor;
+
+    // the scene and the look all of this was made for: paint() starts over with another scene, and with other
+    // colours makes its pictures again
+    int madeFor = 0;
+    Theme look;
+    void dropPictures();
 };
 
 /** Whether a scene still waits for its first picture from a thread of its own (the fractal): until then it shows an empty ground. */
 bool stillEmpty (const State&);
 
-/** Paints scene `kind` into `area`.  `asBackground`: behind the panels (calmer, no frame).
+/** Paints scene `kind` into `area`.  Another kind than the last time: the state starts over.  `asBackground`: behind the panels (calmer, no frame).
     `characters`: false = only the landscape (when an Art monitor already shows the characters). */
 void paint (juce::Graphics&, juce::Rectangle<float> area, const Theme&, const Input&, State&, int kind, bool asBackground,
             bool characters = true);

@@ -914,6 +914,81 @@ static void figuresAndUnits()
         }
 }
 
+static void expectThat (const char* what, bool ok)    { std::printf ("%-52s %s\n", what, ok ? "ok" : "FAILED"); if (! ok) ++failures; }
+
+/** Another theme chosen: its scene looks as if it had been there from the start.  (The Free page's background kept the
+    wall of Rust in nearly every theme chosen after it.) */
+static void anotherTheme()
+{
+    using namespace suite;
+    std::printf ("\n--- another theme, nothing left of the one before ---\n");
+    juce::ScopedJuceInitialiser_GUI gui;
+    juce::SharedResourcePointer<Fonts> fonts;
+    const auto themes = Theme::factoryPresets();
+    auto play = [] (const Theme& t, int kind, scene::State& st, bool background, int frames)
+    {
+        juce::Image img (juce::Image::RGB, 480, 300, true, juce::SoftwareImageType());
+        scene::Input in;
+        in.silent = false; in.level = 0.5f; in.low = 0.6f; in.mid = 0.4f; in.high = 0.3f; in.seconds = 20.0;
+        in.bands.fill (0.5f);
+        for (int i = 0; i < frames; ++i)
+        {
+            in.seconds += 1.0 / 60.0;
+            juce::Graphics g (img);
+            scene::paint (g, img.getBounds().toFloat(), t, in, st, kind, background);
+        }
+        return img;
+    };
+    auto apart = [] (const juce::Image& a, const juce::Image& b)
+    {
+        double sum = 0.0;
+        for (int y = 0; y < a.getHeight(); y += 2)
+            for (int x = 0; x < a.getWidth(); x += 2)
+            {
+                const auto p = a.getPixelAt (x, y), q = b.getPixelAt (x, y);
+                sum += std::abs (p.getRed() - q.getRed()) + std::abs (p.getGreen() - q.getGreen()) + std::abs (p.getBlue() - q.getBlue());
+            }
+        return sum / (3.0 * 255.0 * a.getWidth() * a.getHeight() / 4.0);
+    };
+    juce::String left;
+    int looked = 0;
+    for (auto& before : themes)
+        for (auto& after : themes)
+        {
+            // Rust before every other, and every one before the next
+            const bool next = &after == &before + 1;
+            if (! (before.name == "Rust" || next) || before.name == after.name) continue;
+            for (bool background : { true, false })
+            {
+                const int k0 = background ? before.scene : before.artKind(), k1 = background ? after.scene : after.artKind();
+                if (k0 == 0 || k1 == 0 || k1 == scene::fractal) continue;               // (the fractal is made on a thread of its own)
+                scene::State used, fresh;
+                play (before, k0, used, background, 8);
+                const double d = apart (play (after, k1, used, background, 3), play (after, k1, fresh, background, 3));
+                ++looked;
+                if (d > 0.0005) left << (left.isEmpty() ? "" : ", ") << before.name << " > " << after.name << (background ? " (background) " : " (Art) ") << juce::String (d, 3);
+            }
+        }
+    std::printf ("%d changes of theme looked at%s%s\n", looked, left.isEmpty() ? "" : "; something was left: ", left.toRawUTF8());
+    expectThat ("nothing left of the theme before", looked > 40 && left.isEmpty());
+
+    // the same scene in other colours (a colour changed in the editor, or a theme of the user's with the same scene)
+    juce::String stale;
+    for (auto& t : themes)
+    {
+        if (t.artKind() == scene::fractal) continue;
+        auto other = t;
+        for (auto& c : other.colours) c = c.withRotatedHue (0.45f).withMultipliedBrightness (c.getBrightness() < 0.3f ? 2.2f : 0.7f);
+        scene::State used, fresh;
+        play (t, t.artKind(), used, false, 8);
+        play (other, t.artKind(), fresh, false, 8);
+        const double d = apart (play (other, t.artKind(), used, false, 3), play (other, t.artKind(), fresh, false, 3));
+        if (d > 0.002) stale << (stale.isEmpty() ? "" : ", ") << t.name << " " << juce::String (d, 3);
+    }
+    if (stale.isNotEmpty()) std::printf ("still in the old colours: %s\n", stale.toRawUTF8());
+    expectThat ("a colour changed: the whole scene follows", stale.isEmpty());
+}
+
 /** The Art's figures and warnings at the sizes of small windows, and the theme editor under the mouse wheel. */
 static void artAndEditor()
 {
@@ -1034,6 +1109,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--threads") { picturesBehindTheWindow(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--gpu") { gpuWorlds(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--themes") { themeFiles(); return failures == 0 ? 0 : 1; }
+    if (argc > 1 && juce::String (argv[1]) == "--change") { anotherTheme(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--art") { artAndEditor(); return failures == 0 ? 0 : 1; }
     if (argc > 1) return analyseFiles (argc, argv);
 
@@ -1633,6 +1709,7 @@ int main (int argc, char** argv)
     passing();
     framePacing();
     picturesBehindTheWindow();
+    anotherTheme();
     artAndEditor();
     gpuWorlds();
     { bool ok = true; RendererTests::run (ok); if (! ok) ++failures; }

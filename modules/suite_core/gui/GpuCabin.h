@@ -21,6 +21,7 @@ static const char* const cabinShape = R"CODE(
 #define uDie(i) uData[52 + i]       /* 52, 53: centre x, y, angle */
 #define uShow uData[54]             /* revs, flash, the car behind (0..1), clipping */
 #define uAhead uData[55]            /* the red of the cars ahead: direction x, y, z; strength */
+#define uVents uData[57]            /* beside the radio: the left one's middle, half its width (0: none), the right one's */
 #define uBonnet uData[56]           /* a tall window: crown x, crown y, how far down to the dash; 0: none */
 
 float roundBox (vec2 p, vec2 b, float r)  { vec2 q = abs (p) - b + r; return length (max (q, 0.0)) + min (max (q.x, q.y), 0.0) - r; }
@@ -73,14 +74,14 @@ float consoleShape (vec3 p)
     float s = roundBox (q, uRadio.zw, 0.014);
     float d = carve (max (roundBox (q, uRadio.zw + 0.017, 0.026), abs (p.z - 0.02) - 0.040), max (s, p.z), 0.004);        // the radio, its glass at z = 0
     // the air vents on both sides of it, their slats inside
-    vec2 v = vec2 (abs (q.x) - uRadio.z - 0.105, q.y);
-    float hole = roundBox (v, vec2 (0.064, 0.054), 0.016);
+    vec2 one = p.x < uRadio.x ? uVents.xy : uVents.zw, v = vec2 (p.x - one.x, q.y);
+    float hole = one.y > 0.0 ? roundBox (v, vec2 (one.y, 0.054), 0.016) : 1.0;
     float vent = carve (max (hole - 0.009, abs (p.z - 0.02) - 0.034), max (hole, p.z - 0.055), 0.004);
     float slat = abs (mod (v.y + 0.0135, 0.027) - 0.0135);
     vent = min (vent, max (length (vec2 (max (slat - 0.0015, 0.0), max (abs (p.z - 0.018) - 0.018, 0.0))) - 0.0022, hole));
     d = min (d, vent);
     // the two round ones at the ends
-    vec2 e = vec2 (min (abs (p.x - 0.052 * uCab.w), abs (p.x - 0.950 * uCab.w)), p.y - 0.872);
+    vec2 e = vec2 (min (abs (p.x - 0.048 * uCab.w), abs (p.x - 0.950 * uCab.w)), p.y - 0.872);
     float ring = length (e) - 0.060;
     float round_ = carve (max (ring, abs (p.z - 0.01) - 0.034), max (ring + 0.011, p.z - 0.05), 0.004);
     round_ = min (round_, max (length (vec2 (max (abs (mod (atan2_ (e.y, e.x) * 1.9099 + 0.5, 1.0) - 0.5) * length (e) * 0.5236 - 0.001, 0.0), max (abs (p.z - 0.022) - 0.010, 0.0))) - 0.002, ring + 0.010));
