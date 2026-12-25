@@ -1336,50 +1336,96 @@ namespace
             }
         }
 
-        // the sea: dotted waves made of the sound, rolling to the left
+        // the sea: a slow swell that rises with the loudness; every hit of the bass falls in like a drop, and its rings
+        // spread.  (It was the sound's own wave, another one in every picture: with music it only shook)
         const float water = r.getY() + r.getHeight() * (tall ? 0.76f : (strip ? 0.73f : 0.7f));
-        st.seaPhase += st.dt * (0.6f + 2.0f * in.level);
-        for (int layer = 0; layer < 3; ++layer)
+        st.seaLoud = smooth (st.seaLoud, in.silent ? 0.0f : in.level, st.dt, 900.0f);
+        st.seaPhase += st.dt * (0.42f + 0.30f * st.seaLoud);
+        auto drop = [&] (float at, float how)
         {
-            const float y0 = water + (float) layer * pitch * 3.0f;
-            const float amp = r.getHeight() * (0.035f + 0.06f * in.level) * (1.0f - 0.25f * (float) layer);
-            for (float x = r.getX() + pitch * 0.5f; x < r.getRight(); x += pitch)
+            const float middle = 1.0f + juce::jlimit (0.0f, 1.0f, at) * 95.0f;
+            for (int k = 1; k < 97; ++k) { const float o = ((float) k - middle) / 3.4f; const float push = how * std::exp (-o * o); st.sea[(size_t) k] += push; st.seaWas[(size_t) k] += push; }
+        };
+        if (! in.silent && in.beat > 0.75f && st.seaBeat <= 0.75f) drop (0.08f + 0.84f * st.rng.nextFloat(), -0.30f - 0.45f * in.low);
+        st.seaBeat = in.beat;
+        for (st.seaStep = juce::jmin (0.1f, st.seaStep + st.dt); st.seaStep >= 1.0f / 60.0f; st.seaStep -= 1.0f / 60.0f)
+        {
+            // rings cross the picture in some five seconds and die away in two
+            std::array<float, 98> next {};
+            for (size_t k = 1; k < 97; ++k) next[k] = (st.sea[k] + (st.sea[k] - st.seaWas[k]) * 0.985f + 0.105f * (st.sea[k - 1] + st.sea[k + 1] - 2.0f * st.sea[k])) * 0.994f;
+            next[0] = next[1]; next[97] = next[96];
+            st.seaWas = st.sea; st.sea = next;
+        }
+        const float amp = r.getHeight() * (strip ? 0.040f + 0.070f * st.seaLoud : 0.022f + 0.050f * st.seaLoud), waves = juce::jlimit (0.7f, 2.4f, r.getWidth() / r.getHeight() * 0.7f);
+        auto surface = [&] (float u, float lag)
+        {
+            const float at = 1.0f + juce::jlimit (0.0f, 1.0f, u) * 95.0f;
+            const auto k = (size_t) at;
+            const float ring = st.sea[k] + (st.sea[juce::jmin ((size_t) 97, k + 1)] - st.sea[k]) * (at - (float) k);
+            return (0.62f * std::sin (u * 7.0f * waves + st.seaPhase - lag) + 0.38f * std::sin (u * 11.6f * waves - st.seaPhase * 0.7f + 1.3f + lag * 0.6f) - ring) * amp;
+        };
+        // the water itself: the display's own dots, lit under the surface and fading with the depth
+        {
+            const float step = pitch * 2.0f, deep = juce::jmax (pitch * 6.0f, (r.getBottom() - water) * 0.95f);
+            const auto foot = [&] (float v) { return (std::floor (v / step) + 0.5f) * step; };
+            for (float x = foot (0.0f); x < r.getWidth(); x += step)
             {
-                const float u = (x - r.getX()) / r.getWidth();
-                const int k = juce::jlimit (0, 63, (int) (std::fmod (u + st.seaPhase * 0.1f * (float) (layer + 1), 1.0f) * 63.0f));
-                const float y = y0 + in.wave[(size_t) k] * amp + std::sin (u * 9.0f + st.seaPhase * 2.0f + (float) layer) * amp * 0.4f;
-                dots.add ({ x, y }, d, c.withAlpha (0.75f - 0.2f * (float) layer));
+                const float top = water + surface (x / r.getWidth(), 0.0f);
+                for (float y = foot (juce::jmax (0.0f, top - r.getY())); y < r.getHeight(); y += step)
+                {
+                    const float under = r.getY() + y - top;
+                    if (under < pitch) continue;
+                    const int shade = juce::roundToInt ((1.0f - under / deep) * 6.0f);
+                    if (shade > 0) dots.add ({ r.getX() + x, r.getY() + y }, d, c.withAlpha (0.045f + 0.045f * (float) juce::jmin (6, shade)));
+                }
             }
+        }
+        for (int layer = 2; layer >= 0; --layer)
+        {
+            const float down = (float) layer * juce::jmax (pitch * 2.0f, amp * 0.55f), calm = 1.0f - 0.22f * (float) layer;
+            for (float x = r.getX() + pitch * 0.5f; x < r.getRight(); x += pitch)
+                dots.add ({ x, water + down + surface ((x - r.getX()) / r.getWidth(), 0.8f * (float) layer) * calm }, d, c.withAlpha (layer == 0 ? 0.95f : 0.62f - 0.2f * (float) layer));
         }
 
         if (! characters) { dots.flush (g); return; }
 
-        // the dolphin swims along and leaps on the beats
-        st.dolphinX += st.dt * (0.05f + 0.08f * in.level);
-        if (st.dolphinX > 1.25f) st.dolphinX = -0.25f;
-        if (st.jump < 0.0f && ! in.silent && in.beat > 0.9f && st.dolphinX > 0.05f && st.dolphinX < 0.8f)
+        // the dolphin swims along on the swell and leaps now and then, on a beat
+        st.dolphinX += st.dt * (0.045f + 0.05f * st.seaLoud);
+        if (st.dolphinX > 1.2f) st.dolphinX = -0.2f;
+        st.dolphinRest -= st.dt;
+        if (st.jump < 0.0f && st.dolphinRest <= 0.0f && ! in.silent && in.beat > 0.8f && st.dolphinX > 0.08f && st.dolphinX < 0.8f)
         {
             st.jump = 0.0f;
-            st.jumpHeight = 0.25f + 0.4f * in.level;
+            st.jumpHeight = 0.22f + 0.30f * st.seaLoud;
+            drop (st.dolphinX, 0.5f);
         }
         const float size = juce::jlimit (14.0f, 70.0f, juce::jmin (r.getHeight() * 0.16f, r.getWidth() * 0.1f));
-        float y = water + size * 0.12f + std::sin (draw::animClock (in.seconds) * 3.0f) * size * 0.06f;
-        float angle = std::sin (draw::animClock (in.seconds) * 3.0f + 1.0f) * 0.08f;
+        const float across = size * 0.9f / r.getWidth();
+        const float ride = surface (st.dolphinX, 0.0f), lean = std::atan2 (surface (st.dolphinX + across, 0.0f) - surface (st.dolphinX - across, 0.0f), size * 1.8f);
+        st.dolphinTilt = smooth (st.dolphinTilt, juce::jlimit (-0.35f, 0.35f, lean * 0.8f), st.dt, 260.0f);
+        const float bob = std::sin (draw::animClock (in.seconds) * 1.7f);
+        float y = water + ride + size * (0.12f + 0.05f * bob);
+        float angle = st.dolphinTilt + 0.04f * std::sin (draw::animClock (in.seconds) * 1.7f + 1.0f);
         if (st.jump >= 0.0f)
         {
-            st.jump += st.dt / 1.1f;
-            const float j = juce::jlimit (0.0f, 1.0f, st.jump);
+            st.jump += st.dt / 1.5f;
+            const float j = juce::jlimit (0.0f, 1.0f, st.jump), out = juce::jmin (1.0f, 4.0f * juce::jmin (j, 1.0f - j));
             y -= std::sin (j * pi) * r.getHeight() * st.jumpHeight;
-            angle = -std::cos (j * pi) * 0.8f;
-            if (st.jump >= 1.0f) { st.jump = -1.0f; st.splash = draw::animClock (in.seconds); }
+            angle += (-std::cos (j * pi) * 0.8f - angle) * out;
+            if (st.jump >= 1.0f)
+            {
+                st.jump = -1.0f; st.splash = draw::animClock (in.seconds);
+                st.dolphinRest = 4.0f + 4.0f * st.rng.nextFloat();
+                drop (st.dolphinX + across, -1.3f);
+            }
         }
         const float x = r.getX() + r.getWidth() * st.dolphinX;
         const auto pose = juce::AffineTransform::scale (size, size).rotated (angle).translated (x, y);
         for (const auto& p0 : draw::dolphinDotPoints())
         {
             const auto p = p0.transformedBy (pose);
-            const bool under = p.y > water + 2.0f;
-            dots.add (p, d * 0.85f, under ? c.withAlpha (0.15f) : c);
+            const bool under = p.y > water + ride + 2.0f;
+            dots.add (p, d * 0.85f, under ? c.withAlpha (0.30f) : c.brighter (0.15f));
         }
         // splash when it dives back in
         const float sp = 1.0f - (float) (in.seconds - st.splash) / 0.6f;

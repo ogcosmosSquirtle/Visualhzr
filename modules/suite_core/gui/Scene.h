@@ -164,6 +164,8 @@ struct State
     // dolphin sea
     std::array<float, 16> lcdPeaks {};
     float seaPhase = 0.0f, dolphinX = 0.1f, jump = -1.0f, jumpHeight = 0.3f, splash = -10.0f;
+    float seaLoud = 0.0f, seaBeat = 0.0f, seaStep = 0.0f, dolphinRest = 1.5f, dolphinTilt = 0.0f;       // eased loudness; seconds until it may leap again
+    std::array<float, 98> sea {}, seaWas {};     // the water's surface: rings that spread from where something fell in
 
     // comic
     juce::Image halftone;

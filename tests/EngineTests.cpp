@@ -1102,6 +1102,30 @@ static void artAndEditor()
         }
     }
 
+    // Dolphin: the sound's own wave, another one in every picture, does not shake the sea
+    {
+        const auto theme = preset ("Dolphin");
+        juce::Image pics[2];
+        for (int k = 0; k < 2; ++k)
+        {
+            scene::State st;
+            scene::Input in;
+            juce::Random rng (k + 1);
+            in.silent = false; in.level = in.low = 0.6f; in.bands.fill (0.4f);
+            pics[k] = juce::Image (juce::Image::RGB, 420, 280, true, juce::SoftwareImageType());
+            for (int i = 0; i < 90; ++i)
+            {
+                in.seconds += 1.0 / 60.0;
+                for (auto& w : in.wave) w = rng.nextFloat() * 2.0f - 1.0f;
+                juce::Graphics g (pics[k]);
+                scene::paint (g, pics[k].getBounds().toFloat(), theme, in, st, theme.artKind(), false);
+            }
+        }
+        int other = 0;
+        for (int y = 0; y < 280; ++y) for (int x = 0; x < 420; ++x) other += pics[0].getPixelAt (x, y) != pics[1].getPixelAt (x, y) ? 1 : 0;
+        expect ("Dolphin: the sea does not shake with the wave", other == 0);
+    }
+
     // Lab Cream: the scale's first figure stands clear of the window's edge
     for (auto size : { juce::Point<int> (420, 440), { 820, 300 }, { 620, 420 }, { 500, 460 } })
     {
