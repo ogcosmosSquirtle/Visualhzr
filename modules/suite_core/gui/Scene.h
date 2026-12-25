@@ -115,6 +115,7 @@ struct State
     juce::Point<float> closeAt;                             // thermal: where the second, closer picture looks (in the city)
     int closeOn = -1;                                       // ...and at what
     float closeGain = 1.2f, closeZoom = 2.6f;               // ...how sensitive it is just now, and how close
+    std::array<std::pair<int, float>, 3> carNames { { { -1, 0.0f }, { -1, 0.0f }, { -1, 0.0f } } };   // how strong the followed cars' names are, by number
     float heliSide = 1.0f;
     // op art: the work on show and the one that it turns into, how far that is, the three balls, waves of colour
     int opAct = 0, opNext = -1;

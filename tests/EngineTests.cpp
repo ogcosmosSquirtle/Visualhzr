@@ -1226,6 +1226,42 @@ static void sceneFaults()
         const int calm = flips (false, 60.0, step, works);
         std::printf ("%d changes of work in 60 s; of the picture, at most %.0f %% changes at once\n", works, step * 100.0);
         expectThat ("Signal: one work melts into the next", works >= 2 && calm == 0 && step < 0.30);
+
+        // where a change begins it is still the old work, and where it ends already the new one: in every corner of the picture
+        // (the horizon of the floor turned grey at once, and black again at the end)
+        auto still = [&] (int act, int next, float wipe)
+        {
+            juce::Image shot (juce::Image::RGB, 420, 240, true, juce::SoftwareImageType());
+            scene::State st; scene::Input in;
+            for (int i = 0; i < 40; ++i)
+            {
+                music (in, 10.0 + i / 30.0);
+                st.opAct = act; st.opNext = i == 39 ? next : -1; st.opSince = in.seconds; st.opWipe = wipe;
+                scene::Canvas c (shot); scene::paint (c.g, shot.getBounds().toFloat(), theme, in, st, scene::opart, false);
+            }
+            return grey (shot, shot.getBounds());
+        };
+        auto corner = [] (const std::vector<float>& a, const std::vector<float>& b)       // the block of 15 x 15 points that differs most
+        {
+            float worst = 0.0f;
+            for (int y = 0; y + 15 <= 120; y += 15) for (int x = 0; x + 15 <= 210; x += 15)
+            {
+                float sum = 0.0f;
+                for (int j = 0; j < 15; ++j) for (int i = 0; i < 15; ++i) sum += std::abs (a[(size_t) ((y + j) * 210 + x + i)] - b[(size_t) ((y + j) * 210 + x + i)]);
+                worst = juce::jmax (worst, sum / 225.0f);
+            }
+            return worst;
+        };
+        float begins = 0.0f, ends = 0.0f;
+        for (int act = 0; act < 5; ++act)
+            for (int next = 0; next < 5; ++next)
+                if (act != next)
+                {
+                    begins = juce::jmax (begins, corner (still (act, -1, 0.0f), still (act, next, 0.0f)));
+                    ends = juce::jmax (ends, corner (still (act, next, 0.975f), still (next, -1, 0.0f)));
+                }
+        std::printf ("a change begins with %.2f and ends with %.2f of a corner changed at once\n", begins, ends);
+        expectThat ("Signal: a change begins and ends without a jump", begins < 0.08f && ends < 0.08f);
     }
 
     // Grime: the close-up shows something, not a square of one grey
@@ -1235,11 +1271,20 @@ static void sceneFaults()
         {
             juce::Image img (juce::Image::RGB, size.x, size.y, true, juce::SoftwareImageType());
             scene::State st; scene::Input in;
-            int looks = 0, blank = 0;
+            int looks = 0, blank = 0, named = 0, readable = 0;
+            float blink = 0.0f;
+            auto names = st.carNames;
             for (int i = 0; i < 30 * 30; ++i)
             {
                 music (in, 10.0 + i / 30.0);
                 { scene::Canvas c (img); scene::paint (c.g, img.getBounds().toFloat(), theme, in, st, scene::thermal, false); }
+                for (size_t k = 0; k < names.size(); ++k)
+                {
+                    if (st.carNames[k].first < 0 || st.carNames[k].first != names[k].first || i < 60) continue;
+                    ++named; readable += st.carNames[k].second > 0.5f ? 1 : 0;
+                    blink = juce::jmax (blink, std::abs (st.carNames[k].second - names[k].second));
+                }
+                names = st.carNames;
                 if (i < 60 || i % 5 != 0 || ! st.noise.isValid()) continue;
                 const auto v = grey (st.noise, st.noise.getBounds());
                 double mean = 0.0, away = 0.0;
@@ -1248,6 +1293,8 @@ static void sceneFaults()
                 ++looks; if (away < 0.06) ++blank;
             }
             std::printf ("%d x %d: %d of %d looks through the close-up were blank\n", size.x, size.y, blank, looks);
+            std::printf ("the followed cars' names: %.0f %% of the time to be read, at most %.2f stronger or weaker at once\n", 100.0 * readable / juce::jmax (1, named), blink);
+            expectThat ("Grime: the cars' names do not blink", named > 100 && readable * 2 > named && blink < 0.35f);
             expectThat ("Grime: the close-up has something to show", looks > 100 && blank * 10 < looks);
         }
     }

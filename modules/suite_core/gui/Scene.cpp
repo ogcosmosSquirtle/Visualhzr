@@ -9932,22 +9932,6 @@ namespace
                 g.drawLine (corner.x, corner.y, corner.x - (float) qx * rl, corner.y, 1.2f);
                 g.drawLine (corner.x, corner.y, corner.x, corner.y - (float) qy * rl, 1.2f);
             }
-        // the cars that it follows: brackets round them, their number and pace (they step back while the camera is locked on)
-        if (in.seconds - st.lastFlight >= 1.8 || newBeat || in.seconds < st.lastFlight)
-        {
-            const auto tiny = mono (juce::jlimit (9.5f, 11.5f, unit * 0.028f));
-            for (int k = 0; k < numFollowed; ++k)
-            {
-                const auto p = followed[(size_t) k].at.transformedBy (toScreen);
-                const float q = juce::jlimit (6.0f, 13.0f, 7.0f * zoom);
-                if (close.expanded (q + 2.0f).contains (p) || ! r.reduced (q + 4.0f, q + line + 6.0f).contains (p)) continue;
-                g.setColour (hudC.withAlpha (0.9f));
-                for (float sx : { -1.0f, 1.0f }) for (float sy : { -1.0f, 1.0f }) { g.fillRect (Rectangle<float>::leftTopRightBottom (juce::jmin (p.x + sx * q, p.x + sx * q * 0.45f), p.y + sy * q - 0.6f, juce::jmax (p.x + sx * q, p.x + sx * q * 0.45f), p.y + sy * q + 0.6f)); g.fillRect (Rectangle<float>::leftTopRightBottom (p.x + sx * q - 0.6f, juce::jmin (p.y + sy * q, p.y + sy * q * 0.45f), p.x + sx * q + 0.6f, juce::jmax (p.y + sy * q, p.y + sy * q * 0.45f))); }
-                const auto name = "V" + juce::String (followed[(size_t) k].id).paddedLeft ('0', 2);
-                const auto row = Rectangle<float> (90.0f, tiny.getHeight()).withPosition (p.x + q + 4.0f, p.y - q);
-                if (r.getWidth() > 280.0f && row.getRight() < r.getRight() - 4.0f && ! row.intersects (close)) sceneText (g, { name + " " + juce::String (followed[(size_t) k].kmh) + "KM/H", name }, row, tiny, hudC, juce::Justification::centredLeft, juce::Colours::black.withAlpha (0.45f));
-            }
-        }
         if (! close.isEmpty())
         {
             g.setOpacity (1.0f);
@@ -9972,6 +9956,7 @@ namespace
             g.setColour (hudC); g.fillPath (mark);
         }
         // on a strong beat: lock on to the newest flare, follow it as the city drifts, lase it
+        Rectangle<float> lockBox, lockText;
         if (newBeat) st.lastFlight = in.seconds;
         st.hwBeat = in.beat;
         if (in.seconds - st.lastFlight < 1.8)
@@ -9999,6 +9984,38 @@ namespace
                                  .withPosition (right ? tb.getRight() + 5.0f : r.getX() + 5.0f, juce::jmax (r.getY() + 2.0f, tb.getY() - bold.getHeight() * 1.2f));
             sceneText (g, { track + "  LASE " + juce::String (range) + "M", track }, row, bold, juce::Colours::white.withAlpha (juce::jmin (1.0f, a * 1.5f)),
                        right ? juce::Justification::centredLeft : juce::Justification::centredRight, juce::Colours::black.withAlpha (0.55f * juce::jmin (1.0f, a * 1.5f)));
+            lockBox = tb;
+            lockText = right ? row.withWidth (juce::jmin (row.getWidth(), textWidth (bold, track + "  LASE 0000M") + 8.0f))
+                             : row.withLeft (juce::jmax (row.getX(), row.getRight() - textWidth (bold, track + "  LASE 0000M") - 8.0f));
+            }
+        }
+        // the cars that it follows: brackets round them, their number and pace; a name that the camera's lock runs into fades out,
+        // and comes back when there is room
+        {
+            const auto tiny = mono (juce::jlimit (9.5f, 11.5f, unit * 0.028f));
+            for (int k = 0; k < numFollowed; ++k)
+            {
+                const auto p = followed[(size_t) k].at.transformedBy (toScreen);
+                const float q = juce::jlimit (6.0f, 13.0f, 7.0f * zoom);
+                if (close.expanded (q + 2.0f).contains (p) || ! r.reduced (q + 4.0f, q + line + 6.0f).contains (p)) continue;
+                g.setColour (hudC.withAlpha (0.9f));
+                for (float sx : { -1.0f, 1.0f }) for (float sy : { -1.0f, 1.0f }) { g.fillRect (Rectangle<float>::leftTopRightBottom (juce::jmin (p.x + sx * q, p.x + sx * q * 0.45f), p.y + sy * q - 0.6f, juce::jmax (p.x + sx * q, p.x + sx * q * 0.45f), p.y + sy * q + 0.6f)); g.fillRect (Rectangle<float>::leftTopRightBottom (p.x + sx * q - 0.6f, juce::jmin (p.y + sy * q, p.y + sy * q * 0.45f), p.x + sx * q + 0.6f, juce::jmax (p.y + sy * q, p.y + sy * q * 0.45f))); }
+                const auto name = "V" + juce::String (followed[(size_t) k].id).paddedLeft ('0', 2);
+                const auto row = Rectangle<float> (90.0f, tiny.getHeight()).withPosition (p.x + q + 4.0f, p.y - q);
+                if (! (r.getWidth() > 280.0f && row.getRight() < r.getRight() - 4.0f && ! row.intersects (close))) continue;
+                // (how strong each name is, kept by the car's number: which car comes first changes as they drive on)
+                auto* mine = &st.carNames[0];
+                bool known = false;
+                for (auto& e : st.carNames) if (e.first == followed[(size_t) k].id) { mine = &e; known = true; }
+                if (! known)
+                {
+                    for (auto& e : st.carNames) if (std::none_of (followed.begin(), followed.begin() + numFollowed, [&] (auto& f_) { return f_.id == e.first; })) mine = &e;
+                    *mine = { followed[(size_t) k].id, 0.0f };
+                }
+                mine->second = smooth (mine->second, row.expanded (4.0f).intersects (lockBox) || row.expanded (4.0f).intersects (lockText) ? 0.0f : 1.0f, st.dt, 160.0f);
+                if (mine->second > 0.03f)
+                    sceneText (g, { name + " " + juce::String (followed[(size_t) k].kmh) + "KM/H", name }, row, tiny, hudC.withMultipliedAlpha (mine->second), juce::Justification::centredLeft,
+                               juce::Colours::black.withAlpha (0.45f * mine->second));
             }
         }
         {
@@ -10218,7 +10235,7 @@ namespace
         }
 
         // one work, one row at a time: u, v and how fast they change, between the corners of a grid
-        struct Layer { OpWork work; int cell; std::vector<float> top, foot; int row = -9; std::vector<float> u, v, ku, kv, cover, slope; };
+        struct Layer { OpWork work; int cell; std::vector<float> top, foot; int row = -9; std::vector<float> u, v, ku, kv, cover, field, slope; };
         auto columns = [w] (const Layer& L) { return (w + L.cell - 1) / L.cell + 1; };
         auto corners = [&] (Layer& L, int gyRow, std::vector<float>& into)
         {
@@ -10229,7 +10246,7 @@ namespace
         };
         std::array<int, 4> lit { -1, -1, -1, -1 };              // the floor's rows that a beat has coloured
         for (size_t k = 0; k < 4; ++k) if (st.opWaves[k] < 1.0f) lit[k] = (int) std::floor (1.9f * 0.62f / juce::jmax (0.05f, st.opWaves[k] * st.opWaves[k] * 1.1f) + st.opPhase * 1.4f);
-        auto rowOf = [&] (Layer& L, int y, bool raw)
+        auto rowOf = [&] (Layer& L, int y, bool raw, bool covers)
         {
             const int cell = L.cell, gx = columns (L), gyRow = y / cell;
             if (L.row != gyRow)
@@ -10239,7 +10256,7 @@ namespace
                 L.row = gyRow;
             }
             const size_t wide = (size_t) (gx * cell);
-            for (auto* a : { &L.u, &L.v, &L.ku, &L.kv, &L.cover, &L.slope }) a->resize (wide);
+            for (auto* a : { &L.u, &L.v, &L.ku, &L.kv, &L.cover, &L.field, &L.slope }) a->resize (wide);
             const float fy = ((float) (y % cell) + 0.5f) / (float) cell, each = 1.0f / (float) cell;
             for (int i = 0; i + 1 < gx; ++i)
             {
@@ -10267,18 +10284,30 @@ namespace
             const float* const u = L.u.data(); const float* const v = L.v.data(); const float* const ku = L.ku.data(); const float* const kv = L.kv.data();
             float* const out = L.cover.data();
             constexpr float big = 32768.0f;
+            const bool horizon = L.work.act == OpWork::floor;             // far away it gets dark, not grey
+            const float level = st.opPhase * 1.4f + 9.0f;
+            auto farAt = [&] (int x)
+            {
+                const float least = 0.5f * (ku[x] + kv[x] - std::abs (ku[x] - kv[x])), a = (v[x] - level) * 0.15f, b = 1.45f - 0.28f * least;
+                const float most = 0.5f * (a + b + std::abs (a - b));
+                return 0.5f * (std::abs (most) - std::abs (most - 1.0f)) + 0.5f;         // (held between 0 and 1)
+            };
             if (raw)
+            {
                 // for the change from one work to the next: not ink or paper yet, but how deep in the one or the other a point lies
-                // (1 .. -1), and how fast that changes there (kept in ku)
+                // (1 .. -1), and how fast that changes there
+                float* const field = L.field.data(); float* const slope = L.slope.data();
                 for (int x = 0; x < w; ++x)
                 {
                     const float un = u[x] + (big + 0.5f), vn = v[x] + (big + 0.5f);
                     const int n = (int) un - (int) big, m = (int) vn - (int) big;
                     const float a = 2.0f * (u[x] - (float) n), b = 2.0f * (v[x] - (float) m);
-                    out[x] = a * b * (float) (1 - 2 * ((n + m) & 1));
-                    L.slope[(size_t) x] = std::abs (b) * 4.0f / ku[x] + std::abs (a) * 4.0f / kv[x];
+                    field[x] = a * b * (float) (1 - 2 * ((n + m) & 1));
+                    slope[x] = std::abs (b) * 4.0f / ku[x] + std::abs (a) * 4.0f / kv[x];
                 }
-            else
+                if (horizon) for (int x = 0; x < w; ++x) { const float far = farAt (x); field[x] = field[x] * (1.0f - far) - far; slope[x] = slope[x] * (1.0f - far) + 0.4f * far; }
+            }
+            if (! covers) return;
             for (int x = 0; x < w; ++x)
             {
                 const float un = u[x] + (big + 0.5f), vn = v[x] + (big + 0.5f);
@@ -10287,41 +10316,35 @@ namespace
                 // (held between -1 and 1 without a comparison: with one the loop goes point by point)
                 out[x] = 0.25f * (std::abs (a + 1.0f) - std::abs (a - 1.0f)) * (std::abs (b + 1.0f) - std::abs (b - 1.0f)) * (float) (1 - 2 * ((n + m) & 1));
             }
-            if (L.work.act == OpWork::floor)                    // far away it gets dark, not grey
-            {
-                const float level = st.opPhase * 1.4f + 9.0f;
-                for (int x = 0; x < w; ++x)
-                {
-                    const float least = 0.5f * (ku[x] + kv[x] - std::abs (ku[x] - kv[x])), a = (v[x] - level) * 0.15f, b = 1.45f - 0.28f * least;
-                    const float most = 0.5f * (a + b + std::abs (a - b)), far = 0.5f * (std::abs (most) - std::abs (most - 1.0f)) + 0.5f;         // (held between 0 and 1)
-                    out[x] = out[x] * (1.0f - far) - far;
-                }
-            }
+            if (horizon) for (int x = 0; x < w; ++x) { const float far = farAt (x); out[x] = out[x] * (1.0f - far) - far; }
         };
         std::vector<Layer> layers;
-        auto layerOf = [&] (int act) { Layer L { OpWork (act, r, st, in), act == OpWork::wall ? 4 : 6, {}, {}, -9, {}, {}, {}, {}, {}, {} }; return L; };
+        auto layerOf = [&] (int act) { Layer L { OpWork (act, r, st, in), act == OpWork::wall ? 4 : 6, {}, {}, -9, {}, {}, {}, {}, {}, {}, {} }; return L; };
         layers.push_back (layerOf (st.opAct));
         if (st.opNext >= 0) layers.push_back (layerOf (st.opNext));
         const bool changing = layers.size() > 1;
         const size_t coloured = grown > 0.5f ? 1 : 0;                  // whose colours are on
+        const float itself = 1.0f - juce::jmin (1.0f, 0.5f * (1.0f - fresh) / 0.14f);     // (1 at either end of a change, 0 from 14 % on)
         std::vector<uint8_t> tint ((size_t) w);
         {
             juce::Image::BitmapData px (st.layer, juce::Image::BitmapData::writeOnly);
             for (int y = 0; y < h; ++y)
             {
                 const float ys = r.getY() + ((float) y + 0.5f) * sy;
-                for (auto& layer : layers) rowOf (layer, y, changing);
+                for (size_t k = 0; k < layers.size(); ++k) rowOf (layers[k], y, changing, ! changing || (k == coloured && itself > 0.0f));
                 auto& shown = layers[coloured];
                 if (changing)
                 {
                     // one work turns into the other: where the two together say ink there is ink.  The fields run into one another
-                    // and part again as the others - no edge goes over the picture, no picture is laid over another
-                    float* const a = layers[0].cover.data(); const float* const b = layers[1].cover.data(); const float* const sa = layers[0].slope.data(); const float* const sb = layers[1].slope.data();
+                    // and part again as the others - no edge goes over the picture, no picture is laid over another.  Close to
+                    // either end it is more and more that work itself: a change begins and ends without a jump
+                    const float* const a = layers[0].field.data(); const float* const b = layers[1].field.data(); const float* const sa = layers[0].slope.data(); const float* const sb = layers[1].slope.data();
                     float* const out = shown.cover.data();
+                    const float other = 1.0f - itself;
                     for (int x = 0; x < w; ++x)
                     {
                         const float both = a[x] * (1.0f - grown) + b[x] * grown, steep = 0.5f * (sa[x] * (1.0f - grown) + sb[x] * grown) + 0.004f, k = both / steep;
-                        out[x] = 0.5f * (std::abs (k + 1.0f) - std::abs (k - 1.0f));
+                        out[x] = out[x] * itself + 0.5f * other * (std::abs (k + 1.0f) - std::abs (k - 1.0f));
                     }
                 }
                 std::fill (tint.begin(), tint.end(), (uint8_t) 0);
