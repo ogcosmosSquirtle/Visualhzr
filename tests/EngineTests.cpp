@@ -664,7 +664,7 @@ static void lightGpuWorlds()
         std::printf ("light %.3f / %.3f, uneven %.3f\n", light[0], light[1], ink);
         expect ("opaque, neither black nor burnt, not flat", light[0] > 0.04 && light[0] < 0.75 && light[1] > 0.04 && light[1] < 0.75 && ink > 0.02);
         // where the change shows: the bass stands in the middle (towers), low on the slopes (Hyperdrive), on the left of the
-        // cockpit's own little spectrum (Fighter Jet)
+        // cockpit's own spectrum (Fighter Jet)
         auto glow = [&] (int k, juce::Rectangle<float> part_)
         {
             double sum = 0.0; int n = 0;
@@ -675,10 +675,23 @@ static void lightGpuWorlds()
         };
         if (*world == gpu::World::fighter)
         {
+            // (the instrument panel is the scene's own, over the card's picture and over the processor's alike)
             const auto screen = scene::fighterSpectrum (area);
             const auto left = screen.withWidth (screen.getWidth() * 0.46f), right = screen.withLeft (screen.getX() + screen.getWidth() * 0.54f);
-            std::printf ("bass: %.3f | %.3f   highs: %.3f | %.3f\n", glow (0, left), glow (0, right), glow (1, left), glow (1, right));
-            expect ("the cockpit's spectrum shows the bands", glow (0, left) > 2.0 * glow (0, right) && glow (1, right) > 2.0 * glow (1, left));
+            for (const bool byCard : { true, false })
+            {
+                for (int k = 0; k < 2; ++k)
+                {
+                    for (size_t band = 0; band < now.bands.size(); ++band) now.bands[band] = (band < 12) == (k == 0) ? 0.9f : 0.0f;
+                    juce::Image whole (juce::Image::RGB, w, h, true, juce::SoftwareImageType());
+                    scene_.world = byCard ? card.latest (*world) : juce::Image();
+                    { scene::Canvas c (whole); scene::paint (c.g, area, theme, now, scene_, kind, false); }
+                    pictures[k] = whole;
+                }
+                scene_.world = {};
+                std::printf ("bass: %.3f | %.3f   highs: %.3f | %.3f\n", glow (0, left), glow (0, right), glow (1, left), glow (1, right));
+                expect (byCard ? "the cockpit's spectrum shows the bands" : "...without the card too", glow (0, left) > 2.0 * glow (0, right) && glow (1, right) > 2.0 * glow (1, left));
+            }
         }
         else
         {

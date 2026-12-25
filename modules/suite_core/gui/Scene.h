@@ -200,6 +200,8 @@ struct State
 
     // comic
     juce::Image halftone;
+    std::array<juce::Image, 4> insets;               // what stands still in its small pictures (the deck, the eyes, the meter, the speaker)
+    std::array<juce::Rectangle<float>, 4> insetsFor;
     struct Boom { float x = 0, y = 0, size = 0; double start = 0; int seed = 0; };
     std::vector<Boom> booms;                  // comic explosions on the big hits
     struct Note { float x = 0, y = 0, drift = 0; double start = 0; int kind = 0; };
