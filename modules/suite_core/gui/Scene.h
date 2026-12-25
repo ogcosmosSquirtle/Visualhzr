@@ -36,6 +36,22 @@ inline bool needsSpectrum (int kind)
         || kind == thermal || kind == broadcast || kind == opart;
 }
 
+/** The 24 bands of `Input::bands`: from 40 Hz to 16 kHz, each as wide as the next to the ear.  Whoever measures them and
+    whoever writes a frequency beside them asks here (scales written from memory once stood a band off). */
+struct Bands
+{
+    static constexpr int count = 24;
+    static constexpr float lowest = 40.0f, highest = 16000.0f;
+    /** The frequency at a place on the scale: 0 where the first band begins .. 24 where the last one ends. */
+    static float frequency (float place) noexcept      { return lowest * std::pow (highest / lowest, place / (float) count); }
+    /** Where a frequency stands on that scale. */
+    static float place (float hz) noexcept             { return (float) count * std::log (hz / lowest) / std::log (highest / lowest); }
+
+    /** The five figures the scenes write along their bands. */
+    struct Mark { const char* text; float hz; };
+    static constexpr std::array<Mark, 5> marks {{ { "40", 40.0f }, { "160", 160.0f }, { "630", 630.0f }, { "2.5k", 2500.0f }, { "10k", 10000.0f } }};
+};
+
 /** What the music is doing right now (all 0..1). */
 struct Input
 {

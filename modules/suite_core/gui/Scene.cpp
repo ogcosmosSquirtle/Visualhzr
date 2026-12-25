@@ -3519,8 +3519,13 @@ namespace
         // night: blue tint, sleep and fireflies
         if (night > 0.01f)
         {
-            g.setColour (Colour (0xff0a1030).withAlpha (0.45f * night));
-            g.fillRect (r.withTop (horizonY - r.getHeight() * 0.25f));
+            // (the dark comes down with the land, without an edge across the sky)
+            const float from = r.getY() + r.getHeight() * 0.28f, full = r.getY() + r.getHeight() * 0.45f;
+            const auto dark = Colour (0xff0a1030).withAlpha (0.66f * night);
+            g.setGradientFill (juce::ColourGradient (dark.withAlpha (0.0f), 0.0f, from, dark, 0.0f, full, false));
+            g.fillRect (Rectangle<float>::leftTopRightBottom (r.getX(), from, r.getRight(), full));
+            g.setColour (dark);
+            g.fillRect (r.withTop (full));
             for (int i = 0; i < 18; ++i)
             {
                 const float x = r.getX() + r.getWidth() * hash (i * 11) + std::sin (draw::animClock (in.seconds) * 0.7f + (float) i) * 12.0f;
@@ -5025,7 +5030,7 @@ namespace
                 pc.g.setFont (labelFont (S * 0.52f, true));
                 pc.g.drawText ("R-04", Rectangle<float> (S * 2.2f, S * 0.6f).withCentre (right), juce::Justification::centred, false);
                 pc.g.setFont (labelFont (S * 0.17f, true));
-                pc.g.drawText ("KEEP CLEAR", Rectangle<float> (S * 2.2f, S * 0.24f).withCentre (right.translated (0.0f, S * 0.42f)), juce::Justification::centred, false);
+                if (S * 0.17f > 8.5f) pc.g.drawText ("KEEP CLEAR", Rectangle<float> (S * 2.2f, S * 0.24f).withCentre (right.translated (0.0f, S * 0.42f)), juce::Justification::centred, false);
             }
         }
 
@@ -5540,8 +5545,12 @@ namespace
             g.fillRect (band.getX(), top ? band.getBottom() : band.getY() - 1.5f, band.getWidth(), 1.5f);
         }
         {
-            // how hard the core works: a steel plate with 24 lamps
-            const auto plate = Rectangle<float> (juce::jlimit (juce::jmin (r.getWidth() - 16.0f, 120.0f), 190.0f, r.getWidth() * 0.32f), juce::jlimit (24.0f, 40.0f, unit * 0.095f)).withPosition (r.getX() + 8.0f, r.getY() + sh + 7.0f);
+            // how hard the core works: a steel plate with 24 lamps, in the corner that the ring leaves free
+            auto plate = Rectangle<float> (juce::jlimit (juce::jmin (r.getWidth() - 16.0f, 120.0f), 190.0f, r.getWidth() * 0.32f), juce::jlimit (24.0f, 40.0f, unit * 0.095f)).withPosition (r.getX() + 8.0f, r.getY() + sh + 7.0f);
+            const float down = c.y - plate.getBottom();
+            if (! tall && down < L.flange) plate.setWidth (juce::jmin (plate.getWidth(), c.x - std::sqrt (juce::jmax (0.0f, L.flange * L.flange - juce::jmax (0.0f, down) * juce::jmax (0.0f, down))) - 6.0f - plate.getX()));
+            if (plate.getWidth() >= 78.0f)
+            {
             steelPlate (g, plate, t);
             const bool alarm = in.clip && std::fmod (draw::animClock (in.seconds) * 6.0f, 1.0f) < 0.5f;
             auto inside = plate.reduced (plate.getHeight() * 0.24f, plate.getHeight() * 0.13f);
@@ -5558,6 +5567,7 @@ namespace
                 const auto col = k < 15 ? t[Role::good] : (k < 20 ? t[Role::warn] : t[Role::bad]);
                 g.setColour (k < lit ? col : col.withMultipliedBrightness (0.20f));
                 g.fillRect (lamps.getX() + each * (float) k + 0.6f, lamps.getY(), each - 1.2f, lamps.getHeight());
+            }
             }
         }
         // the warning beacon: turns when it runs hot, flashes red on a clip
@@ -5755,10 +5765,10 @@ namespace
         g.drawRoundedRectangle (card, 4.0f, 1.0f);
         auto inner = card.reduced (juce::jmin (8.0f, card.getWidth() * 0.06f), juce::jmin (6.0f, card.getHeight() * 0.07f));
         const auto font = labelFont (juce::jlimit (8.5f, 11.0f, inner.getHeight() * 0.18f));
-        // the loudest band, as a frequency (24 bands, log spaced: x4 every 5.75 bands from ~40 Hz)
+        // the loudest band, as the frequency in its middle
         int top = 0;
         for (int b = 1; b < 24; ++b) if (in.bands[(size_t) b] > in.bands[(size_t) top]) top = b;
-        const float f = 40.0f * std::pow (4.0f, (float) top / 5.75f);
+        const float f = Bands::frequency ((float) top + 0.5f);
         const auto value = in.silent ? juce::String ("--") : "~" + (f >= 1000.0f ? juce::String (f / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (f)) + " Hz");
         sceneText (g, { "PEAK BAND  " + value, "PEAK " + value, value }, inner.removeFromTop (inner.getHeight() * 0.28f), font, ink.withAlpha (0.75f), juce::Justification::centredLeft);
         const char* names[] = { "LOW", "MID", "HIGH" };
@@ -5996,11 +6006,10 @@ namespace
         if (bg) return;
         g.setColour (ink.withAlpha (0.7f));
         g.setFont (labelFont (juce::jlimit (9.5f, 11.0f, W * 0.05f)));
-        const char* marks[] = { "40", "160", "630", "2.5k", "10k" };
         for (int k = 0; k < 5; ++k)
         {
-            const auto p = P (0.0f, (float) k * 5.75f + 0.5f, 0.0f);
-            g.drawText (marks[k], Rectangle<float> (x0 - r.getX() - 4.0f, 12.0f).withPosition (r.getX() + 2.0f, p.y - 6.0f), juce::Justification::centredRight, false);
+            const auto p = P (0.0f, Bands::place (Bands::marks[(size_t) k].hz), 0.0f);
+            g.drawText (Bands::marks[(size_t) k].text, Rectangle<float> (x0 - r.getX() - 4.0f, 12.0f).withPosition (r.getX() + 2.0f, p.y - 6.0f), juce::Justification::centredRight, false);
         }
         g.drawText ("SPECTRUM", r.reduced (8.0f, 6.0f).removeFromTop (14.0f), juce::Justification::centredLeft, false);
         if (header)
@@ -6081,11 +6090,10 @@ namespace
         if (bg) return;
         g.setColour (ink.withAlpha (0.7f));
         g.setFont (labelFont (juce::jlimit (9.5f, 11.0f, H * 0.075f)));
-        const char* marks[] = { "40", "160", "630", "2.5k", "10k" };
         for (int k = 0; k < 5; ++k)
         {
-            const auto p = P ((float) k * 5.75f + 0.5f, 0.0f, 0.0f);
-            g.drawText (marks[k], Rectangle<float> (36.0f, 11.0f).withCentre (p.translated (0.0f, H * 0.07f)), juce::Justification::centred, false);
+            const auto p = P (Bands::place (Bands::marks[(size_t) k].hz), 0.0f, 0.0f);
+            g.drawText (Bands::marks[(size_t) k].text, Rectangle<float> (36.0f, 11.0f).withCentre (p.translated (0.0f, H * 0.07f)), juce::Justification::centred, false);
         }
         if (sides)
         {
@@ -6179,13 +6187,12 @@ namespace
         // labels: a clean information-design touch
         g.setColour (ink.withAlpha (0.7f));
         g.setFont (labelFont (juce::jlimit (9.5f, 13.0f, r.getHeight() * 0.03f)));
-        const char* marks[] = { "40", "160", "630", "2.5k", "10k" };
         for (int k = 0; k < 5; ++k)
         {
-            const auto p = iso ((float) k * 5.75f + 0.5f, (float) depth + 0.3f, 0.0f);
+            const auto p = iso (Bands::place (Bands::marks[(size_t) k].hz), (float) depth + 0.3f, 0.0f);
             if (cellW < 6.0f) break;
             // (whole inside the picture: a "40" cut by the edge read "0")
-            g.drawText (marks[k], Rectangle<float> (textWidth (g.getCurrentFont(), marks[k]) + 2.0f, 12.0f).withCentre (p.translated (-6.0f, 8.0f)).constrainedWithin (r.reduced (7.0f, 2.0f)),
+            g.drawText (Bands::marks[(size_t) k].text, Rectangle<float> (textWidth (g.getCurrentFont(), Bands::marks[(size_t) k].text) + 2.0f, 12.0f).withCentre (p.translated (-6.0f, 8.0f)).constrainedWithin (r.reduced (7.0f, 2.0f)),
                         juce::Justification::centred, false);
         }
         g.drawText ("SPECTRUM / TIME", r.reduced (10.0f, 8.0f).removeFromTop (14.0f), juce::Justification::centredLeft, false);
@@ -7456,6 +7463,17 @@ namespace
         // car radio: the music on its little screen (whole, or not at all: a slice of it at the window's edge said nothing)
         if (cab.radio.getRight() < view.getRight() + 1.0f)
         {
+            juce::Graphics::ScopedSaveState behindTheWheel (g);
+            if (card)
+            {
+                // (the card drew the wheel already: nothing of the screen over its rim)
+                Path seenPast;
+                seenPast.setUsingNonZeroWinding (false);
+                seenPast.addRectangle (cab.radio.expanded (2.0f));
+                const float dashH = cab.dash.getHeight();
+                for (float edge : { 0.027f, -0.027f }) seenPast.addEllipse (Rectangle<float> (2.0f * (cab.rim + edge * dashH), 2.0f * (cab.rim + edge * dashH)).withCentre (cab.wheel));
+                g.reduceClipRegion (seenPast);
+            }
             const auto screen = cab.radio.reduced (H * 0.008f, H * 0.006f);
             const float bw = screen.getWidth() / 24.0f, gap = juce::jlimit (0.6f, 2.0f, bw * 0.22f);
             // the station over the bars, never on them; on a very low screen only the bars
@@ -7906,22 +7924,23 @@ namespace
                        draw::readable (t.caption(), Colour (0xff3a3a3f)), juce::Justification::centredLeft);        // (the hall is dark in every theme)
             // the scale along the engine: under it, or beside one that stands (five marks, three where they would touch)
             const auto small = labelFont (juce::jlimit (9.5f, 13.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.026f));
-            const char* marks[] = { "40", "160", "630", "2.5k", "10k" };
             const auto L = turbineLook (r, in);
             auto place = [&] (int k)
             {
-                const float along = ((float) k * 5.75f + 0.5f) / 12.0f - 1.0f, u = (float) k / 4.0f, w = 1.0f - juce::jmin (u / 0.55f, 1.0f), rise = juce::jlimit (0.0f, 1.0f, (u - 0.55f) / 0.30f);
+                const float place_ = Bands::place (Bands::marks[(size_t) k].hz), along = place_ / 12.0f - 1.0f, u = juce::jlimit (0.0f, 1.0f, (place_ - 0.5f) / 23.0f), w = 1.0f - juce::jmin (u / 0.55f, 1.0f), rise = juce::jlimit (0.0f, 1.0f, (u - 0.55f) / 0.30f);
                 const float around = 1.29f * (0.60f + 0.40f * w * std::sqrt (w) + 0.20f * rise * rise * (3.0f - 2.0f * rise)) + 0.05f;       // (ballOf and caseOf there)
                 if (lying) return L.seen (r, along, around + 0.13f);
                 return Point<float> (r.getRight() - 54.0f, L.seen (r, along, 0.0f).y);         // (one under the other, at the picture's edge)
             };
             const float height = small.getHeight() * 1.1f, apart = lying ? place (0).getDistanceFrom (place (1)) - textWidth (small, "2.5k") : place (0).getDistanceFrom (place (1)) - height;
-            if (r.getHeight() > 100.0f)
+            // (a narrow one that stands leaves no room beside it: no scale rather than one across the engine)
+            const bool room = lying || r.getX() + L.centre * r.getHeight() + 1.34f * L.focal / L.away * r.getHeight() < r.getRight() - 40.0f;
+            if (r.getHeight() > 100.0f && room)
                 for (int k = 0; k < 5; k += apart > 14.0f ? 1 : 2)
                 {
                     const auto p = place (k);
                     const auto box = lying ? Rectangle<float> (46.0f, height).withCentre (p.translated (0.0f, height * 0.5f)) : Rectangle<float> (46.0f, height).withPosition (p.x + 4.0f, p.y - height * 0.5f);
-                    if (r.reduced (2.0f).contains (box)) sceneText (g, { marks[k] }, box, small, draw::readable (t.caption(), Colour (0xff2a2a2e)), lying ? juce::Justification::centred : juce::Justification::centredLeft, Colour (0xb0101013));
+                    if (r.reduced (2.0f).contains (box)) sceneText (g, { Bands::marks[(size_t) k].text }, box, small, draw::readable (t.caption(), Colour (0xff2a2a2e)), lying ? juce::Justification::centred : juce::Justification::centredLeft, Colour (0xb0101013));
                 }
             return;
         }
@@ -8530,15 +8549,15 @@ namespace
             frame (plot);
             if (named)
             {
-                const char* marks[] = { "40", "160", "630", "2.5k", "10k" };
                 g.setFont (small);
                 g.setColour (text);
                 // (all five where they stand clear of each other, in a narrow column the first, the middle and the last)
-                const float widest = textWidth (small, "2.5k") + 4.0f, apart = plot.getWidth() * 23.0f / 24.0f;
+                const float widest = textWidth (small, "2.5k") + 4.0f, apart = plot.getWidth() * Bands::place (10000.0f) / 24.0f;
                 for (int k = 0; k < 5; k += apart / 4.0f > widest + 6.0f ? 1 : (apart / 2.0f > widest ? 2 : 4))
                 {
-                    const float w = textWidth (small, marks[k]), x = plot.getX() + plot.getWidth() * (0.5f + 23.0f * (float) k / 4.0f) / 24.0f;
-                    g.drawText (marks[k], Rectangle<float> (w + 2.0f, foot.getHeight()).withPosition (juce::jlimit (plot.getX(), plot.getRight() - w - 2.0f, x - w * 0.5f), foot.getY()), juce::Justification::centred, false);
+                    const auto& mark = Bands::marks[(size_t) k];
+                    const float w = textWidth (small, mark.text), x = plot.getX() + plot.getWidth() * Bands::place (mark.hz) / 24.0f;
+                    g.drawText (mark.text, Rectangle<float> (w + 2.0f, foot.getHeight()).withPosition (juce::jlimit (plot.getX(), plot.getRight() - w - 2.0f, x - w * 0.5f), foot.getY()), juce::Justification::centred, false);
                 }
             }
         }

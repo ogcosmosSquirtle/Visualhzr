@@ -1102,6 +1102,38 @@ static void artAndEditor()
         }
     }
 
+    // every frequency written beside the bands stands in the band that measures it, and at its place in there
+    {
+        using B = scene::Bands;
+        bool right = juce::approximatelyEqual (B::place (B::lowest), 0.0f) && std::abs (B::place (B::highest) - 24.0f) < 1.0e-3f;
+        for (auto& m : B::marks)
+        {
+            const float place = B::place (m.hz);
+            const int band = juce::jlimit (0, 23, (int) (place + 1.0e-4f));
+            right = right && std::abs (B::frequency (place) - m.hz) < 0.01f * m.hz && m.hz >= B::frequency ((float) band) * 0.999f && m.hz < B::frequency ((float) band + 1.0f);
+        }
+        expect ("frequencies stand in the band that measures them", right);
+        // Amber's trace with only the band of 2.5 kHz lit: its highest point stands over the figure
+        const auto theme = preset ("Amber");
+        scene::State st;
+        scene::Input in;
+        in.silent = false; in.level = 0.5f;
+        const int lit = (int) B::place (2500.0f);
+        in.bands[(size_t) lit] = 0.95f;
+        juce::Image pic (juce::Image::RGB, 620, 420, true, juce::SoftwareImageType());
+        for (int i = 0; i < 60; ++i) { in.seconds += 1.0 / 60.0; juce::Graphics g (pic); scene::paint (g, pic.getBounds().toFloat(), theme, in, st, theme.artKind(), false); }
+        // the frame of the trace: the lowest box on the right; its own left and right edges are the first and the last bright columns above the figures
+        int x0 = 0, x1 = 0, peak = 0; float best = 1.0e9f;
+        const int row = 330;
+        for (int x = 400; x < 620; ++x) if (pic.getPixelAt (x, row).getBrightness() > 0.30f) { if (x0 == 0) x0 = x; x1 = x; }
+        for (int x = x0 + 3; x < x1 - 3; ++x)
+            for (int y = 260; y < 395; ++y)
+                if (pic.getPixelAt (x, y).getBrightness() > 0.85f) { if ((float) y < best) { best = (float) y; peak = x; } break; }
+        const float stands = (float) (peak - x0) / (float) juce::jmax (1, x1 - x0) * 24.0f;
+        std::printf ("2.5 kHz: place %.2f, its peak drawn at %.2f\n", B::place (2500.0f), stands);
+        expect ("Amber: a tone of 2.5 kHz peaks at 2.5k", std::abs (stands - B::place (2500.0f)) < 0.75f);
+    }
+
     // Dolphin: the sound's own wave, another one in every picture, does not shake the sea
     {
         const auto theme = preset ("Dolphin");

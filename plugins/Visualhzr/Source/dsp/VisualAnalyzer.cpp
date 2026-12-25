@@ -141,15 +141,15 @@ void VisualAnalyzer::updateScene (float dt)
         s.vuR = s.silent ? -40.0f : meters.vuDbfs[1] - ref;
     }
 
-    // 24 log-spaced bands (40 Hz .. 16 kHz) from the FFT, when a scene asked for it
+    // 24 log-spaced bands (scene::Bands) from the FFT, when a scene asked for it
     const bool haveSpectrum = nowMs < spectrumWantedUntil && fftSize > 0 && (int) specRaw.size() >= fftSize / 2 + 1 && binHz > 0.0f;
     for (int b = 0; b < (int) s.bands.size(); ++b)
     {
         float target = 0.0f;
         if (haveSpectrum && ! s.silent)
         {
-            const float f0 = 40.0f * std::pow (400.0f, (float) b / 24.0f);
-            const float f1 = 40.0f * std::pow (400.0f, (float) (b + 1) / 24.0f);
+            const float f0 = suite::scene::Bands::frequency ((float) b);
+            const float f1 = suite::scene::Bands::frequency ((float) (b + 1));
             const int k0 = juce::jlimit (1, fftSize / 2, (int) (f0 / binHz));
             const int k1 = juce::jlimit (k0, fftSize / 2, (int) (f1 / binHz));
             float mx = -150.0f;

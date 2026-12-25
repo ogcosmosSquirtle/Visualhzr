@@ -60,7 +60,12 @@ struct Art3D
     /** Held while a card starts and draws its first pictures: what a driver crash leaves behind is found the next time. */
     struct Starting
     {
-        Starting()                           { if (++count() == 1) mark().replaceWithText (juce::String (suite::gpu::thisProcess())); }
+        Starting()
+        {
+            if (++count() != 1) return;
+            mark().getParentDirectory().createDirectory();          // (the very first start on a computer: no folder yet)
+            mark().replaceWithText (juce::String (suite::gpu::thisProcess()));
+        }
         ~Starting()                          { if (--count() == 0) mark().deleteFile(); }
         JUCE_DECLARE_NON_COPYABLE (Starting)
     private:
