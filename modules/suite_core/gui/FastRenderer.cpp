@@ -566,12 +566,107 @@ namespace
                 washSpan (d, wash, n * stride);
                 return;
             }
+            if (amount >= 256 && n >= 8) { whole (d, x, y, n); return; }
             each (d, x, y, n, [amount] (int) { return amount; });
+        }
+        /** The same as each() at the full amount: first the colours of a piece of the row, then all of them laid down at once. */
+        void whole (uint8_t* d, int x, int y, int n) const noexcept
+        {
+            float ux = (float) x + 0.5f, uy = (float) y + 0.5f;
+            toUser.transformPoint (ux, uy);
+            ux -= p1.x; uy -= p1.y;
+            PixelARGB colours[256];
+            for (int done = 0; done < n;)
+            {
+                const int k = juce::jmin (256, n - done);
+                int i = 0;
+               #if JUCE_INTEL
+                const auto dx = _mm_set1_ps (toUser.mat00), dy = _mm_set1_ps (toUser.mat10), vx = _mm_set1_ps (v.x), vy = _mm_set1_ps (v.y);
+                const auto ux4 = _mm_set1_ps (ux), uy4 = _mm_set1_ps (uy), norm4 = _mm_set1_ps (norm), last = _mm_set1_ps ((float) (entries - 1)), half = _mm_set1_ps (0.5f);
+                auto at = _mm_add_ps (_mm_set1_ps ((float) done), _mm_setr_ps (0.0f, 1.0f, 2.0f, 3.0f));
+                for (; i + 4 <= k; i += 4, at = _mm_add_ps (at, _mm_set1_ps (4.0f)))
+                {
+                    const auto px = _mm_add_ps (ux4, _mm_mul_ps (at, dx)), py = _mm_add_ps (uy4, _mm_mul_ps (at, dy));
+                    auto place = radial ? _mm_sqrt_ps (_mm_add_ps (_mm_mul_ps (px, px), _mm_mul_ps (py, py))) : _mm_add_ps (_mm_mul_ps (px, vx), _mm_mul_ps (py, vy));
+                    place = _mm_min_ps (_mm_max_ps (_mm_mul_ps (place, norm4), _mm_setzero_ps()), last);
+                    alignas (16) int index[4];
+                    _mm_store_si128 (reinterpret_cast<__m128i*> (index), _mm_cvttps_epi32 (_mm_add_ps (place, half)));
+                    for (int j = 0; j < 4; ++j) colours[i + j] = table[index[j]];
+                }
+               #endif
+                for (; i < k; ++i)
+                {
+                    const float px = ux + (float) (done + i) * toUser.mat00, py = uy + (float) (done + i) * toUser.mat10;
+                    const float place = (radial ? std::sqrt (px * px + py * py) : px * v.x + py * v.y) * norm;
+                    colours[i] = table[place <= 0.0f ? 0 : (place >= (float) (entries - 1) ? entries - 1 : (int) (place + 0.5f))];
+                }
+                layRow (d + done * stride, stride, reinterpret_cast<const uint8_t*> (colours), 4, k, 256);
+                done += k;
+            }
         }
         void run (uint8_t* d, int x, int y, int n, const uint16_t* amounts) const noexcept  { each (d, x, y, n, [amounts] (int i) { return (int) amounts[i]; }); }
     };
 
-    bool canInk (const juce::FillType& f)    { return f.isColour() || (f.isGradient() && GradientInk::possible (f)); }
+    /** A picture repeated in both directions, pixel on pixel. */
+    struct TileInk
+    {
+        const Bitmap tile;
+        int left = 0, top = 0, stride, alpha;
+        // its rows times the amount asked, each worked out once: whole rows are then laid down four pixels at a time
+        mutable std::vector<uint8_t> faint, have;
+        mutable int faintAmount = -1;
+
+        static bool possible (const juce::FillType& f, const juce::AffineTransform& xf)
+        {
+            if (! f.isTiledImage() || ! f.image.isValid() || f.image.isSingleChannel()) return false;
+            const auto t = f.transform.followedBy (xf);
+            auto whole = [] (float v) { return std::abs (v) < 1.0e6f && std::abs (v - std::round (v)) < 0.001f; };
+            return t.isOnlyTranslation() && whole (t.mat02) && whole (t.mat12);
+        }
+        TileInk (const juce::FillType& f, const juce::AffineTransform& xf, int s) : tile (f.image, Bitmap::readOnly), stride (s), alpha (amountOf (f.colour.getAlpha()))
+        {
+            const auto t = f.transform.followedBy (xf);
+            left = juce::roundToInt (t.mat02); top = juce::roundToInt (t.mat12);
+        }
+        /** Row y from x on, one piece of the tile after the other. */
+        template <typename Fn> void pieces (int x, int y, int n, Fn&& fn) const
+        {
+            const auto* row = tile.getLinePointer (juce::negativeAwareModulo (y - top, tile.height));
+            int from = juce::negativeAwareModulo (x - left, tile.width);
+            for (int done = 0; done < n; from = 0)
+            {
+                const int k = juce::jmin (n - done, tile.width - from);
+                fn (done, row + from * tile.pixelStride, k);
+                done += k;
+            }
+        }
+        void stretch (uint8_t* d, int x, int y, int n, int amount) const
+        {
+            const int a = (amount * alpha + 128) >> 8;
+            if (a <= 0) return;
+            if (a >= 256 || tile.pixelStride != 4 || n < tile.width / 2)
+            {
+                pieces (x, y, n, [&] (int at, const uint8_t* s, int k) { layRow (d + at * stride, stride, s, tile.pixelStride, k, a); });
+                return;
+            }
+            const int bytes = tile.width * 4, row = juce::negativeAwareModulo (y - top, tile.height);
+            if (faintAmount != a) { faintAmount = a; faint.resize ((size_t) (bytes * tile.height)); have.assign ((size_t) tile.height, 0); }
+            auto* f = faint.data() + (size_t) row * (size_t) bytes;
+            const auto* whole = tile.getLinePointer (row);
+            if (! std::exchange (have[(size_t) row], (uint8_t) 1))
+                for (int i = 0; i < bytes; ++i) f[i] = (uint8_t) ((whole[i] * a + 128) >> 8);
+            pieces (x, y, n, [&] (int at, const uint8_t* s, int k) { layRow (d + at * stride, stride, f + (s - whole), 4, k, 256); });
+        }
+        void run (uint8_t* d, int x, int y, int n, const uint16_t* amounts) const
+        {
+            pieces (x, y, n, [&] (int at, const uint8_t* s, int k) { layPixels (d + at * stride, stride, s, tile.pixelStride, k, alpha, amounts + at); });
+        }
+    };
+
+    bool canInk (const juce::FillType& f, const juce::AffineTransform& xf)
+    {
+        return f.isColour() || (f.isGradient() && GradientInk::possible (f)) || TileInk::possible (f, xf);
+    }
 
     Coverage& coverage()     { thread_local Coverage c; return c; }
 
@@ -777,12 +872,13 @@ template <typename Ink> void FastRenderer::lay (const Ink& ink, int y, int from,
     });
 }
 
-/** Hands over the ink of this state's fill (never called for tiles, nor for a gradient without a length). */
+/** Hands over the ink of this state's fill (only called if canInk). */
 template <typename Fn> void FastRenderer::withInk (juce::Rectangle<int>, Fn&& fn) const
 {
     const auto& s = now();
-    if (s.fill.isColour()) fn (PlainInk (s.fill.colour, pixels->pixelStride));
-    else                   fn (GradientInk (s.fill, s.xf, pixels->pixelStride));
+    if (s.fill.isColour())          fn (PlainInk (s.fill.colour, pixels->pixelStride));
+    else if (s.fill.isTiledImage()) fn (TileInk (s.fill, s.xf, pixels->pixelStride));
+    else                            fn (GradientInk (s.fill, s.xf, pixels->pixelStride));
 }
 
 //==============================================================================
@@ -979,7 +1075,7 @@ void FastRenderer::fillRect (const juce::Rectangle<float>& r)
     const auto& s = now();
     if (s.inBase) { Base::fillRect (r); return; }
     if (s.bounds.isEmpty()) return;
-    if (level (s.xf) && canInk (s.fill))
+    if (level (s.xf) && canInk (s.fill, s.xf))
     {
         if (! (s.fill.isColour() && s.fill.colour.isTransparent())) withInk (s.bounds, [&] (const auto& ink) { fillBox (ink, r.transformedBy (s.xf)); });
         return;
@@ -994,7 +1090,7 @@ void FastRenderer::fillRectList (const juce::RectangleList<float>& list)
     const auto& s = now();
     if (s.inBase) { Base::fillRectList (list); return; }
     if (s.bounds.isEmpty() || (s.fill.isColour() && s.fill.colour.isTransparent())) return;
-    if (! level (s.xf) || ! canInk (s.fill)) { for (const auto& r : list) fillRect (r); return; }
+    if (! level (s.xf) || ! canInk (s.fill, s.xf)) { for (const auto& r : list) fillRect (r); return; }
     withInk (s.bounds, [&] (const auto& ink) { for (const auto& r : list) fillBox (ink, r.transformedBy (s.xf)); });
 }
 
@@ -1006,7 +1102,7 @@ void FastRenderer::fillPath (const juce::Path& path, const juce::AffineTransform
     const auto toPixels = t.followedBy (s.xf);
     const auto box = boxOf (path, toPixels, s.bounds);
     if (box.isEmpty()) return;
-    if (! canInk (s.fill)) { withBase ([&] { Base::fillPath (path, t); }); return; }
+    if (! canInk (s.fill, s.xf)) { withBase ([&] { Base::fillPath (path, t); }); return; }
     auto& cov = coverage();
     cov.begin (box.getWidth(), box.getHeight());
     const int bx = box.getX(), by = box.getY();
@@ -1197,7 +1293,7 @@ void FastRenderer::drawGlyphs (juce::Span<const uint16_t> glyphs, juce::Span<con
     if (s.inBase) { byJuce(); return; }
     if (s.bounds.isEmpty() || (s.fill.isColour() && s.fill.colour.isTransparent())) return;
     const auto face = s.font.getTypefacePtr();
-    if (face == nullptr || face->getColourGlyphFormats() != 0 || ! canInk (s.fill)) { withBase (byJuce); return; }
+    if (face == nullptr || face->getColourGlyphFormats() != 0 || ! canInk (s.fill, s.xf)) { withBase (byJuce); return; }
     const float height = s.font.getHeightInPoints(), width = height * s.font.getHorizontalScale();
     const auto toPixels = t.followedBy (s.xf);
     const bool flat = straight (toPixels);

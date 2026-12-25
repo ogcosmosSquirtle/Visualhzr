@@ -120,12 +120,38 @@ static std::optional<Theme> readThemeFile (const juce::File& file)
     return t;
 }
 
+static bool isFactoryName (const juce::String& name)
+{
+    const auto& all = Theme::factoryPresets();
+    return std::any_of (all.begin(), all.end(), [&name] (const Theme& f) { return f.name.equalsIgnoreCase (name); });
+}
+
+/** A theme is chosen, replaced and deleted by its name, so no two have the same one: of files copied into the folder by
+    hand (one called like a factory theme, two copies of the same) the later ones are shown as "Name 2", "Name 3"... */
+std::vector<ThemeManager::Stored> ThemeManager::stored() const
+{
+    auto files = getThemesFolder().findChildFiles (juce::File::findFiles, false, "*.json");
+    std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
+    std::vector<Stored> all;
+    for (const auto& f : files)
+        if (auto t = readThemeFile (f)) all.push_back ({ f, *t });
+
+    auto taken = [&all] (const juce::String& name, const Stored& but)
+    {
+        return isFactoryName (name) || std::any_of (all.begin(), all.end(), [&] (const Stored& s) { return &s != &but && s.theme.name.equalsIgnoreCase (name); });
+    };
+    for (auto s = all.rbegin(); s != all.rend(); ++s)
+    {
+        const auto its = s->theme.name;
+        for (int i = 2; taken (s->theme.name, *s); ++i) s->theme.name = its.substring (0, 44).trimEnd() + " " + juce::String (i);
+    }
+    return all;
+}
+
 std::vector<Theme> ThemeManager::getUserThemes() const
 {
     std::vector<Theme> result;
-    for (const auto& f : getThemesFolder().findChildFiles (juce::File::findFiles, false, "*.json"))
-        if (auto t = readThemeFile (f))
-            result.push_back (*t);
+    for (auto& s : stored()) result.push_back (s.theme);
     std::sort (result.begin(), result.end(), [] (const Theme& a, const Theme& b) { return a.name.compareIgnoreCase (b.name) < 0; });
     return result;
 }
@@ -137,21 +163,12 @@ std::vector<Theme> ThemeManager::getAllThemes() const
     return all;
 }
 
-static bool isFactoryName (const juce::String& name)
-{
-    const auto& all = Theme::factoryPresets();
-    return std::any_of (all.begin(), all.end(), [&name] (const Theme& f) { return f.name.equalsIgnoreCase (name); });
-}
-
 juce::File ThemeManager::fileFor (const juce::String& name) const
 {
+    for (const auto& s : stored())
+        if (s.theme.name.equalsIgnoreCase (name)) return s.file;            // (whatever the file itself is called)
     const auto usual = getThemesFolder().getChildFile (sanitiseFileName (name) + ".json");
-    if (! usual.existsAsFile())
-        // a theme file copied into the folder by hand can have any file name
-        for (const auto& f : getThemesFolder().findChildFiles (juce::File::findFiles, false, "*.json"))
-            if (const auto t = readThemeFile (f); t && t->name.equalsIgnoreCase (name))
-                return f;
-    return usual;
+    return usual.existsAsFile() ? usual.getNonexistentSibling() : usual;     // another theme's, or one that cannot be read
 }
 
 bool ThemeManager::hasUserTheme (const juce::String& name) const   { return fileFor (name).existsAsFile(); }

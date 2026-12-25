@@ -67,12 +67,11 @@ juce::Image VUDisplay::renderFace (juce::Rectangle<float> area, const juce::Stri
 {
     const float scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
 
-    auto img = suite::draw::cacheImage (*this, juce::Image::ARGB, juce::roundToInt (area.getWidth() * scale),
-                                        juce::roundToInt (area.getHeight() * scale), true);
-    juce::Graphics g (img);
-    g.addTransform (juce::AffineTransform::scale (scale));
-    drawFace (g, area.withZeroOrigin(), label);
-    return img;
+    return suite::draw::painted (*this, juce::Image::ARGB, juce::roundToInt (area.getWidth() * scale), juce::roundToInt (area.getHeight() * scale), [&] (juce::Graphics& g)
+    {
+        g.addTransform (juce::AffineTransform::scale (scale));
+        drawFace (g, area.withZeroOrigin(), label);
+    });
 }
 
 void VUDisplay::drawFace (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& label)
@@ -662,7 +661,9 @@ suite::scene::Stage::Job ArtDisplay::makeJob()
     const auto wanted = byCard ? GraphicsCard::chosen() : juce::String();
     if (byCard != (card != nullptr) || wanted != cardWanted || j.kind != cardKind)
     {
-        if (byCard != (card != nullptr) || wanted != cardWanted) card = byCard ? std::make_shared<suite::gpu::SceneRenderer> (wanted) : nullptr;
+        // (one that gave up on another scene - out of memory, a driver that was reset - is asked again)
+        const bool gaveUp = card != nullptr && card->status().state == suite::gpu::SceneRenderer::Status::State::unavailable;
+        if (byCard != (card != nullptr) || wanted != cardWanted || gaveUp) card = byCard ? std::make_shared<suite::gpu::SceneRenderer> (wanted) : nullptr;
         cardWanted = wanted; cardKind = j.kind;
         cardSince = juce::Time::getMillisecondCounterHiRes();
     }

@@ -35,6 +35,11 @@ bool paintedByCard (const juce::Component& c);
     the platform's fastest kind everywhere else. */
 juce::Image cacheImage (const juce::Component& c, juce::Image::PixelFormat, int width, int height, bool clear);
 
+/** What is drawn once and shown many times (materials, bezels, the body of a window): drawn by the processor with our
+    own renderer, then handed over in the format the window of `c` takes, so that a card receives it once - drawn by
+    the card itself, every texture went to it again for every surface. */
+juce::Image painted (const juce::Component& c, juce::Image::PixelFormat, int width, int height, const std::function<void (juce::Graphics&)>& paint);
+
 /** Contrast of two opaque colours: 1 (the same) .. 21 (black on white), the web guidelines' formula. */
 float contrast (juce::Colour a, juce::Colour b) noexcept;
 

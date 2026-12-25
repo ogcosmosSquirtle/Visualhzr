@@ -164,7 +164,7 @@ private:
     double heavySinceMs = 0.0;
     int scenePictures = 0, sceneOf = -1;             // pictures since this scene, at this size, began
     juce::Point<int> sceneSize;
-    juce::Point<int> scenePicture;                   // the size it was last asked for (pixels)
+    bool sceneFits = false;                          // enough of the page is free to show it
     bool sceneActive() const;
     std::vector<juce::Line<float>> guides;      // snapping guides while dragging
     bool saving = false;

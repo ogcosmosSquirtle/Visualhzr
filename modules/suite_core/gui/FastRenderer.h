@@ -6,7 +6,7 @@ namespace suite::draw
 /** A software renderer for the pictures and the windows that the processor paints, several times faster than JUCE's
     and with the same result to the eye: shapes, lines, text, plain colours and gradients, and pictures laid down
     straight or stretched are done by plain loops of our own, through any clip made of rectangles and shapes.
-    What is rare (turned pictures, tiles, layers, clips made of a picture) goes to JUCE's renderer, underneath.
+    What is rare (turned pictures, stretched tiles, layers, clips made of a picture) goes to JUCE's renderer, underneath.
 
     `anyThread`: never touches what JUCE shares between renderers without a lock (its glyph cache), so that a
     picture can be drawn on a thread of its own. */

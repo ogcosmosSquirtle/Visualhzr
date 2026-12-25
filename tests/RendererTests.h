@@ -35,6 +35,8 @@ struct RendererTests
                 if (i % 5 == 4)
                     g.setGradientFill (r.nextBool() ? juce::ColourGradient (colour(), rnd (0, 250), rnd (0, 150), colour(), rnd (0, 280), rnd (0, 180), r.nextBool())
                                                     : juce::ColourGradient::vertical (colour(), 0.0f, colour(), 180.0f));
+                if (which >= 48 && i % 3 != 2)          // the textures of the windows and displays: a picture repeated
+                    g.setTiledImageFill (r.nextBool() ? glass : picture, r.nextInt (90) - 40, r.nextInt (60) - 30, r.nextBool() ? 1.0f : rnd (0.1f, 1.0f));
                 juce::Path p;
                 switch ((kind + i) % 9)
                 {
@@ -60,7 +62,7 @@ struct RendererTests
         double worstOfAll = 0;
         for (auto format : { juce::Image::RGB, juce::Image::ARGB })
             for (bool anyThread : { false, true })
-                for (int which = 0; which < 48; ++which)
+                for (int which = 0; which < 72; ++which)
                 {
                     juce::Image a (format, 287, 191, true, juce::SoftwareImageType()), b (format, 287, 191, true, juce::SoftwareImageType());
                     for (auto* im : { &a, &b })
@@ -89,6 +91,6 @@ struct RendererTests
                             }
                     }
                 }
-        std::printf ("renderer: 192 drawings against JUCE's, at worst %.2f levels apart on average%s\n", worstOfAll, ok ? "" : " - NOT ok");
+        std::printf ("renderer: 288 drawings against JUCE's, at worst %.2f levels apart on average%s\n", worstOfAll, ok ? "" : " - NOT ok");
     }
 };

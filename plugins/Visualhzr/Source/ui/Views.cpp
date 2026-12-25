@@ -119,20 +119,26 @@ void Display::rebuildBackdrop()
     const int w = juce::jmax (1, juce::roundToInt ((float) getWidth() * backdropScale));
     const int h = juce::jmax (1, juce::roundToInt ((float) getHeight() * backdropScale));
 
-    backdrop = suite::draw::cacheImage (*this, juce::Image::ARGB, w, h, true);
+    backdrop = suite::draw::painted (*this, juce::Image::ARGB, w, h, [&] (juce::Graphics& g)
     {
-        juce::Graphics g (backdrop);
         g.addTransform (juce::AffineTransform::scale (backdropScale));
         inner = suite::draw::screen (g, getLocalBounds().toFloat().reduced (1.0f), t);
-    }
-    overlay = overlayInPicture() ? juce::Image (juce::Image::ARGB, w, h, true, juce::SoftwareImageType())
-                                 : suite::draw::cacheImage (*this, juce::Image::ARGB, w, h, true);
+    });
+    auto drawOverlay = [&] (juce::Graphics& g)
     {
-        juce::Graphics g (overlay);
         g.addTransform (juce::AffineTransform::scale (backdropScale));
         g.reduceClipRegion (suite::draw::shape (inner, t));
         suite::draw::screenOverlay (g, inner, t);
+    };
+    if (overlayInPicture())             // the scene's own thread lays it over the picture: ordinary memory
+    {
+        overlay = juce::Image (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
+        suite::draw::FastRenderer renderer (overlay, false);
+        juce::Graphics g (renderer);
+        drawOverlay (g);
     }
+    else
+        overlay = suite::draw::painted (*this, juce::Image::ARGB, w, h, drawOverlay);
 }
 
 void Display::paint (juce::Graphics& g)

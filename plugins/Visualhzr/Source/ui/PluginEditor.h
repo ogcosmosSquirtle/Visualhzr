@@ -74,6 +74,7 @@ private:
     bool updateSplash (double nowMs);           // true while the content is not built yet
 
     juce::Image chassisCache;
+    juce::RectangleList<int> chassisMade;           // the parts of it that were needed when it was made
     juce::VBlankAttachment vblank;
     uint32_t frameIndex = 0;
     suite::draw::FramePacer pacer;

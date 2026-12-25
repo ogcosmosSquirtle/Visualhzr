@@ -253,7 +253,60 @@ static void legibility (bool table)
     }
 }
 
-/** Theme files: a theme the user made is never lost, the same file is always the same theme, failures are reported. */
+/** Night Drive as the processor draws it: a car we pass leaves by the edge of the glass, bit by bit.  (It vanished whole at
+    a metre and a half, in wide windows still in the middle of its lane: it looked as if we had gone through it.) */
+static void passing()
+{
+    using namespace suite;
+    juce::ScopedJuceInitialiser_GUI gui;
+    juce::SharedResourcePointer<Fonts> fonts;
+    Theme theme;
+    for (auto& t : Theme::factoryPresets()) if (t.name == "Night Drive") theme = t;
+    for (auto size : { juce::Point<int> (940, 150), juce::Point<int> (640, 420), juce::Point<int> (300, 560) })
+        for (int seed : { 3, 2 })               // a car, a lorry
+        {
+            auto picture = [&] (bool withCar, float z)
+            {
+                scene::State st;
+                st.rng.setSeed (1);
+                scene::Input in;
+                in.silent = true; in.seconds = 50.0;
+                if (withCar)
+                {
+                    scene::State::Car c;
+                    c.lane = st.myLane + 1; c.x = st.camX + 3.6f; c.z = z; c.seed = seed; c.v = c.want = st.speed;
+                    st.cars.push_back (c);
+                }
+                juce::Image img (juce::Image::RGB, size.x, size.y, true, juce::SoftwareImageType());
+                scene::Canvas canvas (img);
+                scene::paint (canvas.g, img.getBounds().toFloat(), theme, in, st, theme.artKind(), false);
+                return img;
+            };
+            const auto road = picture (false, 0.0f);
+            const juce::Image::BitmapData r (road, juce::Image::BitmapData::readOnly);
+            double before = 0.0, most = 0.0, drop = 0.0;
+            for (float z = 16.0f; z > -13.0f; z -= 0.2f)
+            {
+                const auto img = picture (true, z);
+                const juce::Image::BitmapData p (img, juce::Image::BitmapData::readOnly);
+                int n = 0;
+                for (int y = 0; y < p.height; ++y)
+                    for (int x = 0; x < p.width; ++x)
+                    {
+                        const auto a = p.getPixelColour (x, y), b = r.getPixelColour (x, y);
+                        if (std::abs (a.getRed() - b.getRed()) + std::abs (a.getGreen() - b.getGreen()) + std::abs (a.getBlue() - b.getBlue()) > 24) ++n;
+                    }
+                most = juce::jmax (most, (double) n);
+                drop = juce::jmax (drop, before - n);
+                before = n;
+            }
+            const double share = most > 0.0 ? drop / most : 1.0;
+            std::printf ("night drive %dx%d, %s: at most %.0f points, the largest loss in 20 cm is %.0f %% of it, %.0f left at the end\n", size.x, size.y, seed == 2 ? "a lorry" : "a car", most, 100.0 * share, before);
+            check ("night drive: a car we pass leaves bit by bit (a third at once, at most)", juce::jmax (0.34, share), 0.34, 0.0001);
+            check ("night drive: and leaves altogether", before, 0.0, 0.0);
+        }
+}
+
 /** Night Drive: nobody drives through anybody, whatever the music does and however unevenly the pictures come. */
 static void traffic()
 {
@@ -328,6 +381,7 @@ static void traffic()
     check ("night drive: it still cuts through the traffic (8 lane changes a minute or more)", juce::jmin (8.0, laneChanges / (driven / 60.0)), 8.0, 0.0);
 }
 
+/** Theme files: a theme the user made is never lost, the same file is always the same theme, failures are reported. */
 static void themeFiles()
 {
     using suite::Theme;
@@ -399,6 +453,19 @@ static void themeFiles()
 
         yes ("delete one: only that one", m.deleteUserTheme ("AC/DC").wasOk() && ! m.hasUserTheme ("AC/DC") && m.getUserThemes().size() == 7);
         yes ("delete one that is not there: said", m.deleteUserTheme ("Nobody").failed());
+
+        // files copied into the folder by hand: one called like a factory theme, two with the same name inside
+        const auto kept = m.getThemesFolder();
+        kept.getChildFile ("from a friend.json").replaceWithText (variation (base, 0.71f).toJson());
+        kept.getChildFile ("twin a.json").replaceWithText (variation ("Twin", 0.72f).toJson());
+        kept.getChildFile ("twin b.json").replaceWithText (variation ("Twin", 0.73f).toJson());
+        std::map<juce::String, int> all;
+        for (auto& t : m.getAllThemes()) ++all[t.name];
+        yes ("copied in by hand: every theme in the list has a name of its own", (int) all.size() == (int) m.getAllThemes().size()
+             && juce::approximatelyEqual (glowOf (m, base + " 2"), 0.71f) && juce::approximatelyEqual (glowOf (m, "Twin"), 0.72f) && juce::approximatelyEqual (glowOf (m, "Twin 2"), 0.73f));
+        yes ("the factory theme's name is not one of theirs", ! m.hasUserTheme (base) && m.deleteUserTheme (base).failed());
+        yes ("delete one twin: the other stays", m.deleteUserTheme ("Twin 2").wasOk() && juce::approximatelyEqual (glowOf (m, "Twin"), 0.72f) && ! m.hasUserTheme ("Twin 2")
+             && kept.getChildFile ("twin a.json").existsAsFile() && ! kept.getChildFile ("twin b.json").existsAsFile());
         yes ("export where it cannot be written: said", m.exportTheme (mine, folder.getChildFile ("notes.json").getChildFile ("x.json")).failed());
     }
     {
@@ -494,6 +561,106 @@ static void picturesBehindTheWindow()
     if (! ok || empty.load()) ++failures;
 }
 
+/** Tower Boot, Hyperdrive and Fighter Jet one after the other by the same renderer, as when the theme changes: each a whole
+    picture, and what they show is the sound of this moment. */
+static void lightGpuWorlds()
+{
+    using namespace suite;
+    using S = gpu::SceneRenderer::Status::State;
+    auto expect = [] (const char* what, bool ok) { std::printf ("%-52s %s\n", what, ok ? "ok" : "FAILED"); if (! ok) ++failures; };
+   #if JUCE_MAC
+    constexpr double patience = 60000.0;
+   #else
+    constexpr double patience = 90000.0;
+   #endif
+    gpu::SceneRenderer::allowSoftware = true;
+    gpu::SceneRenderer card;
+    auto previous = gpu::World::road;
+    for (auto* name : { "Tower Boot", "Hyperdrive", "Fighter Jet" })
+    {
+        Theme theme;
+        for (auto& t : Theme::factoryPresets()) if (t.name == name) theme = t;
+        const int kind = theme.artKind();
+        const auto world = scene::worldOf (kind);
+        if (! world) { expect (name, false); continue; }
+        constexpr int w = 480, h = 320;
+        const juce::Rectangle<float> area (0.0f, 0.0f, (float) w, (float) h);
+        scene::State scene_;
+        scene::Input now;
+        juce::Image small (juce::Image::RGB, w / 8, h / 8, true, juce::SoftwareImageType());
+        now.silent = false; now.level = now.low = now.mid = now.high = 0.6f; now.bands.fill (0.6f);
+        for (int i = 0; i < 240; ++i)
+        {
+            now.seconds += 1.0 / 60.0;
+            juce::Graphics g (small);
+            g.addTransform (juce::AffineTransform::scale (0.125f));
+            scene::paint (g, area, theme, now, scene_, kind, false);
+        }
+        // the same place twice: the lower bands loud, then the upper ones
+        juce::Image pictures[2];
+        for (int k = 0; k < 2; ++k)
+        {
+            for (size_t b = 0; b < now.bands.size(); ++b) now.bands[b] = (b < 12) == (k == 0) ? 0.9f : 0.0f;
+            const auto before = card.latest (*world);
+            card.submit (scene::worldFrame (kind, area, theme, now, scene_, w, h));
+            const auto until = juce::Time::getMillisecondCounterHiRes() + patience;
+            while (juce::Time::getMillisecondCounterHiRes() < until && card.status().state != S::unavailable
+                    && (card.latest (*world).isNull() || card.latest (*world) == before)) juce::Thread::sleep (5);
+            pictures[k] = card.latest (*world);
+        }
+        std::printf ("%s: %s\n", name, gpu::SceneRenderer::report().toRawUTF8());
+        const auto s = card.status();
+        // no card and no stand-in at all: it says so, and there is nothing to look at.  (A card that refuses a scene has a name.)
+        if (s.state == S::unavailable && s.card.isEmpty()) { expect ("no graphics card here: it says why", s.why.isNotEmpty()); return; }
+       #if JUCE_MAC
+        // too slow is not broken: said out loud, so that nobody takes this for a picture that was looked at
+        if (s.state == S::starting) { std::printf ("NOT CHECKED: this computer has no graphics card and its stand-in did not finish in time\n"); return; }
+       #endif
+        expect ("both pictures, the size asked for", pictures[0].getWidth() == w && pictures[1].getHeight() == h && card.status().state == S::running);
+        expect ("nothing left of the world before", card.latest (previous).isNull());
+        previous = *world;
+        if (pictures[0].isNull() || pictures[1].isNull()) continue;
+        double light[2] {}, ink = 0.0;
+        for (int k = 0; k < 2; ++k)
+            for (int y = 0; y < h; y += 2)
+                for (int x = 0; x < w; x += 2)
+                {
+                    const auto c = pictures[k].getPixelAt (x, y);
+                    if (c.getAlpha() != 255) ink = -1e9;
+                    light[k] += c.getBrightness() / (double) (w * h / 4);
+                    ink += std::abs (c.getBrightness() - pictures[0].getPixelAt (w - 1 - x, y).getBrightness()) / (double) (w * h / 2);
+                }
+        std::printf ("light %.3f / %.3f, uneven %.3f\n", light[0], light[1], ink);
+        expect ("opaque, neither black nor burnt, not flat", light[0] > 0.04 && light[0] < 0.75 && light[1] > 0.04 && light[1] < 0.75 && ink > 0.02);
+        // where the change shows: the bass stands in the middle (towers), low on the slopes (Hyperdrive), on the left of the
+        // cockpit's own little spectrum (Fighter Jet)
+        auto glow = [&] (int k, juce::Rectangle<float> part_)
+        {
+            double sum = 0.0; int n = 0;
+            const auto r = part_.toNearestInt();
+            for (int y = r.getY(); y < r.getBottom(); ++y)
+                for (int x = r.getX(); x < r.getRight(); ++x) { sum += pictures[k].getPixelAt (juce::jlimit (0, w - 1, x), juce::jlimit (0, h - 1, y)).getBrightness(); ++n; }
+            return sum / juce::jmax (1, n);
+        };
+        if (*world == gpu::World::fighter)
+        {
+            const auto screen = scene::fighterSpectrum (area);
+            const auto left = screen.withWidth (screen.getWidth() * 0.46f), right = screen.withLeft (screen.getX() + screen.getWidth() * 0.54f);
+            std::printf ("bass: %.3f | %.3f   highs: %.3f | %.3f\n", glow (0, left), glow (0, right), glow (1, left), glow (1, right));
+            expect ("the cockpit's spectrum shows the bands", glow (0, left) > 2.0 * glow (0, right) && glow (1, right) > 2.0 * glow (1, left));
+        }
+        else
+        {
+            double change = 0.0;
+            for (int y = 0; y < h; y += 2)
+                for (int x = 0; x < w; x += 2)
+                    change += std::abs (pictures[0].getPixelAt (x, y).getBrightness() - pictures[1].getPixelAt (x, y).getBrightness()) / (double) (w * h / 4);
+            std::printf ("change %.3f\n", change);
+            expect ("other bands, other lights", change > 0.02);
+        }
+    }
+}
+
 static void gpuWorlds()
 {
     using namespace suite;
@@ -514,10 +681,12 @@ static void gpuWorlds()
     car.x = st.camX; car.z = 9.0f; car.seed = 3; car.brake = 1.0f;
     st.cars.push_back (car);
 
+    // the light worlds first: Apple's stand-in stays busy with the road for minutes, and looked at none of them
+    lightGpuWorlds();
+
     // closed, or another card chosen, while the driver is still busy: the window never waits for it
-    // (first of all: a driver is slow over the scene the first time only)
+    // (before the road is drawn: a driver is slow over a scene the first time only)
     gpu::SceneRenderer::allowSoftware = true;
-    bool finished = false;          // (the stand-in, if there is one, is quick enough to be asked for the other worlds too)
     {
         double longest = 0.0;
        #if JUCE_MAC
@@ -583,90 +752,6 @@ static void gpuWorlds()
         expect ("opaque", opaque);
         expect ("a dark sky", sky > 0.01f && sky < 0.45f);
         expect ("the brake lights where they belong", redBelow > 20 / (part * part) && redAbove < 5);
-        finished = true;
-    }
-    // the other worlds, one after the other by the same renderer, as when the theme changes: each a whole picture, and what
-    // they show is the sound of this moment
-    if (finished)
-    {
-        gpu::SceneRenderer::allowSoftware = true;
-        gpu::SceneRenderer card;
-        auto previous = gpu::World::road;
-        for (auto* name : { "Tower Boot", "Hyperdrive", "Fighter Jet" })
-        {
-            for (auto& t : Theme::factoryPresets()) if (t.name == name) theme = t;
-            const int kind = theme.artKind();
-            const auto world = scene::worldOf (kind);
-            if (! world) { expect (name, false); continue; }
-            constexpr int w = 480, h = 320;
-            const juce::Rectangle<float> area (0.0f, 0.0f, (float) w, (float) h);
-            scene::State scene_;
-            scene::Input now;
-            juce::Image small (juce::Image::RGB, w / 8, h / 8, true, juce::SoftwareImageType());
-            now.silent = false; now.level = now.low = now.mid = now.high = 0.6f; now.bands.fill (0.6f);
-            for (int i = 0; i < 240; ++i)
-            {
-                now.seconds += 1.0 / 60.0;
-                juce::Graphics g (small);
-                g.addTransform (juce::AffineTransform::scale (0.125f));
-                scene::paint (g, area, theme, now, scene_, kind, false);
-            }
-            // the same place twice: the lower bands loud, then the upper ones
-            juce::Image pictures[2];
-            for (int k = 0; k < 2; ++k)
-            {
-                for (size_t b = 0; b < now.bands.size(); ++b) now.bands[b] = (b < 12) == (k == 0) ? 0.9f : 0.0f;
-                const auto before = card.latest (*world);
-                card.submit (scene::worldFrame (kind, area, theme, now, scene_, w, h));
-                const auto until = juce::Time::getMillisecondCounterHiRes() + 90000.0;
-                while (juce::Time::getMillisecondCounterHiRes() < until && card.status().state != S::unavailable
-                        && (card.latest (*world).isNull() || card.latest (*world) == before)) juce::Thread::sleep (5);
-                pictures[k] = card.latest (*world);
-            }
-            std::printf ("%s: %s\n", name, gpu::SceneRenderer::report().toRawUTF8());
-            expect ("both pictures, the size asked for", pictures[0].getWidth() == w && pictures[1].getHeight() == h && card.status().state == S::running);
-            expect ("nothing left of the world before", card.latest (previous).isNull());
-            previous = *world;
-            if (pictures[0].isNull() || pictures[1].isNull()) continue;
-            double light[2] {}, ink = 0.0;
-            for (int k = 0; k < 2; ++k)
-                for (int y = 0; y < h; y += 2)
-                    for (int x = 0; x < w; x += 2)
-                    {
-                        const auto c = pictures[k].getPixelAt (x, y);
-                        if (c.getAlpha() != 255) ink = -1e9;
-                        light[k] += c.getBrightness() / (double) (w * h / 4);
-                        ink += std::abs (c.getBrightness() - pictures[0].getPixelAt (w - 1 - x, y).getBrightness()) / (double) (w * h / 2);
-                    }
-            std::printf ("light %.3f / %.3f, uneven %.3f\n", light[0], light[1], ink);
-            expect ("opaque, neither black nor burnt, not flat", light[0] > 0.04 && light[0] < 0.75 && light[1] > 0.04 && light[1] < 0.75 && ink > 0.02);
-            // where the change shows: the bass stands in the middle (towers), low on the slopes (Hyperdrive), on the left of the
-            // cockpit's own little spectrum (Fighter Jet)
-            auto glow = [&] (int k, juce::Rectangle<float> part_)
-            {
-                double sum = 0.0; int n = 0;
-                const auto r = part_.toNearestInt();
-                for (int y = r.getY(); y < r.getBottom(); ++y)
-                    for (int x = r.getX(); x < r.getRight(); ++x) { sum += pictures[k].getPixelAt (juce::jlimit (0, w - 1, x), juce::jlimit (0, h - 1, y)).getBrightness(); ++n; }
-                return sum / juce::jmax (1, n);
-            };
-            if (*world == gpu::World::fighter)
-            {
-                const auto screen = scene::fighterSpectrum (area);
-                const auto left = screen.withWidth (screen.getWidth() * 0.46f), right = screen.withLeft (screen.getX() + screen.getWidth() * 0.54f);
-                std::printf ("bass: %.3f | %.3f   highs: %.3f | %.3f\n", glow (0, left), glow (0, right), glow (1, left), glow (1, right));
-                expect ("the cockpit's spectrum shows the bands", glow (0, left) > 2.0 * glow (0, right) && glow (1, right) > 2.0 * glow (1, left));
-            }
-            else
-            {
-                double change = 0.0;
-                for (int y = 0; y < h; y += 2)
-                    for (int x = 0; x < w; x += 2)
-                        change += std::abs (pictures[0].getPixelAt (x, y).getBrightness() - pictures[1].getPixelAt (x, y).getBrightness()) / (double) (w * h / 4);
-                std::printf ("change %.3f\n", change);
-                expect ("other bands, other lights", change > 0.02);
-            }
-        }
     }
     // a card that is no longer there (another computer, an external one unplugged): the first one is used instead
     // (on a Mac the system decides and the name is not looked at)
@@ -735,7 +820,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--legibility") { legibility (true); return 0; }
     if (argc > 1 && juce::String (argv[1]) == "--renderer") { bool ok = true; RendererTests::run (ok, argc > 2 ? juce::String (argv[2]).getDoubleValue() : 1.0); return ok ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--figures") { figuresAndUnits(); dashboardFigures(); return failures == 0 ? 0 : 1; }
-    if (argc > 1 && juce::String (argv[1]) == "--traffic") { traffic(); return failures == 0 ? 0 : 1; }
+    if (argc > 1 && juce::String (argv[1]) == "--traffic") { traffic(); passing(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--rhythm") { framePacing(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--threads") { picturesBehindTheWindow(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--gpu") { gpuWorlds(); return failures == 0 ? 0 : 1; }
@@ -1335,6 +1420,7 @@ int main (int argc, char** argv)
     figuresAndUnits();
     dashboardFigures();
     traffic();
+    passing();
     framePacing();
     picturesBehindTheWindow();
     gpuWorlds();

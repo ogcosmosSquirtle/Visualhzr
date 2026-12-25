@@ -253,11 +253,18 @@ void VisualhzrEditor::layoutOverlay()
 //==============================================================================
 void VisualhzrEditor::paint (juce::Graphics& g)
 {
-    if (! chassisCache.isValid() || chassisCache.getWidth() != getWidth() || chassisCache.getHeight() != getHeight())
+    // only what is not behind the page: with a theme that is chosen, or a window that is resized, this is made again
+    juce::RectangleList<int> shows (getLocalBounds());
+    if (workspace.isVisible() && workspace.isOpaque()) shows.subtract (workspace.getBounds());
+    const bool there = std::all_of (shows.begin(), shows.end(), [this] (const juce::Rectangle<int>& r) { return chassisMade.containsRectangle (r); });
+    if (! chassisCache.isValid() || chassisCache.getWidth() != getWidth() || chassisCache.getHeight() != getHeight() || ! there)
     {
-        chassisCache = juce::Image (juce::Image::RGB, juce::jmax (1, getWidth()), juce::jmax (1, getHeight()), false);
-        juce::Graphics cg (chassisCache);
-        suite::draw::chassis (cg, getLocalBounds().toFloat(), theme());
+        chassisMade = shows;
+        chassisCache = suite::draw::painted (*this, juce::Image::RGB, getWidth(), getHeight(), [&] (juce::Graphics& cg)
+        {
+            cg.reduceClipRegion (shows);
+            suite::draw::chassis (cg, getLocalBounds().toFloat(), theme());
+        });
     }
     g.drawImageAt (chassisCache, 0, 0);
 }

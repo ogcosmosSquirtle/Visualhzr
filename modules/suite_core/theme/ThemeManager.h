@@ -83,6 +83,8 @@ private:
     void writeCurrentToDisk();
     void reloadFromDiskIfChanged();
     juce::File getCurrentThemeFile() const;
+    struct Stored { juce::File file; Theme theme; };
+    std::vector<Stored> stored() const;                           // the user's themes and their files, every name different
     juce::File fileFor (const juce::String& themeName) const;     // the one it is in, or the one it would be saved to
     static juce::String sanitiseFileName (const juce::String&);
 

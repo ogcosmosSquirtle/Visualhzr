@@ -1646,7 +1646,7 @@ private:
             if (auto* vp = selectorViewport())
                 for (auto* c : vp->getViewedComponent()->getChildren())
                     if (auto* tip = dynamic_cast<juce::SettableTooltipClient*> (c))
-                        if (tip->getTooltip().startsWith ("Click to load this theme")) out.push_back (c);
+                        if (tip->getTooltip().startsWith ("Load \"")) out.push_back (c);
             return out;
         };
         auto event = [] (juce::Component* c)
@@ -1713,13 +1713,24 @@ private:
                 auto* c = all[(size_t) (selectorStep * 3 + 2) % all.size()];
                 selectorViewport()->setViewPosition (0, juce::jmax (0, c->getY() - 120));
                 ++selectorStep;
+                const auto before = juce::SharedResourcePointer<suite::ThemeManager>()->current().name;
                 c->mouseUp (event (c));
+                if (juce::SharedResourcePointer<suite::ThemeManager>()->current().name != before) ++selectorChosen;
             };
             selectorTimer = std::make_unique<LambdaTimer> (pick);
             pick();
             selectorTimer->startTimer (800);
         });
-        at (16.2, [this, phase] { selectorTimer.reset(); phase ({}); quit(); });
+        at (16.2, [this, phase, cards]
+        {
+            selectorTimer.reset();
+            phase ({});
+            // (a test that finds no theme to choose measures nothing: it once passed like that)
+            const bool ok = cards().size() >= suite::Theme::factoryPresets().size() && selectorChosen == 5;
+            std::printf ("selector-test: %d themes in the list, %d of 5 chosen: %s\n", (int) cards().size(), selectorChosen, ok ? "ok" : "FAILED");
+            std::fflush (stdout);
+            quit();
+        });
     }
 
     juce::Viewport* selectorViewport()
@@ -1734,7 +1745,7 @@ private:
     juce::String selectorPhase;
     double selectorLast = 0.0;
     std::vector<double> selectorGaps;
-    int selectorStep = 0;
+    int selectorStep = 0, selectorChosen = 0;
     std::unique_ptr<LambdaTimer> selectorTimer;
 
     std::unique_ptr<FrameDriver> frameDriver;

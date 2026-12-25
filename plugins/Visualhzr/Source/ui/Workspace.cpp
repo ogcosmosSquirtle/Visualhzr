@@ -646,36 +646,46 @@ void Workspace::resized()
 
 void Workspace::paint (juce::Graphics& g)
 {
-    if (! backdrop.isValid() || backdrop.getWidth() < getWidth())
-    {
-        const auto& t = theme();
-        backdrop = juce::Image (juce::Image::RGB, juce::jmax (1, getWidth()), juce::jmax (1, getHeight()), false);
-        juce::Graphics bg (backdrop);
-        suite::draw::chassis (bg, getLocalBounds().toFloat(), t);
-        if (t.backdrop == 1)
-            suite::draw::towers (bg, getLocalBounds().toFloat(), t);
-        else if (t.backdrop == 3)
-            suite::draw::cockpit (bg, getLocalBounds().toFloat(), t);
-        else if (t.backdrop == 0 && t.hud)
-        {
-            // faint HUD crosses: a technical grid that also helps aligning panels
-            bg.setColour (t[Role::labelDim].withAlpha (0.12f));
-            for (int y = 24; y < getHeight(); y += 48)
-                for (int x = 24; x < getWidth(); x += 48)
-                {
-                    bg.fillRect ((float) x - 2.0f, (float) y, 5.0f, 1.0f);
-                    bg.fillRect ((float) x, (float) y - 2.0f, 1.0f, 5.0f);
-                }
-        }
-    }
     // the latest picture of the theme's scene (drawn and veiled on its own thread), only where it shows: JUCE
-    // clips away the opaque panels.  It covers the backdrop, which is then not drawn at all
+    // clips away the opaque panels.  It covers the backdrop, which is then not even made
     int kind = -1;
     juce::Image sceneImg;
     if (sceneActive() && stage != nullptr) sceneImg = stage->latest (&kind);
     if (kind != theme().scene) sceneImg = {};                           // another theme: its first picture is on its way
-    if (! sceneImg.isValid() || sceneImg.getBounds().getBottomRight() != scenePicture)
+    if (! sceneImg.isValid() && sceneActive() && sceneFits)
+    {
+        // for a moment, between two themes: not worth all of the backdrop
+        const auto base = theme()[Role::chassis];
+        g.setGradientFill (juce::ColourGradient::vertical (base.brighter (0.05f), 0.0f, base.darker (0.15f), (float) getHeight()));
+        g.fillAll();
+    }
+    else if (! sceneImg.isValid())
+    {
+        if (! backdrop.isValid() || backdrop.getWidth() < getWidth())
+        {
+            const auto& t = theme();
+            backdrop = suite::draw::painted (*this, juce::Image::RGB, getWidth(), getHeight(), [&] (juce::Graphics& bg)
+            {
+                suite::draw::chassis (bg, getLocalBounds().toFloat(), t);
+                if (t.backdrop == 1)
+                    suite::draw::towers (bg, getLocalBounds().toFloat(), t);
+                else if (t.backdrop == 3)
+                    suite::draw::cockpit (bg, getLocalBounds().toFloat(), t);
+                else if (t.backdrop == 0 && t.hud)
+                {
+                    // faint HUD crosses: a technical grid that also helps aligning panels
+                    bg.setColour (t[Role::labelDim].withAlpha (0.12f));
+                    for (int y = 24; y < getHeight(); y += 48)
+                        for (int x = 24; x < getWidth(); x += 48)
+                        {
+                            bg.fillRect ((float) x - 2.0f, (float) y, 5.0f, 1.0f);
+                            bg.fillRect ((float) x, (float) y - 2.0f, 1.0f, 5.0f);
+                        }
+                }
+            });
+        }
         g.drawImageAt (backdrop, 0, 0);
+    }
     if (sceneImg.isValid())                                             // (while resizing: the last picture, stretched)
     {
         suite::draw::blit (g, sceneImg, getLocalBounds().toFloat(), *this);
@@ -749,7 +759,8 @@ void Workspace::frame (bool fullRate)
     if (now - lastSceneMs < (half ? 25.0 : 8.0)) return;
     int64_t visible = 0;
     for (auto& r : gaps) visible += (int64_t) r.getWidth() * r.getHeight();
-    if ((double) visible < 0.1 * (double) getWidth() * (double) getHeight()) return;
+    sceneFits = (double) visible >= 0.1 * (double) getWidth() * (double) getHeight();
+    if (! sceneFits) return;
     lastSceneMs = now;
     if (suite::scene::needsSpectrum (theme().scene)) proc.analyzer.requestSpectrum();
     suite::scene::Stage::Job j;
@@ -772,7 +783,6 @@ void Workspace::frame (bool fullRate)
     j.shownWidth  = juce::roundToInt ((float) getWidth() * phys);
     j.shownHeight = juce::roundToInt ((float) getHeight() * phys);
    #endif
-    scenePicture = j.shownWidth > 0 ? juce::Point<int> (j.shownWidth, j.shownHeight) : juce::Point<int> (j.width, j.height);
     stage->post (std::move (j));
 }
 

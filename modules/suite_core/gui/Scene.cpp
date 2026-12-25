@@ -5762,18 +5762,109 @@ namespace
         {
             std::vector<const State::Car*> order;
             for (auto& c : st.cars) order.push_back (&c);
-            std::sort (order.begin(), order.end(), [] (auto* a, auto* b) { return a->z > b->z; });
+            // (and the lanes from the outside in: the long side of one we pass is behind whoever is between it and us)
+            auto away = [&] (const State::Car* c) { return std::abs (laneX (c->lane) - st.camX); };
+            std::sort (order.begin(), order.end(), [&] (auto* a, auto* b) { return a->lane != b->lane ? away (a) > away (b) : a->z > b->z; });
+            constexpr float level = 0.4f;           // what is nearer than this has left by the side of the glass
             for (auto* c : order)
             {
-                if (c->z < nearZ + 0.2f) continue;
                 const float z = c->z;
-                // fades in out of the haze, and out as it passes right next to us
-                const float k = juce::jlimit (0.0f, 1.0f, (170.0f - z) / 30.0f) * juce::jlimit (0.0f, 1.0f, (z - nearZ) / 2.5f);
-                const bool truck = c->seed % 5 == 2;
-                const float sc = f / z;
+                const bool truck = isLorry (*c);
+                const float end = z + carLength (*c);
+                if (end < level + 0.1f) continue;
+                {
+                    // off the glass altogether (the lean moves its edges a little)
+                    const float w = carHalf (*c) + 0.3f, near_ = juce::jmax (z, level), room = r.getWidth() * 0.06f + r.getHeight() * 0.1f;
+                    const float left = juce::jmin (P (c->x - w, 0.0f, near_).x, P (c->x - w, 0.0f, end).x), right = juce::jmax (P (c->x + w, 0.0f, near_).x, P (c->x + w, 0.0f, end).x);
+                    if (right < r.getX() - room || left > r.getRight() + room) continue;
+                }
                 const float lit = 0.6f + 0.4f * c->brake;
                 juce::Graphics::ScopedSaveState s (g);
-                g.setOpacity (k);
+
+                // the side we see of it: flat pieces, cut where they come level with us
+                struct Corner { float x, y, z; };
+                auto piece = [&] (std::initializer_list<Corner> corners)
+                {
+                    Path p;
+                    bool begun = false;
+                    auto add = [&] (float x, float y, float zz) { if (! std::exchange (begun, true)) p.startNewSubPath (P (x, y, zz)); else p.lineTo (P (x, y, zz)); };
+                    auto last = *(corners.end() - 1);
+                    for (auto q : corners)
+                    {
+                        if ((q.z < level) != (last.z < level))
+                        {
+                            const float k = (level - last.z) / (q.z - last.z);
+                            add (last.x + (q.x - last.x) * k, last.y + (q.y - last.y) * k, level);
+                        }
+                        if (q.z >= level) add (q.x, q.y, q.z);
+                        last = q;
+                    }
+                    if (begun) p.closeSubPath();
+                    return p;
+                };
+                const float us = st.camX < c->x ? -1.0f : 1.0f, half = truck ? 1.25f : 0.92f, sx = c->x + us * half;
+                const bool sideOn = (st.camX - sx) * us > 0.05f && z < 45.0f;
+                if (sideOn)
+                {
+                    const float mid = juce::jmax (1.0f, 0.5f * (z + end));
+                    g.setColour (Colour (0x90000000));
+                    g.fillPath (piece ({ { c->x - half - 0.2f, 0.0f, z }, { c->x + half + 0.2f, 0.0f, z }, { c->x + half + 0.2f, 0.0f, end }, { c->x - half - 0.2f, 0.0f, end } }));
+                    auto wheel = [&] (float at, float radius)
+                    {
+                        if (z + at - radius < level) return;
+                        Path p;
+                        for (int i = 0; i < 12; ++i)
+                        {
+                            const float a = juce::MathConstants<float>::twoPi * (float) i / 12.0f;
+                            const auto q = P (sx, radius + radius * std::sin (a), z + at + radius * std::cos (a));
+                            if (i == 0) p.startNewSubPath (q); else p.lineTo (q);
+                        }
+                        p.closeSubPath();
+                        g.setColour (Colour (0xff0d0d0f));
+                        g.fillPath (p);
+                    };
+                    if (truck)
+                    {
+                        const auto bodyC = fogged (Colour (0xffb9bcc0).darker (0.25f * hash (c->seed)), mid);
+                        g.setColour (Colour (0xff101114));
+                        g.fillPath (piece ({ { sx, 0.95f, z + 0.3f }, { sx, 0.95f, end - 0.2f }, { sx, 0.45f, end - 0.2f }, { sx, 0.45f, z + 0.3f } }));
+                        g.setColour (bodyC.darker (0.75f));
+                        g.fillPath (piece ({ { sx, 3.0f, end - 2.1f }, { sx, 2.9f, end - 0.5f }, { sx, 1.9f, end }, { sx, 0.6f, end }, { sx, 0.6f, end - 2.1f } }));
+                        g.setColour (bodyC.darker (0.55f));
+                        g.fillPath (piece ({ { sx, 3.7f, z }, { sx, 3.7f, end - 2.4f }, { sx, 0.85f, end - 2.4f }, { sx, 0.85f, z } }));
+                        g.setColour (fogged (Colour (0xffd08a2a), mid).withAlpha (0.9f));        // the lamps along its foot
+                        for (float at : { 1.5f, 4.0f, 6.5f, 9.0f })
+                            g.fillPath (piece ({ { sx, 1.02f, z + at }, { sx, 1.02f, z + at + 0.2f }, { sx, 0.92f, z + at + 0.2f }, { sx, 0.92f, z + at } }));
+                        for (float at : { 1.3f, 2.5f, 10.4f }) wheel (at, 0.5f);
+                    }
+                    else
+                    {
+                        const auto body = fogged (carColour (c->seed), mid);
+                        const float top = c->x + us * 0.66f, roof = c->x + us * 0.86f;          // the cabin leans in
+                        g.setColour (body.darker (0.55f));
+                        g.fillPath (piece ({ { sx, 0.95f, z }, { sx, 0.93f, end - 1.3f }, { sx, 0.76f, end - 0.1f }, { sx, 0.30f, end }, { sx, 0.25f, z } }));
+                        g.setColour (body.darker (0.40f));
+                        g.fillPath (piece ({ { roof, 0.95f, z }, { top, 1.42f, z }, { top, 1.42f, z + 2.1f }, { sx, 0.94f, z + 3.1f } }));
+                        g.setColour (fogged (Colour (0xff10131a), mid));
+                        const float low = top + (sx - top) * 0.85f, high = top + (sx - top) * 0.12f;
+                        for (auto [a0, a1, b0, b1] : { std::array<float, 4> { 0.35f, 1.42f, 0.35f, 1.42f }, std::array<float, 4> { 1.52f, 2.72f, 1.52f, 2.06f } })
+                            g.fillPath (piece ({ { low, 1.0f, z + a0 }, { high, 1.36f, z + b0 }, { high, 1.36f, z + b1 }, { low, 1.0f, z + a1 } }));
+                        g.setColour (body.brighter (0.15f));
+                        g.fillPath (piece ({ { sx, 0.93f, z + 0.1f }, { sx, 0.91f, end - 1.3f }, { sx, 0.88f, end - 1.3f }, { sx, 0.89f, z + 0.1f } }));
+                        for (float at : { 0.85f, 3.55f }) wheel (at, 0.33f);
+                    }
+                }
+                if (! truck && z + 2.7f > level)
+                {
+                    // the mirrors, by the front doors
+                    const float at = z + 2.7f;
+                    g.setColour (Colour (0xff0d0d0f));
+                    for (float side : { -1.0f, 1.0f })
+                        if (! sideOn || juce::exactlyEqual (side, us))          // (the other one is behind the car)
+                            g.fillRect (Rectangle<float> (P (c->x + side * 0.88f, 1.07f, at), P (c->x + side * 1.06f, 0.92f, at)));
+                }
+                if (z < level + 0.1f) continue;                         // its back has gone past already
+                const float sc = f / z;
 
                 auto tailLight = [&] (Rectangle<float> lamp)
                 {
@@ -5831,9 +5922,6 @@ namespace
                 g.setColour (Colour (0xff0d0d0f));
                 for (float wx : { -0.72f, 0.72f })
                     g.fillRect (Rectangle<float> (P (c->x + wx - 0.17f, 0.32f, z), P (c->x + wx + 0.17f, 0.0f, z)));
-                // side mirrors
-                for (float side : { -1.0f, 1.0f })
-                    g.fillRect (Rectangle<float> (P (c->x + side * 0.88f, 1.05f, z), P (c->x + side * 1.04f, 0.92f, z)));
                 g.setColour (body);
                 g.fillRoundedRectangle (Rectangle<float> (bl, tr), 0.12f * sc);
                 g.setColour (body.brighter (0.25f));            // shoulder line catching the light
@@ -5992,7 +6080,8 @@ namespace
 
         // roof and A-pillars
         {
-            const float in0 = W * 0.112f, in1 = W * 0.022f, foot = Y + H * 0.66f, top = Y + H * 0.05f, round_ = juce::jmin (W, H) * 0.05f;
+            // (down to the dashboard, which begins lower in a tall window)
+            const float in0 = W * 0.112f, in1 = W * 0.022f, foot = juce::jmax (Y + H * 0.66f, juce::jmin (cab.lip + H * 0.02f, Y + H)), top = Y + H * 0.05f, round_ = juce::jmin (W, H) * 0.05f;
             Path glass;                 // the windscreen's opening; what is around it is the trim
             glass.startNewSubPath (X + in1, foot);
             glass.lineTo (X + in0 - (in0 - in1) * 0.10f, top + (foot - top) * 0.10f);

@@ -192,6 +192,35 @@ juce::Image cacheImage (const juce::Component& c, juce::Image::PixelFormat forma
     return juce::Image (format, width, height, clear);
 }
 
+juce::Image painted (const juce::Component& c, juce::Image::PixelFormat format, int width, int height, const std::function<void (juce::Graphics&)>& paint)
+{
+    // (four bytes a pixel while it is drawn, also for what has no holes: twice as fast)
+    juce::Image image (juce::Image::ARGB, juce::jmax (1, width), juce::jmax (1, height), true, juce::SoftwareImageType());
+    {
+        FastRenderer renderer (image, false);
+        juce::Graphics g (renderer);
+        paint (g);
+    }
+    if (format == juce::Image::RGB)
+    {
+        const juce::Image whole (juce::Image::RGB, image.getWidth(), image.getHeight(), false, juce::SoftwareImageType());
+        {
+            const juce::Image::BitmapData from (image, juce::Image::BitmapData::readOnly), to (whole, juce::Image::BitmapData::writeOnly);
+            for (int y = 0; y < from.height; ++y)
+            {
+                const auto* s = reinterpret_cast<const juce::PixelARGB*> (from.getLinePointer (y));
+                auto* d = to.getLinePointer (y);
+                for (int x = 0; x < from.width; ++x, d += to.pixelStride)
+                {
+                    d[juce::PixelRGB::indexR] = s[x].getRed(); d[juce::PixelRGB::indexG] = s[x].getGreen(); d[juce::PixelRGB::indexB] = s[x].getBlue();
+                }
+            }
+        }
+        image = whole;
+    }
+    return inTransparentWindow (c) ? image : juce::NativeImageType().convert (image);
+}
+
 juce::Path shape (juce::Rectangle<float> r, const Theme& t, float extraInset)
 {
     r = r.reduced (extraInset);
@@ -606,11 +635,11 @@ void DrawingCache::draw (juce::Graphics& g, juce::Rectangle<float> r, const juce
     {
         lastRect = r;
         lastScale = scale;
-        image = cacheImage (owner, juce::Image::ARGB, juce::jmax (1, juce::roundToInt (r.getRight() * scale)),
-                             juce::jmax (1, juce::roundToInt (r.getBottom() * scale)), true);
-        juce::Graphics ig (image);
-        ig.addTransform (juce::AffineTransform::scale (scale));
-        paint (ig);
+        image = painted (owner, juce::Image::ARGB, juce::roundToInt (r.getRight() * scale), juce::roundToInt (r.getBottom() * scale), [&] (juce::Graphics& ig)
+        {
+            ig.addTransform (juce::AffineTransform::scale (scale));
+            paint (ig);
+        });
     }
     blit (g, image, { 0.0f, 0.0f, (float) image.getWidth() / scale, (float) image.getHeight() / scale }, owner);
 }
@@ -1141,7 +1170,8 @@ Theme Theme::legible() const
     auto drawn = [] (int w, int h, auto&& paint)
     {
         juce::Image img (juce::Image::RGB, w, h, true, juce::SoftwareImageType());
-        juce::Graphics g (img);
+        draw::FastRenderer renderer (img, false);
+        juce::Graphics g (renderer);
         paint (g);
         return img;
     };
