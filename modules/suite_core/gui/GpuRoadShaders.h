@@ -176,6 +176,7 @@ vec3 city (vec3 rd, vec3 behind)
     float u = rd.x / rd.z, y = rd.y / rd.z;
     if (y > 0.22 || y < -0.01) return behind;
     vec3 c = behind;
+    float pel = 1.0 / (uRes.y * uLens.z);           // the size of one point of the screen, out there
     LOOP for (int k = 0; k < 3; ++k)
     {
         float fk = float (k);
@@ -186,7 +187,7 @@ vec3 city (vec3 rd, vec3 behind)
         float height = (0.028 + 0.105 * h1 * h2) * (1.25 - 0.25 * fk);
         height *= mix (1.0, 0.72, step (0.55, abs (fx - 0.5) * 2.0) * step (0.5, h2));      // set-backs
         float gap = 0.04 + 0.10 * h2;
-        float inside = step (gap, fx) * step (fx, 1.0 - gap * 0.4) * step (y, height);
+        float inside = clamp ((min (fx - gap, 1.0 - gap * 0.4 - fx) * w) / pel + 0.5, 0.0, 1.0) * clamp ((height - y) / pel + 0.5, 0.0, 1.0);
         if (inside > 0.0)
         {
             vec3 wall = mix (vec3 (0.0065, 0.0060, 0.0110), vec3 (0.0022, 0.0021, 0.0038), fk * 0.5) + skyGlow() * 0.010 * exp (-y * 40.0);
@@ -198,12 +199,13 @@ vec3 city (vec3 rd, vec3 behind)
             pane = mix (0.29, pane, fine);
             float band = bandAt (int (clamp ((u * 0.62 + 0.5) * 24.0, 0.0, 23.0)));
             float played = smoothstep (0.02, -0.02, y / height - band * 1.05);
-            vec3 warm = mix (vec3 (1.0, 0.70, 0.36), vec3 (0.72, 0.84, 1.0), step (0.78, hash1 (r * 91.0)));
-            c = wall + warm * pane * step (0.66, r) * (0.12 + 0.16 * r);
-            c += mix (uBeam, SODIUM, 0.25) * pane * played * step (0.30, r) * 0.75;
+            vec3 warm = mix (vec3 (1.0, 0.70, 0.36), vec3 (0.72, 0.84, 1.0), mix (0.22, step (0.78, hash1 (r * 91.0)), fine));
+            vec3 tower = wall + warm * pane * mix (0.087, step (0.66, r) * (0.12 + 0.16 * r), fine);
+            tower += mix (uBeam, SODIUM, 0.25) * pane * played * mix (0.70, step (0.30, r), fine) * 0.75;
             // the red light on the tall ones
             // the damp air between: the rows behind are paler, and all of it towards the ground
-            c = mix (c, skyGlow() * (0.050 + 0.03 * uSound.y) + vec3 (0.006, 0.005, 0.010), clamp (0.42 - 0.16 * fk + 0.42 * exp (-y * 34.0), 0.0, 0.85));
+            tower = mix (tower, skyGlow() * (0.050 + 0.03 * uSound.y) + vec3 (0.006, 0.005, 0.010), clamp (0.42 - 0.16 * fk + 0.30 * exp (-y * 34.0) + 0.45 * exp (-max (y, 0.0) * 150.0), 0.0, 0.94));
+            c = mix (c, tower, inside);
             c += TAIL * 2.0 * step (0.6, h1 * h2) * smoothstep (0.0035, 0.0, length (vec2 ((fx - 0.5) * w, y - height + 0.002)));
         }
     }
