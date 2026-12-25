@@ -69,7 +69,7 @@ struct Direct3D final : Device
     Com<ID3D11Device> device;
     Com<ID3D11DeviceContext> context;
     Com<ID3D11VertexShader> corners;
-    Com<ID3D11SamplerState> smooth;
+    Com<ID3D11SamplerState> smooth, again;     // (stops at a picture's edge; goes round it)
     Com<ID3D11RasterizerState> flat;
     Com<ID3D11Buffer> numbers;
     Com<ID3D11PixelShader> passes[maxPasses];
@@ -126,6 +126,8 @@ struct Direct3D final : Device
         s.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         s.AddressU = s.AddressV = s.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
         s.MaxLOD = D3D11_FLOAT32_MAX;
+        D3D11_SAMPLER_DESC tiled = s;
+        tiled.AddressU = tiled.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
         D3D11_RASTERIZER_DESC r {};
         r.FillMode = D3D11_FILL_SOLID;
         r.CullMode = D3D11_CULL_NONE;
@@ -134,7 +136,8 @@ struct Direct3D final : Device
         b.ByteWidth = (UINT) (sizeof (float) * 4 * numNumbers);
         b.Usage = D3D11_USAGE_DEFAULT;
         b.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        return SUCCEEDED (device->CreateSamplerState (&s, smooth.make())) && SUCCEEDED (device->CreateRasterizerState (&r, flat.make()))
+        return SUCCEEDED (device->CreateSamplerState (&s, smooth.make())) && SUCCEEDED (device->CreateSamplerState (&tiled, again.make()))
+            && SUCCEEDED (device->CreateRasterizerState (&r, flat.make()))
             && SUCCEEDED (device->CreateBuffer (&b, nullptr, numbers.make()));
     }
 
@@ -201,6 +204,27 @@ struct Direct3D final : Device
         return true;
     }
 
+    bool feed (int id, const unsigned short* figures, int width, int height, bool tiles) override
+    {
+        auto& p = pictures[id];
+        if (p.view == nullptr || p.w != width || p.h != height)
+        {
+            p.view.drop(); p.target.drop(); p.texture.drop();
+            p.w = width; p.h = height; p.wide = false;
+            D3D11_TEXTURE2D_DESC d {};
+            d.Width = (UINT) width; d.Height = (UINT) height;
+            d.ArraySize = d.SampleDesc.Count = 1;
+            d.MipLevels = tiles ? 0 : 1;
+            d.Format = DXGI_FORMAT_R16G16B16A16_UNORM;
+            d.BindFlags = D3D11_BIND_SHADER_RESOURCE | (tiles ? D3D11_BIND_RENDER_TARGET : 0);
+            d.MiscFlags = tiles ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0;
+            if (FAILED (device->CreateTexture2D (&d, nullptr, p.texture.make())) || FAILED (device->CreateShaderResourceView (p.texture, nullptr, p.view.make()))) return false;
+        }
+        context->UpdateSubresource (p.texture, 0, nullptr, figures, (UINT) width * 8, 0);
+        if (tiles) context->GenerateMips (p.view);
+        return true;
+    }
+
     void draw (int pass, int to, std::initializer_list<int> from, const float (&values)[numNumbers][4]) override
     {
         const auto& t = pictures[to];
@@ -217,8 +241,8 @@ struct Direct3D final : Device
         context->PSSetShaderResources (0, 3, views);
         ID3D11Buffer* buffer = numbers;
         context->PSSetConstantBuffers (0, 1, &buffer);
-        ID3D11SamplerState* sampler = smooth;
-        context->PSSetSamplers (0, 1, &sampler);
+        ID3D11SamplerState* samplers[] = { smooth, again };
+        context->PSSetSamplers (0, 2, samplers);
         context->IASetPrimitiveTopology (D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader (corners, nullptr, 0);
         context->PSSetShader (passes[pass], nullptr, 0);

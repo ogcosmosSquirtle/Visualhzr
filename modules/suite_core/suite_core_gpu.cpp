@@ -1,5 +1,5 @@
 // The graphics-card side of the suite, compiled on its own: it needs the operating systems' headers.
-// Nothing here is loaded, and no graphics driver is touched, until a RoadRenderer is made or the cards are listed.
+// Nothing here is loaded, and no graphics driver is touched, until a SceneRenderer is made or the cards are listed.
 #include "suite_core.h"
 #include "gui/GpuScene.h"
 
@@ -20,15 +20,16 @@ namespace suite::gpu
 {
 
 //==============================================================================
-struct RoadRenderer::Impl final : juce::Thread
+struct SceneRenderer::Impl final : juce::Thread
 {
     Impl() : juce::Thread ("Visualhzr graphics card") {}
     void run() override;
 
     mutable juce::CriticalSection lock;         // guards what the two threads share, never held while drawing
-    RoadFrame next;
+    Frame next;
     bool waiting = false;
     juce::Image shown;
+    World shownWorld = World::numWorlds;
     Status status;
 
     juce::String wanted;                        // the card asked for (its name; empty: the system's first)
@@ -71,7 +72,7 @@ struct RoadRenderer::Impl final : juce::Thread
 /** Renderers nobody looks at any more whose thread is still inside the graphics driver (the first time, a driver may
     take seconds over the scene).  They end on their own; whatever is left when the last window of the program or of the
     plugin has gone is waited for then, because its code may be unloaded right after. */
-struct RoadRenderer::Leaving final : private juce::DeletedAtShutdown
+struct SceneRenderer::Leaving final : private juce::DeletedAtShutdown
 {
     ~Leaving() override
     {
@@ -95,25 +96,25 @@ private:
     std::vector<std::unique_ptr<Impl>> renderers;
 };
 
-RoadRenderer::RoadRenderer (const juce::String& wantedCard) : impl (std::make_unique<Impl>())
+SceneRenderer::SceneRenderer (const juce::String& wantedCard) : impl (std::make_unique<Impl>())
 {
     impl->wanted = wantedCard;
     impl->signs = Impl::drawSigns();
     impl->startThread (juce::Thread::Priority::normal);
 }
 
-RoadRenderer::~RoadRenderer()
+SceneRenderer::~SceneRenderer()
 {
     impl->signalThreadShouldExit();
     impl->notify();
     if (! impl->waitForThreadToExit (60)) Leaving::add (std::move (impl));
 }
 
-void RoadRenderer::submit (const RoadFrame& f)
+void SceneRenderer::submit (Frame f)
 {
     {
         const juce::ScopedLock sl (impl->lock);
-        impl->next = f;
+        std::swap (impl->next, f);              // (the old one ends here, not under the lock)
         impl->waiting = true;
     }
     impl->notify();
@@ -122,12 +123,12 @@ void RoadRenderer::submit (const RoadFrame& f)
 static juce::CriticalSection& reportLock()      { static juce::CriticalSection l; return l; }
 static juce::String& reportText()               { static juce::String s; return s; }
 
-juce::String RoadRenderer::report()             { const juce::ScopedLock sl (reportLock()); return juce::String (reportText().toRawUTF8()); }
+juce::String SceneRenderer::report()             { const juce::ScopedLock sl (reportLock()); return juce::String (reportText().toRawUTF8()); }
 
 static void setReport (const juce::String& s)   { const juce::ScopedLock sl (reportLock()); reportText() = s; }
 
-juce::Image RoadRenderer::latest() const                    { const juce::ScopedLock sl (impl->lock); return impl->shown; }
-RoadRenderer::Status RoadRenderer::status() const           { const juce::ScopedLock sl (impl->lock); return impl->status; }
+juce::Image SceneRenderer::latest (World w) const            { const juce::ScopedLock sl (impl->lock); return impl->shownWorld == w ? impl->shown : juce::Image(); }
+SceneRenderer::Status SceneRenderer::status() const           { const juce::ScopedLock sl (impl->lock); return impl->status; }
 
 juce::StringArray cards()
 {
@@ -136,35 +137,50 @@ juce::StringArray cards()
     return names;
 }
 
-/** The numbers of the world's pass (what each is: GpuRoadShaders.h). */
-static void fill (float (&u)[Device::numNumbers][4], const RoadFrame& f, int w, int h)
+/** Clouds, rock and mist: a picture of four kinds of unevenness that repeats without a seam.  Red: soft and wide, green:
+    ridges, blue: finer, alpha: finer still. */
+static std::vector<std::array<uint16_t, 4>> unevenness (int size)
 {
-    auto put = [&u] (int i, float a, float b = 0.0f, float c = 0.0f, float d = 0.0f) { u[i][0] = a; u[i][1] = b; u[i][2] = c; u[i][3] = d; };
-    auto light = [] (juce::Colour c) { return std::array<float, 3> { std::pow (c.getFloatRed(), 2.2f), std::pow (c.getFloatGreen(), 2.2f), std::pow (c.getFloatBlue(), 2.2f) }; };
-    const int n = juce::jlimit (0, RoadFrame::maxCars, f.numCars);
-    put (0, (float) w, (float) h, (float) n + 0.5f);
-    put (1, f.centreX, f.horizon, f.focal, f.pivotY);
-    // (every distance along the road repeats within 10920 m: 42, 12, 8, 6, 4 and 520)
-    put (2, f.camX, f.lean, std::fmod (f.travelled, 10920.0f), f.speed);
-    put (3, f.seconds, f.level);
-    put (4, f.level, f.low, f.high, f.beat);
-    const auto beam = light (f.beam), accent = light (f.accent);
-    put (5, beam[0], beam[1], beam[2]);
-    put (6, accent[0], accent[1], accent[2]);
-    put (7, f.moon.x, f.moon.y, f.moonSize);
-    for (int i = 0; i < n; ++i)
+    // smooth noise that repeats every `cells`
+    auto noise = [] (float x, float y, int cells, juce::uint32 seed)
     {
-        const auto& c = f.cars[(size_t) i];
-        const float seed = 1.0f + (float) (c.seed % 997);
-        put (8 + i, c.x, c.z, c.brake, c.truck ? -seed : seed);
-        const auto p = light (c.colour);
-        put (24 + i, p[0], p[1], p[2]);
-    }
-    std::copy (f.bands.begin(), f.bands.end(), &u[40][0]);
-    for (size_t i = 0; i < f.cabin.size(); ++i) std::copy (f.cabin[i].begin(), f.cabin[i].end(), &u[46 + i][0]);
+        auto at = [cells, seed] (int ix, int iy)
+        {
+            juce::uint32 h = (juce::uint32) ((ix % cells) + cells * (iy % cells)) * 0x9E3779B1u + seed * 0x85EBCA77u;
+            h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+            return (float) (h >> 8) * (1.0f / 16777215.0f);
+        };
+        const int ix = (int) x, iy = (int) y;
+        float fx = x - (float) ix, fy = y - (float) iy;
+        fx = fx * fx * fx * (fx * (fx * 6.0f - 15.0f) + 10.0f);
+        fy = fy * fy * fy * (fy * (fy * 6.0f - 15.0f) + 10.0f);
+        const float top = at (ix, iy) + (at (ix + 1, iy) - at (ix, iy)) * fx, low = at (ix, iy + 1) + (at (ix + 1, iy + 1) - at (ix, iy + 1)) * fx;
+        return top + (low - top) * fy;
+    };
+    std::vector<std::array<uint16_t, 4>> out ((size_t) (size * size));
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x)
+        {
+            const float u = (float) x / (float) size, v = (float) y / (float) size;
+            std::array<float, 4> sum {};
+            float part = 0.5f, ridge = 1.0f;
+            for (int o = 0, cells = 4; o < 5; ++o, cells *= 2, part *= 0.5f)
+            {
+                const float c = (float) cells;
+                sum[0] += part * noise (u * c, v * c, cells, (juce::uint32) o + 1);
+                float r = 1.0f - std::abs (2.0f * noise (u * c, v * c, cells, (juce::uint32) o + 11) - 1.0f);
+                r *= r * ridge;
+                ridge = juce::jlimit (0.0f, 1.0f, r * 1.6f);            // rough on the ridges, smooth in the valleys
+                sum[1] += part * r;
+                sum[2] += part * noise (u * c * 4.0f, v * c * 4.0f, cells * 4, (juce::uint32) o + 21);
+                if (o < 3) sum[3] += part * noise (u * c * 16.0f, v * c * 16.0f, cells * 16, (juce::uint32) o + 31);
+            }
+            out[(size_t) (y * size + x)] = { Frame::figure (sum[0] / 0.97f), Frame::figure (sum[1]), Frame::figure (sum[2] / 0.97f), Frame::figure (sum[3] / 0.875f) };
+        }
+    return out;
 }
 
-void RoadRenderer::Impl::run()
+void SceneRenderer::Impl::run()
 {
     std::string why;
     juce::String card;
@@ -182,21 +198,22 @@ void RoadRenderer::Impl::run()
     if (device == nullptr) { fail (juce::String::fromUTF8 (why.c_str())); return; }
     card = juce::String::fromUTF8 (device->card.c_str());
 
-    enum Picture { plates, picture, glowA, glowB, wideA, wideB, result };
+    enum Picture { plates, picture, glowA, glowB, wideA, wideB, result, relief, uneven };
     const auto opened = juce::Time::getMillisecondCounterHiRes();
-    for (int pass = 0; pass < numPasses; ++pass)
+    // (the first time, a driver may take seconds over each part: a window closed meanwhile: no more than this part)
+    bool ready[numPasses] {};
+    auto prepare = [&] (int pass, int part, int parts)
     {
-        // (the first time, a driver may take seconds over each part: a window closed meanwhile: no more than this part)
-        if (threadShouldExit()) return;
-        setReport (card + ", preparing the scene, part " + juce::String (pass + 1) + " of " + juce::String (numPasses));
-        if (device->prepare (pass, why)) continue;
-        fail ("the graphics driver does not accept the scene: " + juce::String::fromUTF8 (why.c_str()).upToFirstOccurrenceOf ("\n", false, false).substring (0, 160));
-        return;
-    }
-    {
-        const juce::Image::BitmapData px (signs, juce::Image::BitmapData::readOnly);
-        if (! device->load (plates, px.data, px.lineStride, px.width, px.height)) { fail ("the graphics driver reported an error"); return; }
-    }
+        if (ready[pass]) return true;
+        setReport (card + ", preparing the scene, part " + juce::String (part) + " of " + juce::String (parts));
+        ready[pass] = device->prepare (pass, why);
+        if (! ready[pass]) fail ("the graphics driver does not accept the scene: " + juce::String::fromUTF8 (why.c_str()).upToFirstOccurrenceOf ("\n", false, false).substring (0, 160));
+        return ready[pass];
+    };
+    for (int pass = 0; pass < firstWorld; ++pass)
+        if (threadShouldExit() || ! prepare (pass, pass + 1, firstWorld + 1)) return;
+    bool haveSigns = false, haveUneven = false;
+    World world = World::numWorlds;
 
     // how many pixels are drawn per pixel shown: more on a fast card (smooth edges), fewer on a slow one
     constexpr float details[] = { 0.4f, 0.5f, 0.6f, 0.75f, 0.85f, 1.0f, 1.25f, 1.5f, 2.0f };
@@ -206,15 +223,40 @@ void RoadRenderer::Impl::run()
 
     while (! threadShouldExit())
     {
-        RoadFrame f;
+        Frame f;
         bool go = false;
         {
             const juce::ScopedLock sl (lock);
             std::swap (go, waiting);
-            if (go) f = next;
+            if (go) std::swap (f, next);
         }
         device->idle();
         if (! go || f.width < 2 || f.height < 2) { wait (250); continue; }
+
+        // another theme: only what it needs is prepared, when it is first shown
+        if (f.world != world)
+        {
+            {
+                const juce::ScopedLock sl (lock);
+                status = { Status::State::starting, card, {}, 0.0f, 1.0f };
+                shown = {};
+            }
+            if (! prepare (firstWorld + (int) f.world, firstWorld + 1, firstWorld + 1)) return;
+            bool ok = true;
+            if (f.world == World::road)
+            {
+                if (! haveSigns)
+                {
+                    const juce::Image::BitmapData px (signs, juce::Image::BitmapData::readOnly);
+                    ok = haveSigns = device->load (plates, px.data, px.lineStride, px.width, px.height);
+                }
+            }
+            else if (! haveUneven)
+                ok = haveUneven = device->feed (uneven, unevenness (256).front().data(), 256, 256, true);
+            if (! ok) { fail ("the graphics driver reported an error"); return; }
+            world = f.world;
+            detail = 5; highest = 8; sinceChange = 0; ms = 0.0f; reportIn = 0;
+        }
 
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         const float k = details[detail];
@@ -226,8 +268,15 @@ void RoadRenderer::Impl::run()
 
         // 1. the world
         float u[Device::numNumbers][4] {};
-        fill (u, f, w, h);
-        device->draw (world, picture, { plates }, u);
+        static_assert (sizeof (u) == sizeof (f.numbers));
+        std::memcpy (u, f.numbers.data(), sizeof (u));
+        u[0][0] = (float) w; u[0][1] = (float) h;
+        if (f.relief.empty()) device->draw (firstWorld + (int) world, picture, { plates }, u);
+        else
+        {
+            if (! device->feed (relief, f.relief.front().data(), f.reliefWidth, f.reliefHeight, false)) { fail ("the graphics driver reported an error"); return; }
+            device->draw (firstWorld + (int) world, picture, { relief, uneven }, u);
+        }
 
         // 2. what is bright, blurred: near and far
         auto put = [&u] (int i, float a, float b, float c, float d) { u[i][0] = a; u[i][1] = b; u[i][2] = c; u[i][3] = d; };
@@ -253,8 +302,8 @@ void RoadRenderer::Impl::run()
         soften (wideA, wideB, ww, wh, 2);
 
         // 3. the film
-        put (0, (float) f.width, (float) f.height, f.centreX * (float) f.height / (float) f.width, f.horizon);
-        put (1, f.speed / 90.0f, 1.55f, f.seconds, f.beat);
+        put (0, (float) f.width, (float) f.height, f.vanish.x, f.vanish.y);
+        put (1, f.smear, f.exposure, f.seconds, f.beat);
         device->draw (film, result, { picture, glowA, wideA }, u);
 
         auto image = freeImage (f.width, f.height);
@@ -269,7 +318,7 @@ void RoadRenderer::Impl::run()
         ms = ms <= 0.0f || sinceChange < 2 ? took : ms + (took - ms) * 0.1f;
         {
             const juce::ScopedLock sl (lock);
-            shown = image;
+            shown = image; shownWorld = world;
             status = { Status::State::running, card, {}, ms, k };
         }
         if (prepared <= 0.0f) prepared = (float) (juce::Time::getMillisecondCounterHiRes() - opened) * 0.001f;

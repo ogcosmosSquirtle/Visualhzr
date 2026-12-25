@@ -317,11 +317,12 @@ private:
     bool probing = false;
     void adapt (float ms);
 
-    // TEST: Night Drive's road drawn by the graphics card (Settings, off by default)
-    std::shared_ptr<suite::gpu::RoadRenderer> road;
-    juce::String roadCard;       // the card asked for (empty: automatic)
-    double roadSince = 0.0;
-    void paintRoadStatus (juce::Graphics&, juce::Rectangle<float>);
+    // TEST: the scene's world drawn by the graphics card (Settings, off by default)
+    std::shared_ptr<suite::gpu::SceneRenderer> card;
+    juce::String cardWanted;     // the card asked for (empty: automatic)
+    int cardKind = 0;
+    double cardSince = 0.0;
+    void paintCardStatus (juce::Graphics&, juce::Rectangle<float>);
 };
 
 } // namespace visualhzr

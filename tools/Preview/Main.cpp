@@ -231,52 +231,63 @@ public:
             return suite::Theme::factoryPresets().front();
         };
         juce::Desktop::setMousePosition ({ 4000, 4000 });   // no hover/tooltips in screenshots
-        if (auto out = arg ("--gpu-stills"); out.isNotEmpty())         // the GPU road on its own: a set scene, one picture per moment
+        if (auto out = arg ("--gpu-stills"); out.isNotEmpty())         // a theme's world by the graphics card on its own: a few seconds of a set sound, one picture per moment
         {
-            suite::gpu::RoadRenderer::allowSoftware = args.contains ("--gpu-any");
+            using Renderer = suite::gpu::SceneRenderer;
+            Renderer::allowSoftware = args.contains ("--gpu-any");
             const auto wh = juce::StringArray::fromTokens (arg ("--size", "640x420"), "x", "");
             const int w = wh[0].getIntValue(), h = wh[1].getIntValue();
-            suite::gpu::RoadRenderer road;
-            const auto t = tmTheme ("Night Drive");
-            suite::scene::Input in;
-            in.silent = false; in.level = 0.6f; in.low = 0.6f; in.mid = 0.5f; in.high = 0.4f;
-            for (size_t b = 0; b < in.bands.size(); ++b) in.bands[b] = 0.8f - 0.5f * (float) b / 24.0f + 0.15f * std::sin ((float) b * 1.7f);
+            const auto t = tmTheme (arg ("--theme", "Night Drive"));
+            const int kind = t.artKind();
+            const auto world = suite::scene::worldOf (kind);
+            Renderer card;
             suite::scene::State st;
-            st.camX = 1.8f; st.speed = 38.0f;
-            const float z[] = { 1.5f, 6.0f, 9.0f, 17.0f, 26.0f, 40.0f, 60.0f, 85.0f, 120.0f }, x[] = { 5.4f, -1.8f, 1.8f, 5.4f, -5.4f, 1.8f, -1.8f, 5.4f, 1.8f };
-            const int stills = juce::jmax (1, arg ("--stills", "4").getIntValue());
-            for (int k = 0; k < stills; ++k)
+            suite::scene::Input in;
+            const juce::Rectangle<float> area (0.0f, 0.0f, (float) w, (float) h);
+            const float loud = arg ("--loud", "0.6").getFloatValue();
+            juce::Image small (juce::Image::RGB, juce::jmax (1, w / 8), juce::jmax (1, h / 8), true, juce::SoftwareImageType());
+            auto run = [&] (double seconds)
             {
-                st.cars.clear();
-                for (int i = 0; i < 9; ++i)
+                for (int i = 0; i < (int) (seconds * 60.0); ++i)
                 {
-                    suite::scene::State::Car c;
-                    c.x = x[(i + k) % 9]; c.z = z[i]; c.seed = i * 3 + k; c.brake = i == 2 && k % 2 == 1 ? 1.0f : 0.0f;
-                    if (std::abs (c.x - st.camX) < 1.0f && c.z < 7.0f) c.x += 3.6f;
-                    st.cars.push_back (c);
+                    in.seconds += 1.0 / 60.0;
+                    const auto s = (float) in.seconds;
+                    in.silent = loud <= 0.0f;
+                    in.beat = loud * std::exp (-std::fmod (s, 0.5f) * 7.0f) * 1.7f; in.beat = juce::jmin (1.0f, in.beat);
+                    in.level = loud * (0.85f + 0.25f * in.beat); in.low = loud * (0.7f + 0.5f * in.beat); in.mid = loud * 0.8f; in.high = loud * 0.6f;
+                    in.balance = 0.25f * std::sin (s * 0.4f);
+                    for (size_t b = 0; b < in.bands.size(); ++b)
+                        in.bands[b] = juce::jlimit (0.0f, 1.0f, loud * (1.35f - 0.8f * (float) b / 24.0f + 0.45f * std::sin ((float) b * 1.7f + s * 2.1f) * std::sin (s * 1.3f + (float) b)));
+                    juce::Graphics g (small);
+                    g.addTransform (juce::AffineTransform::scale (0.125f));
+                    suite::scene::paint (g, area, t, in, st, kind, false);
                 }
-                in.seconds = 100.0 + 7.3 * k;
-                st.travelled = 1000.0f + 61.7f * (float) k;
-                const auto before = road.latest();
-                road.submit (suite::scene::roadFrame ({ 0.0f, 0.0f, (float) w, (float) h }, t, in, st, w, h));
-                for (int n = 0; n < 900 && road.status().state != suite::gpu::RoadRenderer::Status::State::unavailable
-                                && (road.latest().isNull() || road.latest() == before); ++n) juce::Thread::sleep (50);
-                const auto s = road.status();
+            };
+            run (6.0);
+            const int stills = juce::jmax (1, arg ("--stills", "4").getIntValue());
+            for (int k = 0; k < stills && world; ++k)
+            {
+                run (1.23);
+                const auto before = card.latest (*world);
+                card.submit (suite::scene::worldFrame (kind, area, t, in, st, w, h));
+                for (int n = 0; n < 900 && card.status().state != Renderer::Status::State::unavailable
+                                && (card.latest (*world).isNull() || card.latest (*world) == before); ++n) juce::Thread::sleep (50);
+                const auto s = card.status();
                 std::printf ("GPU still %d: %s %s, %.1f ms\n", k, s.card.toRawUTF8(), s.why.isEmpty() ? "ok" : s.why.toRawUTF8(), s.ms);
-                if (road.latest().isNull()) break;
+                if (card.latest (*world).isNull()) break;
                 juce::File f (juce::File::getCurrentWorkingDirectory().getChildFile (out + juce::String (k) + ".png"));
                 f.deleteFile();
-                if (auto os = f.createOutputStream()) juce::PNGImageFormat().writeImageToStream (road.latest(), *os);
+                if (auto os = f.createOutputStream()) juce::PNGImageFormat().writeImageToStream (card.latest (*world), *os);
             }
-            std::printf ("GPU report: %s\n", suite::gpu::RoadRenderer::report().toRawUTF8());
+            std::printf ("GPU report: %s\n", Renderer::report().toRawUTF8());
             std::fflush (stdout);
             quit();
             return;
         }
-        if (args.contains ("--gpu-test"))                   // Night Drive by the graphics card (--gpu-any: also by a processor pretending)
+        if (args.contains ("--gpu-test"))                   // the worlds by the graphics card (--gpu-any: also by a processor pretending)
         {
-            suite::gpu::nightDriveTest = true;
-            suite::gpu::RoadRenderer::allowSoftware = args.contains ("--gpu-any");
+            suite::gpu::worldsByCard = true;
+            suite::gpu::SceneRenderer::allowSoftware = args.contains ("--gpu-any");
         }
         if (auto names = arg ("--gpu-cards"); names.isNotEmpty())       // "One_card|Another_card": what a computer with two would show
             visualhzr::GraphicsCard::pretend = juce::StringArray::fromTokens (names.replaceCharacter ('_', ' '), "|", "");

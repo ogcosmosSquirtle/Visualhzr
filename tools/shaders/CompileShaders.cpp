@@ -1,5 +1,5 @@
-// CompileShaders <out.h>: Night Drive's passes, compiled for Direct3D 11 while the program is being built.
-// On the user's computer this took seconds, each time the road was opened; done here, it can also take all the time
+// CompileShaders <out.h>: the 3D worlds' passes, compiled for Direct3D 11 while the program is being built.
+// On the user's computer this took seconds, each time such a theme was opened; done here, it can also take all the time
 // it needs to make the drawing as light as possible.  Windows only (Direct3D's compiler is part of Windows).
 #ifndef NOMINMAX
  #define NOMINMAX

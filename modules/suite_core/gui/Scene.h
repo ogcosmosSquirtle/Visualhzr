@@ -67,7 +67,8 @@ struct State
     // hyperdrive
     std::vector<std::array<float, 33>> rows;
     std::vector<std::array<float, 33>> rowsShown;  // iso spectrum: the heights on screen, easing to `rows`
-    float scroll = 0.0f;
+    float scroll = 0.0f, terrainSpeed = 0.0f;
+    juce::uint32 rowCount = 0;                     // rows that have come so far
     std::array<float, 4> pulses { -1.0f, -1.0f, -1.0f, -1.0f };   // beat waves rushing towards the viewer (z)
     float lastBeat = 0.0f;
 
@@ -134,7 +135,7 @@ struct State
     int myLane = 2, carGear = 3, carSeed = 0;
     double lastLane = -10.0, shiftAt = -10.0;
     juce::Image skyline;
-    juce::Image world;                         // night drive: the road as the graphics card drew it (a test; else null)
+    juce::Image world;                         // what the graphics card drew of this scene (a test; else null)
 
     // fractals: a Mandelbrot dive rendered on a background thread
     std::shared_ptr<FractalDive> dive;
@@ -205,9 +206,14 @@ struct State
 void paint (juce::Graphics&, juce::Rectangle<float> area, const Theme&, const Input&, State&, int kind, bool asBackground,
             bool characters = true);
 
-/** Night Drive as painted last into `area` with this state, ready for the graphics card (gpu::RoadRenderer):
-    the same traffic and the same camera. */
-gpu::RoadFrame roadFrame (juce::Rectangle<float> area, const Theme&, const Input&, const State&, int width, int height);
+/** The world a graphics card can draw for this scene, if it is one of those. */
+std::optional<gpu::World> worldOf (int kind);
+/** Where the Fighter Jet's cockpit shows the 24 bands (tests look there). */
+juce::Rectangle<float> fighterSpectrum (juce::Rectangle<float> area);
+
+/** Scene `kind` (one with a world) as painted last into `area` with this state, ready for the graphics card
+    (gpu::SceneRenderer): the same traffic, the same mountains, the same camera. */
+gpu::Frame worldFrame (int kind, juce::Rectangle<float> area, const Theme&, const Input&, const State&, int width, int height);
 
 /** Night Drive's traffic and our own car, one step further, without drawing anything (paint does the same). */
 void drive (const Input&, State&, float seconds);

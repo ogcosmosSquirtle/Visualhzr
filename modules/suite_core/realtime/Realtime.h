@@ -22,6 +22,19 @@ inline float powerToDb (float p, float floorDb = -120.0f) noexcept
 }
 
 //==============================================================================
+// The ring below is read without a lock on purpose (see there): a build that watches the threads (-fsanitize=thread) must
+// not stop at it, or it sees nothing else.
+#if defined (__SANITIZE_THREAD__)
+ #define SUITE_UNWATCHED __attribute__ ((no_sanitize_thread, noinline))
+#elif defined (__has_feature)
+ #if __has_feature (thread_sanitizer)
+  #define SUITE_UNWATCHED __attribute__ ((no_sanitize ("thread"), noinline))
+ #endif
+#endif
+#ifndef SUITE_UNWATCHED
+ #define SUITE_UNWATCHED
+#endif
+
 /**
     Single-writer / multi-reader ring of stereo frames.
 
@@ -49,7 +62,7 @@ public:
     size_t capacity() const noexcept   { return left.size(); }
 
     /** Audio thread. */
-    void push (const float* l, const float* r, int n) noexcept
+    SUITE_UNWATCHED void push (const float* l, const float* r, int n) noexcept
     {
         if (left.empty()) return;
         auto w = writePos.load (std::memory_order_relaxed);
@@ -74,7 +87,7 @@ public:
         copyRange (w - (uint64_t) n, n, l, r);
     }
 
-    void copyRange (uint64_t start, int n, float* l, float* r) const noexcept
+    SUITE_UNWATCHED void copyRange (uint64_t start, int n, float* l, float* r) const noexcept
     {
         for (int i = 0; i < n; ++i)
         {

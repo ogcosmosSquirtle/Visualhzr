@@ -14,7 +14,7 @@ namespace suite::gpu
 struct Device
 {
     static constexpr int numNumbers = 64;       // vec4s given to every pass (uData in the shaders)
-    static constexpr int maxPictures = 8, maxPasses = 6;
+    static constexpr int maxPictures = 10, maxPasses = 8;
 
     virtual ~Device() = default;
 
@@ -27,6 +27,9 @@ struct Device
     virtual bool make (int id, int width, int height, bool wide) = 0;
     /** Picture `id` from memory (BGRA), with its smaller copies. */
     virtual bool load (int id, const void* pixels, int bytesPerLine, int width, int height) = 0;
+    /** Picture `id` from memory: four 16-bit figures a point.  `tiles`: with its smaller copies, and it repeats (TILE in
+        the shaders).  Meant to be called for every picture otherwise. */
+    virtual bool feed (int id, const unsigned short* figures, int width, int height, bool tiles) = 0;
     /** Runs a pass over the whole of picture `to`, looking at the pictures `from`. */
     virtual void draw (int pass, int to, std::initializer_list<int> from, const float (&numbers)[numNumbers][4]) = 0;
     /** Waits for the card, then copies picture `id` (not a wide one) into memory (BGRA).  False if the card gave up. */

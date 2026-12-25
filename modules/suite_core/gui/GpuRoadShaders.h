@@ -1,4 +1,5 @@
-// Night Drive's world for the graphics card (see GpuScene.h).  World units are metres: x to the right,
+// Night Drive's world for the graphics card (see GpuScene.h), and what every world shares: the two languages, the
+// glow and the film.  World units are metres: x to the right,
 // y up from the road, z ahead of the camera.
 // One text for both languages the cards speak: GLSL 1.50 (OpenGL 3.2: Mac, Linux) and HLSL 5.0 (Direct3D 11: Windows).
 // What they say differently is behind a name defined twice below; every number a pass needs comes in uData.
@@ -13,6 +14,7 @@ static const char* const glsl = R"CODE(#version 150
 #define RESULT(T) out T
 #define atan2_ atan
 #define LOOK(i, uv, lod) textureLod (uTexture##i, uv, lod)
+#define TILE(i, uv, lod) textureLod (uTexture##i, uv, lod)
 uniform vec4 uData[64];
 uniform sampler2D uTexture0, uTexture1, uTexture2;
 out vec4 outColour;
@@ -41,11 +43,13 @@ static const char* const hlsl = R"CODE(
 #define RESULT(T) out T
 #define atan2_ atan2
 #define LOOK(i, uv, lod) uTexture##i.SampleLevel (uSmooth, uv, lod)
+#define TILE(i, uv, lod) uTexture##i.SampleLevel (uAgain, uv, lod)     /* a picture that repeats (Device::feed) */
 cbuffer Numbers : register (b0) { float4 uData[64]; };
 Texture2D uTexture0 : register (t0);
 Texture2D uTexture1 : register (t1);
 Texture2D uTexture2 : register (t2);
 SamplerState uSmooth : register (s0);
+SamplerState uAgain : register (s1);
 float4 shade (float2 at);
 float4 pixel (float4 at : SV_Position) : SV_Target { return shade (at.xy); }
 )CODE";
@@ -57,6 +61,8 @@ float4 corner (uint i : SV_VertexID) : SV_Position { return float4 (i == 1 ? 3.0
 static const char* const shared = R"CODE(
 vec2 all2 (float a)       { return vec2 (a, a); }
 vec3 all3 (float a)       { return vec3 (a, a, a); }
+float hash1 (float n)  { n = fract (n * 0.1031); n *= n + 33.33; n *= n + n; return fract (n); }
+float hash2 (vec2 p)   { vec3 q = fract (vec3 (p.xyx) * 0.1031); q += dot (q, q.yzx + 33.33); return fract ((q.x + q.y) * q.z); }
 )CODE";
 
 static const char* const roadHead = R"CODE(
@@ -77,8 +83,6 @@ CONSTANT vec3 TAIL = vec3 (1.0, 0.055, 0.025);
 CONSTANT vec3 HEAD = vec3 (1.0, 0.93, 0.80);
 
 float bandAt (int i)      { return uData[40 + i / 4][i % 4]; }
-float hash1 (float n)  { n = fract (n * 0.1031); n *= n + 33.33; n *= n + n; return fract (n); }
-float hash2 (vec2 p)   { vec3 q = fract (vec3 (p.xyx) * 0.1031); q += dot (q, q.yzx + 33.33); return fract ((q.x + q.y) * q.z); }
 float vnoise (vec2 p)
 {
     vec2 i = floor (p), f = fract (p);
@@ -700,9 +704,8 @@ vec4 shade (vec2 at)
 /** The film: glow, a little motion blur towards the edges, exposure, vignette, and noise against banding. */
 static const char* const film = R"CODE(
 #define uOut uData[0].xy
-#define uVanish uData[0].zw   /* where the road ends, 0..1, y down */
-#define uLook uData[1]        /* metres while the shutter is open, exposure, seconds, beat */
-float speck (vec2 p)   { vec3 q = fract (vec3 (p.xyx) * 0.1031); q += dot (q, q.yzx + 33.33); return fract ((q.x + q.y) * q.z); }
+#define uVanish uData[0].zw   /* where what comes at us comes from, 0..1, y down */
+#define uLook uData[1]        /* how far we move while the shutter is open, exposure, seconds, beat */
 vec3 curve (vec3 x)   { return clamp ((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 vec4 shade (vec2 at)
 {
@@ -716,7 +719,7 @@ vec4 shade (vec2 at)
     vec3 c = here.rgb;
     if (length (stride * uOut) > 1.0)
     {
-        float jitter = speck (at + fract (uLook.z) * 61.0) - 0.5, n = 1.0;
+        float jitter = hash2 (at + fract (uLook.z) * 61.0) - 0.5, n = 1.0;
         for (int i = 0; i < 8; ++i)
         {
             vec4 s = LOOK (0, uv + stride * ((float (i) + jitter) / 7.0 - 0.5), 0.0);
@@ -730,7 +733,7 @@ vec4 shade (vec2 at)
     c = pow (c, all3 (1.0 / 2.2));
     vec2 q = place - 0.5;
     c *= 1.0 - 0.42 * dot (q, q);
-    c += (speck (at + 17.0 + fract (uLook.z * 7.0) * 113.0) - 0.5) * (1.6 / 255.0);
+    c += (hash2 (at + 17.0 + fract (uLook.z * 7.0) * 113.0) - 0.5) * (1.6 / 255.0);
     return vec4 (c, 1.0);
 }
 )CODE";

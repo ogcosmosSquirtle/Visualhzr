@@ -1,7 +1,7 @@
 // A scene drawn on a thread of its own, so that a heavy one never holds up the meters.
 #pragma once
 
-namespace suite::gpu { class RoadRenderer; }
+namespace suite::gpu { class SceneRenderer; }
 
 namespace suite::scene
 {
@@ -42,7 +42,7 @@ public:
         juce::Point<int> overlayAt;
         bool background = false, characters = true;
         bool argb = false;                      // the finished picture as ARGB (still opaque): what the graphics card takes as it is
-        std::shared_ptr<gpu::RoadRenderer> road;      // Night Drive's road by the graphics card
+        std::shared_ptr<gpu::SceneRenderer> card;     // who draws the scene's world, when that is the graphics card
     };
 
     explicit Stage (const juce::String& name);
@@ -80,5 +80,8 @@ private:
     int windowCount = 0;
     juce::String speed;                         // (guarded by `lock`)
 };
+
+/** A theme's Art as a small still picture, with a set sound; on any thread.  `stop`: asked now and then whether to give up. */
+juce::Image still (const Theme&, int width, int height, const std::function<bool()>& stop);
 
 } // namespace suite::scene

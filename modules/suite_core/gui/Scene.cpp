@@ -559,6 +559,26 @@ namespace
         if (n > 0) g.fillPath (p);
     }
 
+    /** A world as the graphics card drew it: copied straight into the target when their pixels match. */
+    void showWorld (juce::Graphics& g, Rectangle<float> r, const State& st)
+    {
+        const auto& from = st.world;
+        if (st.target != nullptr && st.target->getBounds() == from.getBounds() && st.target->getFormat() == juce::Image::RGB)
+        {
+            const juce::Image::BitmapData a (from, juce::Image::BitmapData::readOnly);
+            juce::Image::BitmapData b (*st.target, juce::Image::BitmapData::writeOnly);
+            for (int y = 0; y < a.height; ++y)
+            {
+                auto* s = reinterpret_cast<const juce::PixelARGB*> (a.getLinePointer (y));
+                auto* d = b.getLinePointer (y);
+                for (int x = 0; x < a.width; ++x, d += b.pixelStride) reinterpret_cast<juce::PixelRGB*> (d)->set (s[x]);
+            }
+            return;
+        }
+        g.setOpacity (1.0f);
+        g.drawImage (from, r);
+    }
+
     struct TerrainLook
     {
         Colour line, hot, ground, pulse, haze;
@@ -577,27 +597,27 @@ namespace
         float focalPx = 0.0f;           // lens (px); 0 = 0.55 x the width (a wide, low window wants less)
     };
 
-    void drawTerrain (juce::Graphics& g, Rectangle<float> r, const Input& in, State& st, const TerrainLook& L, bool bg)
-    {
-        constexpr int cols = 27;
-        const float spacing = 1.0f, z0 = 1.2f;
-        const int numRows = L.numRows;
-        const float horizonY = r.getY() + r.getHeight() * L.horizon;
-        const float f = L.focalPx > 0.0f ? L.focalPx : r.getWidth() * 0.55f;
-        const float fillBottom = r.getBottom() + 4.0f + L.extend;
-        auto project = [&] (float x, float y, float z) { return Point<float> (r.getCentreX() + x / z * f, horizonY + (L.camH - y) / z * f); };
+    constexpr int terrainCols = 27;             // the music's landscape: points across, 1 apart towards the horizon...
+    constexpr float terrainZ0 = 1.2f;           // ...the first row this far in front of the camera
 
+    /** The landscape moves on: new rows of the spectrum at the far end, waves of light on the beats.  Draws nothing. */
+    void stepTerrain (const Input& in, State& st, const TerrainLook& L, bool bg)
+    {
+        constexpr int cols = terrainCols;
+        constexpr float spacing = 1.0f;
+        const int numRows = L.numRows;
         if ((int) st.rows.size() != numRows)
         {
             st.rows.assign ((size_t) numRows, {});
             for (auto& row : st.rows) row.fill (0.0f);
         }
-        const float speed = L.speed * ((bg ? 3.5f : 5.0f) + 12.0f * in.level + 8.0f * in.beat);
+        const float speed = st.terrainSpeed = L.speed * ((bg ? 3.5f : 5.0f) + 12.0f * in.level + 8.0f * in.beat);
         st.scroll += st.dt * speed;
         const bool haveBands = std::any_of (in.bands.begin(), in.bands.end(), [] (float b) { return b > 0.001f; });
         while (st.scroll >= spacing)
         {
             st.scroll -= spacing;
+            ++st.rowCount;
             std::array<float, 33> row {};
             for (int c = 0; c < cols; ++c)
             {
@@ -630,10 +650,21 @@ namespace
         // every beat sends a wave of light from the horizon towards you
         if (in.beat > 0.95f && st.lastBeat <= 0.95f)
             for (auto& p : st.pulses)
-                if (p < 0.0f) { p = z0 + (float) numRows * spacing; break; }
+                if (p < 0.0f) { p = terrainZ0 + (float) numRows * spacing; break; }
         st.lastBeat = in.beat;
         for (auto& p : st.pulses)
             if (p >= 0.0f) { p -= st.dt * (18.0f + speed); if (p < 0.4f) p = -1.0f; }
+    }
+
+    void drawTerrain (juce::Graphics& g, Rectangle<float> r, const State& st, const TerrainLook& L)
+    {
+        constexpr int cols = terrainCols;
+        constexpr float spacing = 1.0f, z0 = terrainZ0;
+        const int numRows = L.numRows;
+        const float horizonY = r.getY() + r.getHeight() * L.horizon;
+        const float f = L.focalPx > 0.0f ? L.focalPx : r.getWidth() * 0.55f;
+        const float fillBottom = r.getBottom() + 4.0f + L.extend;
+        auto project = [&] (float x, float y, float z) { return Point<float> (r.getCentreX() + x / z * f, horizonY + (L.camH - y) / z * f); };
 
         // the plain beyond the music rows: a perspective grid running to the horizon
         const float zFar = z0 + (float) (numRows - 1) * spacing - st.scroll;
@@ -767,6 +798,12 @@ namespace
     void paintHyperdrive (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg, bool characters)
     {
         const auto beam = t[Role::beam], alt = t[Role::beamAlt], accent = t[Role::accent];
+        TerrainLook L;
+        L.line = beam; L.hot = alt; L.pulse = accent;
+        L.ground = t[Role::screen].darker (0.4f);
+        L.haze = accent.withMultipliedBrightness (0.55f);
+        stepTerrain (in, st, L, bg);
+        if (! bg && st.world.isValid()) { showWorld (g, r, st); return; }
         const float horizonY = r.getY() + r.getHeight() * 0.5f;
         if (skyNeedsUpdate (st, r))
             st.sky = gradientImage (st, r.toNearestInt(), t[Role::screen].darker (0.6f), accent.withMultipliedBrightness (0.45f).withMultipliedSaturation (0.8f), 0.5f);
@@ -797,12 +834,7 @@ namespace
             g.fillEllipse (Rectangle<float> (R * 2.8f, R * 2.8f).withCentre (c));
         }
 
-
-        TerrainLook L;
-        L.line = beam; L.hot = alt; L.pulse = accent;
-        L.ground = t[Role::screen].darker (0.4f);
-        L.haze = accent.withMultipliedBrightness (0.55f);
-        drawTerrain (g, r, in, st, L, bg);
+        drawTerrain (g, r, st, L);
 
         // a wireframe icosahedron floating in the sky, pulsing with the beat
         if (characters)
@@ -949,77 +981,93 @@ namespace
         g.drawText (text, r, j, false);
     }
 
-    /** The fighter's world, upright (sky, music terrain, pitch ladder); the caller rotates it. */
-    void renderFighterWorld (juce::Graphics& g, Rectangle<float> r, const Input& in, State& st, const Theme& t,
-                             float horizon, Point<float> centre, float ext, bool bg)
+    /** How much of the window's height the jet's instrument panel takes, by the window's shape (the graphics card's cockpit). */
+    float fighterPanel (float aspect)       { return aspect > 2.2f ? 0.15f : (aspect < 0.8f ? 0.27f : 0.23f); }
+
+    float fighterHorizon (Rectangle<float> r, const State& st)      { return (r.getWidth() > r.getHeight() * 2.2f ? 0.3f : 0.46f) + st.pitch; }
+
+    /** The fighter's landscape: its colours, its lens and how fast it goes by. */
+    TerrainLook fighterLook (Rectangle<float> r, const Theme& t, float horizon, float ext, bool bg)
     {
-        const auto hud = t[Role::beam], amber = t[Role::beamAlt];
-        const auto scr = t[Role::screen];
+        const auto hud = t[Role::beam], amber = t[Role::beamAlt], scr = t[Role::screen];
+        // night vision: dark valleys, the mountains' faces lighting up green with their height,
+        // bright ridge lines - so the relief reads at a glance, even in a small window
+        // (behind the panels it stays the calmer, darker look: there the panels are what you read)
+        TerrainLook L;
+        if (bg)
+        {
+            L.line = hud; L.hot = amber; L.pulse = juce::Colours::white.interpolatedWith (hud, 0.3f);
+            L.ground = scr.interpolatedWith (hud, 0.06f);
+            L.heightScale = 1.6f;
+        }
+        else
+        {
+            // coloured relief: green valleys turning amber up the slopes, bright green ridge lines,
+            // amber crests - colour and contrast at once
+            L.line = hud.interpolatedWith (juce::Colours::white, 0.25f);
+            L.hot = amber;
+            L.pulse = juce::Colours::white.interpolatedWith (hud, 0.3f);
+            L.ground = scr.interpolatedWith (hud, 0.14f);
+            L.fillByHeight = 0.11f; L.fillMax = 0.72f;
+            L.heightScale = r.getWidth() > r.getHeight() * 2.2f ? 1.5f : 2.1f;
+            // a wide, low window: a longer lens would only show a slice of a few giant slopes;
+            // this one shows the whole relief, ridges and valleys
+            if (r.getWidth() > r.getHeight() * 2.2f)
+                L.focalPx = juce::jmin (r.getWidth() * 0.55f, r.getHeight() * 1.9f);
+        }
+        L.haze = hud.withMultipliedBrightness (0.5f);
+        L.camH = 5.0f; L.horizon = horizon; L.halfWidth = 24.0f; L.speed = 1.7f; L.valley = 0.16f;
+        L.numRows = 24; L.glowRows = 2;
+        L.extend = ext;
+        return L;
+    }
 
-            // night-vision sky
-            g.setColour (scr.darker (0.3f));
-            g.fillRect (r.expanded (ext));
-            g.setGradientFill (juce::ColourGradient (hud.withAlpha (0.0f), 0.0f, centre.y - r.getHeight() * 0.35f, hud.withAlpha (0.16f), 0.0f, centre.y, false));
-            g.fillRect (Rectangle<float> (r.getX() - ext, centre.y - r.getHeight() * 0.35f, r.getWidth() + 2.0f * ext, r.getHeight() * 0.35f));
-
-            // night vision: dark valleys, the mountains' faces lighting up green with their height,
-            // bright ridge lines - so the relief reads at a glance, even in a small window
-            // (behind the panels it stays the calmer, darker look: there the panels are what you read)
-            TerrainLook L;
-            if (bg)
+    /** The pitch ladder; it rolls with the world (the caller turns it). */
+    void pitchLadder (juce::Graphics& g, Rectangle<float> r, const State& st, Point<float> centre, Colour hud, bool bg)
+    {
+        // pitch ladder (rolls with the world)
+        const float step = r.getHeight() * 0.12f;
+        for (int k = -3; k <= 3; ++k)
+        {
+            if (k == 0) continue;
+            const float y = centre.y - (float) k * step + st.pitch * r.getHeight();
+            const float w = r.getWidth() * 0.12f;
+            const auto col = hud.withAlpha (0.75f);
+            g.setColour (col);
+            if (k > 0)
             {
-                L.line = hud; L.hot = amber; L.pulse = juce::Colours::white.interpolatedWith (hud, 0.3f);
-                L.ground = scr.interpolatedWith (hud, 0.06f);
-                L.heightScale = 1.6f;
+                g.fillRect (centre.x - w * 1.6f, y, w, 1.2f);
+                g.fillRect (centre.x + w * 0.6f, y, w, 1.2f);
             }
             else
-            {
-                // coloured relief: green valleys turning amber up the slopes, bright green ridge lines,
-                // amber crests - colour and contrast at once
-                L.line = hud.interpolatedWith (juce::Colours::white, 0.25f);
-                L.hot = amber;
-                L.pulse = juce::Colours::white.interpolatedWith (hud, 0.3f);
-                L.ground = scr.interpolatedWith (hud, 0.14f);
-                L.fillByHeight = 0.11f; L.fillMax = 0.72f;
-                L.heightScale = r.getWidth() > r.getHeight() * 2.2f ? 1.5f : 2.1f;
-                // a wide, low window: a longer lens would only show a slice of a few giant slopes;
-                // this one shows the whole relief, ridges and valleys
-                if (r.getWidth() > r.getHeight() * 2.2f)
-                    L.focalPx = juce::jmin (r.getWidth() * 0.55f, r.getHeight() * 1.9f);
-            }
-            L.haze = hud.withMultipliedBrightness (0.5f);
-            L.camH = 5.0f; L.horizon = horizon; L.halfWidth = 24.0f; L.speed = 1.7f; L.valley = 0.16f;
-            L.numRows = 24; L.glowRows = 2;
-            L.extend = ext;
-            drawTerrain (g, r, in, st, L, bg);
-
-            // pitch ladder (rolls with the world)
-            const float step = r.getHeight() * 0.12f;
-            for (int k = -3; k <= 3; ++k)
-            {
-                if (k == 0) continue;
-                const float y = centre.y - (float) k * step + st.pitch * r.getHeight();
-                const float w = r.getWidth() * 0.12f;
-                const auto col = hud.withAlpha (0.75f);
-                g.setColour (col);
-                if (k > 0)
+                for (int d = 0; d < 4; ++d)
                 {
-                    g.fillRect (centre.x - w * 1.6f, y, w, 1.2f);
-                    g.fillRect (centre.x + w * 0.6f, y, w, 1.2f);
+                    g.fillRect (centre.x - w * 1.6f + (float) d * w * 0.27f, y, w * 0.15f, 1.2f);
+                    g.fillRect (centre.x + w * 0.6f + (float) d * w * 0.27f, y, w * 0.15f, 1.2f);
                 }
-                else
-                    for (int d = 0; d < 4; ++d)
-                    {
-                        g.fillRect (centre.x - w * 1.6f + (float) d * w * 0.27f, y, w * 0.15f, 1.2f);
-                        g.fillRect (centre.x + w * 0.6f + (float) d * w * 0.27f, y, w * 0.15f, 1.2f);
-                    }
-                // numbers on the inner rungs only (text is costly in the scaled layer); none behind the panels:
-                // this layer has no rotation, and text drawn on the background's thread without one would use
-                // the glyph cache that the UI thread uses at the same time
-                if (std::abs (k) <= 2 && ! bg)
-                    hudText (g, juce::String (std::abs (k) * 5), Rectangle<float> (26.0f, 12.0f).withCentre ({ centre.x - w * 1.85f, y }), col, 9.0f, juce::Justification::centred);
-            }
-            }
+            // numbers on the inner rungs only (text is costly in the scaled layer); none behind the panels:
+            // this layer has no rotation, and text drawn on the background's thread without one would use
+            // the glyph cache that the UI thread uses at the same time
+            if (std::abs (k) <= 2 && ! bg)
+                hudText (g, juce::String (std::abs (k) * 5), Rectangle<float> (26.0f, 12.0f).withCentre ({ centre.x - w * 1.85f, y }), col, 9.0f, juce::Justification::centred);
+        }
+    }
+
+    /** The fighter's world, upright (sky, music terrain, pitch ladder); the caller rotates it. */
+    void renderFighterWorld (juce::Graphics& g, Rectangle<float> r, const State& st, const Theme& t,
+                             float horizon, Point<float> centre, float ext, bool bg)
+    {
+        const auto hud = t[Role::beam], scr = t[Role::screen];
+        // night-vision sky
+        g.setColour (scr.darker (0.3f));
+        g.fillRect (r.expanded (ext));
+        g.setGradientFill (juce::ColourGradient (hud.withAlpha (0.0f), 0.0f, centre.y - r.getHeight() * 0.35f, hud.withAlpha (0.16f), 0.0f, centre.y, false));
+        g.fillRect (Rectangle<float> (r.getX() - ext, centre.y - r.getHeight() * 0.35f, r.getWidth() + 2.0f * ext, r.getHeight() * 0.35f));
+
+        const auto L = fighterLook (r, t, horizon, ext, bg);
+        drawTerrain (g, r, st, L);
+        pitchLadder (g, r, st, centre, hud, bg);
+    }
 
     void paintFighter (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg, bool characters)
     {
@@ -1032,15 +1080,24 @@ namespace
         st.roll = smooth (st.roll, rollTarget, st.dt, 500.0f);
         st.pitch = smooth (st.pitch, in.beat * 0.06f + in.level * 0.02f, st.dt, in.beat > st.pitch ? 60.0f : 260.0f);
         // a wide, low window shows more ground (the horizon higher up)
-        const float horizon = (r.getWidth() > r.getHeight() * 2.2f ? 0.3f : 0.46f) + st.pitch;
+        const float horizon = fighterHorizon (r, st);
         const Point<float> centre { r.getCentreX(), r.getY() + r.getHeight() * horizon };
         const float ext = juce::jmax (r.getWidth(), r.getHeight()) * 0.22f;
+
+        stepTerrain (in, st, fighterLook (r, t, horizon, ext, bg), bg);
 
         // the target picture's pixels for this scene, when the caller says how they map (a scale and offset)
         const auto& X = st.targetXf;
         const bool direct = st.target != nullptr && st.target->getFormat() == juce::Image::RGB
                             && std::abs (X.mat01) < 1.0e-4f && std::abs (X.mat10) < 1.0e-4f;
-        if (direct)
+        if (! bg && st.world.isValid())
+        {
+            showWorld (g, r, st);
+            juce::Graphics::ScopedSaveState ss (g);
+            g.addTransform (juce::AffineTransform::rotation (st.roll, centre.x, centre.y));
+            pitchLadder (g, r, st, centre, hud, bg);
+        }
+        else if (direct)
         {
             // three cheap steps instead of one dear one: the world drawn upright at half the target's
             // resolution, rotated by the renderer still at half resolution (a quarter of the pixels), then
@@ -1056,7 +1113,7 @@ namespace
             {
                 Canvas lgCanvas (st.layer); auto& lg = lgCanvas.g;
                 lg.addTransform (juce::AffineTransform::translation (-layerArea.getPosition()).scaled (hx, hy));
-                renderFighterWorld (lg, r, in, st, t, horizon, centre, ext, bg);
+                renderFighterWorld (lg, r, st, t, horizon, centre, ext, bg);
             }
             const int rw = juce::jmax (1, (dev.getWidth() + 1) / 2), rh = juce::jmax (1, (dev.getHeight() + 1) / 2);
             if (st.layer2.getWidth() != rw || st.layer2.getHeight() != rh)
@@ -1085,7 +1142,7 @@ namespace
             {
                 Canvas lgCanvas (st.layer); auto& lg = lgCanvas.g;
                 lg.addTransform (juce::AffineTransform::translation (-layerArea.getPosition().toFloat()).scaled (k));
-                renderFighterWorld (lg, r, in, st, t, horizon, centre, ext, bg);
+                renderFighterWorld (lg, r, st, t, horizon, centre, ext, bg);
             }
             juce::Graphics::ScopedSaveState ss (g);
             g.reduceClipRegion (r.toNearestInt());
@@ -1162,7 +1219,9 @@ namespace
             };
             box ("SPD", juce::String (kts), r.getX() + inset);
             box ("ALT", juce::String (alt), r.getRight() - inset);
-            const auto foot = Rectangle<float> (r.getX() + juce::jmax (8.0f, r.getWidth() * 0.06f), r.getBottom() - ts * 2.0f,
+            // (over the instrument panel, where there is one)
+            const float panel = ! bg && st.world.isValid() ? 0.64f * fighterPanel (r.getWidth() / juce::jmax (1.0f, r.getHeight())) * r.getHeight() : 0.0f;
+            const auto foot = Rectangle<float> (r.getX() + juce::jmax (8.0f, r.getWidth() * 0.06f), r.getBottom() - panel - ts * (panel > 0.0f ? 1.5f : 2.0f),
                                                 r.getWidth() - 2.0f * juce::jmax (8.0f, r.getWidth() * 0.06f), ts * 1.2f);
             sceneText (g, { "G " + juce::String (1.0f + 6.5f * in.beat, 1) }, foot, figures, hud, juce::Justification::centredLeft, dark);
             sceneText (g, { in.silent ? "AUTOPILOT" : "MASTER ARM" }, foot.withTrimmedLeft (ts * 5.0f), figures, hud, juce::Justification::centredRight, dark);
@@ -3104,44 +3163,23 @@ namespace
     //==========================================================================
     //  6  LIGHT TOWERS: translucent blue towers in a dark void (a late-90s console boot)
     //==========================================================================
-    void paintTowers (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
-    {
-        const auto deep = t[Role::screen].interpolatedWith (Colour (0xff020617), 0.5f);
-        const auto glowC = t[Role::beam], alt = t[Role::beamAlt];
-        // the sky and the glow on the floor in one picture (made again only for a new size or colour)
-        if (skyNeedsUpdate (st, r) || st.towerGlowC != glowC)
-        {
-            st.towerGlowC = glowC;
-            st.sky = gradientImage (st, r.toNearestInt(), deep, deep.interpolatedWith (glowC, 0.18f), 1.0f);
-            Canvas ggCanvas (st.sky); auto& gg = ggCanvas.g;
-            const auto lr = st.sky.getBounds().toFloat();
-            gg.setGradientFill (juce::ColourGradient (glowC.withAlpha (0.18f), lr.getCentreX(), lr.getHeight() * 0.62f,
-                                                      glowC.withAlpha (0.0f), 0.0f, lr.getBottom(), true));
-            gg.fillAll();
-        }
-        g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
-        // a starry sky, twinkling (denser towards the top)
-        for (int i = 0; i < 150; ++i)
-        {
-            const float y = r.getY() + r.getHeight() * 0.75f * hash (i * 7 + 2) * hash (i * 7 + 3);
-            const float x = r.getX() + r.getWidth() * hash (i * 7 + 1);
-            const float tw = 0.55f + 0.45f * std::sin (draw::animClock (in.seconds) * (1.3f + hash (i) * 2.0f) + (float) i);
-            const float sz = 0.8f + 1.3f * hash (i * 7 + 4);
-            g.setColour (juce::Colours::white.interpolatedWith (glowC, 0.3f * hash (i + 1)).withAlpha ((0.25f + 0.6f * hash (i * 3)) * tw));
-            g.fillRect (x, y, sz, sz);
-        }
+    /** The field of light towers and where it is seen from. */
+    struct TowerField { int n; float spacing, half, heightScale; r3d::Camera cam; };       // n x n of them, 2 x half wide
 
-        st.spin += st.dt * (0.07f + 0.15f * in.level);
+    /** How far out a tower stands, 0..1: the middle ones follow the bass, the outer ones the highs. */
+    float towerDistance (float x, float z, int n, float spacing)      { return juce::jmin (1.0f, std::hypot (x, z) / ((float) n * spacing * 0.61f)); }
+
+    TowerField towerField (Rectangle<float> r, const Input& in, const State& st)
+    {
         // A square-ish window: a 6 x 6 field seen from an orbiting camera.  A wide, low strip (a monitor
         // along the top of the screen): a long row of towers across the whole width - a 3D spectrum city.
         const float aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight());
         const bool strip = aspect > 2.2f;
         const bool tall = aspect < 0.8f;
-        const int nx = strip ? 8 : 6, nz = nx;
+        const int nx = strip ? 8 : 6;
         const float spacing = strip ? 2.9f : 2.2f;
         // a tall window: the towers a little taller (not stretched to fit: the camera flies among them)
         const float heightScale = tall ? juce::jlimit (1.0f, 1.7f, 0.42f / juce::jmax (0.1f, aspect)) : 1.0f;
-        if ((int) st.towerH.size() != nx * nz) st.towerH.assign ((size_t) (nx * nz), 1.0f);
 
         r3d::Camera cam;
         cam.view = r;
@@ -3173,11 +3211,6 @@ namespace
             // frame, close and dramatic; the slice is aimed at mid-height, so quiet (short) towers stay whole
             // the camera rides with the towers: low among them in silence, rising with the sound to keep
             // their tops in the frame
-            float sum = 0.0f, top = 0.0f;
-            for (auto h : st.towerH) { sum += h; top = juce::jmax (top, h); }
-            const float avg = sum / (float) juce::jmax ((size_t) 1, st.towerH.size());
-            const float follow = 0.45f * avg + 0.35f * top;                       // where the eye wants to look
-            st.towerLift = smooth (st.towerLift, follow, st.dt, follow > st.towerLift ? 350.0f : 900.0f);
             const float R = 13.0f, a = st.spin;
             const float eyeY = 1.6f + 0.75f * st.towerLift;
             const float aimY = 0.6f + 0.85f * st.towerLift;
@@ -3187,7 +3220,64 @@ namespace
             cam.focal = 0.95f;
             cam.horizon = 0.5f;
         }
+        return { nx, spacing, tall ? 0.7f : 0.55f, heightScale, cam };
+    }
 
+    /** The towers rise and fall with the sound and the camera flies on.  Draws nothing. */
+    void stepTowers (Rectangle<float> r, const Input& in, State& st)
+    {
+        st.spin += st.dt * (0.07f + 0.15f * in.level);
+        const bool strip = r.getWidth() > r.getHeight() * 2.2f;
+        const int n = strip ? 8 : 6;
+        const float spacing = strip ? 2.9f : 2.2f;
+        if ((int) st.towerH.size() != n * n) st.towerH.assign ((size_t) (n * n), 1.0f);
+        float sum = 0.0f, top = 0.0f;
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j)
+            {
+                const float dist = towerDistance (((float) i - (float) (n - 1) * 0.5f) * spacing, ((float) j - (float) (n - 1) * 0.5f) * spacing, n, spacing);
+                const int b = juce::jlimit (0, 23, (int) (dist * 23.0f));
+                const float target = 1.0f + 2.2f * hash (i * 7 + j) + 7.0f * in.bands[(size_t) b] * (1.0f - 0.3f * dist);
+                auto& h = st.towerH[(size_t) (i * n + j)];
+                h = smooth (h, target, st.dt, target > h ? 60.0f : 300.0f);
+                sum += h; top = juce::jmax (top, h);
+            }
+        // a wide, low window: the camera rides with the towers, low among them in silence, rising with the sound
+        const float follow = 0.45f * sum / (float) (n * n) + 0.35f * top;         // where the eye wants to look
+        if (strip) st.towerLift = smooth (st.towerLift, follow, st.dt, follow > st.towerLift ? 350.0f : 900.0f);
+    }
+
+    void paintTowers (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
+    {
+        stepTowers (r, in, st);
+        if (! bg && st.world.isValid()) { showWorld (g, r, st); return; }
+        const auto deep = t[Role::screen].interpolatedWith (Colour (0xff020617), 0.5f);
+        const auto glowC = t[Role::beam], alt = t[Role::beamAlt];
+        // the sky and the glow on the floor in one picture (made again only for a new size or colour)
+        if (skyNeedsUpdate (st, r) || st.towerGlowC != glowC)
+        {
+            st.towerGlowC = glowC;
+            st.sky = gradientImage (st, r.toNearestInt(), deep, deep.interpolatedWith (glowC, 0.18f), 1.0f);
+            Canvas ggCanvas (st.sky); auto& gg = ggCanvas.g;
+            const auto lr = st.sky.getBounds().toFloat();
+            gg.setGradientFill (juce::ColourGradient (glowC.withAlpha (0.18f), lr.getCentreX(), lr.getHeight() * 0.62f,
+                                                      glowC.withAlpha (0.0f), 0.0f, lr.getBottom(), true));
+            gg.fillAll();
+        }
+        g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
+        // a starry sky, twinkling (denser towards the top)
+        for (int i = 0; i < 150; ++i)
+        {
+            const float y = r.getY() + r.getHeight() * 0.75f * hash (i * 7 + 2) * hash (i * 7 + 3);
+            const float x = r.getX() + r.getWidth() * hash (i * 7 + 1);
+            const float tw = 0.55f + 0.45f * std::sin (draw::animClock (in.seconds) * (1.3f + hash (i) * 2.0f) + (float) i);
+            const float sz = 0.8f + 1.3f * hash (i * 7 + 4);
+            g.setColour (juce::Colours::white.interpolatedWith (glowC, 0.3f * hash (i + 1)).withAlpha ((0.25f + 0.6f * hash (i * 3)) * tw));
+            g.fillRect (x, y, sz, sz);
+        }
+
+        const auto [n, spacing, w, heightScale, cam] = towerField (r, in, st);
+        const int nx = n, nz = n;
         std::vector<r3d::Tri> tris;
         tris.reserve ((size_t) (nx * nz * 10));
         auto colFor = [&] (float k, float alpha) { return glowC.interpolatedWith (alt, k).withAlpha (alpha); };
@@ -3195,14 +3285,8 @@ namespace
             for (int j = 0; j < nz; ++j)
             {
                 const float cx = ((float) i - (float) (nx - 1) * 0.5f) * spacing, cz = ((float) j - (float) (nz - 1) * 0.5f) * spacing;
-                // the middle ones follow the bass, the outer ones the highs
-                const float dist = juce::jmin (1.0f, std::hypot (cx, cz) / ((float) nx * spacing * 0.61f));
-                const int b = juce::jlimit (0, 23, (int) (dist * 23.0f));
-                const float target = 1.0f + 2.2f * hash (i * 7 + j) + 7.0f * in.bands[(size_t) b] * (1.0f - 0.3f * dist);
-                auto& h = st.towerH[(size_t) (i * nz + j)];
-                h = smooth (h, target, st.dt, target > h ? 60.0f : 300.0f);
-                const float height = h * heightScale;
-                const float w = tall ? 0.7f : 0.55f;
+                const float dist = towerDistance (cx, cz, nx, spacing);
+                const float height = st.towerH[(size_t) (i * nz + j)] * heightScale;
                 const r3d::V3 p0 { cx - w, 0, cz - w }, p1 { cx + w, 0, cz - w }, p2 { cx + w, 0, cz + w }, p3 { cx - w, 0, cz + w };
                 const r3d::V3 q0 { cx - w, height, cz - w }, q1 { cx + w, height, cz - w }, q2 { cx + w, height, cz + w }, q3 { cx - w, height, cz + w };
                 const auto side = colFor (dist, 0.38f), top = juce::Colours::white.interpolatedWith (glowC, 0.35f).withAlpha (0.85f);
@@ -5442,26 +5526,6 @@ namespace
                  r.getCentreX() + (bg ? 0.0f : -r.getWidth() * 0.06f) };           // we sit on the left (LHD)
     }
 
-    /** The road as the graphics card drew it: copied straight into the target when their pixels match. */
-    void showWorld (juce::Graphics& g, Rectangle<float> r, const State& st)
-    {
-        const auto& from = st.world;
-        if (st.target != nullptr && st.target->getBounds() == from.getBounds() && st.target->getFormat() == juce::Image::RGB)
-        {
-            const juce::Image::BitmapData a (from, juce::Image::BitmapData::readOnly);
-            juce::Image::BitmapData b (*st.target, juce::Image::BitmapData::writeOnly);
-            for (int y = 0; y < a.height; ++y)
-            {
-                auto* s = reinterpret_cast<const juce::PixelARGB*> (a.getLinePointer (y));
-                auto* d = b.getLinePointer (y);
-                for (int x = 0; x < a.width; ++x, d += b.pixelStride) reinterpret_cast<juce::PixelRGB*> (d)->set (s[x]);
-            }
-            return;
-        }
-        g.setOpacity (1.0f);
-        g.drawImage (from, r);
-    }
-
     void paintHighway (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         stepTraffic (in, st);
@@ -7639,63 +7703,257 @@ namespace
 } // namespace
 
 //==============================================================================
-gpu::RoadFrame roadFrame (juce::Rectangle<float> r, const Theme& t, const Input& in, const State& st, int width, int height)
+//  THE WORLDS BY THE GRAPHICS CARD: what each scene tells the card about itself
+//==============================================================================
+namespace
 {
-    const auto lens = roadLens (r, false);
-    const float H = r.getHeight();
-    gpu::RoadFrame f;
-    f.width = width; f.height = height;
-    f.centreX = (lens.cx - r.getX()) / H;
-    f.horizon = (lens.horizon - r.getY()) / H;
-    f.focal = lens.f / H;
-    f.pivotY = f.horizon + 0.3f;
-    f.lean = leanIn (r, st); f.camX = st.camX; f.travelled = st.travelled; f.speed = st.speed;
-    f.seconds = draw::animClock (in.seconds);
-    f.level = in.silent ? 0.0f : in.level; f.low = in.low; f.high = in.high; f.beat = in.beat;
-    f.bands = in.bands;
-    f.beam = t[Role::beam]; f.accent = t[Role::accent];
-    // the moon stands where the tall view always had it; in a wide one, over the right-hand side
-    f.moonSize = lens.tallView ? r.getWidth() * 0.075f / lens.f : 0.036f;
-    f.moon = lens.tallView ? juce::Point<float> ((r.getX() + r.getWidth() * 0.7f - lens.cx) / lens.f, (lens.horizon - r.getY()) * 0.78f / lens.f)
-                           : juce::Point<float> (0.42f, 0.25f);
-    // the inside of the car
+    /** The 24 bands, where every world expects them. */
+    void bandsFrame (gpu::Frame& f, const Input& in)
     {
-        const auto cab = cabinOf (r, st);
-        const float h = cab.dash.getHeight(), wide = cab.dash.getWidth() / h;
-        auto X = [&] (float x) { return (x - r.getX()) / H; };
-        auto Yy = [&] (float y) { return (y - r.getY()) / H; };
-        auto x01 = [&] (float x) { return (x - cab.dash.getX()) / h; };
-        auto y01 = [&] (float y) { return (y - cab.dash.getY()) / h; };
-        const auto dials = (cab.dials[0] + cab.dials[1]) * 0.5f;
-        f.cabin[0] = { X (cab.dash.getX()), Yy (cab.dash.getY()), h / H, wide };
-        f.cabin[1] = { x01 (lens.cx), y01 (lens.horizon), juce::jmax (0.95f, 0.5f * wide), st.steer * 0.9f };
-        f.cabin[2] = { x01 (dials.x), (cab.dials[1].x - cab.dials[0].x) * 0.5f / h, cab.dial / h, cab.beside ? 1.0f : 0.0f };
-        f.cabin[3] = { x01 (cab.radio.getCentreX()), y01 (cab.radio.getCentreY()), cab.radio.getWidth() * 0.5f / h, cab.radio.getHeight() * 0.5f / h };
-        f.cabin[4] = { X (cab.mirror.getCentreX()), Yy (cab.mirror.getCentreY()), cab.mirror.getWidth() * 0.5f / H, cab.mirror.getHeight() * 0.5f / H };
-        f.cabin[5] = { X (cab.hang.x), Yy (cab.hang.y), cab.dieSize / H, 0.05f };
-        for (size_t i = 0; i < 2; ++i) f.cabin[6 + i] = { X (cab.die[i].x), Yy (cab.die[i].y), -cab.dieAngle[i], i == 0 ? -0.5f : 0.55f };
-        f.cabin[8] = { st.rpm, shiftFlash (in, st) ? 1.0f : 0.0f, carBehind (in), in.clip ? 1.0f : 0.0f };
-        // the tail lights ahead shine in: where most of that light comes from, and how much
-        float side = 0.0f, red = 0.0f;
-        for (auto& c : st.cars)
-            if (c.z > 1.0f)
-            {
-                const float e = (0.18f + 0.82f * juce::jlimit (0.0f, 1.0f, c.brake)) * 14.0f / (c.z * c.z + 14.0f) * juce::jmax (0.0f, 1.0f - std::abs (c.x - st.camX) * 0.11f);
-                side += e * juce::jlimit (-1.2f, 1.2f, (c.x - st.camX) / c.z); red += e;
-            }
-        side = red > 0.0001f ? side / red : 0.0f;
-        const float length = std::sqrt (side * side + 0.0025f + 1.0f);
-        f.cabin[9] = { side / length, 0.05f / length, 1.0f / length, juce::jmin (0.12f, 0.09f * red) };
-        if (cab.bonnet) f.cabin[10] = { X (cab.crown.x), Yy (cab.crown.y), cab.rise / H, 0.0f };
+        for (size_t i = 0; i < in.bands.size(); ++i) f.numbers[40 + i / 4][i % 4] = in.bands[i];
     }
-    // the nearest ones, if there are ever more than the card is told about
-    std::vector<const State::Car*> order;
-    for (auto& c : st.cars) order.push_back (&c);
-    std::sort (order.begin(), order.end(), [] (auto* a, auto* b) { return a->z < b->z; });
-    for (auto* c : order)
+
+    /** Night Drive (GpuRoadShaders.h, GpuCabin.h). */
+    void roadFrame (gpu::Frame& f, Rectangle<float> r, const Theme& t, const Input& in, const State& st)
     {
-        if (f.numCars >= gpu::RoadFrame::maxCars) break;
-        f.cars[(size_t) f.numCars++] = { c->x, c->z, c->brake, c->seed % 5 == 2, c->seed, carColour (c->seed) };
+        const auto lens = roadLens (r, false);
+        const float H = r.getHeight();
+        const float centreX = (lens.cx - r.getX()) / H, horizon = (lens.horizon - r.getY()) / H;
+        const float level = in.silent ? 0.0f : in.level;
+        f.world = gpu::World::road;
+        f.vanish = { centreX * H / juce::jmax (1.0f, r.getWidth()), horizon };
+        f.smear = st.speed / 90.0f;
+        f.set (1, centreX, horizon, lens.f / H, horizon + 0.3f);
+        // (every distance along the road repeats within 10920 m: 42, 12, 8, 6, 4 and 520)
+        f.set (2, st.camX, leanIn (r, st), std::fmod (st.travelled, 10920.0f), st.speed);
+        f.set (3, f.seconds, level);
+        f.set (4, level, in.low, in.high, in.beat);
+        f.light (5, t[Role::beam]);
+        f.light (6, t[Role::accent]);
+        bandsFrame (f, in);
+        // the moon stands where the tall view always had it; in a wide one, over the right-hand side
+        const float moonSize = lens.tallView ? r.getWidth() * 0.075f / lens.f : 0.036f;
+        const auto moon = lens.tallView ? juce::Point<float> ((r.getX() + r.getWidth() * 0.7f - lens.cx) / lens.f, (lens.horizon - r.getY()) * 0.78f / lens.f)
+                                        : juce::Point<float> (0.42f, 0.25f);
+        f.set (7, moon.x, moon.y, moonSize);
+        // the inside of the car (uCab .. uBonnet, as GpuCabin.h names them)
+        {
+            auto* cabin = f.numbers.data() + 46;
+            const auto cab = cabinOf (r, st);
+            const float h = cab.dash.getHeight(), wide = cab.dash.getWidth() / h;
+            auto X = [&] (float x) { return (x - r.getX()) / H; };
+            auto Yy = [&] (float y) { return (y - r.getY()) / H; };
+            auto x01 = [&] (float x) { return (x - cab.dash.getX()) / h; };
+            auto y01 = [&] (float y) { return (y - cab.dash.getY()) / h; };
+            const auto dials = (cab.dials[0] + cab.dials[1]) * 0.5f;
+            cabin[0] = { X (cab.dash.getX()), Yy (cab.dash.getY()), h / H, wide };
+            cabin[1] = { x01 (lens.cx), y01 (lens.horizon), juce::jmax (0.95f, 0.5f * wide), st.steer * 0.9f };
+            cabin[2] = { x01 (dials.x), (cab.dials[1].x - cab.dials[0].x) * 0.5f / h, cab.dial / h, cab.beside ? 1.0f : 0.0f };
+            cabin[3] = { x01 (cab.radio.getCentreX()), y01 (cab.radio.getCentreY()), cab.radio.getWidth() * 0.5f / h, cab.radio.getHeight() * 0.5f / h };
+            cabin[4] = { X (cab.mirror.getCentreX()), Yy (cab.mirror.getCentreY()), cab.mirror.getWidth() * 0.5f / H, cab.mirror.getHeight() * 0.5f / H };
+            cabin[5] = { X (cab.hang.x), Yy (cab.hang.y), cab.dieSize / H, 0.05f };
+            for (size_t i = 0; i < 2; ++i) cabin[6 + i] = { X (cab.die[i].x), Yy (cab.die[i].y), -cab.dieAngle[i], i == 0 ? -0.5f : 0.55f };
+            cabin[8] = { st.rpm, shiftFlash (in, st) ? 1.0f : 0.0f, carBehind (in), in.clip ? 1.0f : 0.0f };
+            // the tail lights ahead shine in: where most of that light comes from, and how much
+            float side = 0.0f, red = 0.0f;
+            for (auto& c : st.cars)
+                if (c.z > 1.0f)
+                {
+                    const float e = (0.18f + 0.82f * juce::jlimit (0.0f, 1.0f, c.brake)) * 14.0f / (c.z * c.z + 14.0f) * juce::jmax (0.0f, 1.0f - std::abs (c.x - st.camX) * 0.11f);
+                    side += e * juce::jlimit (-1.2f, 1.2f, (c.x - st.camX) / c.z); red += e;
+                }
+            side = red > 0.0001f ? side / red : 0.0f;
+            const float length = std::sqrt (side * side + 0.0025f + 1.0f);
+            cabin[9] = { side / length, 0.05f / length, 1.0f / length, juce::jmin (0.12f, 0.09f * red) };
+            if (cab.bonnet) cabin[10] = { X (cab.crown.x), Yy (cab.crown.y), cab.rise / H, 0.0f };
+        }
+        // the nearest ones, if there are ever more than the card is told about
+        std::vector<const State::Car*> order;
+        for (auto& c : st.cars) order.push_back (&c);
+        std::sort (order.begin(), order.end(), [] (auto* a, auto* b) { return a->z < b->z; });
+        const int n = juce::jmin (16, (int) order.size());
+        for (int i = 0; i < n; ++i)
+        {
+            const auto& c = *order[(size_t) i];
+            const float seed = 1.0f + (float) (c.seed % 997);
+            f.set (8 + i, c.x, c.z, c.brake, isLorry (c) ? -seed : seed);
+            f.light (24 + i, carColour (c.seed));
+        }
+        f.numbers[0][2] = (float) n + 0.5f;
+    }
+
+    /** What the three other worlds have in common (GpuWorld.h names them). */
+    void commonFrame (gpu::Frame& f, const Theme& t, const Input& in, float centreX, float horizon, float focal, float aspect)
+    {
+        f.vanish = { centreX / juce::jmax (0.01f, aspect), horizon };
+        f.set (1, centreX, horizon, focal, horizon);
+        f.set (2, in.silent ? 0.0f : in.level, in.low, in.high, in.beat);
+        f.light (4, t[Role::beam]); f.light (5, t[Role::beamAlt]); f.light (6, t[Role::accent]); f.light (7, t[Role::screen]);
+        bandsFrame (f, in);
+    }
+
+    constexpr int reliefRows = 96;
+
+    /** The heights of the landscape as far as the card sees: the music's rows, and beyond them hills that turn into
+        those rows as they come nearer. */
+    std::vector<std::array<float, terrainCols>> landscape (const State& st, const TerrainLook& L, const Input& in)
+    {
+        std::vector<std::array<float, terrainCols>> h ((size_t) reliefRows);
+        const int music = juce::jmin ((int) st.rows.size(), reliefRows);
+        const float loud = 0.35f + 0.9f * (in.silent ? 0.0f : in.level);
+        for (int i = 0; i < reliefRows; ++i)
+        {
+            const float far = juce::jlimit (0.0f, 1.0f, ((float) i - st.scroll - (float) music + 6.0f) / 5.0f);
+            const float z = (float) ((st.rowCount + (juce::uint32) i) % 4096u) * 0.19f;
+            const int iz = (int) z;
+            const float fz = z - (float) iz, sz = fz * fz * (3.0f - 2.0f * fz);
+            for (int c = 0; c < terrainCols; ++c)
+            {
+                auto& out = h[(size_t) i][(size_t) c];
+                if (i < music) out = st.rows[(size_t) i][(size_t) c];
+                if (far <= 0.0f) continue;
+                const float side = std::abs ((float) c - (float) (terrainCols / 2)) / (float) (terrainCols / 2);
+                const float ramp = juce::jlimit (0.0f, 1.0f, (side - L.valley) / 0.18f);
+                const int k = c / 3;
+                const float fx = (float) (c % 3) / 3.0f;
+                auto at = [k, fx] (int row) { return hash (row * 31 + k) * (1.0f - fx) + hash (row * 31 + k + 1) * fx; };
+                const float hill = L.heightScale * ramp * loud * (0.4f + 4.2f * std::pow (at (iz) * (1.0f - sz) + at (iz + 1) * sz, 1.6f) + 0.5f * hash ((int) (st.rowCount % 4096u) + i + c * 97));
+                out = out * (1.0f - far) + hill * far;
+            }
+        }
+        return h;
+    }
+
+    void terrainFrame (gpu::Frame& f, const State& st, const TerrainLook& L)
+    {
+        f.numbers[0][2] = (float) (terrainCols - 1); f.numbers[0][3] = (float) reliefRows;
+        // (the unevenness of the ground repeats within 240)
+        f.set (3, f.seconds, (float) (st.rowCount % 240u) + st.scroll, st.terrainSpeed, 0.0f);
+        f.set (8, L.halfWidth, terrainZ0 - st.scroll, L.valley, L.camH);
+        f.set (9, st.pulses[0], st.pulses[1], st.pulses[2], st.pulses[3]);
+        f.smear = st.terrainSpeed / 110.0f;
+    }
+
+    /** Hyperdrive (GpuHyperdrive.h). */
+    void hyperdriveFrame (gpu::Frame& f, Rectangle<float> r, const Theme& t, const Input& in, const State& st)
+    {
+        const float W = r.getWidth(), H = juce::jmax (1.0f, r.getHeight()), aspect = W / H, small = juce::jmin (W, H) / H;
+        const float focal = juce::jmax (0.55f * aspect, 0.42f);
+        f.world = gpu::World::hyperdrive;
+        commonFrame (f, t, in, aspect * 0.5f, 0.5f, focal, aspect);
+        TerrainLook L;
+        terrainFrame (f, st, L);
+        const float sway = std::sin (f.seconds * 0.31f);
+        f.set (10, 0.035f * sway + 0.10f * juce::jlimit (-1.0f, 1.0f, in.balance), 0.5f * std::sin (f.seconds * 0.23f), 0.0f, 0.23f * small / focal);
+        f.set (11, (aspect > 0.8f ? 0.28f * aspect : 0.24f * aspect) / focal, 0.30f / focal, 0.075f * small / focal, f.seconds * 0.4f);
+        // the four corners of every square of the ground
+        const auto h = landscape (st, L, in);
+        f.reliefWidth = terrainCols - 1; f.reliefHeight = reliefRows - 1;
+        f.relief.resize ((size_t) (f.reliefWidth * f.reliefHeight));
+        for (int i = 0; i < f.reliefHeight; ++i)
+            for (int c = 0; c < f.reliefWidth; ++c)
+            {
+                auto at = [&] (int row, int col) { return gpu::Frame::figure (h[(size_t) row][(size_t) col] / 16.0f); };
+                f.relief[(size_t) (i * f.reliefWidth + c)] = { at (i, c), at (i, c + 1), at (i + 1, c), at (i + 1, c + 1) };
+            }
+    }
+
+    /** Fighter Jet (GpuFighter.h). */
+    void fighterFrame (gpu::Frame& f, Rectangle<float> r, const Theme& t, const Input& in, const State& st)
+    {
+        const float W = r.getWidth(), H = juce::jmax (1.0f, r.getHeight()), aspect = W / H;
+        const float horizon = fighterHorizon (r, st);
+        const auto L = fighterLook (r, t, horizon, 0.0f, false);
+        f.world = gpu::World::fighter;
+        commonFrame (f, t, in, aspect * 0.5f, horizon, juce::jmax ((L.focalPx > 0.0f ? L.focalPx : 0.55f * W) / H, 0.42f), aspect);
+        terrainFrame (f, st, L);
+        f.numbers[3][3] = in.clip || in.seconds - st.lastClip < 0.9 ? 1.0f : 0.0f;
+        f.set (10, st.roll, 5.0f * st.roll, st.pitch, aspect);
+        // the wingman: ahead of us, a little to the side the canyon leaves free, banking with us
+        const float bank = st.roll * 1.15f + 0.10f * std::sin (f.seconds * 0.47f), s = f.seconds;
+        f.set (11, fighterPanel (aspect), std::cos (bank), std::sin (bank));
+        f.light (12, t[Role::bad]);
+        f.set (13, juce::jmin (0.24f * aspect / f.numbers[1][2], 0.40f) * 10.5f + 0.7f * std::sin (s * 0.37f), 0.95f + 0.45f * std::sin (s * 0.53f), 10.0f + 1.6f * std::sin (s * 0.29f) - 1.2f * in.level,
+               juce::jlimit (0.0f, 1.0f, 0.12f + 0.75f * in.low + 0.35f * in.beat));
+        const auto h = landscape (st, L, in);
+        f.reliefWidth = terrainCols; f.reliefHeight = reliefRows;
+        f.relief.resize ((size_t) (f.reliefWidth * f.reliefHeight));
+        for (int i = 0; i < f.reliefHeight; ++i)
+            for (int c = 0; c < f.reliefWidth; ++c)
+                f.relief[(size_t) (i * f.reliefWidth + c)] = { gpu::Frame::figure (h[(size_t) i][(size_t) c] / 16.0f), 0, 0, 0 };
+    }
+
+    /** Tower Boot (GpuTowers.h). */
+    void towersFrame (gpu::Frame& f, Rectangle<float> r, const Theme& t, const Input& in, const State& st)
+    {
+        const float H = juce::jmax (1.0f, r.getHeight()), aspect = r.getWidth() / H;
+        const auto field = towerField (r, in, st);
+        const auto& cam = field.cam;
+        f.world = gpu::World::towers;
+        commonFrame (f, t, in, aspect * 0.5f, cam.horizon, cam.focal * aspect * 0.5f, aspect);
+        f.set (3, f.seconds);
+        // the camera: where it is, and which way its right, its up and its front point (Camera::toView, undone)
+        f.set (8, cam.eye.x, cam.eye.y, cam.eye.z);
+        const r3d::V3 axes[] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto a = axes[i].rotatedX (cam.pitch).rotatedY (cam.yaw);
+            f.set (9 + i, a.x, a.y, a.z);
+        }
+        // the towers of the scene in the middle of a wider city of low ones
+        constexpr int wide = 24;
+        const int n = field.n, edge = (wide - n) / 2;
+        f.set (12, field.spacing, field.half, (float) wide, (float) n);
+        f.reliefWidth = f.reliefHeight = wide;
+        f.relief.resize ((size_t) (wide * wide));
+        for (int i = 0; i < wide; ++i)
+            for (int j = 0; j < wide; ++j)
+            {
+                const float cx = ((float) i - (float) (wide - 1) * 0.5f) * field.spacing, cz = ((float) j - (float) (wide - 1) * 0.5f) * field.spacing;
+                const float dist = towerDistance (cx, cz, n, field.spacing);
+                const int a = i - edge, b = j - edge;
+                const bool ours = a >= 0 && b >= 0 && a < n && b < n && (int) st.towerH.size() == n * n;
+                const float band = in.bands[(size_t) juce::jlimit (0, 23, (int) (dist * 23.0f))];
+                const float height = ours ? st.towerH[(size_t) (a * n + b)] * field.heightScale : 0.12f + 0.55f * hash (i * 57 + j) * hash (i * 13 + j * 7) + 0.25f * band;
+                f.relief[(size_t) (j * wide + i)] = { gpu::Frame::figure (height / 16.0f), gpu::Frame::figure (ours ? band : 0.35f * band),
+                                                       gpu::Frame::figure (dist), gpu::Frame::figure (hash (i * 7 + j * 3 + 1)) };
+            }
+    }
+} // namespace
+
+Rectangle<float> fighterSpectrum (Rectangle<float> r)
+{
+    // (as in GpuFighter.h: the first of three screens on the instrument panel)
+    const float A = r.getWidth() / juce::jmax (1.0f, r.getHeight()), H = fighterPanel (A), small = juce::jmin (1.0f, A);
+    const float h = H * 0.56f, w = juce::jmin (h * 1.45f, 0.27f * A), mid = juce::jmin (h * 0.80f, 0.16f * A);
+    const float cx = 0.5f * A - (0.5f * (mid + w) + 0.022f * small);
+    return Rectangle<float> (cx - 0.5f * w, 1.0f - H * 0.62f, w, h) * r.getHeight() + r.getPosition();
+}
+
+std::optional<gpu::World> worldOf (int kind)
+{
+    switch (kind)
+    {
+        case highway:    return gpu::World::road;
+        case towers:     return gpu::World::towers;
+        case hyperdrive: return gpu::World::hyperdrive;
+        case fighter:    return gpu::World::fighter;
+        default:         return {};
+    }
+}
+
+gpu::Frame worldFrame (int kind, juce::Rectangle<float> area, const Theme& t, const Input& in, const State& st, int width, int height)
+{
+    gpu::Frame f;
+    f.width = width; f.height = height;
+    f.seconds = draw::animClock (in.seconds);
+    f.beat = in.beat;
+    switch (kind)
+    {
+        case towers:     towersFrame (f, area, t, in, st); break;
+        case hyperdrive: hyperdriveFrame (f, area, t, in, st); break;
+        case fighter:    fighterFrame (f, area, t, in, st); break;
+        default:         roadFrame (f, area, t, in, st); break;
     }
     return f;
 }

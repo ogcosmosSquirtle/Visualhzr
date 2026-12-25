@@ -150,31 +150,7 @@ namespace detail
                 listeners.call ([&j] (Listener& l) { l.themePictureReady (j.slot); });
         }
 
-        juce::Image draw (const Job& j) const
-        {
-            // drawn on a big canvas, then reduced: a miniature of the real Art (labels stay small)
-            const float up = juce::jmax (1.0f, 360.0f / (float) j.w);
-            const int bw = juce::roundToInt ((float) j.w * up), bh = juce::roundToInt ((float) j.h * up);
-            juce::Image img (juce::Image::RGB, juce::jmax (1, bw), juce::jmax (1, bh), true, juce::SoftwareImageType());
-            scene::State st;
-            st.softwareImages = true;
-            scene::Input in;
-            in.silent = false;
-            in.level = 0.65f; in.low = 0.75f; in.mid = 0.5f; in.high = 0.45f;
-            for (size_t b = 0; b < in.bands.size(); ++b) in.bands[b] = 0.78f - 0.45f * (float) b / 24.0f + 0.15f * std::sin ((float) b * 1.3f);
-            for (size_t k = 0; k < in.wave.size(); ++k) in.wave[k] = 0.7f * std::sin ((float) k * 0.4f);
-            for (size_t k = 0; k < in.left.size(); ++k) { in.left[k] = 0.7f * std::sin ((float) k * 0.15f); in.right[k] = 0.6f * std::sin ((float) k * 0.1f + 0.6f); }
-            in.vuL = -6.0f; in.vuR = -7.0f;
-            const auto area = img.getBounds().toFloat();
-            for (int f = 0; f < 24 && ! threadShouldExit(); ++f)          // let the scene settle (smoothing, things in motion)
-            {
-                in.seconds = 12.0 + f / 30.0;
-                in.beat = (f % 12 == 0) ? 1.0f : in.beat * 0.8f;
-                juce::Graphics g (img);
-                scene::paint (g, area, j.theme, in, st, j.theme.artKind(), false, true);
-            }
-            return img.rescaled (j.w, j.h, juce::Graphics::highResamplingQuality);
-        }
+        juce::Image draw (const Job& j) const       { return scene::still (j.theme, j.w, j.h, [this] { return threadShouldExit(); }); }
 
         std::map<juce::String, Entry> entries;      // the interface's thread only
         juce::uint32 clock = 0;

@@ -660,8 +660,8 @@ juce::String VisualhzrProcessor::getDiagnostics() const
       << "  folder " << ClipRecorder::getFolder().getFullPathName() << "\n"
       << "Graphics cards: " << (GraphicsCard::list().isEmpty() ? juce::String ("the system decides") : GraphicsCard::list().joinIntoString (", "))
       << "; chosen: " << (GraphicsCard::chosen().isEmpty() ? juce::String ("automatic") : GraphicsCard::chosen()) << "\n"
-      << "GPU test: " << (suite::gpu::nightDriveTest.load() ? "on" : "off")
-      << (suite::gpu::RoadRenderer::report().isNotEmpty() ? " (" + suite::gpu::RoadRenderer::report() + ")" : juce::String()) << "\n"
+      << "GPU test: " << (suite::gpu::worldsByCard.load() ? "on" : "off")
+      << (suite::gpu::SceneRenderer::report().isNotEmpty() ? " (" + suite::gpu::SceneRenderer::report() + ")" : juce::String()) << "\n"
       << "Mini bar: " << (isMiniBarVisible() ? "open" : "closed") << ", floating panels: " << (int) floating.size() << "\n"
       << "Settings: " << settings.tree.toXmlString (juce::XmlElement::TextFormat().singleLine().withoutHeader()) << "\n";
     return d;

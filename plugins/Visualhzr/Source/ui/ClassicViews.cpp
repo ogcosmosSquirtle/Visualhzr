@@ -597,16 +597,16 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
 void ArtDisplay::fillMenu (juce::PopupMenu& m)
 {
     addToggle (m, "Animate the background behind the panels too", id::sceneAnim);
-    if (theme().artKind() == suite::scene::highway)
+    if (suite::scene::worldOf (theme().artKind()))
     {
-        m.addItem ("TEST: draw this road with the graphics card (until the program closes)", true, suite::gpu::nightDriveTest.load(),
-                   [] { suite::gpu::nightDriveTest = ! suite::gpu::nightDriveTest.load(); });
+        m.addItem ("TEST: draw this scene with the graphics card (until the program closes)", true, suite::gpu::worldsByCard.load(),
+                   [] { suite::gpu::worldsByCard = ! suite::gpu::worldsByCard.load(); });
         if (GraphicsCard::list().size() > 1)
         {
             // choosing a card is asking for it: the test goes on with it
             juce::PopupMenu which;
             const auto now = GraphicsCard::chosen();
-            const auto pick = [] (const juce::String& name) { return [name] { GraphicsCard::choose (name); suite::gpu::nightDriveTest = true; }; };
+            const auto pick = [] (const juce::String& name) { return [name] { GraphicsCard::choose (name); suite::gpu::worldsByCard = true; }; };
             which.addItem (GraphicsCard::automatic(), true, ! GraphicsCard::list().contains (now), pick ({}));
             for (auto& name : GraphicsCard::list()) which.addItem (name, true, name == now, pick (name));
             m.addSubMenu ("Graphics card", which);
@@ -658,15 +658,15 @@ suite::scene::Stage::Job ArtDisplay::makeJob()
             j.overlayAt = { pixels.getX() - juce::roundToInt (corner.x), pixels.getY() - juce::roundToInt (corner.y) };
         }
     }
-    const bool byCard = j.kind == suite::scene::highway && suite::gpu::nightDriveTest.load();
-    const auto card = byCard ? GraphicsCard::chosen() : juce::String();
-    if (byCard != (road != nullptr) || card != roadCard)
+    const bool byCard = suite::scene::worldOf (j.kind).has_value() && suite::gpu::worldsByCard.load();
+    const auto wanted = byCard ? GraphicsCard::chosen() : juce::String();
+    if (byCard != (card != nullptr) || wanted != cardWanted || j.kind != cardKind)
     {
-        roadCard = card;
-        road = byCard ? std::make_shared<suite::gpu::RoadRenderer> (card) : nullptr;
-        roadSince = juce::Time::getMillisecondCounterHiRes();
+        if (byCard != (card != nullptr) || wanted != cardWanted) card = byCard ? std::make_shared<suite::gpu::SceneRenderer> (wanted) : nullptr;
+        cardWanted = wanted; cardKind = j.kind;
+        cardSince = juce::Time::getMillisecondCounterHiRes();
     }
-    j.road = road;
+    j.card = card;
     return j;
 }
 
@@ -785,11 +785,11 @@ void ArtDisplay::adapt (float ms)
 }
 
 /** The test's own figures: which card, how long a picture takes.  Shown for a few seconds, then while the mouse is over. */
-void ArtDisplay::paintRoadStatus (juce::Graphics& g, juce::Rectangle<float> r)
+void ArtDisplay::paintCardStatus (juce::Graphics& g, juce::Rectangle<float> r)
 {
-    using S = suite::gpu::RoadRenderer::Status::State;
-    const auto s = road->status();
-    if (s.state == S::running && ! isMouseOver (true) && juce::Time::getMillisecondCounterHiRes() - roadSince > 12000.0) return;
+    using S = suite::gpu::SceneRenderer::Status::State;
+    const auto s = card->status();
+    if (s.state == S::running && ! isMouseOver (true) && juce::Time::getMillisecondCounterHiRes() - cardSince > 12000.0) return;
     const auto& t = theme();
     const auto f = suite::mono (smallText());
     const auto figures = juce::String (s.ms, 1) + " ms  detail " + juce::String (juce::roundToInt (s.detail * 100.0f)) + "%";
@@ -810,7 +810,7 @@ void ArtDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> r)
 {
     if (pictureReady())                  // (else: the first one of this theme is on its way)
         suite::draw::blit (g, stage->latest(), pictureArea, *this);          // at another size: stretched until the next one
-    if (road != nullptr) paintRoadStatus (g, r);
+    if (card != nullptr) paintCardStatus (g, r);
 }
 
 //==============================================================================

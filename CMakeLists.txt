@@ -62,16 +62,17 @@ endif()
 # ---- Shared code + assets for the whole pack ----------------------------------
 juce_add_module("${CMAKE_CURRENT_SOURCE_DIR}/modules/suite_core")
 
-# Windows: Night Drive's Direct3D passes are compiled now, not on the user's computer (there it took seconds)
+# Windows: the Direct3D passes of the worlds drawn by the graphics card are compiled now, not on the user's computer (there it took seconds)
 if(WIN32)
     add_executable(suite_compile_shaders tools/shaders/CompileShaders.cpp)
     set(SUITE_SHADERS "${CMAKE_BINARY_DIR}/generated/GpuPassesCompiled.h")
     set(SUITE_GUI "${CMAKE_CURRENT_SOURCE_DIR}/modules/suite_core/gui")
+    file(GLOB SUITE_SHADER_TEXTS CONFIGURE_DEPENDS "${SUITE_GUI}/Gpu*.h")
     add_custom_command(OUTPUT "${SUITE_SHADERS}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/generated"
         COMMAND suite_compile_shaders "${SUITE_SHADERS}"
-        DEPENDS suite_compile_shaders "${SUITE_GUI}/GpuPasses.h" "${SUITE_GUI}/GpuCabin.h" "${SUITE_GUI}/GpuRoadShaders.h"
-        COMMENT "Compiling Night Drive for Direct3D"
+        DEPENDS suite_compile_shaders ${SUITE_SHADER_TEXTS}
+        COMMENT "Compiling the 3D worlds for Direct3D"
         VERBATIM)
     add_custom_target(suite_shaders DEPENDS "${SUITE_SHADERS}")
     add_dependencies(suite_core suite_shaders)

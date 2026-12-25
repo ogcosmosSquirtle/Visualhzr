@@ -134,12 +134,13 @@ juce::Image Stage::draw (const Job& j)
         // half the cost: they are smooth, and there it shows no difference
         if (j.background) c.g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
         state.softwareImages = true;
-        state.world = j.road != nullptr ? j.road->latest() : juce::Image();     // (null until the card is ready, or if it cannot: the usual road)
+        const auto world = j.card != nullptr ? worldOf (j.kind) : std::nullopt;
+        state.world = world ? j.card->latest (*world) : juce::Image();         // (null until the card is ready, or if it cannot: drawn as usual)
         state.target = &canvas;
         state.targetXf = xf;
         scene::paint (c.g, j.area, j.theme, j.in, state, j.kind, j.background, j.characters);
         state.target = nullptr;
-        if (j.road != nullptr) j.road->submit (roadFrame (j.area, j.theme, j.in, state, w, h));        // shown with the next picture
+        if (world) j.card->submit (worldFrame (j.kind, j.area, j.theme, j.in, state, w, h));      // shown with the next picture
     }
     if (same)
     {
@@ -176,6 +177,32 @@ juce::Image Stage::draw (const Job& j)
     pictureMs.store ((float) (now - t0));
     fresh.store (true);
     return shown;
+}
+
+juce::Image still (const Theme& theme, int width, int height, const std::function<bool()>& stop)
+{
+    // drawn on a big canvas, then reduced: a miniature of the real Art (labels stay small)
+    const float up = juce::jmax (1.0f, 360.0f / (float) width);
+    const int bw = juce::roundToInt ((float) width * up), bh = juce::roundToInt ((float) height * up);
+    juce::Image img (juce::Image::RGB, juce::jmax (1, bw), juce::jmax (1, bh), true, juce::SoftwareImageType());
+    State st;
+    st.softwareImages = true;
+    Input in;
+    in.silent = false;
+    in.level = 0.65f; in.low = 0.75f; in.mid = 0.5f; in.high = 0.45f;
+    for (size_t b = 0; b < in.bands.size(); ++b) in.bands[b] = 0.78f - 0.45f * (float) b / 24.0f + 0.15f * std::sin ((float) b * 1.3f);
+    for (size_t k = 0; k < in.wave.size(); ++k) in.wave[k] = 0.7f * std::sin ((float) k * 0.4f);
+    for (size_t k = 0; k < in.left.size(); ++k) { in.left[k] = 0.7f * std::sin ((float) k * 0.15f); in.right[k] = 0.6f * std::sin ((float) k * 0.1f + 0.6f); }
+    in.vuL = -6.0f; in.vuR = -7.0f;
+    const auto area = img.getBounds().toFloat();
+    for (int f = 0; f < 24 && ! stop(); ++f)          // let the scene settle (smoothing, things in motion)
+    {
+        in.seconds = 12.0 + f / 30.0;
+        in.beat = (f % 12 == 0) ? 1.0f : in.beat * 0.8f;
+        Canvas c (img);         // (never the table of letters that JUCE shares between threads)
+        paint (c.g, area, theme, in, st, theme.artKind(), false, true);
+    }
+    return img.rescaled (width, height, juce::Graphics::highResamplingQuality);
 }
 
 } // namespace suite::scene

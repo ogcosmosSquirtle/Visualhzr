@@ -3,47 +3,56 @@
 namespace suite::gpu
 {
 
-/** TEST: Night Drive's world drawn by the graphics card instead of the processor.
+/** TEST: the worlds of Night Drive, Fighter Jet, Hyperdrive and Tower Boot drawn by the graphics card instead of the
+    processor.
 
     Off unless the user switches it on, and only until the program closes: a graphics driver that
     crashes must never be able to stop the program (or a DAW project) from opening again. */
-inline std::atomic<bool> nightDriveTest { false };
+inline std::atomic<bool> worldsByCard { false };
 
 /** The names of this computer's graphics cards, the one the screen is on first.  Only on Windows; empty elsewhere,
     where the system decides which one draws. */
 juce::StringArray cards();
 
-/** One picture of the road, as the simulation left it (the traffic, the camera and the cockpit stay on the
-    processor: the same drive, the same meters). Lengths in pixels are fractions of the picture's height. */
-struct RoadFrame
+/** What a picture can show: one drawing program each (GpuPasses.h). */
+enum class World { road, towers, hyperdrive, fighter, numWorlds };
+
+/** One picture of a world, as its scene left it: what moves and what the sound does to it stay on the processor
+    (scene::worldFrame), so that the card and the processor show the same thing. */
+struct Frame
 {
-    int width = 0, height = 0;              // the picture wanted, in pixels
-    float centreX = 0.0f, horizon = 0.0f, focal = 1.0f, pivotY = 0.0f;
-    float lean = 0.0f, camX = 0.0f, travelled = 0.0f, speed = 0.0f, seconds = 0.0f;
-    float level = 0.0f, low = 0.0f, high = 0.0f, beat = 0.0f;
-    std::array<float, 24> bands {};
-    juce::Colour beam, accent;
-    juce::Point<float> moon;                // direction (x, y at a distance of 1) ...
-    float moonSize = 0.03f;                 // ... and radius
+    World world = World::road;
+    int width = 0, height = 0;                      // the picture wanted, in pixels
+    juce::Point<float> vanish { 0.5f, 0.5f };       // where what comes at us comes from (0..1 of the picture, y down)
+    float smear = 0.0f;                             // how far we move while the shutter is open
+    float exposure = 1.55f, seconds = 0.0f, beat = 0.0f;
 
-    static constexpr int maxCars = 16;
-    struct Car { float x = 0.0f, z = 0.0f, brake = 0.0f; bool truck = false; int seed = 0; juce::Colour colour; };
-    std::array<Car, maxCars> cars {};
-    int numCars = 0;
+    static constexpr int numNumbers = 64;
+    std::array<std::array<float, 4>, numNumbers> numbers {};        // what the world's program reads (its own names for
+                                                                    // them are next to it; x and y of the first: the size drawn)
+    /** A small picture of figures that change every time (a landscape, a field of towers): four a point, 0..1. */
+    int reliefWidth = 0, reliefHeight = 0;
+    std::vector<std::array<uint16_t, 4>> relief;
 
-    std::array<std::array<float, 4>, 11> cabin {};      // the inside of the car: uCab .. uBonnet, as GpuCabin.h names them
+    void set (int i, float a, float b = 0.0f, float c = 0.0f, float d = 0.0f)   { numbers[(size_t) i] = { a, b, c, d }; }
+    /** A colour, as the amount of light it stands for. */
+    void light (int i, juce::Colour c, float w = 0.0f)
+    {
+        set (i, std::pow (c.getFloatRed(), 2.2f), std::pow (c.getFloatGreen(), 2.2f), std::pow (c.getFloatBlue(), 2.2f), w);
+    }
+    static uint16_t figure (float v) noexcept       { return (uint16_t) juce::jlimit (0, 65535, juce::roundToInt (v * 65535.0f)); }
 };
 
-/** Draws RoadFrames on the graphics card, on a thread of its own with an off-screen picture: it works the same
+/** Draws Frames on the graphics card, on a thread of its own with an off-screen picture: it works the same
     in every window (detached and see-through ones too), and the interface never waits for the card. */
-class RoadRenderer
+class SceneRenderer
 {
 public:
-    explicit RoadRenderer (const juce::String& wantedCard = {});      // message thread
-    ~RoadRenderer();                        // never waits for a busy driver: what it is doing ends on its own
+    explicit SceneRenderer (const juce::String& wantedCard = {});     // message thread
+    ~SceneRenderer();                       // never waits for a busy driver: what it is doing ends on its own
 
-    void submit (const RoadFrame&);         // the newest frame wins; returns at once
-    juce::Image latest() const;             // the last finished picture (null until there is one)
+    void submit (Frame);                    // the newest frame wins; returns at once
+    juce::Image latest (World) const;       // the last finished picture (null until there is one of this world)
 
     struct Status
     {
@@ -65,7 +74,7 @@ private:
     struct Impl;
     struct Leaving;
     std::unique_ptr<Impl> impl;
-    JUCE_DECLARE_NON_COPYABLE (RoadRenderer)
+    JUCE_DECLARE_NON_COPYABLE (SceneRenderer)
 };
 
 } // namespace suite::gpu

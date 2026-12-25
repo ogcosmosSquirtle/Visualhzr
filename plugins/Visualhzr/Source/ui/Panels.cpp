@@ -506,9 +506,9 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
     version.setTooltip ("Include this when you report a bug");
     diag.setTooltip ("Shows frame rate, UI cost, DSP load, host, format and audio settings over the display");
     diag.onClick = [this] { proc.settings.set (id::diag, diag.getToggleState()); if (auto* parent = getParentComponent()) parent->repaint(); };
-    gpuTest.setTooltip ("A test: in the Night Drive theme, the road of the ART display is drawn by the graphics card, with more detail. "
+    gpuTest.setTooltip ("A test: in the themes Night Drive, Hyperdrive, Tower Boot and Fighter Jet, the ART display is drawn by the graphics card, with more detail. "
                         "The first seconds show the card's name and its time per picture. Off again whenever the program starts");
-    gpuTest.onClick = [this] { suite::gpu::nightDriveTest = gpuTest.getToggleState(); };
+    gpuTest.onClick = [this] { suite::gpu::worldsByCard = gpuTest.getToggleState(); };
     gpuCard.setTooltip ("Which graphics card draws it. Automatic: the one the screen is on. The stronger card of a laptop uses more battery. Remembered on this computer");
     gpuCard.addItem (GraphicsCard::automatic(), 1);
     for (auto& name : GraphicsCard::list()) gpuCard.addItem (name, gpuCard.getNumItems() + 1);
@@ -581,7 +581,7 @@ void SettingsPanel::syncFromSettings()
     smoothing.setSelected (s.getInt (id::specSmoothing), juce::dontSendNotification);
     fps.setSelected (s.getInt (id::fps) <= 30 ? 0 : 1, juce::dontSendNotification);
     diag.setToggleState (s.getBool (id::diag), juce::dontSendNotification);
-    gpuTest.setToggleState (suite::gpu::nightDriveTest.load(), juce::dontSendNotification);
+    gpuTest.setToggleState (suite::gpu::worldsByCard.load(), juce::dontSendNotification);
     gpuCard.setSelectedId (GraphicsCard::list().indexOf (GraphicsCard::chosen()) + 2, juce::dontSendNotification);
     {
         juce::SharedResourcePointer<GhostMode> g;

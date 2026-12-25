@@ -116,7 +116,8 @@ struct GL
         UNSIGNED_BYTE = 0x1401, FLOAT = 0x1406, UNSIGNED_INT_8_8_8_8_REV = 0x8367, FRAMEBUFFER = 0x8D40, COLOR_ATTACHMENT0 = 0x8CE0,
         FRAMEBUFFER_COMPLETE = 0x8CD5, VERTEX_SHADER = 0x8B31, FRAGMENT_SHADER = 0x8B30, COMPILE_STATUS = 0x8B81, LINK_STATUS = 0x8B82,
         TRIANGLES = 0x0004, RENDERER = 0x1F01, VERSION = 0x1F02, BLEND = 0x0BE2, DEPTH_TEST = 0x0B71, SCISSOR_TEST = 0x0C11,
-        PACK_ROW_LENGTH = 0x0D02, PACK_ALIGNMENT = 0x0D05, UNPACK_ALIGNMENT = 0x0CF5, UNPACK_ROW_LENGTH = 0x0CF2
+        PACK_ROW_LENGTH = 0x0D02, PACK_ALIGNMENT = 0x0D05, UNPACK_ALIGNMENT = 0x0CF5, UNPACK_ROW_LENGTH = 0x0CF2,
+        RGBA16 = 0x805B, UNSIGNED_SHORT = 0x1403, REPEAT = 0x2901
     };
 
    #define SUITE_GL_FUNCTIONS(X) \
@@ -129,6 +130,7 @@ struct GL
         X (void, BindTexture, (uint, uint)) \
         X (void, TexParameteri, (uint, uint, int)) \
         X (void, TexImage2D, (uint, int, int, int, int, int, uint, uint, const void*)) \
+        X (void, TexSubImage2D, (uint, int, int, int, int, int, uint, uint, const void*)) \
         X (void, PixelStorei, (uint, int)) \
         X (void, ReadPixels, (int, int, int, int, uint, uint, void*)) \
         X (void, DrawArrays, (uint, int, int)) \
@@ -274,6 +276,20 @@ struct OpenGL final : Device
         return gl.GetError() == 0;
     }
 
+    bool feed (int id, const unsigned short* figures, int width, int height, bool tiles) override
+    {
+        auto& p = pictures[id];
+        const bool same = p.texture != 0 && p.w == width && p.h == height;
+        if (! same) { drop (p); p.w = width; p.h = height; p.wide = false; gl.GenTextures (1, &p.texture); }
+        gl.BindTexture (GL::TEXTURE_2D, p.texture);
+        gl.PixelStorei (GL::UNPACK_ALIGNMENT, 4);
+        if (same) gl.TexSubImage2D (GL::TEXTURE_2D, 0, 0, 0, width, height, GL::RGBA, GL::UNSIGNED_SHORT, figures);
+        else      gl.TexImage2D (GL::TEXTURE_2D, 0, (int) GL::RGBA16, width, height, 0, GL::RGBA, GL::UNSIGNED_SHORT, figures);
+        if (tiles) gl.GenerateMipmap (GL::TEXTURE_2D);
+        smoothEdges (tiles ? GL::LINEAR_MIPMAP_LINEAR : GL::LINEAR, tiles);
+        return gl.GetError() == 0;
+    }
+
     void draw (int pass, int to, std::initializer_list<int> from, const float (&numbers)[numNumbers][4]) override
     {
         const auto& t = pictures[to];
@@ -302,11 +318,11 @@ struct OpenGL final : Device
     }
 
 private:
-    void smoothEdges (GL::uint smaller)
+    void smoothEdges (GL::uint smaller, bool repeats = false)
     {
         gl.TexParameteri (GL::TEXTURE_2D, GL::MIN_FILTER, (int) smaller);
         gl.TexParameteri (GL::TEXTURE_2D, GL::MAG_FILTER, (int) GL::LINEAR);
-        for (auto f : { GL::WRAP_S, GL::WRAP_T }) gl.TexParameteri (GL::TEXTURE_2D, f, (int) GL::CLAMP_TO_EDGE);
+        for (auto f : { GL::WRAP_S, GL::WRAP_T }) gl.TexParameteri (GL::TEXTURE_2D, f, (int) (repeats ? GL::REPEAT : GL::CLAMP_TO_EDGE));
     }
     void drop (Picture& p)
     {
