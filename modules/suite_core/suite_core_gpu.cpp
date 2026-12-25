@@ -314,7 +314,8 @@ void SceneRenderer::Impl::run()
         static_assert (sizeof (u) == sizeof (f.numbers));
         std::memcpy (u, f.numbers.data(), sizeof (u));
         u[0][0] = (float) w; u[0][1] = (float) h;
-        if (f.relief.empty()) device->draw (firstWorld + (int) world, picture, { plates }, u);
+        if (world == World::road)   device->draw (firstWorld + (int) world, picture, { plates }, u);
+        else if (f.relief.empty()) device->draw (firstWorld + (int) world, picture, { uneven, uneven }, u);
         else
         {
             if (! device->feed (relief, f.relief.front().data(), f.reliefWidth, f.reliefHeight, false)) { fail ("the graphics driver reported an error"); return; }

@@ -5,12 +5,16 @@
 #include "GpuTowers.h"
 #include "GpuHyperdrive.h"
 #include "GpuFighter.h"
+#include "GpuTurbine.h"
+#include "GpuBlocks.h"
+#include "GpuTunnel.h"
+#include "GpuReactor.h"
 #include <vector>
 
 namespace suite::gpu
 {
 
-enum Pass { shrink, blur, film, firstWorld, numPasses = firstWorld + 4 };      // (the worlds in the order of GpuScene.h's World)
+enum Pass { shrink, blur, film, firstWorld, numPasses = firstWorld + 8 };      // (the worlds in the order of GpuScene.h's World)
 
 inline std::vector<const char*> passText (int pass)
 {
@@ -24,6 +28,10 @@ inline std::vector<const char*> passText (int pass)
         case Pass::firstWorld + 1: return { shared, worldHead, towersWorld };
         case Pass::firstWorld + 2: return { shared, worldHead, hyperdriveWorld };
         case Pass::firstWorld + 3: return { shared, worldHead, fighterWorld, fighterCockpit };
+        case Pass::firstWorld + 4: return { shared, worldHead, turbineWorld };
+        case Pass::firstWorld + 5: return { shared, worldHead, blocksWorld };
+        case Pass::firstWorld + 6: return { shared, worldHead, tunnelWorld };
+        case Pass::firstWorld + 7: return { shared, worldHead, reactorWorld };
         default:                   return {};
     }
 }

@@ -3,8 +3,8 @@
 namespace suite::gpu
 {
 
-/** TEST: the worlds of Night Drive, Fighter Jet, Hyperdrive and Tower Boot drawn by the graphics card instead of the
-    processor.
+/** TEST: the worlds of eight themes (Night Drive, Fighter Jet, Hyperdrive, Tower Boot, Carbon, Lab Cream, Dusk and
+    Rust) drawn by the graphics card instead of the processor.
 
     Off unless the user switches it on, and only until the program closes: a graphics driver that
     crashes must never be able to stop the program (or a DAW project) from opening again. */
@@ -15,7 +15,7 @@ inline std::atomic<bool> worldsByCard { false };
 juce::StringArray cards();
 
 /** What a picture can show: one drawing program each (GpuPasses.h). */
-enum class World { road, towers, hyperdrive, fighter, numWorlds };
+enum class World { road, towers, hyperdrive, fighter, turbine, blocks, tunnel, reactor, numWorlds };
 
 /** One picture of a world, as its scene left it: what moves and what the sound does to it stay on the processor
     (scene::worldFrame), so that the card and the processor show the same thing. */

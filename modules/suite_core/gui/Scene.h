@@ -86,6 +86,7 @@ struct State
     std::array<float, 24> wireBands {};                                             // vector scope: eased spectrum
     std::array<float, 6> knobs {};                  // vector scope: the front panel knobs
     float spin = 0.0f, tunnelZ = 0.0f, gear = 0.0f, piston = 0.0f, gauge = 0.0f;
+    juce::Point<float> wave { 99.0f, 0.0f };        // tunnel: a beat's wave of light (how far on, how strong)
     struct Spark { float x = 0, y = 0, vx = 0, vy = 0; double start = 0; };
     std::vector<Spark> sparks;
     std::vector<float> towerH;               // light towers: current heights

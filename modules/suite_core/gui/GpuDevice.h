@@ -14,7 +14,7 @@ namespace suite::gpu
 struct Device
 {
     static constexpr int numNumbers = 64;       // vec4s given to every pass (uData in the shaders)
-    static constexpr int maxPictures = 10, maxPasses = 8;
+    static constexpr int maxPictures = 10, maxPasses = 12;
 
     virtual ~Device() = default;
 

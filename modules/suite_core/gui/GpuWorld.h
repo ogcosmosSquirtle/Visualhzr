@@ -1,4 +1,4 @@
-// What the worlds of Tower Boot, Hyperdrive and Fighter Jet share (GpuRoadShaders.h explains the language).
+// What all worlds but Night Drive's share (GpuRoadShaders.h explains the language).
 // Their numbers come from scene::worldFrame; uTexture0 is the scene's own small picture of heights, uTexture1 unevenness
 // that repeats (red: soft, green: ridges, blue: finer, alpha: finest).
 #pragma once
@@ -16,6 +16,11 @@ static const char* const worldHead = R"CODE(
 #define uAccent uData[6].xyz
 #define uDeep uData[7].xyz
 /* 40..45 the 24 bands */
+#define uLow uData[46].xyz          /* the meters' colours: quiet, middle, loud */
+#define uMid uData[47].xyz
+#define uHigh uData[48].xyz
+
+vec3 heat (float v)       { return v < 0.5 ? mix (uLow, uMid, clamp (v, 0.0, 1.0) * 2.0) : mix (uMid, uHigh, clamp (v, 0.0, 1.0) * 2.0 - 1.0); }
 
 float bandAt (int i)      { return uData[40 + i / 4][i % 4]; }
 float bandsAt (float m)                     // 0: the lowest .. 1: the highest

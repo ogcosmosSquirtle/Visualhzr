@@ -4673,18 +4673,82 @@ namespace
         }
     }
 
+    /** Where the reactor's parts lie in a window, for the processor and for the graphics card. */
+    struct ReactorLook
+    {
+        float unit, stripe, ringIn, ringOut;
+        Point<float> c;
+        bool strip, tall;
+        Rectangle<float> rods[2];               // fuel rods: left and right of the ring, or one row under it
+    };
+    ReactorLook reactorLook (Rectangle<float> r, bool bg)
+    {
+        ReactorLook L;
+        L.unit = juce::jmin (r.getWidth(), r.getHeight());
+        L.stripe = juce::jlimit (6.0f, 18.0f, L.unit * 0.045f);         // (from the short side: a tall window must not get giant stripes)
+        L.ringIn = L.unit * 0.355f; L.ringOut = L.unit * 0.425f;
+        L.strip = r.getWidth() > r.getHeight() * 2.2f; L.tall = r.getHeight() > r.getWidth() * 1.35f;
+        L.c = r.getCentre().translated (0.0f, bg ? 0.0f : L.unit * 0.02f);
+        if (bg) return L;
+        // (a tall window: the ring under the readout, and room for the fuel rods under the ring)
+        if (L.tall) L.c.y = juce::jmin (L.c.y, r.getY() + L.unit * 0.62f + 18.0f);
+        const float dose = juce::jlimit (92.0f, 150.0f, L.unit * 0.30f);
+        if (L.strip)
+        {
+            const float beside = L.ringOut + L.unit * 0.05f, top = r.getY() + L.stripe + 5.0f, foot = r.getBottom() - L.stripe - 5.0f;
+            const float leftFrom = r.getX() + juce::jlimit (juce::jmin (r.getWidth() - 16.0f, 120.0f), 180.0f, r.getWidth() * 0.34f) + 22.0f;
+            const float each = juce::jmin (L.c.x - beside - leftFrom, r.getRight() - dose - 24.0f - L.c.x - beside);
+            if (each > 70.0f)
+            {
+                L.rods[0] = { L.c.x - beside - each, top, each, foot - top };
+                L.rods[1] = { L.c.x + beside, top, each, foot - top };
+            }
+        }
+        else if (L.tall)
+        {
+            const float top = L.c.y + L.ringOut + L.unit * 0.06f, foot = r.getBottom() - L.stripe - dose * 0.66f - 20.0f;
+            if (foot - top > 40.0f) L.rods[0] = { r.getX() + 12.0f, top, r.getWidth() - 24.0f, foot - top };
+        }
+        return L;
+    }
+    constexpr float reactorEye = 2.2f, reactorCoreAt = 0.20f;                   // units before the wall
+    /** From where the graphics card's version is seen: the eye wanders a little. */
+    Point<float> reactorGaze (const Input& in)      { const float s = draw::animClock (in.seconds); return { 0.16f * std::sin (s * 0.23f), 0.10f * std::sin (s * 0.31f + 1.0f) }; }
+    float reactorHeat (const Input& in)             { return in.silent ? 0.16f : 0.34f + 0.75f * in.level + 0.55f * in.low * in.beat; }
+    float reactorCoreSize (const Input& in)         { return 0.068f + 0.035f * in.low + 0.02f * in.beat; }
+
     void paintReactor (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         const auto hot = t[Role::accent], beam = t[Role::beam], alt = t[Role::beamAlt];
         const auto dark = t[Role::chassis].interpolatedWith (juce::Colours::black, 0.55f);
-        const float unit = juce::jmin (r.getWidth(), r.getHeight());
-        const bool strip = r.getWidth() > r.getHeight() * 2.2f, tall = r.getHeight() > r.getWidth() * 1.35f;
-        auto c = r.getCentre().translated (0.0f, bg ? 0.0f : unit * 0.02f);
-        // (a tall window: the ring under the readout, and room for the fuel rods under the ring)
-        if (tall && ! bg) c.y = juce::jmin (c.y, r.getY() + unit * 0.62f + 18.0f);
-
+        const auto L = reactorLook (r, bg);
+        const float unit = L.unit, ringIn = L.ringIn, ringOut = L.ringOut;
+        const auto c = L.c;
+        const bool strip = L.strip, tall = L.tall, card = ! bg && st.world.isValid();
+        constexpr int electrodes = 6;
+        std::array<Point<float>, 6> tips {};
+        // the gyroscope: three rings spinning with the lows, mids and highs
+        st.gear   = std::fmod (st.gear   + st.dt * (0.3f + 2.2f * in.low), 20.0f * pi);
+        st.piston = std::fmod (st.piston + st.dt * (0.4f + 2.6f * in.mid), 2.0f * pi);
+        st.gauge  = std::fmod (st.gauge  + st.dt * (0.5f + 3.0f * in.high), 4.0f * pi);
+        auto lightningFrom = c;
+        if (card)
+        {
+            // the graphics card drew all of it: over it only what is flat
+            showWorld (g, r, st);
+            const auto eye = reactorGaze (in);
+            const float nearer = reactorEye / (reactorEye - reactorCoreAt);
+            auto seen = [&] (Point<float> p) { return c + ((p - eye) * nearer + eye) * unit * Point<float> (1.0f, -1.0f); };
+            lightningFrom = seen ({});
+            for (int i = 0; i < electrodes; ++i)
+            {
+                const float a = (float) i / (float) electrodes * 2.0f * pi + pi / 6.0f;
+                tips[(size_t) i] = seen (Point<float> (std::cos (a), -std::sin (a)) * (ringIn * 0.78f / unit));
+            }
+        }
+        else
+        {
         // the wall and the ring, once for each size; the core's light on them as strong as the music
-        const float ringIn = unit * 0.355f, ringOut = unit * 0.425f;
         if (skyNeedsUpdate (st, r) || st.bakedC != t[Role::accent])
         {
             st.bakedC = t[Role::accent];
@@ -4718,9 +4782,7 @@ namespace
             }
 
         // electrodes on the ring, pointing at the core
-        const int electrodes = 6;
         const float er = ringIn * 1.01f;
-        std::array<Point<float>, 6> tips {};
         for (int i = 0; i < electrodes; ++i)
         {
             const float a = (float) i / (float) electrodes * 2.0f * pi + pi / 6.0f;
@@ -4792,10 +4854,6 @@ namespace
             }
         }
 
-        // the gyroscope: three rings spinning with the lows, mids and highs
-        st.gear   += st.dt * (0.3f + 2.2f * in.low);
-        st.piston += st.dt * (0.4f + 2.6f * in.mid);
-        st.gauge  += st.dt * (0.5f + 3.0f * in.high);
         const float rr = unit * (0.195f + 0.02f * in.beat);
         gyroRing (g, c, rr * 1.25f, 1.15f + 0.2f * std::sin (st.gear * 0.3f), st.gear, 0.0f, beam, 2.2f, 12);
         gyroRing (g, c, rr * 1.05f, st.piston, 0.7f, 0.0f, alt, 1.8f, 8);
@@ -4803,10 +4861,12 @@ namespace
 
         // the core: white-hot, breathing with the bass
         {
-            const float cr = unit * (0.068f + 0.035f * in.low + 0.02f * in.beat);
+            const float cr = unit * reactorCoreSize (in);
             softGlow (g, st, c, cr * 3.4f, hot.withAlpha (0.30f + 0.15f * in.level));
             reactorCore (g, st, c, cr, t, in.silent ? 0.0f : 0.4f * in.level + 0.6f * in.beat, in.seconds);
         }
+
+        }       // (what the processor draws of the world itself)
 
         // arcs: big ones on the beats, a crackle with the highs
         const bool hit = in.beat > 0.9f && st.comicBeat <= 0.9f;
@@ -4828,7 +4888,7 @@ namespace
                 {
                     State::Spark sp;
                     const float a = st.rng.nextFloat() * 2.0f * pi;
-                    sp.x = c.x; sp.y = c.y;
+                    sp.x = lightningFrom.x; sp.y = lightningFrom.y;
                     sp.vx = std::cos (a) * unit * (0.6f + st.rng.nextFloat());
                     sp.vy = std::sin (a) * unit * (0.6f + st.rng.nextFloat()) - unit * 0.3f;
                     sp.start = in.seconds;
@@ -4841,7 +4901,7 @@ namespace
             const float life = 0.28f * b.drift + 0.06f;
             if (age > life) continue;
             juce::Random rr2 ((juce::int64) b.x + (juce::int64) (age * 40.0f));     // re-forks a few times while it lives
-            const auto path = lightningPath (c, tips[(size_t) (b.kind % electrodes)], rr2, 0.35f, 5);
+            const auto path = lightningPath (lightningFrom, tips[(size_t) (b.kind % electrodes)], rr2, 0.35f, 5);
             const float a = (1.0f - age / life) * b.drift;
             g.setColour (alt.withAlpha (0.25f * a));
             g.strokePath (path, juce::PathStrokeType (7.0f * b.drift));
@@ -4863,7 +4923,7 @@ namespace
         st.sparks.erase (std::remove_if (st.sparks.begin(), st.sparks.end(), [&] (const State::Spark& sp) { return in.seconds - sp.start > 1.1; }), st.sparks.end());
 
         // steam rising from vents at the bottom
-        for (int i = 0; i < 10; ++i)
+        for (int i = 0; i < 10 && ! card; ++i)
         {
             const float ph = std::fmod (draw::animClock (in.seconds) * (0.12f + 0.05f * hash (i)) + hash (i + 4), 1.0f);
             const float x = r.getX() + r.getWidth() * (0.08f + 0.84f * hash (i * 7)) + std::sin (ph * 6.0f + (float) i) * unit * 0.03f;
@@ -4874,27 +4934,14 @@ namespace
 
         if (bg) return;
         // hazard stripes top and bottom, crawling with the music; the containment readout
-        // stripe height from the short side: a tall window must not get giant stripes
-        const float sh = juce::jlimit (6.0f, 18.0f, unit * 0.045f);
+        const float sh = L.stripe;
         st.tunnelZ += st.dt * (10.0f + 60.0f * in.level);
         const auto yellow = t[Role::warn];
         // where there is room beside the ring or under it: the same spectrum in fuel rods, one band each
-        if (strip)
+        if (! card && ! L.rods[0].isEmpty())
         {
-            const float ringR = ringOut + unit * 0.05f, top = r.getY() + sh + 5.0f, foot = r.getBottom() - sh - 5.0f;
-            const float leftFrom = r.getX() + juce::jlimit (juce::jmin (r.getWidth() - 16.0f, 120.0f), 180.0f, r.getWidth() * 0.34f) + 22.0f;
-            const float rightTo = r.getRight() - juce::jlimit (92.0f, 150.0f, unit * 0.30f) - 24.0f;
-            const float each = juce::jmin (c.x - ringR - leftFrom, rightTo - c.x - ringR);
-            if (each > 70.0f)
-            {
-                fuelRods (g, { c.x - ringR - each, top, each, foot - top }, 0, 12, in, t);
-                fuelRods (g, { c.x + ringR, top, each, foot - top }, 12, 24, in, t);
-            }
-        }
-        else if (tall)
-        {
-            const float top = c.y + ringOut + unit * 0.06f, foot = r.getBottom() - sh - juce::jlimit (92.0f, 150.0f, unit * 0.30f) * 0.66f - 20.0f;
-            if (foot - top > 40.0f) fuelRods (g, { r.getX() + 12.0f, top, r.getWidth() - 24.0f, foot - top }, 0, 24, in, t);
+            fuelRods (g, L.rods[0], 0, L.rods[1].isEmpty() ? 24 : 12, in, t);
+            if (! L.rods[1].isEmpty()) fuelRods (g, L.rods[1], 12, 24, in, t);
         }
         hazardStripes (g, r.withHeight (sh), yellow, dark.darker (0.6f), st.tunnelZ);
         hazardStripes (g, r.withTop (r.getBottom() - sh), yellow, dark.darker (0.6f), -st.tunnelZ);
@@ -5191,33 +5238,94 @@ namespace
         }
     }
 
+    /** Where Lab Cream's field lies in a window, the same for the processor and for the graphics card: a block stands at
+        at + band x along + moments back x back, and grows by level x up. */
+    struct IsoLook
+    {
+        enum Kind { field, tall, wide } kind = field;
+        Point<float> at, along, back, up;
+        int depth = 18;
+        float gap = 0.12f;
+        float headH = 0.0f;                     // tall: room for the data card on top
+        bool sides = false;                     // wide: a card and a gizmo at the ends
+        Rectangle<float> cardArea, gizmoArea;
+        float cellW = 0.0f, slope = 0.5f;       // field
+        Point<float> operator() (float band, float level, float moment) const   { return at + along * band + back * moment + up * level; }
+    };
+
+    IsoLook isoLook (Rectangle<float> r, bool bg)
+    {
+        constexpr int bands = 24;
+        IsoLook L;
+        const float W = r.getWidth(), H = r.getHeight(), aspect = W / juce::jmax (1.0f, H);
+        if (aspect < 0.8f)
+        {
+            L.kind = IsoLook::tall;
+            L.depth = 7; L.gap = 0.1f;
+            // the data card and the gizmo sit at the top, above the field, when there is room
+            L.headH = ! bg && W > 150.0f && H > 340.0f ? juce::jmin (W * 0.5f, H * 0.2f) : 0.0f;
+            const float top = r.getY() + H * 0.07f + L.headH, bottom = r.getBottom() - H * 0.04f;
+            const float rowH = (bottom - top) / ((float) bands + (float) L.depth * 0.45f), dX = W * 0.028f;
+            const float x0 = r.getX() + W * 0.15f, len = r.getRight() - W * 0.04f - x0 - dX * (float) L.depth;
+            L.at = { x0, bottom }; L.along = { 0.0f, -rowH }; L.back = { dX, -rowH * 0.45f }; L.up = { len, 0.0f };
+            return L;
+        }
+        if (aspect > 3.2f)
+        {
+            L.kind = IsoLook::wide;
+            L.depth = 6; L.gap = 0.09f;
+            // the side panels take their share when the strip is long enough
+            auto field = r.reduced (8.0f, 0.0f);
+            L.sides = ! bg && W > 480.0f && H > 70.0f;
+            if (L.sides)
+            {
+                L.cardArea = field.removeFromLeft (juce::jmin (field.getWidth() * 0.2f, H * 1.9f)).reduced (0.0f, H * 0.16f);
+                field.removeFromLeft (10.0f);
+                L.gizmoArea = field.removeFromRight (juce::jmin (field.getWidth() * 0.13f, H * 1.1f));
+                field.removeFromRight (6.0f);
+            }
+            const float bottom = r.getBottom() - H * 0.14f, topY = r.getY() + H * 0.2f;
+            const float dX = field.getWidth() * 0.012f, dY = (bottom - topY) * 0.05f;
+            L.at = { field.getX(), bottom }; L.along = { (field.getWidth() - dX * (float) L.depth) / (float) bands, 0.0f };
+            L.back = { dX, -dY }; L.up = { 0.0f, -((bottom - topY) - dY * (float) L.depth) };
+            return L;
+        }
+        // isometric layout that fits the area: bands run right-down, time comes left-down towards us
+        // (a wide, low one gets a flatter view with fewer rows, so the blocks stay big)
+        const bool strip = aspect > 2.2f;
+        L.depth = strip ? 10 : 18;
+        L.slope = strip ? 0.16f : 0.5f;
+        const float maxH = H * (strip ? 0.5f : 0.3f);
+        L.cellW = juce::jmin (W * 0.98f / (float) (bands + L.depth), (H * 0.92f - maxH) / ((float) (bands + L.depth) * L.slope));
+        const float cellH = L.cellW * L.slope;
+        const auto origin = Point<float> (r.getCentreX() - (float) (bands - L.depth) * L.cellW * 0.5f, r.getBottom() - H * 0.05f - (float) (bands + L.depth) * cellH);
+        L.at = origin + Point<float> (-L.cellW, cellH) * (float) L.depth;
+        L.along = { L.cellW, cellH }; L.back = { L.cellW, -cellH }; L.up = { 0.0f, -maxH };
+        return L;
+    }
+
     /** The isometric spectrum in a tall window: the bands stacked from the bass (bottom) to the
         highs (top), each a 3D block growing to the right with its level; the last moments stand
         behind, stepping up and to the right, fading into the paper. */
     void paintIsoTall (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         const auto paper = t[Role::screen], ink = t[Role::screenText];     // text on the screen, not on the body
-        constexpr int bands = 24, depth = 7;
+        constexpr int bands = 24;
+        const auto L = isoLook (r, bg);
+        const int depth = L.depth;
         stepIsoRows (st, in, depth, 5.0f);
-
-        const float W = r.getWidth(), H = r.getHeight();
-        // the data card and the gizmo sit at the top, above the field, when there is room
-        const bool header = ! bg && W > 150.0f && H > 340.0f;
-        const float headH = header ? juce::jmin (W * 0.5f, H * 0.2f) : 0.0f;
-        const float top = r.getY() + H * 0.07f + headH, bottom = r.getBottom() - H * 0.04f;
-        const float rowH = (bottom - top) / ((float) bands + (float) depth * 0.45f);
-        const float dY = rowH * 0.45f, dX = W * 0.028f;
-        const float x0 = r.getX() + W * 0.15f;
-        const float len = r.getRight() - W * 0.04f - x0 - dX * (float) depth;
-        auto P = [&] (float x, float b, float d) { return Point<float> (x0 + x * len + d * dX, bottom - b * rowH - d * dY); };
+        const float W = r.getWidth(), headH = L.headH, x0 = L.at.x, dX = L.back.x, dY = -L.back.y;
+        const bool header = headH > 0.0f;
+        auto P = [&] (float x, float b, float d) { return L (b, x, d); };
 
         const auto c0 = t[Role::meterLow], c1 = t[Role::meterMid], c2 = t[Role::meterHigh];
         auto heat = [&] (float v) { return v < 0.5f ? c0.interpolatedWith (c1, v * 2.0f) : c1.interpolatedWith (c2, (v - 0.5f) * 2.0f); };
 
         // the back wall: faint level lines
+        const bool card = ! bg && st.world.isValid();
         {
             Path grid;
-            for (int k = 0; k <= 4; ++k)
+            for (int k = 0; k <= 4 && ! card; ++k)
             {
                 const float x = (float) k * 0.25f;
                 grid.startNewSubPath (P (x, 0.0f, 0.0f));
@@ -5227,9 +5335,9 @@ namespace
             g.strokePath (grid, juce::PathStrokeType (0.8f));
         }
 
-        const float gap = 0.2f;
+        const float gap = L.gap * 2.0f;
         auto quad = [] (Point<float> a, Point<float> b, Point<float> c, Point<float> d) { Path p; p.addQuadrilateral (a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y); return p; };
-        for (int j = 0; j < depth; ++j)                      // oldest (at the back) first
+        for (int j = 0; j < depth && ! card; ++j)            // oldest (at the back) first
         {
             const auto& row = st.rowsShown[(size_t) j];
             const float age = 1.0f - (float) j / (float) (depth - 1);
@@ -5285,32 +5393,22 @@ namespace
     void paintIsoWide (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         const auto paper = t[Role::screen], ink = t[Role::screenText];
-        constexpr int bands = 24, depth = 6;
+        constexpr int bands = 24;
+        const auto L = isoLook (r, bg);
+        const int depth = L.depth;
         stepIsoRows (st, in, depth, 5.0f);
+        const float H = r.getHeight(), dX = L.back.x, dY = -L.back.y;
+        const auto cardArea = L.cardArea, gizmoArea = L.gizmoArea;
+        const bool sides = L.sides, byCard = ! bg && st.world.isValid();
+        auto P = [&] (float b, float y, float d) { return L (b, y, d); };
 
         const auto c0 = t[Role::meterLow], c1 = t[Role::meterMid], c2 = t[Role::meterHigh];
         auto heat = [&] (float v) { return v < 0.5f ? c0.interpolatedWith (c1, v * 2.0f) : c1.interpolatedWith (c2, (v - 0.5f) * 2.0f); };
 
-        // the side panels take their share when the strip is long enough
-        auto field = r.reduced (8.0f, 0.0f);
-        const bool sides = ! bg && r.getWidth() > 480.0f && r.getHeight() > 70.0f;
-        Rectangle<float> cardArea, gizmoArea;
-        if (sides)
-        {
-            cardArea = field.removeFromLeft (juce::jmin (field.getWidth() * 0.2f, r.getHeight() * 1.9f)).reduced (0.0f, r.getHeight() * 0.16f);
-            field.removeFromLeft (10.0f);
-            gizmoArea = field.removeFromRight (juce::jmin (field.getWidth() * 0.13f, r.getHeight() * 1.1f));
-            field.removeFromRight (6.0f);
-        }
-        const float W = field.getWidth(), H = r.getHeight();
-        const float bottom = r.getBottom() - H * 0.14f, topY = r.getY() + H * 0.2f;
-        const float dX = W * 0.012f, dY = (bottom - topY) * 0.05f;
-        const float colW = (W - dX * (float) depth) / (float) bands;
-        const float hMax = (bottom - topY) - dY * (float) depth;
-        auto P = [&] (float b, float y, float d) { return Point<float> (field.getX() + b * colW + d * dX, bottom - y * hMax - d * dY); };
         auto quad = [] (Point<float> a, Point<float> b, Point<float> c, Point<float> d) { Path p; p.addQuadrilateral (a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y); return p; };
 
         // the floor line and faint level lines on the back wall
+        if (! byCard)
         {
             Path grid;
             for (int k = 1; k <= 3; ++k)
@@ -5323,8 +5421,8 @@ namespace
             g.setColour (ink.withAlpha (0.25f));
             g.drawLine ({ P (0.0f, 0.0f, 0.0f), P ((float) bands, 0.0f, 0.0f) }, 1.0f);
         }
-        const float gap = 0.18f;
-        for (int j = 0; j < depth; ++j)                      // oldest (at the back) first
+        const float gap = L.gap * 2.0f;
+        for (int j = 0; j < depth && ! byCard; ++j)          // oldest (at the back) first
         {
             const auto& row = st.rowsShown[(size_t) j];
             const float age = 1.0f - (float) j / (float) (depth - 1);
@@ -5376,35 +5474,31 @@ namespace
     void paintIsoSpectrum (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         const auto paper = t[Role::screen], ink = t[Role::screenText];     // text on the screen, not on the body
-        if (skyNeedsUpdate (st, r))
-            st.sky = gradientImage (st, r.toNearestInt(), paper.brighter (0.06f), paper.darker (0.12f), 1.0f);
-        g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
+        const bool card = ! bg && st.world.isValid();
+        if (card) showWorld (g, r, st);
+        else
+        {
+            if (skyNeedsUpdate (st, r))
+                st.sky = gradientImage (st, r.toNearestInt(), paper.brighter (0.06f), paper.darker (0.12f), 1.0f);
+            g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
+        }
 
-        // a wide, low strip gets a flatter view with fewer rows, so the blocks stay big
-        const float aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight());
-        const bool strip = aspect > 2.2f;
-        if (aspect < 0.8f) { paintIsoTall (g, r, t, in, st, bg); return; }    // a tall window: its own layout
-        if (aspect > 3.2f) { paintIsoWide (g, r, t, in, st, bg); return; }    // a long strip: seen from the front
+        const auto L = isoLook (r, bg);
+        if (L.kind == IsoLook::tall) { paintIsoTall (g, r, t, in, st, bg); return; }    // a tall window: its own layout
+        if (L.kind == IsoLook::wide) { paintIsoWide (g, r, t, in, st, bg); return; }    // a long strip: seen from the front
         constexpr int bands = 24;
-        const int depth = strip ? 10 : 18;
+        const int depth = L.depth;
         stepIsoRows (st, in, depth, 6.0f);
-
-        // isometric layout that fits the area: bands run right-down, time comes left-down towards us
-        const float slope = strip ? 0.16f : 0.5f;
-        const float maxH = r.getHeight() * (strip ? 0.5f : 0.3f);
-        const float cellW = juce::jmin (r.getWidth() * 0.98f / (float) (bands + depth),
-                                        (r.getHeight() * 0.92f - maxH) / ((float) (bands + depth) * slope));
-        const float cellH = cellW * slope;
-        const auto origin = Point<float> (r.getCentreX() - (float) (bands - depth) * cellW * 0.5f,
-                                          r.getBottom() - r.getHeight() * 0.05f - (float) (bands + depth) * cellH);
-        auto iso = [&] (float i, float j, float hgt) { return Point<float> (origin.x + (i - j) * cellW, origin.y + (i + j) * cellH - hgt); };
+        const float slope = L.slope, maxH = -L.up.y, cellW = L.cellW;
+        const bool strip = depth < 18;
+        auto iso = [&] (float i, float j, float hgt) { return L (i, 0.0f, (float) depth - j).translated (0.0f, -hgt); };
 
         const auto c0 = t[Role::meterLow], c1 = t[Role::meterMid], c2 = t[Role::meterHigh];
         auto heat = [&] (float v) { return v < 0.5f ? c0.interpolatedWith (c1, v * 2.0f) : c1.interpolatedWith (c2, (v - 0.5f) * 2.0f); };
 
         // floor grid: it never moves, so it goes into the backdrop picture once (stroked every frame it was
         // a fifth of the scene's cost); this first frame draws it too
-        if (st.gridBakedFor != st.skyFor)
+        if (! card && st.gridBakedFor != st.skyFor)
         {
             std::vector<juce::Line<float>> grid;
             for (int b = 0; b <= bands; ++b) grid.push_back ({ iso ((float) b, 0, 0), iso ((float) b, (float) depth, 0) });
@@ -5418,8 +5512,8 @@ namespace
             st.gridBakedFor = st.skyFor;
         }
         // blocks, back to front (j = 0 is the oldest row, at the back)
-        const float gap = 0.12f;
-        for (int j = 0; j < depth; ++j)
+        const float gap = L.gap;
+        for (int j = 0; j < depth && ! card; ++j)
         {
             const auto& row = st.rowsShown[(size_t) j];
             const float age = 1.0f - (float) j / (float) (depth - 1);        // 0 newest .. 1 oldest
@@ -5475,13 +5569,21 @@ namespace
     //==========================================================================
     //  11  TUNNEL (Dusk): neon rings rushing at you, swelling with the spectrum
     //==========================================================================
+    constexpr float tunnelLength = 3120.0f;
     void paintTunnel (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         g.setColour (t[Role::screen].darker (0.5f));
         g.fillRect (r);
         const auto c = r.getCentre().translated (std::sin (draw::animClock (in.seconds) * 0.5f) * r.getWidth() * 0.05f, std::cos (draw::animClock (in.seconds) * 0.4f) * r.getHeight() * 0.05f);
-        st.tunnelZ += st.dt * (0.6f + 2.5f * in.level + 2.0f * in.beat);
-        st.spin += st.dt * (0.15f + 0.5f * in.mid);
+        // (after a quarter of an hour it begins again where it began: every figure of it fits into this length)
+        st.tunnelZ = std::fmod (st.tunnelZ + st.dt * (0.6f + 2.5f * in.level + 2.0f * in.beat), tunnelLength);
+        st.spin = std::fmod (st.spin + st.dt * (0.15f + 0.5f * in.mid), 2.0f * pi);
+        // a beat sends a wave of light down the tunnel
+        if (in.beat > 0.8f && st.hwBeat <= 0.8f && ! in.silent) st.wave = { 0.0f, in.beat };
+        st.hwBeat = in.beat;
+        st.wave.x += st.dt * 24.0f;
+        st.wave.y *= std::exp (-st.dt * 1.6f);
+        if (! bg && st.world.isValid()) { showWorld (g, r, st); return; }
         const Colour cols[] = { t[Role::beam], t[Role::beamAlt], t[Role::accent] };
         const int rings = 22;
         const float R = std::hypot (r.getWidth(), r.getHeight()) * 0.6f;
@@ -5494,7 +5596,7 @@ namespace
             constexpr int sides = 24;
             for (int i = 0; i <= sides; ++i)
             {
-                const float a = (float) i / (float) sides * 2.0f * pi + st.spin + (float) idx * 0.12f;
+                const float a = (float) i / (float) sides * 2.0f * pi + st.spin + (float) idx * (2.0f * pi / 52.0f);
                 const float bump = 1.0f + 0.35f * in.bands[(size_t) (i % 24)];
                 const auto p = Point<float> (c.x + std::cos (a) * R * 0.08f * scale * bump, c.y + std::sin (a) * R * 0.08f * scale * bump);
                 if (i == 0) ring.startNewSubPath (p); else ring.lineTo (p);
@@ -7089,8 +7191,21 @@ namespace
     //  by a band of the spectrum (bass at the south pole, highs at the north),
     //  turning slowly, breathing on the beats
     //==========================================================================
+    bool turbineLies (Rectangle<float> r)       { return r.getWidth() > r.getHeight() * 0.95f; }    // the card's version: its axis lies, but in tall windows
+
     void paintSphere (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
+        if (! bg && st.world.isValid())
+        {
+            st.spin = std::fmod (st.spin + st.dt * (0.15f + 0.4f * in.level), 2.0f * pi);
+            showWorld (g, r, st);
+            const auto f = labelFont (juce::jlimit (10.5f, 15.0f, juce::jmin (r.getWidth(), r.getHeight()) * 0.03f));
+            auto rows = r.reduced (10.0f, 8.0f);
+            const bool lying = turbineLies (r);
+            const auto line = rows.removeFromTop (f.getHeight() * 1.2f);
+            sceneText (g, { lying ? "SPECTRAL TURBINE  /  BASS LEFT - HIGHS RIGHT" : "SPECTRAL TURBINE  /  BASS FOOT - HIGHS TOP", "SPECTRAL TURBINE" }, line, f, t.caption(), juce::Justification::centredLeft);
+            return;
+        }
         const auto base = t[Role::screen];
         if (skyNeedsUpdate (st, r))
         {
@@ -7103,7 +7218,7 @@ namespace
         }
         g.drawImageAt (st.sky, (int) r.getX(), (int) r.getY());
 
-        st.spin += st.dt * (0.15f + 0.4f * in.level);
+        st.spin = std::fmod (st.spin + st.dt * (0.15f + 0.4f * in.level), 2.0f * pi);
         const auto c = r.getCentre();
         const float R = juce::jmin (r.getWidth(), r.getHeight()) * 0.36f * (1.0f + 0.08f * in.beat);
         const int n = bg ? 420 : 720;
@@ -8256,13 +8371,14 @@ namespace
         f.numbers[0][2] = (float) n + 0.5f;
     }
 
-    /** What the three other worlds have in common (GpuWorld.h names them). */
+    /** What all the other worlds have in common (GpuWorld.h names them). */
     void commonFrame (gpu::Frame& f, const Theme& t, const Input& in, float centreX, float horizon, float focal, float aspect)
     {
         f.vanish = { centreX / juce::jmax (0.01f, aspect), horizon };
         f.set (1, centreX, horizon, focal, horizon);
         f.set (2, in.silent ? 0.0f : in.level, in.low, in.high, in.beat);
         f.light (4, t[Role::beam]); f.light (5, t[Role::beamAlt]); f.light (6, t[Role::accent]); f.light (7, t[Role::screen]);
+        f.light (46, t[Role::meterLow]); f.light (47, t[Role::meterMid]); f.light (48, t[Role::meterHigh]);
         bandsFrame (f, in);
     }
 
@@ -8393,6 +8509,87 @@ namespace
                                                        gpu::Frame::figure (dist), gpu::Frame::figure (hash (i * 7 + j * 3 + 1)) };
             }
     }
+
+    /** Carbon (GpuTurbine.h): the axis along a wide window, upright in the others, and as long as the picture allows. */
+    void turbineFrame (gpu::Frame& f, Rectangle<float> r, const Theme& t, const Input& in, const State& st)
+    {
+        const float aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight());
+        const bool lying = turbineLies (r);
+        const float size = lying ? 0.30f : juce::jmin (0.29f, 0.35f * aspect);         // of a radius of 1 on the picture
+        const float turned = lying ? juce::jlimit (0.0f, 1.0f, (3.2f - aspect) / 1.4f) * (0.42f + 0.10f * std::sin (draw::animClock (in.seconds) * 0.17f)) : 0.0f;     // a shorter one: seen from a corner
+        const float half = lying ? 0.425f * aspect / size : juce::jlimit (1.0f, 3.0f, 0.41f / size);
+        const float focal = juce::jmax (1.7f, aspect * 0.62f);
+        f.world = gpu::World::turbine;
+        commonFrame (f, t, in, aspect * 0.5f, lying ? 0.47f : 0.485f, focal, aspect);
+        f.set (3, f.seconds);
+        auto axis = lying ? r3d::V3 { std::cos (turned), 0.0f, -std::sin (turned) } : r3d::V3 { 0.06f * std::sin (f.seconds * 0.21f), 1.0f, -0.10f };
+        const float len = std::sqrt (axis.x * axis.x + axis.y * axis.y + axis.z * axis.z);
+        axis = { axis.x / len, axis.y / len, axis.z / len };
+        // (any direction across it)
+        const auto side = lying ? r3d::V3 { 0.0f, 1.0f, 0.0f } : r3d::V3 { axis.y / std::hypot (axis.x, axis.y), -axis.x / std::hypot (axis.x, axis.y), 0.0f };
+        f.set (8, axis.x, axis.y, axis.z, half);
+        f.set (9, side.x, side.y, side.z, st.spin);
+        f.set (10, focal / size, lying ? 0.9f + 1.1f * turned : 0.30f, lying ? -1.36f : -(half + 0.34f));
+    }
+
+    /** Lab Cream (GpuBlocks.h). */
+    void blocksFrame (gpu::Frame& f, Rectangle<float> r, const Theme& t, const Input& in, const State& st)
+    {
+        const float H = juce::jmax (1.0f, r.getHeight()), aspect = r.getWidth() / H;
+        const auto L = isoLook (r, false);
+        f.world = gpu::World::blocks;
+        commonFrame (f, t, in, aspect * 0.5f, 0.5f, 1.0f, aspect);
+        f.set (3, f.seconds);
+        const auto at = (L.at - r.getPosition()) / H, along = L.along / H, back = L.back / H, up = L.up / H;
+        f.set (8, at.x, at.y, along.x, along.y);
+        f.set (9, back.x, back.y, up.x, up.y);
+        const float cell = juce::jmax (std::abs (along.x), std::abs (along.y));
+        f.set (10, (float) L.depth, L.gap, L.kind == IsoLook::field ? 0.62f : 0.70f, cell);
+        // the blocks as they would be measured, a band's width being 1
+        const float tall = L.kind == IsoLook::field ? up.getDistanceFromOrigin() / (std::sqrt (1.0f - L.slope * L.slope) * cell * 1.4142f) : up.getDistanceFromOrigin() / cell;
+        const auto lamp = L.kind == IsoLook::tall ? r3d::V3 { 0.62f, 0.55f, -0.55f } : r3d::V3 { -0.52f, 0.74f, -0.42f };
+        f.set (11, lamp.x, lamp.y / tall, lamp.z);
+        f.light (12, t[Role::screen].brighter (0.10f));
+        f.set (13, 1.0f, tall, 1.0f);
+        f.reliefWidth = 24; f.reliefHeight = L.depth;
+        f.relief.assign ((size_t) (f.reliefWidth * f.reliefHeight), {});
+        const int have = (int) st.rowsShown.size();
+        for (int d = 0; d < juce::jmin (L.depth, have); ++d)
+            for (int b = 0; b < 24; ++b)
+                f.relief[(size_t) (d * 24 + b)] = { gpu::Frame::figure (st.rowsShown[(size_t) (have - 1 - d)][(size_t) b]), 0, 0, 0 };
+    }
+
+    /** Dusk (GpuTunnel.h). */
+    void tunnelFrame (gpu::Frame& f, Rectangle<float> r, const Theme& t, const Input& in, const State& st)
+    {
+        const float aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight());
+        f.world = gpu::World::tunnel;
+        commonFrame (f, t, in, aspect * 0.5f, 0.5f, juce::jmax (0.60f, aspect * 0.23f), aspect);
+        f.set (3, f.seconds);
+        f.smear = 0.035f + 0.05f * (in.silent ? 0.0f : in.level + in.beat);
+        f.set (8, st.tunnelZ, 0.22f * std::sin (st.spin), st.wave.x, st.wave.y);
+    }
+
+    /** Rust (GpuReactor.h). */
+    void reactorFrame (gpu::Frame& f, Rectangle<float> r, const Theme& t, const Input& in, const State& st)
+    {
+        const float H = juce::jmax (1.0f, r.getHeight()), aspect = r.getWidth() / H;
+        const auto L = reactorLook (r, false);
+        const auto c = (L.c - r.getPosition()) / H;
+        f.world = gpu::World::reactor;
+        commonFrame (f, t, in, aspect * 0.5f, 0.5f, 1.0f, aspect);
+        f.set (3, f.seconds);
+        f.set (8, c.x, c.y, L.unit / H, reactorEye);
+        const auto eye = reactorGaze (in);
+        f.set (9, eye.x, eye.y, reactorCoreSize (in), reactorHeat (in));
+        f.set (10, 1.15f + 0.2f * std::sin (st.gear * 0.3f) + st.gear, st.piston, st.gauge, in.beat);
+        auto across = [&] (float x) { return (x - L.c.x) / L.unit; };
+        auto above = [&] (float y)  { return (L.c.y - y) / L.unit; };
+        if (! L.rods[1].isEmpty())      f.set (11, across (L.rods[1].getX()), across (L.rods[1].getRight()), above (L.rods[1].getBottom()), above (L.rods[1].getY()));
+        else if (! L.rods[0].isEmpty()) f.set (12, across (L.rods[0].getX()), across (L.rods[0].getRight()), above (L.rods[0].getBottom()), above (L.rods[0].getY()));
+        f.light (13, t[Role::chassisEdge].brighter (0.35f));
+        f.set (14, L.ringIn / L.unit, L.ringOut / L.unit, L.ringIn * 0.78f / L.unit);
+    }
 } // namespace
 
 Rectangle<float> fighterSpectrum (Rectangle<float> r)
@@ -8412,6 +8609,10 @@ std::optional<gpu::World> worldOf (int kind)
         case towers:     return gpu::World::towers;
         case hyperdrive: return gpu::World::hyperdrive;
         case fighter:    return gpu::World::fighter;
+        case sphere:     return gpu::World::turbine;
+        case skyline:    return gpu::World::blocks;
+        case tunnel:     return gpu::World::tunnel;
+        case machine:    return gpu::World::reactor;
         default:         return {};
     }
 }
@@ -8427,6 +8628,10 @@ gpu::Frame worldFrame (int kind, juce::Rectangle<float> area, const Theme& t, co
         case towers:     towersFrame (f, area, t, in, st); break;
         case hyperdrive: hyperdriveFrame (f, area, t, in, st); break;
         case fighter:    fighterFrame (f, area, t, in, st); break;
+        case sphere:     turbineFrame (f, area, t, in, st); break;
+        case skyline:    blocksFrame (f, area, t, in, st); break;
+        case tunnel:     tunnelFrame (f, area, t, in, st); break;
+        case machine:    reactorFrame (f, area, t, in, st); break;
         default:         roadFrame (f, area, t, in, st); break;
     }
     return f;
