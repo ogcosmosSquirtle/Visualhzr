@@ -255,7 +255,8 @@ void VisualhzrEditor::paint (juce::Graphics& g)
 {
     // only what is not behind the page: with a theme that is chosen, or a window that is resized, this is made again
     juce::RectangleList<int> shows (getLocalBounds());
-    if (workspace.isVisible() && workspace.isOpaque()) shows.subtract (workspace.getBounds());
+    // (a little of it behind the page's edges too: stretched on a screen at 150 %, they would show what is not there)
+    if (workspace.isVisible() && workspace.isOpaque()) shows.subtract (workspace.getBounds().reduced (3));
     const bool there = std::all_of (shows.begin(), shows.end(), [this] (const juce::Rectangle<int>& r) { return chassisMade.containsRectangle (r); });
     if (! chassisCache.isValid() || chassisCache.getWidth() != getWidth() || chassisCache.getHeight() != getHeight() || ! there)
     {

@@ -127,7 +127,8 @@ static bool isFactoryName (const juce::String& name)
 }
 
 /** A theme is chosen, replaced and deleted by its name, so no two have the same one: of files copied into the folder by
-    hand (one called like a factory theme, two copies of the same) the later ones are shown as "Name 2", "Name 3"... */
+    hand (one called like a factory theme, two copies of the same) the later ones are shown with the name of their file:
+    "Name (file)".  A number would move on to another theme when one before it is deleted. */
 std::vector<ThemeManager::Stored> ThemeManager::stored() const
 {
     auto files = getThemesFolder().findChildFiles (juce::File::findFiles, false, "*.json");
@@ -143,7 +144,10 @@ std::vector<ThemeManager::Stored> ThemeManager::stored() const
     for (auto s = all.rbegin(); s != all.rend(); ++s)
     {
         const auto its = s->theme.name;
-        for (int i = 2; taken (s->theme.name, *s); ++i) s->theme.name = its.substring (0, 44).trimEnd() + " " + juce::String (i);
+        if (! taken (its, *s)) continue;
+        const auto shown = its.substring (0, 22).trimEnd() + " (" + s->file.getFileNameWithoutExtension().substring (0, 19).trim() + ")";
+        s->theme.name = shown;
+        for (int i = 2; taken (s->theme.name, *s); ++i) s->theme.name = shown + " " + juce::String (i);
     }
     return all;
 }

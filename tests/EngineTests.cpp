@@ -462,10 +462,19 @@ static void themeFiles()
         std::map<juce::String, int> all;
         for (auto& t : m.getAllThemes()) ++all[t.name];
         yes ("copied in by hand: every theme in the list has a name of its own", (int) all.size() == (int) m.getAllThemes().size()
-             && juce::approximatelyEqual (glowOf (m, base + " 2"), 0.71f) && juce::approximatelyEqual (glowOf (m, "Twin"), 0.72f) && juce::approximatelyEqual (glowOf (m, "Twin 2"), 0.73f));
+             && juce::approximatelyEqual (glowOf (m, base + " (from a friend)"), 0.71f) && juce::approximatelyEqual (glowOf (m, "Twin"), 0.72f) && juce::approximatelyEqual (glowOf (m, "Twin (twin b)"), 0.73f));
         yes ("the factory theme's name is not one of theirs", ! m.hasUserTheme (base) && m.deleteUserTheme (base).failed());
-        yes ("delete one twin: the other stays", m.deleteUserTheme ("Twin 2").wasOk() && juce::approximatelyEqual (glowOf (m, "Twin"), 0.72f) && ! m.hasUserTheme ("Twin 2")
+        yes ("delete one twin: the other stays", m.deleteUserTheme ("Twin (twin b)").wasOk() && juce::approximatelyEqual (glowOf (m, "Twin"), 0.72f) && ! m.hasUserTheme ("Twin (twin b)")
              && kept.getChildFile ("twin a.json").existsAsFile() && ! kept.getChildFile ("twin b.json").existsAsFile());
+        // many copies: with one gone, the others keep their names (the theme that is on is deleted by its name)
+        for (int i = 1; i <= 6; ++i) kept.getChildFile ("copy " + juce::String (i) + ".json").replaceWithText (variation ("Same", 0.1f * (float) i).toJson());
+        std::map<juce::String, float> earlier;
+        for (auto& t : m.getUserThemes()) if (t.name.startsWith ("Same")) earlier[t.name] = t.glow;
+        const auto gone = std::next (earlier.begin(), 2)->first;
+        const bool deleted = m.deleteUserTheme (gone).wasOk();
+        int same = 0;
+        for (auto& t : m.getUserThemes()) if (const auto e = earlier.find (t.name); e != earlier.end() && juce::approximatelyEqual (e->second, t.glow)) ++same;
+        yes ("delete one of six copies: the other five keep their names", earlier.size() == 6 && deleted && same == 5);
         yes ("export where it cannot be written: said", m.exportTheme (mine, folder.getChildFile ("notes.json").getChildFile ("x.json")).failed());
     }
     {
