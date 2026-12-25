@@ -704,6 +704,14 @@ public:
             });
         }
 
+        // another theme while it runs: --then-theme "Lab Cream" [--then-after 2]
+        if (const auto then = arg ("--then-theme"); then.isNotEmpty())
+            juce::Timer::callAfterDelay ((int) (1000.0 * arg ("--then-after", "2").getDoubleValue()), [then]
+            {
+                juce::SharedResourcePointer<suite::ThemeManager> themes;
+                for (auto& t : themes->getAllThemes()) if (t.name == then) { themes->setCurrent (t); break; }
+            });
+
         if (args.contains ("--minibar"))
         {
             if (const int w = arg ("--minibar-width", "0").getIntValue(); w > 0) proc->settings.set (visualhzr::id::miniW, w);
