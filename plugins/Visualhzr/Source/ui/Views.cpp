@@ -115,7 +115,7 @@ void Display::resized()
 void Display::rebuildBackdrop()
 {
     const auto& t = theme();
-    backdropScale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+    backdropScale = juce::jlimit (1.0f, 2.0f, suite::draw::pixelScale (*this));
     const int w = juce::jmax (1, juce::roundToInt ((float) getWidth() * backdropScale));
     const int h = juce::jmax (1, juce::roundToInt ((float) getHeight() * backdropScale));
 

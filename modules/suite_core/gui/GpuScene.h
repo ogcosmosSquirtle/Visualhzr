@@ -60,7 +60,7 @@ public:
         juce::String card;                  // the graphics card's own name
         juce::String why;                   // unavailable: the reason, in plain words
         float ms = 0.0f;                    // time per picture, everything included
-        float detail = 1.0f;                // pixels drawn per pixel shown, one way (0.4 .. 2)
+        float detail = 1.0f;                // pixels drawn per pixel shown, one way (0.34 .. 2)
     };
     Status status() const;
 
@@ -69,6 +69,8 @@ public:
 
     /** Tools and tests: accept a processor pretending to be a graphics card. */
     static inline bool allowSoftware = false;
+    /** Tests: a time per picture (ms) to keep to, for a stand-in as well.  0: a real card's own. */
+    static inline float budgetForTests = 0.0f;
 
 private:
     struct Impl;

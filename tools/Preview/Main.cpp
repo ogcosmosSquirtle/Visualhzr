@@ -294,6 +294,8 @@ public:
         juce::SharedResourcePointer<suite::ThemeManager> tm;
         juce::SharedResourcePointer<suite::Fonts> fontsKeepAlive;   // as the plugin does
         tm->getSuiteSettings().setValue ("guideSeen3", ! args.contains ("--first-run"));
+        // like a Windows screen set to 125 or 150 %: a point of the program is that many pixels
+        if (args.contains ("--screen-scale")) juce::Desktop::getInstance().setGlobalScaleFactor (juce::jmax (1.0f, arg ("--screen-scale").getFloatValue()));
         if (auto name = arg ("--theme"); name.isNotEmpty())
             for (auto& t : tm->getAllThemes())
                 if (t.name.equalsIgnoreCase (name)) tm->setCurrent (t);

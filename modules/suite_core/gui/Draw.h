@@ -10,9 +10,12 @@ struct Textures
     const juce::Image& brushed();
     const juce::Image& halftone();
     const juce::Image& wood();
+    /** One of them for a screen with this many pixels to a point. */
+    juce::Image scaled (const juce::Image&, float scale);
 
 private:
     juce::Image grainImg, scratchesImg, brushedImg, halftoneImg, woodImg;
+    std::map<std::pair<const void*, int>, juce::Image> copies;
 };
 }
 
@@ -34,6 +37,11 @@ bool paintedByCard (const juce::Component& c);
 /** An image for caching drawings that `c` will paint: a plain memory image in transparent windows,
     the platform's fastest kind everywhere else. */
 juce::Image cacheImage (const juce::Component& c, juce::Image::PixelFormat, int width, int height, bool clear);
+
+/** How many pixels of the screen there are to a point of this component, one way: its own scale times the window's (on a
+    Windows screen set to 150 %: 1.5).  What is made at this scale is copied to the screen, not stretched.  (On a Mac
+    the window's own scale is left out: the system stretches there.) */
+float pixelScale (const juce::Component&);
 
 /** What is drawn once and shown many times (materials, bezels, the body of a window): drawn by the processor with our
     own renderer, then handed over in the format the window of `c` takes, so that a card receives it once - drawn by

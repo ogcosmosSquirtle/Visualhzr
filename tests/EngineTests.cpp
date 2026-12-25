@@ -670,6 +670,53 @@ static void lightGpuWorlds()
     }
 }
 
+/** A window that grows: the card is never asked for more than it has time for, not even once.  (With steps taken now and
+    then, a small window's fine detail was kept, and the first pictures of a large one took ten times as long.) */
+static void gpuGrowing()
+{
+    using namespace suite;
+    using S = gpu::SceneRenderer::Status::State;
+    gpu::SceneRenderer::allowSoftware = true;
+    gpu::SceneRenderer::budgetForTests = 60.0f;
+    Theme theme;
+    for (auto& t : Theme::factoryPresets()) if (t.name == "Tower Boot") theme = t;
+    const int kind = theme.artKind();
+    const auto world = *scene::worldOf (kind);
+    scene::State st;
+    scene::Input in;
+    in.silent = false; in.level = in.low = 0.5f; in.bands.fill (0.5f);
+    gpu::SceneRenderer card;
+    auto next = [&] (int w, int h)                  // one more picture: how long it took
+    {
+        in.seconds += 1.0 / 60.0;
+        const juce::Rectangle<float> area (0.0f, 0.0f, (float) w, (float) h);
+        juce::Image small (juce::Image::RGB, w / 8, h / 8, true, juce::SoftwareImageType());
+        { juce::Graphics g (small); g.addTransform (juce::AffineTransform::scale (0.125f)); scene::paint (g, area, theme, in, st, kind, false); }
+        const auto before = card.latest (world);
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        card.submit (scene::worldFrame (kind, area, theme, in, st, w, h));
+        while (juce::Time::getMillisecondCounterHiRes() - t0 < 40000.0 && card.status().state != S::unavailable && (card.latest (world).isNull() || card.latest (world) == before)) juce::Thread::sleep (1);
+        return juce::Time::getMillisecondCounterHiRes() - t0;
+    };
+    for (int i = 0; i < 140 && card.status().state != S::unavailable; ++i) next (240, 128);
+    const auto s = card.status();
+    if (s.state != S::running) { std::printf ("growing window: NOT CHECKED (%s)\n", s.why.toRawUTF8()); gpu::SceneRenderer::budgetForTests = 0.0f; return; }
+    const float fine = s.detail;
+    double usual = 0.0, grown = 0.0;
+    for (int i = 0; i < 5; ++i) usual = juce::jmax (usual, next (240, 128));
+    std::vector<double> large;
+    for (int i = 0; i < 5; ++i) large.push_back (next (1600, 900));
+    std::sort (large.begin(), large.end());
+    grown = large[2];
+    const float coarse = card.status().detail;
+    for (int i = 0; i < 80; ++i) next (240, 128);
+    const float again = card.status().detail;
+    std::printf ("growing window: detail %.2f at 240x128 (%.0f ms a picture), %.2f at 1600x900 (%.0f ms), %.2f back at 240x128\n", fine, usual, coarse, grown, again);
+    check ("a window that grows: at most four times the time meant for a picture", grown <= 240.0 ? 1.0 : 0.0, 1.0, 0.0);
+    check ("a window that shrinks again: as fine as before", again > fine * 0.8f ? 1.0 : 0.0, 1.0, 0.0);
+    gpu::SceneRenderer::budgetForTests = 0.0f;
+}
+
 static void gpuWorlds()
 {
     using namespace suite;
@@ -690,6 +737,9 @@ static void gpuWorlds()
     car.x = st.camX; car.z = 9.0f; car.seed = 3; car.brake = 1.0f;
     st.cars.push_back (car);
 
+   #if ! JUCE_MAC                       // (Apple's stand-in takes minutes over so many)
+    gpuGrowing();
+   #endif
     // the light worlds first: Apple's stand-in stays busy with the road for minutes, and looked at none of them
     lightGpuWorlds();
 

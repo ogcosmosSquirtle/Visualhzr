@@ -108,11 +108,9 @@ bool VisualhzrEditor::updateSplash (double now)
         juce::Timer::callAfterDelay (1500, [sp = juce::Component::SafePointer<VisualhzrEditor> (this)]
         {
             if (sp == nullptr) return;
-            float scale = juce::Component::getApproximateScaleFactorForComponent (sp);
+            float scale = suite::draw::pixelScale (*sp);
            #if JUCE_MAC
             if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (sp->getScreenBounds())) scale *= (float) d->scale;
-           #else
-            if (auto* p = sp->getPeer()) scale *= (float) p->getPlatformScaleFactor();
            #endif
             sp->themeThumbnails.prepare (sp->sidePanelWidth (suite::ThemeEditor::preferredWidth), scale);
         });
@@ -258,16 +256,19 @@ void VisualhzrEditor::paint (juce::Graphics& g)
     // (a little of it behind the page's edges too: stretched on a screen at 150 %, they would show what is not there)
     if (workspace.isVisible() && workspace.isOpaque()) shows.subtract (workspace.getBounds().reduced (3));
     const bool there = std::all_of (shows.begin(), shows.end(), [this] (const juce::Rectangle<int>& r) { return chassisMade.containsRectangle (r); });
-    if (! chassisCache.isValid() || chassisCache.getWidth() != getWidth() || chassisCache.getHeight() != getHeight() || ! there)
+    const float scale = juce::jlimit (1.0f, 2.0f, suite::draw::pixelScale (*this));
+    const int w = juce::roundToInt ((float) getWidth() * scale), h = juce::roundToInt ((float) getHeight() * scale);
+    if (! chassisCache.isValid() || chassisCache.getWidth() != w || chassisCache.getHeight() != h || ! there)
     {
         chassisMade = shows;
-        chassisCache = suite::draw::painted (*this, juce::Image::RGB, getWidth(), getHeight(), [&] (juce::Graphics& cg)
+        chassisCache = suite::draw::painted (*this, juce::Image::RGB, w, h, [&] (juce::Graphics& cg)
         {
+            cg.addTransform (juce::AffineTransform::scale (scale));
             cg.reduceClipRegion (shows);
             suite::draw::chassis (cg, getLocalBounds().toFloat(), theme());
         });
     }
-    g.drawImageAt (chassisCache, 0, 0);
+    suite::draw::blit (g, chassisCache, getLocalBounds().toFloat(), *this);
 }
 
 juce::Rectangle<int> VisualhzrEditor::diagBounds() const

@@ -87,6 +87,23 @@ const juce::Image& Textures::halftone()
     return halftoneImg;
 }
 
+juce::Image Textures::scaled (const juce::Image& image, float scale)
+{
+    if (std::abs (scale - 1.0f) < 0.01f) return image;
+    auto& e = copies[{ image.getPixelData().get(), juce::roundToInt (scale * 100.0f) }];
+    if (e.isNull())
+    {
+        const int w = juce::jmax (1, juce::roundToInt ((float) image.getWidth() * scale)), h = juce::jmax (1, juce::roundToInt ((float) image.getHeight() * scale));
+        e = juce::Image (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
+        juce::Graphics g (e);
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        // (its neighbours too: it goes on over its edges)
+        for (int y = -1; y <= 1; ++y)
+            for (int x = -1; x <= 1; ++x) g.drawImage (image, juce::Rectangle<float> ((float) w, (float) h).translated ((float) (x * w), (float) (y * h)));
+    }
+    return e;
+}
+
 const juce::Image& Textures::wood()
 {
     if (woodImg.isValid()) return woodImg;
@@ -192,6 +209,16 @@ juce::Image cacheImage (const juce::Component& c, juce::Image::PixelFormat forma
     return juce::Image (format, width, height, clear);
 }
 
+float pixelScale (const juce::Component& c)
+{
+    float scale = juce::Component::getApproximateScaleFactorForComponent (&c) * juce::Desktop::getInstance().getGlobalScaleFactor();
+   #if ! JUCE_MAC
+    if (auto* top = c.getTopLevelComponent())
+        if (auto* peer = top->getPeer()) scale *= (float) peer->getPlatformScaleFactor();
+   #endif
+    return scale;
+}
+
 juce::Image painted (const juce::Component& c, juce::Image::PixelFormat format, int width, int height, const std::function<void (juce::Graphics&)>& paint)
 {
     // (four bytes a pixel while it is drawn, also for what has no holes: twice as fast)
@@ -244,14 +271,24 @@ juce::Path shape (juce::Rectangle<float> r, const Theme& t, float extraInset)
     return p;
 }
 
+/** Fills with a texture, one point of it on each pixel of the screen: at 125 or 150 % it is not stretched (which took
+    several times as long) but laid down as it is, or, where its size matters, a copy made for that scale. */
+static void texture (juce::Graphics& g, juce::Rectangle<float> r, const juce::Image& image, float amount, bool keepSize)
+{
+    const float scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+    juce::SharedResourcePointer<Textures> tex;
+    juce::FillType fill (keepSize ? tex->scaled (image, scale) : image, juce::AffineTransform::scale (1.0f / juce::jmax (0.01f, scale)));
+    fill.setOpacity (juce::jlimit (0.0f, 1.0f, amount));
+    g.setFillType (fill);
+    g.fillRect (r);
+}
+
 void grime (juce::Graphics& g, juce::Rectangle<float> r, const Theme&, float amount)
 {
     if (amount < 0.01f) return;
     juce::SharedResourcePointer<Textures> tex;
-    g.setTiledImageFill (tex->grain(), 0, 0, juce::jlimit (0.0f, 1.0f, amount * 0.9f));
-    g.fillRect (r);
-    g.setTiledImageFill (tex->scratches(), 0, 0, juce::jlimit (0.0f, 1.0f, amount));
-    g.fillRect (r);
+    texture (g, r, tex->grain(), amount * 0.9f, false);
+    texture (g, r, tex->scratches(), amount, false);
 }
 
 void surface (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool isCard)
@@ -261,8 +298,7 @@ void surface (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool 
         case Theme::brushedFace:
         {
             juce::SharedResourcePointer<Textures> tex;
-            g.setTiledImageFill (tex->brushed(), 0, 0, isCard ? 0.8f : 1.0f);
-            g.fillRect (r);
+            texture (g, r, tex->brushed(), isCard ? 0.8f : 1.0f, false);
             // machined edge highlight
             g.setColour (juce::Colours::white.withAlpha (0.06f));
             g.fillRect (r.withHeight (1.0f));
@@ -296,15 +332,13 @@ void surface (juce::Graphics& g, juce::Rectangle<float> r, const Theme& t, bool 
         case Theme::comicFace:
         {
             juce::SharedResourcePointer<Textures> tex;
-            g.setTiledImageFill (tex->halftone(), 0, 0, isCard ? 0.9f : 1.0f);
-            g.fillRect (r);
+            texture (g, r, tex->halftone(), isCard ? 0.9f : 1.0f, true);
             break;
         }
         case Theme::woodFace:
         {
             juce::SharedResourcePointer<Textures> tex;
-            g.setTiledImageFill (tex->wood(), 0, 0, 1.0f);
-            g.fillRect (r);
+            texture (g, r, tex->wood(), 1.0f, true);
             break;
         }
         default: break;
@@ -616,7 +650,7 @@ void ChassisCache::draw (juce::Graphics& g, juce::Rectangle<float> r, const Them
 void blit (juce::Graphics& g, const juce::Image& picture, juce::Rectangle<float> at, const juce::Component& owner)
 {
     g.setOpacity (1.0f);             // images take the alpha of the current colour
-    const auto scale = juce::Component::getApproximateScaleFactorForComponent (&owner);
+    const auto scale = pixelScale (owner);
     if (std::abs ((float) picture.getWidth() - at.getWidth() * scale) < 1.01f && std::abs ((float) picture.getHeight() - at.getHeight() * scale) < 1.01f)
     {
         const auto* top = owner.getTopLevelComponent();
@@ -630,7 +664,7 @@ void blit (juce::Graphics& g, const juce::Image& picture, juce::Rectangle<float>
 
 void DrawingCache::draw (juce::Graphics& g, juce::Rectangle<float> r, const juce::Component& owner, const std::function<void (juce::Graphics&)>& paint)
 {
-    const auto scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (&owner));
+    const auto scale = juce::jlimit (1.0f, 2.0f, pixelScale (owner));
     if (! image.isValid() || r != lastRect || ! juce::exactlyEqual (scale, lastScale))
     {
         lastRect = r;

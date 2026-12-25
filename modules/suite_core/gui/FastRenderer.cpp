@@ -155,6 +155,17 @@ namespace
                 return;
             }
             const int keep = 256 - a;
+            if constexpr ((int) PixelARGB::indexB == (int) PixelRGB::indexB && (int) PixelARGB::indexR == (int) PixelRGB::indexR && (int) PixelARGB::indexA == 3 && JUCE_LITTLE_ENDIAN)
+                if (a >= 256)           // the same three bytes and a full fourth (all but the last pixel: four are read at a time)
+                {
+                    for (; n > 1; --n, d += 4, s += 3)
+                    {
+                        uint32_t v;
+                        std::memcpy (&v, s, 4);
+                        v |= 0xff000000u;
+                        std::memcpy (d, &v, 4);
+                    }
+                }
             if (a >= 256)
                 for (int i = 0; i < n; ++i, d += 4, s += 3)
                 {
@@ -181,7 +192,8 @@ namespace
        #if JUCE_INTEL
         if (a >= 256)
         {
-            const auto zero = _mm_setzero_si128(), full = _mm_set1_epi16 (256), half = _mm_set1_epi16 (128);
+            static_assert ((int) PixelARGB::indexA == 3);
+            const auto zero = _mm_setzero_si128(), white = _mm_set1_epi8 (-1), full = _mm_set1_epi16 (256), half = _mm_set1_epi16 (128);
             auto keepOf = [&] (__m128i px)              // 256 - alpha (0..256), in every channel of its pixel
             {
                 auto al = _mm_shufflehi_epi16 (_mm_shufflelo_epi16 (px, 0xff), 0xff);
@@ -191,6 +203,7 @@ namespace
             {
                 const auto x = _mm_loadu_si128 (reinterpret_cast<const __m128i*> (sp));
                 if (_mm_movemask_epi8 (_mm_cmpeq_epi8 (x, zero)) == 0xffff) continue;
+                if ((_mm_movemask_epi8 (_mm_cmpeq_epi8 (x, white)) & 0x8888) == 0x8888) { _mm_storeu_si128 (reinterpret_cast<__m128i*> (d), x); continue; }     // four that hide what is there
                 const auto y = _mm_loadu_si128 (reinterpret_cast<const __m128i*> (d));
                 const auto sl = _mm_unpacklo_epi8 (x, zero), sh = _mm_unpackhi_epi8 (x, zero);
                 const auto lo = _mm_srli_epi16 (_mm_add_epi16 (_mm_mullo_epi16 (_mm_unpacklo_epi8 (y, zero), keepOf (sl)), half), 8);
@@ -621,7 +634,7 @@ namespace
             if (! f.isTiledImage() || ! f.image.isValid() || f.image.isSingleChannel()) return false;
             const auto t = f.transform.followedBy (xf);
             auto whole = [] (float v) { return std::abs (v) < 1.0e6f && std::abs (v - std::round (v)) < 0.001f; };
-            return t.isOnlyTranslation() && whole (t.mat02) && whole (t.mat12);
+            return std::abs (t.mat00 - 1.0f) + std::abs (t.mat11 - 1.0f) + std::abs (t.mat01) + std::abs (t.mat10) < 1.0e-5f && whole (t.mat02) && whole (t.mat12);
         }
         TileInk (const juce::FillType& f, const juce::AffineTransform& xf, int s) : tile (f.image, Bitmap::readOnly), stride (s), alpha (amountOf (f.colour.getAlpha()))
         {
@@ -1329,6 +1342,118 @@ void FastRenderer::drawGlyphs (juce::Span<const uint16_t> glyphs, juce::Span<con
                 lay (ink, row, box.getX(), box.getRight(), l.amounts.data() + (size_t) (row - box.getY()) * (size_t) w);
         }
     });
+}
+
+//==============================================================================
+RowHelper::RowHelper() : juce::Thread ("Visualhzr rows") {}
+RowHelper::~RowHelper()
+{
+    signalThreadShouldExit();
+    wake.signal();
+    stopThread (4000);
+}
+
+bool RowHelper::share (const std::function<void()>& mine, const std::function<void()>& its)
+{
+    const juce::ScopedTryLock sl (lock);
+    if (! sl.isLocked()) return false;
+    if (! isThreadRunning()) startThread (juce::Thread::Priority::normal);
+    job = &its;
+    wake.signal();
+    mine();
+    done.wait (-1);
+    return true;
+}
+
+void RowHelper::run()
+{
+    for (;;)
+    {
+        wake.wait (-1);
+        if (threadShouldExit()) return;
+        (*job)();
+        done.signal();
+    }
+}
+
+bool stretched (const juce::Image& from, juce::Image& to, const juce::Image& over, juce::Point<int> corner, RowHelper* helper)
+{
+    const int w = from.getWidth(), h = from.getHeight(), tw = to.getWidth(), th = to.getHeight();
+    if (w < 2 || h < 2 || tw < 2 || th < 2 || from.getFormat() != juce::Image::RGB || to.getFormat() != juce::Image::ARGB) return false;
+    const Bitmap src (from, Bitmap::readOnly), dst (to, Bitmap::writeOnly);
+    if (src.pixelStride != 3 || dst.pixelStride != 4) return false;
+
+    // where every pixel of the target looks: the first of two neighbours, and how far on to the second (of 256)
+    struct Place { int at; short first, second; };
+    auto places = [] (std::vector<Place>& out, int n, int size)
+    {
+        out.resize ((size_t) n);
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = juce::jlimit (0.0f, (float) (size - 1), ((float) i + 0.5f) * (float) size / (float) n - 0.5f);
+            const int k = juce::jmin ((int) x, size - 2), part = juce::roundToInt ((x - (float) k) * 256.0f);
+            out[(size_t) i] = { k, (short) (256 - part), (short) part };
+        }
+    };
+    std::vector<Place> across, down;
+    places (across, tw, w);
+    places (down, th, h);
+    const bool covered = over.isValid() && over.getFormat() == juce::Image::ARGB;
+    const auto top = covered ? std::make_unique<Bitmap> (over, Bitmap::readOnly) : nullptr;
+
+    auto rows = [&] (int firstRow, int lastRow)
+    {
+        thread_local std::vector<uint8_t> four, wide[2];
+        four.resize ((size_t) w * 4);
+        for (auto& r : wide) r.resize ((size_t) tw * 4 + 16);
+        int held[2] = { -1, -1 };
+        auto row = [&] (int y) -> const uint8_t*            // a row of the source, as wide as the target
+        {
+            auto& out = wide[y & 1];
+            if (std::exchange (held[y & 1], y) == y) return out.data();
+            layRow (four.data(), 4, src.getLinePointer (y), 3, w, 256);
+            const auto* f = four.data();
+            auto* o = out.data();
+            int x = 0;
+       #if JUCE_INTEL
+            const auto zero = _mm_setzero_si128(), half = _mm_set1_epi16 (128);
+            auto pair = [&] (const Place& p)                // both neighbours, each times its share
+            {
+                const auto both = _mm_unpacklo_epi8 (_mm_loadl_epi64 (reinterpret_cast<const __m128i*> (f + p.at * 4)), zero);
+                const auto shares = _mm_unpacklo_epi64 (_mm_set1_epi16 (p.first), _mm_set1_epi16 (p.second));
+                return _mm_mullo_epi16 (both, shares);
+            };
+            for (; x + 2 <= tw; x += 2)
+            {
+                const auto a = pair (across[(size_t) x]), b = pair (across[(size_t) x + 1]);
+                const auto sum = _mm_srli_epi16 (_mm_add_epi16 (_mm_add_epi16 (_mm_unpacklo_epi64 (a, b), _mm_unpackhi_epi64 (a, b)), half), 8);
+                _mm_storel_epi64 (reinterpret_cast<__m128i*> (o + x * 4), _mm_packus_epi16 (sum, sum));
+            }
+       #endif
+            for (; x < tw; ++x)
+            {
+                const auto& p = across[(size_t) x];
+                for (int k = 0; k < 4; ++k) o[x * 4 + k] = (uint8_t) ((f[p.at * 4 + k] * p.first + f[p.at * 4 + 4 + k] * p.second + 128) >> 8);
+            }
+            return o;
+        };
+        for (int y = firstRow; y < lastRow; ++y)
+        {
+            const auto& p = down[(size_t) y];
+            const auto* a = row (p.at);
+            auto* d = dst.getLinePointer (y);
+            mixRows (d, a, p.second > 0 ? row (p.at + 1) : a, tw * 4, p.second);
+            if (top != nullptr && y + corner.y >= 0 && y + corner.y < top->height)
+            {
+                const int x0 = juce::jmax (0, -corner.x), x1 = juce::jmin (tw, top->width - corner.x);
+                layRow (d + x0 * 4, 4, top->getLinePointer (y + corner.y) + (x0 + corner.x) * 4, 4, x1 - x0, 256);
+            }
+        }
+    };
+    const int middle = th / 2;
+    if (helper != nullptr && tw * th >= 400000 && helper->share ([&] { rows (0, middle); }, [&] { rows (middle, th); })) return true;
+    rows (0, th);
+    return true;
 }
 
 } // namespace suite::draw

@@ -91,6 +91,21 @@ struct RendererTests
                             }
                     }
                 }
+        // a whole picture stretched, against JUCE's own way
+        for (auto size : { juce::Point<int> (120, 80), juce::Point<int> (119, 81), juce::Point<int> (101, 66), juce::Point<int> (173, 97), juce::Point<int> (60, 40) })
+        {
+            juce::Image a (juce::Image::ARGB, size.x, size.y, true, juce::SoftwareImageType()), b (a.createCopy());
+            {
+                juce::Graphics g (a);
+                g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+                g.drawImageTransformed (picture, juce::AffineTransform::scale ((float) size.x / 60.0f, (float) size.y / 40.0f));
+            }
+            const bool done = suite::draw::stretched (picture, b);
+            int worst = 0;
+            const auto inside = a.getBounds().reduced (4);          // (JUCE lets the outermost pixels fade into nothing)
+            const double mean = worstMean (a.getClippedImage (inside).createCopy(), b.getClippedImage (inside).createCopy(), worst);
+            if (! done || mean > 1.6 || worst > 5) { ok = false; std::printf ("FAIL renderer: a stretched picture (%d x %d) differs from JUCE's by %.2f levels on average, %d at worst\n", size.x, size.y, mean, worst); }
+        }
         std::printf ("renderer: 288 drawings against JUCE's, at worst %.2f levels apart on average%s\n", worstOfAll, ok ? "" : " - NOT ok");
     }
 };

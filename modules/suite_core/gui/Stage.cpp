@@ -110,7 +110,11 @@ juce::Image Stage::draw (const Job& j)
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
     const int w = juce::jmax (1, j.width), h = juce::jmax (1, j.height);
     const int sw = j.shownWidth > 0 ? j.shownWidth : w, sh = j.shownHeight > 0 ? j.shownHeight : h;
-    const bool same = sw == w && sh == h && ! j.argb;           // what is drawn is what is shown
+    const auto world = j.card != nullptr ? worldOf (j.kind) : std::nullopt;
+    state.world = world ? j.card->latest (*world) : juce::Image();         // (null until the card is ready, or if it cannot: drawn as usual)
+    // (the scenes draw straight into three bytes a pixel; over a picture from the card there are only instruments to draw)
+    const auto shownFormat = j.argb ? juce::Image::ARGB : juce::Image::RGB, drawnFormat = state.world.isValid() ? shownFormat : juce::Image::RGB;
+    const bool same = sw == w && sh == h && drawnFormat == shownFormat;            // what is drawn is what is shown
 
     // pictures take turns: one the interface still holds is never drawn into, and none is allocated per frame
     auto ready = [] (juce::Image& im, juce::Image::PixelFormat f, int iw, int ih)
@@ -124,7 +128,7 @@ juce::Image Stage::draw (const Job& j)
         if (j.overlay.isValid())      { g.setOpacity (1.0f);  g.drawImageAt (j.overlay, -j.overlayAt.x, -j.overlayAt.y); }
     };
     auto& canvas = same ? back : work;
-    ready (canvas, juce::Image::RGB, w, h);
+    ready (canvas, drawnFormat, w, h);
     {
         Canvas c (canvas);
         const auto xf = juce::AffineTransform::translation (-j.area.getX(), -j.area.getY())
@@ -134,14 +138,13 @@ juce::Image Stage::draw (const Job& j)
         // half the cost: they are smooth, and there it shows no difference
         if (j.background) c.g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
         state.softwareImages = true;
-        const auto world = j.card != nullptr ? worldOf (j.kind) : std::nullopt;
-        state.world = world ? j.card->latest (*world) : juce::Image();         // (null until the card is ready, or if it cannot: drawn as usual)
         state.target = &canvas;
         state.targetXf = xf;
         scene::paint (c.g, j.area, j.theme, j.in, state, j.kind, j.background, j.characters);
         state.target = nullptr;
         if (world) j.card->submit (worldFrame (j.kind, j.area, j.theme, j.in, state, w, h));      // shown with the next picture
     }
+    const auto composed = juce::Time::getMillisecondCounterHiRes();
     if (same)
     {
         Canvas c (canvas);
@@ -150,11 +153,14 @@ juce::Image Stage::draw (const Job& j)
     else
     {
         // at the size and in the format the window takes: it then only copies the pixels that show
-        ready (back, j.argb ? juce::Image::ARGB : juce::Image::RGB, sw, sh);
-        Canvas c (back);
-        c.g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
-        c.g.drawImage (canvas, back.getBounds().toFloat());
-        finish (c.g);
+        ready (back, shownFormat, sw, sh);
+        if (! j.veil.isTransparent() || ! draw::stretched (canvas, back, j.overlay, j.overlayAt, &*helper))
+        {
+            Canvas c (back);
+            c.g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+            if (! draw::stretched (canvas, back)) c.g.drawImage (canvas, back.getBounds().toFloat());
+            finish (c.g);
+        }
     }
     juce::Image shown;
     const auto now = juce::Time::getMillisecondCounterHiRes();
@@ -175,6 +181,7 @@ juce::Image Stage::draw (const Job& j)
         }
     }
     pictureMs.store ((float) (now - t0));
+    fixedMs.store ((float) (now - composed));
     fresh.store (true);
     return shown;
 }

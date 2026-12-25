@@ -86,4 +86,25 @@ private:
     const bool anyThread;
 };
 
+/** One thread that takes half of the rows of a large picture, for whoever asks first (the others do theirs alone). */
+class RowHelper final : private juce::Thread
+{
+public:
+    RowHelper();
+    ~RowHelper() override;
+    /** Runs both at once and returns when both are done.  False: it is busy with another picture, nothing done. */
+    bool share (const std::function<void()>& mine, const std::function<void()>& its);
+
+private:
+    void run() override;
+    juce::CriticalSection lock;
+    juce::WaitableEvent wake, done;
+    const std::function<void()>* job = nullptr;
+};
+
+/** The whole of a picture of three bytes a pixel over the whole of one of four, stretched and smoothed like drawImage()
+    does it, in a fraction of the time, and `over` (may be null; its point `corner` on the target's first one) on top of
+    it.  A large one is shared with the helper, if there is one.  False if they are not such pictures: nothing done. */
+bool stretched (const juce::Image& from, juce::Image& to, const juce::Image& over = {}, juce::Point<int> corner = {}, RowHelper* = nullptr);
+
 } // namespace suite::draw

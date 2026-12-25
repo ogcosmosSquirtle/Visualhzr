@@ -563,6 +563,13 @@ namespace
     void showWorld (juce::Graphics& g, Rectangle<float> r, const State& st)
     {
         const auto& from = st.world;
+        if (st.target != nullptr && st.target->getBounds() == from.getBounds() && st.target->getFormat() == juce::Image::ARGB)
+        {
+            const juce::Image::BitmapData a (from, juce::Image::BitmapData::readOnly);
+            juce::Image::BitmapData b (*st.target, juce::Image::BitmapData::writeOnly);
+            for (int y = 0; y < a.height; ++y) std::memcpy (b.getLinePointer (y), a.getLinePointer (y), (size_t) a.width * 4);
+            return;
+        }
         if (st.target != nullptr && st.target->getBounds() == from.getBounds() && st.target->getFormat() == juce::Image::RGB)
         {
             const juce::Image::BitmapData a (from, juce::Image::BitmapData::readOnly);

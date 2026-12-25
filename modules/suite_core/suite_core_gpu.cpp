@@ -137,6 +137,46 @@ juce::StringArray cards()
     return names;
 }
 
+/** How finely a card draws: as finely as the time for one picture allows, at any size, from the first picture on. */
+struct Detail
+{
+    static constexpr float least = 0.34f, most = 2.0f, mostPoints = 3.2e6f;
+    static constexpr float shown = 0.18f;       // a point shown (glow, film, the way back into memory) against a point of the world
+    float budget = 6.5f;                        // ms a picture: a screen of 70 pictures a second gives 14, and its windows need the card too
+    int pictures = 0;
+
+    void restart()                  { pictures = 0; cost = 0.0f; count = 0; now = 0.0f; calm = 0; width = height = 0; }
+
+    float forSize (int w, int h)
+    {
+        const float points = (float) w * (float) h;
+        const bool other = w != width || h != height;
+        width = w; height = h;
+        float wish;
+        if (cost <= 0.0f) wish = std::min (1.0f, std::sqrt (150000.0f / points));                  // unknown yet: a modest one
+        else              wish = std::sqrt (std::max (0.0f, budget / cost - shown * points) / points);
+        wish = juce::jlimit (least, juce::jlimit (least, most, std::sqrt (mostPoints / points)), wish);
+        if (other || now <= 0.0f || wish < now * 0.93f) { now = wish; calm = 0; }                   // at once
+        else if (wish > now * 1.12f) { if (++calm > 20) { now = std::min (wish, now * 1.4f); calm = 0; } }
+        else calm = 0;
+        return now;
+    }
+    void took (float milliseconds, int drawn, int seen)
+    {
+        if (++pictures <= 2) return;                                    // (compiled and moved to the card with the first ones)
+        recent[(size_t) (count++ % 5)] = milliseconds / ((float) drawn + shown * (float) seen);
+        std::array<float, 5> sorted = recent;                           // the middle one: another program's hiccup is not our cost
+        const auto n = std::min (count, 5);
+        std::nth_element (sorted.begin(), sorted.begin() + n / 2, sorted.begin() + n);
+        cost = sorted[(size_t) (n / 2)];
+    }
+
+private:
+    std::array<float, 5> recent {};
+    int count = 0, calm = 0, width = 0, height = 0;
+    float cost = 0.0f, now = 0.0f;              // ms a point; points drawn a point shown, one way
+};
+
 /** Clouds, rock and mist: a picture of four kinds of unevenness that repeats without a seam.  Red: soft and wide, green:
     ridges, blue: finer, alpha: finer still. */
 static std::vector<std::array<uint16_t, 4>> unevenness (int size)
@@ -215,11 +255,14 @@ void SceneRenderer::Impl::run()
     bool haveSigns = false, haveUneven = false;
     World world = World::numWorlds;
 
-    // how many pixels are drawn per pixel shown: more on a fast card (smooth edges), fewer on a slow one
-    constexpr float details[] = { 0.4f, 0.5f, 0.6f, 0.75f, 0.85f, 1.0f, 1.25f, 1.5f, 2.0f };
-    int detail = 5, highest = 8, sinceChange = 0, reportIn = 0;
+    // how many points are drawn for a point shown (one way): more on a fast card (smooth edges), fewer on a slow one.  It
+    // follows from what a million points cost on this card, so that a window that grows never has to pay for a finer
+    // picture than there is time for: with steps taken now and then, one went from 0.1 to 6 million points at once
+    Detail detail;
+    int reportIn = 0;
     float ms = 0.0f, prepared = 0.0f;
-    const bool adapts = ! device->pretend;      // (a processor pretending to be a card is only for looking at the picture)
+    const bool adapts = ! device->pretend || budgetForTests > 0.0f;     // (a processor pretending to be a card is only for looking at the picture)
+    if (budgetForTests > 0.0f) detail.budget = budgetForTests;
 
     while (! threadShouldExit())
     {
@@ -255,11 +298,11 @@ void SceneRenderer::Impl::run()
                 ok = haveUneven = device->feed (uneven, unevenness (256).front().data(), 256, 256, true);
             if (! ok) { fail ("the graphics driver reported an error"); return; }
             world = f.world;
-            detail = 5; highest = 8; sinceChange = 0; ms = 0.0f; reportIn = 0;
+            detail.restart(); ms = 0.0f; reportIn = 0;
         }
 
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
-        const float k = details[detail];
+        const float k = adapts ? detail.forSize (f.width, f.height) : 1.0f;
         const int w = juce::jlimit (16, 3840, juce::roundToInt ((float) f.width * k)), h = juce::jlimit (16, 2400, juce::roundToInt ((float) f.height * k));
         const int gw = juce::jmax (4, f.width / 3), gh = juce::jmax (4, f.height / 3), ww = juce::jmax (4, f.width / 12), wh = juce::jmax (4, f.height / 12);
         if (! (device->make (picture, w, h, true) && device->make (result, f.width, f.height, false)
@@ -315,7 +358,9 @@ void SceneRenderer::Impl::run()
         if (! ok) { fail ("the graphics driver reported an error"); return; }
 
         const auto took = (float) (juce::Time::getMillisecondCounterHiRes() - t0);
-        ms = ms <= 0.0f || sinceChange < 2 ? took : ms + (took - ms) * 0.1f;
+        const bool first = detail.pictures == 0;                        // (the driver finishes its own preparations with it)
+        if (adapts) detail.took (took, w * h, f.width * f.height);
+        ms = ms <= 0.0f || first || detail.pictures < 3 ? took : ms + (took - ms) * 0.1f;
         {
             const juce::ScopedLock sl (lock);
             shown = image; shownWorld = world;
@@ -326,12 +371,6 @@ void SceneRenderer::Impl::run()
         {
             reportIn = 60;
             setReport (card + ", first picture after " + juce::String (prepared, 1) + " s, " + juce::String (ms, 1) + " ms per picture of " + juce::String (f.width) + "x" + juce::String (f.height) + ", detail " + juce::String (juce::roundToInt (k * 100.0f)) + "%");
-        }
-        // a frame must be ready well within 1/60 s; a step up that did not hold is not tried again
-        if (adapts && ++sinceChange > 45)
-        {
-            if (ms > 11.0f && detail > 0)                 { highest = juce::jmin (highest, detail - 1); --detail; sinceChange = 0; }
-            else if (ms < 4.0f && detail < highest)       { ++detail; sinceChange = 0; }
         }
     }
 }

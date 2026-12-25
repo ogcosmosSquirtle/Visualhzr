@@ -24,6 +24,7 @@
 #include <cmath>
 #include <deque>
 #include <functional>
+#include <map>
 #include <unordered_map>
 
 #include "realtime/Realtime.h"

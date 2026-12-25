@@ -65,7 +65,7 @@ void VUDisplay::fillMenu (juce::PopupMenu& m)
 
 juce::Image VUDisplay::renderFace (juce::Rectangle<float> area, const juce::String& label)
 {
-    const float scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+    const float scale = juce::jlimit (1.0f, 2.0f, suite::draw::pixelScale (*this));
 
     return suite::draw::painted (*this, juce::Image::ARGB, juce::roundToInt (area.getWidth() * scale), juce::roundToInt (area.getHeight() * scale), [&] (juce::Graphics& g)
     {
@@ -215,7 +215,7 @@ void VUDisplay::paintMeter (juce::Graphics& g, juce::Rectangle<float> face, floa
 
     {
         auto& img = faces[(size_t) idx];
-        const float scale = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+        const float scale = juce::jlimit (1.0f, 2.0f, suite::draw::pixelScale (*this));
         if (! img.isValid() || img.getWidth() != juce::roundToInt (face.getWidth() * scale) || img.getHeight() != juce::roundToInt (face.getHeight() * scale))
             img = renderFace (face, label);
         suite::draw::blit (g, img, face, *this);
@@ -636,18 +636,29 @@ suite::scene::Stage::Job ArtDisplay::makeJob()
     j.in = an.scene;
     j.kind = t.artKind();
     // the glass, out to whole pixels of the screen: the picture is then copied onto them, not resampled
-    const float scale = juce::jlimit (1.0f, 3.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+    const float scale = juce::jlimit (1.0f, 3.0f, suite::draw::pixelScale (*this));
     const auto* top = getTopLevelComponent();
     const auto at = top != nullptr ? top->getLocalPoint (this, juce::Point<float>()) : juce::Point<float>();
     const auto pixels = ((inner + at) * scale).getSmallestIntegerContainer();
     j.area = pixels.toFloat() / scale - at;
-    const float k = quality == 0 ? 1.0f : (quality == 1 ? 0.75f : 0.5f);
-    j.width  = juce::jlimit (1, 2560, juce::roundToInt ((float) pixels.getWidth() * k));
-    j.height = juce::jlimit (1, 1600, juce::roundToInt ((float) pixels.getHeight() * k));
+    const bool byWindowsCard = suite::draw::paintedByCard (*this);
+    const auto world = suite::scene::worldOf (j.kind);
+    const float across = (float) pixels.getWidth(), down = (float) pixels.getHeight();
+    const bool drawnByCard = card != nullptr && world && card->latest (*world).isValid();
+    float k = quality == 0 ? 1.0f : (quality == 1 ? 0.75f : 0.5f);
+    if (drawnByCard)
+        // at any size: as it is shown (the card chooses for itself how finely).  A window that a card paints as well
+        // stretches it for nothing, and is not sent more than a million points with every picture
+        k = byWindowsCard ? juce::jmin (1.0f, std::sqrt (1.0e6f / juce::jmax (1.0f, across * down))) : 1.0f;
+    else if (! roaming)
+        k /= suite::scene::enlargement (across, down);
+    j.width  = juce::jlimit (1, drawnByCard ? 3840 : 2560, juce::roundToInt (across * k));
+    j.height = juce::jlimit (1, drawnByCard ? 2400 : 1600, juce::roundToInt (down * k));
     pictureArea = j.area;
-    if (suite::draw::paintedByCard (*this))
-        j.argb = true;                          // the card stretches it, and takes this format as it is
-    else
+    // four bytes a pixel: what a window's card takes as it is, and what a see-through window is made of (only copied there;
+    // the processor's own drawing has three, and turning it over is worth it only if it is stretched anyway)
+    j.argb = byWindowsCard || (suite::draw::inTransparentWindow (*this) && (drawnByCard || k < 1.0f));
+    if (! byWindowsCard)
     {
         j.shownWidth = pixels.getWidth(); j.shownHeight = pixels.getHeight();        // painting only copies it
         if (backdrop.isValid() && juce::approximatelyEqual (backdropScale, scale))
@@ -657,7 +668,7 @@ suite::scene::Stage::Job ArtDisplay::makeJob()
             j.overlayAt = { pixels.getX() - juce::roundToInt (corner.x), pixels.getY() - juce::roundToInt (corner.y) };
         }
     }
-    const bool byCard = suite::scene::worldOf (j.kind).has_value() && suite::gpu::worldsByCard.load();
+    const bool byCard = world.has_value() && suite::gpu::worldsByCard.load();
     const auto wanted = byCard ? GraphicsCard::chosen() : juce::String();
     if (byCard != (card != nullptr) || wanted != cardWanted || j.kind != cardKind)
     {
@@ -668,6 +679,14 @@ suite::scene::Stage::Job ArtDisplay::makeJob()
         cardSince = juce::Time::getMillisecondCounterHiRes();
     }
     j.card = card;
+    // (while the animals walk to the windows next to this one, a point of the scene is a point of the screen)
+    if (const float e = suite::scene::enlargement (j.area.getWidth(), j.area.getHeight()); e > 1.0f && ! roaming)
+    {
+        j.area = { 0.0f, 0.0f, j.area.getWidth() / e, j.area.getHeight() / e };
+        // point by point if it is that anyway: skies, walls and dashboards are then copied, not stretched
+        if (! drawnByCard && std::abs ((float) j.width - j.area.getWidth()) < 2.0f && std::abs ((float) j.height - j.area.getHeight()) < 2.0f)
+            j.area = { 0.0f, 0.0f, (float) j.width, (float) j.height };
+    }
     return j;
 }
 
@@ -684,7 +703,7 @@ void ArtDisplay::frame()
     if (stage == nullptr) stage = std::make_unique<suite::scene::Stage> ("Visualhzr art");
     if (stage->takeNewPicture())
     {
-        adapt (stage->lastMs());
+        adapt (stage->lastMs(), stage->lastFixedMs());
         if (! roaming) repaint();
     }
     // the next one with every frame of the screen (every 2nd at the 30 fps setting, or when the machine cannot
@@ -740,12 +759,13 @@ void ArtDisplay::endRoam (bool repaintOthers)
     if (repaintOthers) repaintRoamArea (proc, roam.dirty());
 }
 
-void ArtDisplay::adapt (float ms)
+void ArtDisplay::adapt (float ms, float fixed)
 {
     // budget per picture: one for every frame of a 60 Hz screen, with some to spare
     const float budget = 12.0f;
     // the first frames after a start or a resize carry one-off costs (fonts, caches): ignore them
-    if (warmup < 20) { ++warmup; return; }
+    if (warmup < 20) { ++warmup; fixedMs = fixed; return; }
+    fixedMs += (fixed - fixedMs) * 0.1f;
     recentMs[(size_t) (recentCount++ % (int) recentMs.size())] = ms;
     if (recentCount < 9) return;
     std::array<float, 31> sorted = recentMs;
@@ -765,9 +785,9 @@ void ArtDisplay::adapt (float ms)
     }
     else if (quality > 0)
     {
-        // what the next better quality would cost (the cost follows the number of pixels)
+        // what the next better quality would cost (all but the fixed part follows the number of pixels)
         const int better = quality == 3 ? 2 : quality - 1;
-        const float predicted = quality == 3 ? costMs : costMs * pixels (better) / pixels (quality);
+        const float predicted = quality == 3 ? costMs : fixedMs + juce::jmax (0.0f, costMs - fixedMs) * pixels (better) / pixels (quality);
         if (predicted < budget * 0.75f)
         {
             if (++calmFrames > 45) { probing = false; setQuality (better); }

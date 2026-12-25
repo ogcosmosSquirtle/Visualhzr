@@ -21,6 +21,11 @@ public:
     JUCE_DECLARE_NON_COPYABLE (Canvas)
 };
 
+/** How much a scene is enlarged in a window of this size: beyond some 1070 x 600 points it is laid out no larger, only
+    drawn larger (its texts and lines grow with it).  Skies, walls and crowds the size of a whole screen cost as much as
+    the rest of the program, and small print in a huge picture is not worth having. */
+inline float enlargement (float width, float height)       { return juce::jmax (1.0f, std::sqrt (width * height / 640000.0f)); }
+
 /**
     Draws a theme's scene on its own thread.  The interface posts what to draw (the sound, the theme, the size)
     with every frame and shows the latest finished picture; while a picture is being drawn, the newest job waits
@@ -57,6 +62,7 @@ public:
     juce::Image latest (int* kind = nullptr) const;
     bool takeNewPicture() noexcept              { return fresh.exchange (false); }
     float lastMs() const noexcept               { return pictureMs.load(); }        // time the last picture took
+    float lastFixedMs() const noexcept          { return fixedMs.load(); }          // of it: what the size it is shown at costs, however it is drawn
 
     /** For the diagnostics: what every stage of this program is doing, e.g. "art 940x150: 58 per second, 4.1 ms each". */
     static juce::StringArray report();
@@ -73,7 +79,8 @@ private:
     int frontKind = -1;
     State state;
     std::atomic<bool> fresh { false }, resetRequested { false };
-    std::atomic<float> pictureMs { 0.0f };
+    std::atomic<float> pictureMs { 0.0f }, fixedMs { 0.0f };
+    juce::SharedResourcePointer<draw::RowHelper> helper;
 
     // the last second, for the report
     double windowStart = 0.0, windowMs = 0.0;

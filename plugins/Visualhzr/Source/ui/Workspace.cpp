@@ -661,11 +661,13 @@ void Workspace::paint (juce::Graphics& g)
     }
     else if (! sceneImg.isValid())
     {
-        if (! backdrop.isValid() || backdrop.getWidth() < getWidth())
+        const float scale = juce::jlimit (1.0f, 2.0f, suite::draw::pixelScale (*this));
+        if (const int w = juce::roundToInt ((float) getWidth() * scale); backdrop.getWidth() != w)
         {
             const auto& t = theme();
-            backdrop = suite::draw::painted (*this, juce::Image::RGB, getWidth(), getHeight(), [&] (juce::Graphics& bg)
+            backdrop = suite::draw::painted (*this, juce::Image::RGB, w, juce::roundToInt ((float) getHeight() * scale), [&] (juce::Graphics& bg)
             {
+                bg.addTransform (juce::AffineTransform::scale (scale));
                 suite::draw::chassis (bg, getLocalBounds().toFloat(), t);
                 if (t.backdrop == 1)
                     suite::draw::towers (bg, getLocalBounds().toFloat(), t);
@@ -684,7 +686,7 @@ void Workspace::paint (juce::Graphics& g)
                 }
             });
         }
-        g.drawImageAt (backdrop, 0, 0);
+        suite::draw::blit (g, backdrop, getLocalBounds().toFloat(), *this);
     }
     if (sceneImg.isValid())                                             // (while resizing: the last picture, stretched)
     {
@@ -779,10 +781,19 @@ void Workspace::frame (bool fullRate)
     j.argb = true;
    #else
     // at the window's own size in physical pixels, so that painting only copies the pixels that show
-    const float phys = juce::jlimit (1.0f, 2.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+    const float phys = juce::jlimit (1.0f, 2.0f, suite::draw::pixelScale (*this));
     j.shownWidth  = juce::roundToInt ((float) getWidth() * phys);
     j.shownHeight = juce::roundToInt ((float) getHeight() * phys);
    #endif
+    if (const float e = suite::scene::enlargement (j.area.getWidth(), j.area.getHeight()); e > 1.0f)
+    {
+        j.area = { 0.0f, 0.0f, j.area.getWidth() / e, j.area.getHeight() / e };
+        if ((float) j.width >= j.area.getWidth())           // point by point: skies and walls are then copied, not stretched
+        {
+            j.width = juce::roundToInt (j.area.getWidth()); j.height = juce::roundToInt (j.area.getHeight());
+            j.area = { 0.0f, 0.0f, (float) j.width, (float) j.height };
+        }
+    }
     stage->post (std::move (j));
 }
 
@@ -1479,6 +1490,10 @@ bool FloatingPanel::hitTest (int x, int y)
 void FloatingPanel::paint (juce::Graphics& g)
 {
     const auto& t = theme();
+    juce::Graphics::ScopedSaveState state (g);
+    // (behind a display's glass nothing of it can be seen: with a large window, another whole picture a frame)
+    if (spec.kind == PanelKind::display && content.component != nullptr)
+        g.excludeClipRegion (body().reduced (juce::roundToInt (juce::jmax (t.cornerRadius, t.chamfer)) + 8));
     // soft shadow around the body (the window itself has no frame), kept as a picture
     frame.draw (g, getLocalBounds().toFloat(), *this, [&] (juce::Graphics& fg)
     {

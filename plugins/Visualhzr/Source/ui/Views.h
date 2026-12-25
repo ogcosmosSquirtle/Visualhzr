@@ -308,14 +308,14 @@ private:
     // window) it is drawn with fewer pixels until it keeps up with the screen
     std::array<float, 31> recentMs {};   // the last paint costs (a median ignores one-off spikes)
     int recentCount = 0, warmup = 0;
-    float costMs = 0.0f;         // the median of the recent paint costs
+    float costMs = 0.0f, fixedMs = 0.0f;         // the median of the recent paint costs
     int quality = 0;             // 0 full resolution, 1 = 3/4, 2 = 1/2, 3 = 1/2 at half the frame rate
     int calmFrames = 0;          // frames in which full quality would fit (to step the quality back up)
     // a lowered quality is tried one step better now and then (a spike - another app busy for a second -
     // must not leave it lowered for the rest of the session); each failed try waits twice as long
     double lastQualityChangeMs = 0.0, probeEveryMs = 20000.0;
     bool probing = false;
-    void adapt (float ms);
+    void adapt (float ms, float fixed);
 
     // TEST: the scene's world drawn by the graphics card (Settings, off by default)
     std::shared_ptr<suite::gpu::SceneRenderer> card;
