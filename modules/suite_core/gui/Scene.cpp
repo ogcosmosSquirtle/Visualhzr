@@ -9660,7 +9660,8 @@ void State::dropPictures()
 void paint (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, const Input& in, State& st, int kind, bool asBackground, bool characters)
 {
     // another theme: nothing of the one before (skies and walls are kept by their size alone)
-    if (st.madeFor != kind)
+    if (st.madeFor == 0) { st.madeFor = kind; st.look = t; }        // (the first picture: nothing before it)
+    else if (st.madeFor != kind)
     {
         State next;
         next.softwareImages = st.softwareImages;
