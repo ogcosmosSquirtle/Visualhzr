@@ -22,6 +22,7 @@
 #include <atomic>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <deque>
 #include <functional>
 #include <map>

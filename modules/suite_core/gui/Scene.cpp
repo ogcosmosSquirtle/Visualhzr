@@ -56,13 +56,13 @@ struct FractalDive : private juce::Thread
         double halfH = 1.3;              // half the image height, in the complex plane
         double rot = 0.0;
         int w = 0, h = 0, maxIter = 80;
+        int way = 0;                     // the dive it belongs to
     };
 
     struct Frame
     {
         juce::Image image;
         View view;
-        std::vector<float> iters;        // smooth escape count per pixel, -1 inside the set
         double renderMs = 0.0;
     };
 
@@ -96,7 +96,8 @@ struct FractalDive : private juce::Thread
         wake.signal();
     }
 
-    Frame shown;                         // the picture on screen (message thread only)
+    Frame shown;                         // the picture on screen (the scene's own thread only)
+    Frame last;                          // the end of the dive before, while it fades (the same)
 
     /** The newest finished picture, if there is one since the last call. */
     bool fetch (Frame& out)
@@ -152,7 +153,6 @@ private:
         const int w = juce::jmax (4, v.w), h = juce::jmax (4, v.h);
         f.view = v;
         f.image = juce::Image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
-        f.iters.assign ((size_t) (w * h), -1.0f);
         juce::Image::BitmapData bd (f.image, juce::Image::BitmapData::writeOnly);
         const int bands = workers->pool.getNumThreads() + 1;
         std::atomic<int> left { bands - 1 };
@@ -161,10 +161,10 @@ private:
         for (int b = 1; b < bands; ++b)
             workers->pool.addJob ([&, b]
             {
-                renderRows (v, pal, hue, in, gl, f, bd, b, bands);
+                renderRows (v, pal, hue, in, gl, bd, b, bands);
                 if (--left == 0) done.signal();
             });
-        renderRows (v, pal, hue, in, gl, f, bd, 0, bands);
+        renderRows (v, pal, hue, in, gl, bd, 0, bands);
         if (bands > 1) done.wait (-1);
 
         // a light blur (centre x4 + the 4 neighbours): one sample per pixel of an endlessly detailed
@@ -195,7 +195,7 @@ private:
     std::vector<juce::uint32> scratch;
 
     static void renderRows (const View& v, const std::array<juce::PixelARGB, 256>& pal, int hue,
-                            juce::PixelARGB in, juce::PixelARGB gl, Frame& f, juce::Image::BitmapData& bd, int first, int stride)
+                            juce::PixelARGB in, juce::PixelARGB gl, juce::Image::BitmapData& bd, int first, int stride)
     {
         const int w = juce::jmax (4, v.w), h = juce::jmax (4, v.h);
         const double px = 2.0 * v.halfH / (double) h;          // one pixel, in the plane
@@ -220,7 +220,7 @@ private:
                 for (int k = 0; k < 2 && x + k < w; ++k)
                 {
                     juce::PixelARGB col = in;
-                    f.iters[(size_t) (y * w + x + k)] = colour (orbit[k], v.maxIter, px, pal, hue, in, gl, col);
+                    colour (orbit[k], px, pal, hue, in, gl, col);
                     reinterpret_cast<juce::PixelRGB*> (line + (x + k) * bd.pixelStride)->set (col);
                 }
             }
@@ -266,17 +266,20 @@ private:
     }
 
     /** Its colour, and its smooth escape count (-1 inside the set). */
-    static float colour (const Orbit& o, int maxIter, double px, const std::array<juce::PixelARGB, 256>& pal, int hue,
+    static void colour (const Orbit& o, double px, const std::array<juce::PixelARGB, 256>& pal, int hue,
                          juce::PixelARGB in, juce::PixelARGB gl, juce::PixelARGB& col)
     {
-        if (o.known || o.periodic) return -1.0f;
+        if (o.known || o.periodic) return;
         if (! o.escaped)
         {
+            // (inside a small copy the figures settle before they are seen to repeat: how much they still depend on the
+            // place tells it from the edge)
+            if (std::sqrt (o.dr * o.dr + o.di * o.di) * px < 1.0) return;
             // undecided after maxIter: right on the edge of the set (not inside it) - edge-lit,
             // not black (deep down these used to speckle the filaments black)
             col.setARGB (255, (juce::uint8) ((gl.getRed() * 3 + in.getRed()) / 4), (juce::uint8) ((gl.getGreen() * 3 + in.getGreen()) / 4),
                          (juce::uint8) ((gl.getBlue() * 3 + in.getBlue()) / 4));
-            return (float) maxIter;
+            return;
         }
         const double logm = std::log (o.m);
         const auto mu = (float) ((double) o.it + 1.0 - std::log2 (logm * 0.5));
@@ -289,7 +292,6 @@ private:
         if (edge < 1.0) { lit = 0.3 + 0.7 * std::pow (1.0 - edge, 1.6); gk = std::pow (1.0 - edge, 10.0) * 0.3; }   // a hint of white right on the edge
         auto mix = [&] (int a, int b) { return (juce::uint8) juce::jlimit (0, 255, (int) (a * lit * (1.0 - gk) + b * gk)); };
         col.setARGB (255, mix (pc.getRed(), gl.getRed()), mix (pc.getGreen(), gl.getGreen()), mix (pc.getBlue(), gl.getBlue()));
-        return mu;
     }
 
     juce::SharedResourcePointer<Workers> workers;
@@ -6570,43 +6572,36 @@ namespace
             st.palette[(size_t) i] = grad.getColourAtPosition ((double) i / 256.0).getPixelARGB();
     }
 
-    /** Picks where to dive next: a pixel near the middle with the most detail around it
-        (high escape counts that change a lot from pixel to pixel = the edge of the set). */
-    bool pickDiveTarget (const FractalDive::Frame& f, juce::Random& rng, double& tx, double& ty, float& insideShare)
+    /** The ways down.  Each leads to a tiny copy of the whole set: its middle, how many times smaller it is, and how far
+        it is turned.  At the bottom the picture is the one the dive began with (the copy fills it exactly as the whole
+        did), and the next dive goes on from there: the zoom never ends, turns back or looks for its way. */
+    struct Way { double x, y, size, turn; };
+    constexpr Way ways[] = {
+        { -0.743223601944222301, 0.132115075568084750, 4.360548e-11,  0.996036 },       // the valley of the seahorses
+        { -0.101096136542209904, 0.956284306529936964, 7.155943e-12, -1.278474 },       // branches like lightning
+        {  0.325449965901704220, 0.048157033622608119, 2.704787e-10, -1.740832 },       // the valley of the elephants
+        { -0.089287937920873400, 0.654307384005485158, 5.009595e-11, -0.381564 },       // spirals of three arms
+        { -0.045240741141325578, 0.986816220411137007, 1.034647e-10, -2.553691 },       // wheels in the branches
+        { -0.722340277631625511, 0.245662019430364922, 4.355515e-10, -1.149883 },
+        { -0.235434068722268499, 0.826880600998751231, 5.629512e-11, -0.065025 },
+        { -0.745751836943900079, 0.113027315704823239, 1.113095e-10,  1.095116 } };
+    constexpr int numWays = (int) (sizeof (ways) / sizeof (ways[0]));
+    constexpr double wholeX = -0.6, wholeHalf = 1.3;            // the view a dive begins with
+
+    /** The view `depth` (a logarithm) into a way: always towards the same point, which comes to the middle within the first
+        moments and leaves it at the very end, for the copy to take the place of the whole. */
+    FractalDive::View viewInto (const Way& w, double depth)
     {
-        const int w = f.view.w, h = f.view.h;
-        if (w < 8 || h < 8 || (int) f.iters.size() != w * h) return false;
-        insideShare = (float) std::count_if (f.iters.begin(), f.iters.end(), [] (float m) { return m < 0.0f; }) / (float) (w * h);
-        struct Cand { float score; int x, y; };
-        std::vector<Cand> cands;
-        cands.reserve (512);
-        for (int y = h / 4; y < h * 3 / 4; ++y)
-            for (int x = w / 4; x < w * 3 / 4; ++x)
-            {
-                const float m = f.iters[(size_t) (y * w + x)];
-                if (m < 0.0f) continue;                          // inside: no detail to find there
-                float var = 0.0f;
-                int inside = 0;
-                for (auto [dx, dy] : { std::pair<int, int> { 2, 0 }, { -2, 0 }, { 0, 2 }, { 0, -2 } })
-                {
-                    const float n = f.iters[(size_t) ((y + dy) * w + x + dx)];
-                    if (n < 0.0f) ++inside; else var += std::abs (n - m);
-                }
-                // edges of the set (some neighbours inside), busy filaments, deep escape counts
-                const float score = m * 0.6f + var + (inside > 0 && inside < 4 ? m * 0.8f : 0.0f);
-                cands.push_back ({ score, x, y });
-            }
-        if (cands.empty()) return false;
-        // one of the best few, so every dive takes another road
-        const size_t keep = juce::jmax ((size_t) 1, cands.size() / 40);
-        std::partial_sort (cands.begin(), cands.begin() + (long) keep, cands.end(), [] (const Cand& a, const Cand& b) { return a.score > b.score; });
-        const auto& c = cands[(size_t) rng.nextInt ((int) keep)];
-        const double px = 2.0 * f.view.halfH / (double) h;
-        const double ox = (c.x - w * 0.5) * px, oy = (c.y - h * 0.5) * px;
-        const double ca = std::cos (f.view.rot), sa = std::sin (f.view.rot);
-        tx = f.view.cx + ox * ca - oy * sa;
-        ty = f.view.cy + ox * sa + oy * ca;
-        return true;
+        using Complex = std::complex<double>;
+        const double s = juce::jlimit (0.0, 1.0, depth / -std::log (w.size));
+        const auto scale = std::polar (std::exp (-depth), w.turn * s);
+        const auto fixed = Complex (w.x, w.y) / (1.0 - std::polar (w.size, w.turn));
+        auto ease = [] (double v) { v = juce::jlimit (0.0, 1.0, v); return v * v * v * (v * (v * 6.0 - 15.0) + 10.0); };
+        const double off = ease (1.0 - s / 0.16) + ease ((s - 0.90) / 0.10);
+        const auto middle = fixed + scale * (Complex (wholeX, 0.0) - fixed) * off;
+        FractalDive::View v;
+        v.cx = middle.real(); v.cy = middle.imag(); v.halfH = wholeHalf * std::abs (scale); v.rot = std::arg (scale);
+        return v;
     }
 
     void paintFractal (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
@@ -6614,96 +6609,80 @@ namespace
         buildPalette (t, st);
         if (st.dive == nullptr) st.dive = std::make_shared<FractalDive>();
         auto& frame = st.dive->shown;
+        auto& last = st.dive->last;
+
+        // the dive: deeper all the time at an even pace, faster with the music; a beat is a gentle push, not a jolt
         const float dt = st.dt;
-        const double baseHalfH = 1.3;
+        st.diveSpeed = smooth (st.diveSpeed, in.silent ? 0.14f : 0.34f + 0.60f * in.level, dt, 700.0f);
+        st.diveKick = smooth (st.diveKick, in.silent ? 0.0f : in.beat, dt, 110.0f);
+        st.diveLog += (double) (dt * (st.diveSpeed + 0.55f * st.diveKick) * (bg ? 0.7f : 1.0f));
+        st.fracHue += dt * (in.silent ? 3.0f : 5.0f + 20.0f * in.level + 10.0f * st.diveKick);
 
-        // the dive: deeper all the time, faster with the music, a kick on every beat - but it waits for the
-        // view to reach the detail it is heading for, and backs out of the black inside of the set
-        const double toTarget = std::hypot (st.diveTx - st.diveCx, st.diveTy - st.diveCy) / (baseHalfH * std::exp (-st.diveLog));
-        const double approach = juce::jlimit (0.15, 1.0, 1.2 - toTarget);
-        double speed = (in.silent ? 0.06 : 0.16 + 0.5 * in.level + 1.1 * in.beat) * approach;
-        if (st.diveInside > 0.55f) speed = -0.35;
-        st.diveLog = juce::jmax (0.0, st.diveLog + (double) dt * speed);
-        st.diveRot += (double) dt * (0.03 + 0.12 * in.mid) * (std::sin (in.seconds * 0.05) > 0.0 ? 1.0 : -1.0);
-        st.fracHue += dt * (in.silent ? 5.0f : 10.0f + 70.0f * in.level + 40.0f * in.beat);
-        double halfH = baseHalfH * std::exp (-st.diveLog);
-        // steer towards the detail found in the last picture
-        const double steer = juce::jmin (1.0, (double) dt * 2.2);
-        st.diveCx += (st.diveTx - st.diveCx) * steer;
-        st.diveCy += (st.diveTy - st.diveCy) * steer;
-
-        // the last picture, moved / zoomed / turned to where the view is now: smooth at any frame rate
-        auto drawFrame = [&] (juce::Graphics& gg, Rectangle<float> area)
+        // at the bottom: the copy is the whole set again, and another way begins in it
+        if (const double depth = -std::log (ways[st.diveWay].size); st.diveLog >= depth)
         {
-            if (! frame.image.isValid()) return;
-            const auto& fv = frame.view;
-            const double m = (double) area.getHeight() * 0.5 / halfH;            // screen px per unit, now
-            const double k = 2.0 * fv.halfH / (double) fv.h;                      // units per image px
-            const double dx = fv.cx - st.diveCx, dy = fv.cy - st.diveCy;
-            const double cr = std::cos (-st.diveRot), sr = std::sin (-st.diveRot);
-            const auto offset = Point<float> ((float) ((dx * cr - dy * sr) * m), (float) ((dx * sr + dy * cr) * m));
-            const auto xf = juce::AffineTransform::translation ((float) (-fv.w * 0.5), (float) (-fv.h * 0.5))
-                                .rotated ((float) (fv.rot - st.diveRot))
-                                .scaled ((float) (m * k))
-                                .translated (area.getCentre() + offset);
-            juce::Graphics::ScopedSaveState s (gg);
-            gg.reduceClipRegion (area.toNearestInt());
-            gg.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
-            gg.drawImageTransformed (frame.image, xf);
-        };
-
-        // doubles run out of digits around 1e-13: start a new dive from the whole set, the end of
-        // this one dissolving into it
-        if (halfH < 4.0e-13)
-        {
-            st.diveFade = juce::Image (juce::Image::RGB, juce::jmax (1, (int) r.getWidth()), juce::jmax (1, (int) r.getHeight()), true, juce::SoftwareImageType());
-            {
-                Canvas fgCanvas (st.diveFade); auto& fg = fgCanvas.g;
-                fg.fillAll (t[Role::screen].darker (0.5f));
-                drawFrame (fg, r.withZeroOrigin());
-            }
-            st.diveFadeStart = in.seconds;
-            st.diveLog = 0.0;
-            halfH = baseHalfH;
-            // a new dive starts from a different spot on the edge of the set each time
-            const double starts[][2] = { { -0.745, 0.11 }, { 0.28, 0.008 }, { -0.16, 1.035 }, { -1.25, 0.02 }, { 0.36, -0.6 }, { -0.53, 0.62 } };
-            const auto& sp = starts[(size_t) st.rng.nextInt (6)];
-            st.diveCx = -0.6; st.diveCy = 0.0; st.diveTx = sp[0]; st.diveTy = sp[1];
-            st.diveNextPick = in.seconds + 1.0;
-            st.diveInside = 0.0f;
+            st.diveLog -= depth;
+            st.diveLast = st.diveWay;
+            st.diveWay = (st.diveWay + 1 + st.rng.nextInt (numWays - 1)) % numWays;
+            last = std::move (frame);
             frame = {};
         }
+        const auto here = viewInto (ways[st.diveWay], st.diveLog);
+
+        // a picture, moved / zoomed / turned to where the view is now: smooth at any frame rate
+        auto drawFrame = [&] (const FractalDive::Frame& f, const FractalDive::View& now, float alpha)
+        {
+            if (! f.image.isValid() || alpha <= 0.0f) return;
+            const auto& fv = f.view;
+            const double m = (double) r.getHeight() * 0.5 / now.halfH;           // screen px per unit, now
+            const double k = 2.0 * fv.halfH / (double) fv.h;                      // units per image px
+            const double dx = fv.cx - now.cx, dy = fv.cy - now.cy;
+            const double cr = std::cos (-now.rot), sr = std::sin (-now.rot);
+            const auto offset = Point<float> ((float) ((dx * cr - dy * sr) * m), (float) ((dx * sr + dy * cr) * m));
+            const auto xf = juce::AffineTransform::translation ((float) (-fv.w * 0.5), (float) (-fv.h * 0.5))
+                                .rotated ((float) (fv.rot - now.rot))
+                                .scaled ((float) (m * k))
+                                .translated (r.getCentre() + offset);
+            juce::Graphics::ScopedSaveState s (g);
+            g.reduceClipRegion (r.toNearestInt());
+            g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+            g.setOpacity (alpha);
+            g.drawImageTransformed (f.image, xf);
+        };
 
         // ask the renderer for the current view (a margin around it, so moves never show an edge)
         const double margin = 1.18;
-        FractalDive::View v;
-        v.cx = st.diveCx; v.cy = st.diveCy; v.rot = st.diveRot;
-        v.halfH = halfH * margin;
+        auto v = here;
+        v.way = st.diveWay;
+        v.halfH *= margin;
         const float div = bg ? juce::jmax (5.0f, st.diveDiv) : st.diveDiv;
         v.w = juce::jmax (8, (int) std::ceil (r.getWidth() * (float) margin / div));
         v.h = juce::jmax (8, (int) std::ceil (r.getHeight() * (float) margin / div));
-        const double doublings = st.diveLog / std::log (2.0);
-        v.maxIter = juce::jlimit (80, bg ? 600 : 1400, (int) (90.0 + 34.0 * doublings));
+        v.maxIter = juce::jlimit (80, bg ? 600 : 1400, (int) (90.0 + 34.0 * st.diveLog / std::log (2.0)));
         st.dive->request (v, st.palette, (int) st.fracHue, t[Role::screen].darker (0.5f).getPixelARGB(),
                           juce::Colours::white.interpolatedWith (t[Role::beam], 0.25f).getPixelARGB());
-        if (st.dive->fetch (frame) && ! bg)
+        if (st.dive->fetch (frame))
         {
+            if (frame.view.way != st.diveWay) frame = {};            // (still from the way that has ended)
             // keep the renderer around 25 ms a picture: finer when it is quick, coarser when deep and slow
-            if (frame.renderMs > 34.0) st.diveDiv = juce::jmin (4.0f, st.diveDiv + 0.25f);
-            else if (frame.renderMs < 20.0) st.diveDiv = juce::jmax (1.0f, st.diveDiv - 0.25f);
-        }
-
-        // where the detail is: every few tenths of a second
-        if (frame.image.isValid() && in.seconds >= st.diveNextPick)
-        {
-            double tx, ty;
-            if (pickDiveTarget (frame, st.rng, tx, ty, st.diveInside)) { st.diveTx = tx; st.diveTy = ty; }
-            st.diveNextPick = in.seconds + 0.3;
+            else if (! bg && frame.renderMs > 34.0) st.diveDiv = juce::jmin (4.0f, st.diveDiv + 0.25f);
+            else if (! bg && frame.renderMs < 20.0) st.diveDiv = juce::jmax (1.0f, st.diveDiv - 0.25f);
         }
 
         g.setColour (t[Role::screen].darker (0.5f));
         g.fillRect (r);
-        drawFrame (g, r);
+        drawFrame (frame, here, 1.0f);
+        // the end of the last dive over the beginning of this one, the copy exactly on the whole, and fading
+        if (st.diveLast >= 0 && last.image.isValid())
+        {
+            const auto& w = ways[st.diveLast];
+            const auto turned = std::polar (w.size, w.turn), middle = std::complex<double> (w.x, w.y) + turned * std::complex<double> (here.cx, here.cy);
+            FractalDive::View over;
+            over.cx = middle.real(); over.cy = middle.imag(); over.halfH = w.size * here.halfH; over.rot = here.rot + w.turn;
+            const float gone = frame.image.isValid() ? juce::jlimit (0.0f, 1.0f, (float) (st.diveLog - 0.15) / 1.1f) : 0.0f;
+            drawFrame (last, over, 1.0f - gone * gone * (3.0f - 2.0f * gone));
+            if (gone >= 1.0f) last = {};
+        }
         if (bg)
         {
             g.setColour (t[Role::screen].darker (0.6f).withAlpha (0.4f));      // calmer behind the panels
@@ -6717,13 +6696,6 @@ namespace
             const float R = juce::jmin (r.getWidth(), r.getHeight()) * (0.25f + 0.3f * in.beat);
             g.setGradientFill (juce::ColourGradient (t[Role::accent].withAlpha (0.16f * in.beat), centre, t[Role::accent].withAlpha (0.0f), centre.translated (R, 0.0f), true));
             g.fillEllipse (Rectangle<float> (R * 2.0f, R * 2.0f).withCentre (centre));
-        }
-        // the end of the previous dive dissolving into the new one
-        if (st.diveFade.isValid())
-        {
-            const float a = 1.0f - (float) (in.seconds - st.diveFadeStart) / 1.6f;
-            if (a <= 0.0f) st.diveFade = {};
-            else { g.setOpacity (a); g.drawImageAt (st.diveFade, (int) r.getX(), (int) r.getY()); g.setOpacity (1.0f); }
         }
     }
 
