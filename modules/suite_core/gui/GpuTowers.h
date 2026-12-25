@@ -12,6 +12,7 @@ static const char* const towersWorld = R"CODE(
 #define uUp uData[10].xyz
 #define uFront uData[11].xyz
 #define uField uData[12]            /* a square's size, half a tower's width, squares across the city, across the scene */
+#define uSpeck(i) uData[13 + i]     /* 13 .. 34, dust: where it is seen (right, up, at a distance of 1), how far away, how bright (0: no more) */
 /* uTexture0: one point per tower: height / 16, its light, how far out (0..1), a number of its own */
 
 CONSTANT float THICK = 0.021;       // how fast the air swallows light
@@ -47,7 +48,7 @@ vec3 towers (vec3 ro, vec3 rd, float last, int steps, inout float through)
     vec3 inv = all3 (1.0) / vec3 (d.x * S, ry, d.y * S);
     LOOP for (int i = 0; i < steps; ++i)
     {
-        if (t >= end || through < 0.02) break;
+        if (t >= end || through < 0.035) break;
         vec4 one = LOOK (0, (cell + 0.5) / N, 0.0);
         float h = one.r * 16.0, live = one.g;
         vec3 tint = mix (uBeam, uAlt, one.b * 0.85);
@@ -56,7 +57,7 @@ vec3 towers (vec3 ro, vec3 rd, float last, int steps, inout float through)
         float near_ = max (dot (c - ro.xz, rd.xz) / max (dot (rd.xz, rd.xz), 1e-6), 0.0);
         vec2 off = ro.xz + rd.xz * near_ - c;
         float up = ro.y + rd.y * near_ - h, haze = exp (-near_ * THICK);
-        if (near_ < last)
+        if (near_ < last && live > 0.02 && dot (off, off) < 1.4)
             light += tint * through * haze * live * live * smoothstep (1.0, 3.0, h) * 0.34 * exp (-dot (off, off) * 5.0) * smoothstep (-0.4, 0.15, up) * exp (-max (up, 0.0) * 0.42);
         // the block itself
         vec3 q = ro - vec3 (c.x, 0.5 * h, c.y), e = vec3 (w, 0.5 * h, w);
@@ -140,15 +141,15 @@ vec4 shade (vec2 at)
         float f = 1.0 - exp (-lying * (0.34 + 0.16 * uSound.y));
         c = mix (c, mix (uBeam, all3 (dot (uBeam, all3 (0.33))), 0.35) * (0.040 + 0.085 * uSound.y + 0.04 * uSound.w), f * 0.78);
     }
-    // dust that catches the light, rising
+    // dust that catches the light, rising (worked out once a picture by the processor, not for every point of it)
     LOOP for (int i = 0; i < 22; ++i)
     {
-        float k = float (i), rise = fract (hash1 (k + 9.0) + uTime.x * (0.018 + 0.022 * hash1 (k + 2.0)));
-        vec3 p = vec3 ((hash1 (k + 31.0) - 0.5) * 17.0, rise * 9.0, (hash1 (k + 57.0) - 0.5) * 17.0) - uEye;
-        float t = dot (p, rd);
-        if (t < 0.6) continue;
-        float r = 0.018 + 0.02 * hash1 (k + 5.0), size = max (r, 1.1 * pixelAt (t)), d2 = dot (p, p) - t * t;
-        c += mix (all3 (1.0), uAlt, hash1 (k + 71.0)) * (r / size) * exp (-d2 / (size * size)) * sin (rise * 3.14159) * (0.5 + 1.6 * uSound.z) * exp (-t * 0.03);
+        vec4 one = uSpeck (i);
+        if (one.w <= 0.0) break;
+        float size = max (0.028, 1.1 * pixelAt (one.z));
+        vec2 off = (s - one.xy) * one.z / size;
+        float d2 = dot (off, off);
+        if (d2 < 10.0) c += mix (all3 (1.0), uAlt, fract (float (i) * 0.618)) * (0.028 / size) * one.w * exp (-d2);
     }
     return vec4 (max (c, all3 (0.0)), 0.0);
 }

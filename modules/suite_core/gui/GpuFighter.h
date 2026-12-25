@@ -39,12 +39,12 @@ vec2 land (vec2 p, float lod)
 float shadow (vec3 p)
 {
     float s = 1.0, t = 0.35;
-    LOOP for (int i = 0; i < 12; ++i)
+    LOOP for (int i = 0; i < 8; ++i)
     {
         vec3 q = p + SUN * t;
         s = min (s, 5.0 * (q.y - land (q.xz, 1.0).x) / t);
         if (s < 0.02) break;
-        t *= 1.42;
+        t *= 1.72;
     }
     return clamp (s, 0.0, 1.0);
 }
@@ -106,15 +106,18 @@ static const char* const fighterCockpit = R"CODE(
 vec4 cockpit (vec2 px)
 {
     float A = uCam.w, H = uPanel.x, u = px.x - uLens.x, one = 1.0 / uRes.y, small = min (1.0, A);
-    float edgeX = u / (0.5 * A), hump = smoothstep (0.30 * small, 0.17 * small, abs (u));
-    float top = 1.0 - H * (0.80 - 0.26 * edgeX * edgeX + 0.20 * hump);
+    float edgeX = u / (0.5 * A), hump = smoothstep (0.32 * small, 0.15 * small, abs (u));
+    float top = 1.0 - H * (0.80 - (0.12 + 0.14 * small) * edgeX * edgeX + (0.09 + 0.11 * small) * hump);
     vec3 c = all3 (0.0);
     float cover = 0.0;
     vec3 lampG = uBeam * (0.10 + 0.05 * uSound.x), dusk = amber();
-    // the canopy's frame: an arch we sit under
+    // the canopy's frame: an arch we sit under.  As round as it is wide, on two nearly straight legs where the window is
+    // taller than that (stretched to the window's height it was a bullet's nose)
     {
-        vec2 e = vec2 (u / (0.505 * A), (1.02 - px.y) / 1.09);
-        float d = (length (e) - 1.0) * min (0.505 * A, 1.0), w = 0.017 * min (1.0, 0.45 + 0.55 * A);
+        float tall = smoothstep (1.9, 1.0, A), a = A * mix (0.505, 0.468, tall), b = min (1.09, a * 1.06), y0 = mix (-0.07, -0.035, tall) + b;
+        vec2 e = vec2 (u / a, min (px.y - y0, 0.0) / b);
+        float leg = a + (0.50 * A - a) * clamp ((px.y - y0) / max (1.0 - H - y0, 0.05), 0.0, 1.0);
+        float d = px.y < y0 ? (length (e) - 1.0) * min (a, b) : abs (u) - leg, w = 0.017 * min (1.0, 0.45 + 0.55 * A);
         float arch = smoothstep (w + one, w - one, abs (d));
         float round_ = d / w;
         vec3 metal = vec3 (0.010, 0.012, 0.013) + dusk * 0.10 * smoothstep (-0.1, 0.9, round_ * sign (-u) ) * smoothstep (1.0, 0.3, px.y) + uBeam * 0.012 * smoothstep (0.2, 1.0, -round_);
@@ -122,7 +125,7 @@ vec4 cockpit (vec2 px)
     }
     // the head-up glass on its two posts
     {
-        float gx = 0.25 * small, gt = 0.215, dx = abs (abs (u) - gx * (1.0 - 0.10 * (px.y - gt)));
+        float gx = 0.25 * small, gt = max (0.215, 1.0 - H - 3.1 * gx), dx = abs (abs (u) - gx * (1.0 - 0.10 * (px.y - gt)));
         bool within = px.y > gt && px.y < top + 0.02;
         float post = within ? smoothstep (0.0030 + one, 0.0020, dx) : 0.0;
         float lip = abs (u) < gx * 1.002 ? smoothstep (0.0022 + one, 0.0010, abs (px.y - gt - 0.010 * (u / gx) * (u / gx))) : 0.0;

@@ -12,6 +12,7 @@ static const char* const hyperdriveWorld = R"CODE(
 #define uPulses uData[9]            /* where the beats' waves of light are (z; negative: none) */
 #define uCam uData[10]              /* lean, x, unused, the sun's radius (at a distance of 1) */
 #define uGem uData[11]              /* the crystal: direction x, y, radius (at a distance of 1), angle */
+#define uStreak(i) uData[12 + i]    /* 12 .. 29, light flying past: x, y, how far ahead; how bright (0: no more) */
 /* uTexture0: one point per square: the heights of its corners / 16 */
 
 vec3 lineColour (float k)       { return mix (uBeam, uAlt, k); }
@@ -195,15 +196,15 @@ vec4 shade (vec2 at)
     // streaks of light flying past, more of them the louder it is
     LOOP for (int i = 0; i < 18; ++i)
     {
-        float k = float (i), show = smoothstep (hash1 (k + 3.0) * 0.8, hash1 (k + 3.0) * 0.8 + 0.15, uSound.x);
-        if (show <= 0.0) continue;
-        float a = hash1 (k + 11.0), z = 70.0 - mod (hash1 (k + 23.0) * 70.0 + uTime.y * 2.0, 70.0), len = 1.2 + 0.14 * uTime.z;
-        vec2 xy = vec2 ((a > 0.5 ? 1.0 : -1.0) * (2.4 + 13.0 * hash1 (k + 37.0)), 1.6 + 7.0 * hash1 (k + 41.0) * hash1 (k + 43.0)) - ro.xy;
-        vec2 one = xy / max (z, 0.4), two = xy / (max (z, 0.4) + len), d = one - two;
-        float s = clamp (dot (slope - two, d) / max (dot (d, d), 1e-7), 0.0, 1.0), here = 1.0 / mix (1.0 / (max (z, 0.4) + len), 1.0 / max (z, 0.4), s);
+        // (which there are is worked out once a picture by the processor, not for every point of it)
+        vec4 it = uStreak (i);
+        if (it.w <= 0.0) break;
+        float z = it.z, len = 1.2 + 0.14 * uTime.z;
+        vec2 one = it.xy / z, two = it.xy / (z + len), d = one - two;
+        float s = clamp (dot (slope - two, d) / max (dot (d, d), 1e-7), 0.0, 1.0), here = 1.0 / mix (1.0 / (z + len), 1.0 / z, s);
         if (here > last * rd.z) continue;
         float off = length (slope - two - d * s) * here, size = max (0.018, 0.9 * pixelAt (here));
-        c += mix (uBeam, uAlt, hash1 (k + 61.0)) * show * (0.018 / size) * exp (-off * off / (size * size)) * s * 2.2 * smoothstep (70.0, 45.0, z) * exp (-here * 0.012);
+        if (off < size * 3.2) c += mix (uBeam, uAlt, fract (float (i) * 0.618)) * it.w * (0.018 / size) * exp (-off * off / (size * size)) * s * exp (-here * 0.012);
     }
     return vec4 (max (c, all3 (0.0)), smear);
 }

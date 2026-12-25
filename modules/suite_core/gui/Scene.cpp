@@ -1217,7 +1217,10 @@ namespace
             const int kts = 320 + (int) (in.level * 560.0f);
             const int alt = 1200 + (int) (in.low * 9000.0f);
             const float bw = juce::jmax (13.0f * u, ts * 3.9f), bh = juce::jmax (4.4f * u, ts * 1.45f);
-            const float inset = juce::jmax (r.getWidth() * 0.16f, bw * 0.5f + 6.0f);
+            // (clear of the canopy's frame, where there is one)
+            const bool framed = ! bg && st.world.isValid();
+            const float aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight()), rim = framed && aspect < 1.6f ? r.getWidth() * 0.045f + 5.0f : 6.0f;
+            const float inset = juce::jmax (r.getWidth() * 0.16f, bw * 0.5f + rim);
             auto box = [&] (const juce::String& label, const juce::String& value, float x)
             {
                 const auto b = Rectangle<float> (bw, bh).withCentre ({ x, bore.y });
@@ -1231,7 +1234,7 @@ namespace
             box ("SPD", juce::String (kts), r.getX() + inset);
             box ("ALT", juce::String (alt), r.getRight() - inset);
             // (over the instrument panel, where there is one)
-            const float panel = ! bg && st.world.isValid() ? 0.64f * fighterPanel (r.getWidth() / juce::jmax (1.0f, r.getHeight())) * r.getHeight() : 0.0f;
+            const float panel = framed ? (aspect < 1.0f ? 0.70f : 0.64f) * fighterPanel (aspect) * r.getHeight() : 0.0f;
             const auto foot = Rectangle<float> (r.getX() + juce::jmax (8.0f, r.getWidth() * 0.06f), r.getBottom() - panel - ts * (panel > 0.0f ? 1.5f : 2.0f),
                                                 r.getWidth() - 2.0f * juce::jmax (8.0f, r.getWidth() * 0.06f), ts * 1.2f);
             sceneText (g, { "G " + juce::String (1.0f + 6.5f * in.beat, 1) }, foot, figures, hud, juce::Justification::centredLeft, dark);
@@ -8480,6 +8483,17 @@ namespace
         const float sway = std::sin (f.seconds * 0.31f);
         f.set (10, 0.035f * sway + 0.10f * juce::jlimit (-1.0f, 1.0f, in.balance), 0.5f * std::sin (f.seconds * 0.23f), 0.0f, 0.23f * small / focal);
         f.set (11, (aspect > 0.8f ? 0.28f * aspect : 0.24f * aspect) / focal, 0.30f / focal, 0.075f * small / focal, f.seconds * 0.4f);
+        // light flying past, more of it the louder it is
+        const float level = f.numbers[2][0];
+        auto rises = [] (float from, float to, float v) { const float k = juce::jlimit (0.0f, 1.0f, (v - from) / (to - from)); return k * k * (3.0f - 2.0f * k); };
+        for (int i = 0, n = 0; i < 18; ++i)
+        {
+            const float from = hash (i * 61 + 3) * 0.8f, z = 70.0f - std::fmod (hash (i * 61 + 23) * 70.0f + f.numbers[3][1] * 2.0f, 70.0f);
+            const float show = rises (from, from + 0.15f, level) * 2.2f * rises (70.0f, 45.0f, z);
+            if (show < 0.004f) continue;
+            const float x = (hash (i * 61 + 11) > 0.5f ? 1.0f : -1.0f) * (2.4f + 13.0f * hash (i * 61 + 37)), y = 1.6f + 7.0f * hash (i * 61 + 41) * hash (i * 61 + 43);
+            f.set (12 + n++, x - f.numbers[10][1], y - f.numbers[8][3], juce::jmax (0.4f, z), show);
+        }
         // the four corners of every square of the ground
         const auto h = landscape (st, L, in);
         f.reliefWidth = terrainCols - 1; f.reliefHeight = reliefRows - 1;
@@ -8533,6 +8547,15 @@ namespace
         {
             const auto a = axes[i].rotatedX (cam.pitch).rotatedY (cam.yaw);
             f.set (9 + i, a.x, a.y, a.z);
+        }
+        // dust that catches the light, rising
+        for (int i = 0, n = 0; i < 22; ++i)
+        {
+            const float rise = std::fmod (hash (i * 61 + 9) + f.seconds * (0.018f + 0.022f * hash (i * 61 + 2)), 1.0f);
+            const r3d::V3 p { (hash (i * 61 + 31) - 0.5f) * 17.0f - cam.eye.x, rise * 9.0f - cam.eye.y, (hash (i * 61 + 57) - 0.5f) * 17.0f - cam.eye.z };
+            auto along = [&] (int k) { const auto& a = f.numbers[(size_t) (9 + k)]; return p.x * a[0] + p.y * a[1] + p.z * a[2]; };
+            const float z = along (2), bright = (0.65f + 0.7f * hash (i * 61 + 5)) * std::sin (rise * juce::MathConstants<float>::pi) * (0.5f + 1.6f * in.high) * std::exp (-z * 0.03f);
+            if (z > 0.6f && bright > 0.004f) f.set (13 + n++, along (0) / z, along (1) / z, z, bright);
         }
         // the towers of the scene in the middle of a wider city of low ones
         constexpr int wide = 24;
