@@ -155,8 +155,8 @@ vec3 lit (vec3 p, vec3 n, vec3 eye, Stuff m, float open_)
     float edge = pow (1.0 - max (-dot (n, eye), 0.0), 5.0), shine = m.gloss * (0.06 + 0.40 * edge);
     float up = clamp (0.45 - 0.55 * n.y, 0.0, 1.0), ahead = clamp (0.5 + 0.5 * n.z, 0.0, 1.0);
     // what the night lets in from above, and the little there always is in a lit cabin
-    vec3 c = m.base * (skyGlow() * 0.13 + vec3 (0.014, 0.016, 0.028)) * up * (0.35 + 0.65 * ahead) * open_;
-    c += m.base * (uBeam * 0.020 + vec3 (0.022, 0.024, 0.032)) * (0.45 - 0.55 * n.z) * (0.4 + 0.6 * open_);
+    vec3 c = m.base * (skyGlow() * 0.24 + vec3 (0.028, 0.031, 0.050)) * up * (0.35 + 0.65 * ahead) * open_;
+    c += m.base * (uBeam * 0.036 + vec3 (0.044, 0.047, 0.060)) * (0.45 - 0.55 * n.z) * (0.4 + 0.6 * open_);
     c += shine * open_ * sky (vec3 (r.x, max (-r.y, 0.0), r.z), false) * 1.2 * smoothstep (0.0, 0.3, r.z);
     // the street lamps
     LOOP for (int i = 0; i < 4; ++i)

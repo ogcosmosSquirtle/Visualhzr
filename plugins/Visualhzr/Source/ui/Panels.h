@@ -107,7 +107,7 @@ private:
     juce::TextButton resetMeters { "RESET METERS" }, defaults { "DEFAULTS" };
     juce::Label version;
     juce::ToggleButton diag { "Performance overlay (D)" };
-    juce::ToggleButton gpuTest { "Art by the graphics card (4 themes)" };
+    juce::ToggleButton gpuTest { "Art by the graphics card (8 themes)" };
     juce::ComboBox gpuCard;                  // (only where there is a choice)
     juce::TextButton copyDiag { "COPY DIAGNOSTICS" };
 

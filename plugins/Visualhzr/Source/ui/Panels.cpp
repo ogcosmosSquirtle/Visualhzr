@@ -506,7 +506,7 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
     version.setTooltip ("Include this when you report a bug");
     diag.setTooltip ("Shows frame rate, UI cost, DSP load, host, format and audio settings over the display");
     diag.onClick = [this] { proc.settings.set (id::diag, diag.getToggleState()); if (auto* parent = getParentComponent()) parent->repaint(); };
-    gpuTest.setTooltip ("A test: in the themes Night Drive, Hyperdrive, Tower Boot and Fighter Jet, the ART display is drawn by the graphics card, with more detail. "
+    gpuTest.setTooltip ("A test: in the themes Night Drive, Hyperdrive, Tower Boot, Fighter Jet, Rust, Carbon, Lab Cream and Dusk, the ART display is drawn by the graphics card, with more detail. "
                         "The first seconds show the card's name and its time per picture. Off again whenever the program starts");
     gpuTest.onClick = [this] { suite::gpu::worldsByCard = gpuTest.getToggleState(); };
     gpuCard.setTooltip ("Which graphics card draws it. Automatic: the one the screen is on. The stronger card of a laptop uses more battery. Remembered on this computer");

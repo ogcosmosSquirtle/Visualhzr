@@ -991,7 +991,7 @@ namespace
     }
 
     /** How much of the window's height the jet's instrument panel takes, by the window's shape (the graphics card's cockpit). */
-    float fighterPanel (float aspect)       { return aspect > 2.2f ? 0.15f : (aspect < 0.8f ? 0.27f : 0.23f); }
+    float fighterPanel (float aspect)       { return aspect > 2.2f ? 0.15f + 0.13f * juce::jlimit (0.0f, 1.0f, (aspect - 2.2f) / 2.0f) : (aspect < 0.8f ? 0.27f : 0.23f); }     // (a strip: still large enough to read)
 
     float fighterHorizon (Rectangle<float> r, const State& st)      { return (r.getWidth() > r.getHeight() * 2.2f ? 0.3f : 0.46f) + st.pitch; }
 
@@ -1103,6 +1103,8 @@ namespace
         {
             showWorld (g, r, st);
             juce::Graphics::ScopedSaveState ss (g);
+            // (on the glass, not on the instrument panel under it)
+            g.reduceClipRegion (r.withTrimmedBottom (r.getHeight() * fighterPanel (r.getWidth() / juce::jmax (1.0f, r.getHeight()))).toNearestInt());
             g.addTransform (juce::AffineTransform::rotation (st.roll, centre.x, centre.y));
             pitchLadder (g, r, st, centre, hud, bg);
         }

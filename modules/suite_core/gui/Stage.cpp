@@ -206,7 +206,8 @@ juce::Image still (const Theme& theme, int width, int height, const std::functio
     for (int f = 0; f < 24 && ! stop(); ++f)          // let the scene settle (smoothing, things in motion)
     {
         if (f == 23 && stillEmpty (st) && juce::Time::getMillisecondCounterHiRes() < patience) { juce::Thread::sleep (10); --f; }
-        in.seconds = 12.0 + f / 30.0;
+        // (a field that shows the last seconds needs some to show)
+        in.seconds = f == 0 ? 12.0 : in.seconds + (theme.artKind() == skyline && f < 20 ? 0.17 : 1.0 / 30.0);
         in.beat = (f % 12 == 0) ? 1.0f : in.beat * 0.8f;
         Canvas c (img);         // (never the table of letters that JUCE shares between threads)
         paint (c.g, area, theme, in, st, theme.artKind(), false, true);

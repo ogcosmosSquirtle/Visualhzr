@@ -163,12 +163,12 @@ namespace detail
     };
 }
 
-/** One theme as a sample of itself: its Art, its name and its three main colours on a tile of its own material and
-    corners.  Everything that stands still is one picture, made once; the mouse only lights the Art up. */
+/** One theme as a sample of itself: its Art from edge to edge on a tile with its own corners, its name on its own
+    material below.  Everything that stands still is one picture, made once; the mouse only lights the Art up. */
 class ThemeEditor::PresetCard : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    static constexpr int tileH = 68, gap = 8;
+    static constexpr int tileH = 92, gap = 8;
     static int columns (int width)                    { return juce::jmax (1, width / 128); }
     static int tileWidth (int width)                  { const int n = columns (width); return (width - (n - 1) * gap) / n; }
 
@@ -208,8 +208,10 @@ public:
         g.drawImage (front, r);
         if (lit < 0.99f)
         {
-            g.setColour (juce::Colours::black.withAlpha (0.30f * (1.0f - lit)));
-            g.fillRoundedRectangle (art ((float) getWidth()), corner());
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (art ((float) getWidth()).toNearestInt());
+            g.setColour (juce::Colours::black.withAlpha (0.26f * (1.0f - lit)));
+            g.fillPath (draw::shape (r.reduced (0.5f), p));
         }
         if (active || lit > 0.01f)
         {
@@ -236,12 +238,10 @@ public:
     }
 
 private:
-    static constexpr float edge = 5.0f, foot = 19.0f;
+    static constexpr float foot = 24.0f;
 
     /** Where the Art is on a tile this wide. */
-    static juce::Rectangle<float> art (float width)     { return { edge, edge, width - 2.0f * edge, (float) tileH - edge - foot }; }
-
-    float corner() const                                { return juce::jlimit (0.0f, 5.0f, preview.cornerRadius * 0.6f); }
+    static juce::Rectangle<float> art (float width)     { return { 0.0f, 0.0f, width, (float) tileH - foot }; }
 
     void make (float scale)
     {
@@ -251,51 +251,38 @@ private:
         g.addTransform (juce::AffineTransform::scale ((float) front.getWidth() / (float) getWidth(), (float) front.getHeight() / (float) getHeight()));
         const auto& p = preview;
         const auto r = getLocalBounds().toFloat(), a = art (r.getWidth());
-
-        // the tile: the theme's chassis, a little light on its upper edge
         const auto outline = draw::shape (r.reduced (0.5f), p);
-        g.setGradientFill (juce::ColourGradient::vertical (p[Role::chassis].brighter (0.07f), 0.0f, p[Role::chassis].darker (0.06f), r.getBottom()));
+
+        g.setColour (p[Role::chassis]);
         g.fillPath (outline);
+        const auto size = pictureSize (getWidth(), scale);
+        if (const auto img = thumbs->get (slot, p, size.x, size.y, true); img.isValid()) picture = img;
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (outline);
+            g.setColour (p[Role::screen]);
+            g.fillRect (a);
+            if (picture.isValid())          // (moved to a screen with other pixels: the one there was, until the right one comes)
+            {
+                g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+                g.setOpacity (1.0f);
+                g.drawImage (picture, a, juce::RectanglePlacement::fillDestination);
+            }
+        }
         g.setColour (p[Role::chassisEdge]);
         g.strokePath (outline, juce::PathStrokeType (1.0f));
 
-        // its Art
-        g.setColour (p[Role::screen]);
-        g.fillRoundedRectangle (a, corner());
-        const auto size = pictureSize (getWidth(), scale);
-        if (const auto img = thumbs->get (slot, p, size.x, size.y, true); img.isValid()) picture = img;
-        if (picture.isValid())          // (moved to a screen with other pixels: the one there was, until the right one comes)
-        {
-            juce::Graphics::ScopedSaveState ss (g);
-            juce::Path window;
-            window.addRoundedRectangle (a, corner());
-            g.reduceClipRegion (window);
-            g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-            g.drawImage (picture, a, juce::RectanglePlacement::fillDestination);
-        }
-        g.setColour (juce::Colours::black.withAlpha (0.45f));
-        g.drawRoundedRectangle (a, corner(), 1.0f);
-
-        // its three main colours, then the name in what is left
-        auto line = juce::Rectangle<float> (a.getX() + 3.0f, a.getBottom(), a.getWidth() - 5.0f, foot);
-        const Role mains[] = { Role::accent, Role::beamAlt, Role::beam };
-        for (auto role : mains)
-        {
-            const auto dot = line.removeFromRight (9.0f).withSizeKeepingCentre (6.0f, 6.0f);
-            g.setColour (p[role]);
-            g.fillRoundedRectangle (dot, juce::jmin (3.0f, corner()));
-            g.setColour (juce::Colours::black.withAlpha (0.35f));
-            g.drawRoundedRectangle (dot, juce::jmin (3.0f, corner()), 0.7f);
-        }
-        line.removeFromRight (5.0f);
-        const auto font = labelFont (10.0f, active);
-        auto name = p.name.toUpperCase();
+        const auto line = juce::Rectangle<float> (0.0f, a.getBottom(), r.getWidth(), foot).reduced (8.0f, 0.0f);
+        const auto font = labelFont (12.0f, active);
+        auto name = p.name;
         if (textWidth (font, name) > line.getWidth())
         {
             while (name.isNotEmpty() && textWidth (font, name + "...") > line.getWidth()) name = name.dropLastCharacters (1);
             name = name.trimEnd() + "...";
         }
-        draw::label (g, name, line, draw::readable (p[Role::label], p[Role::chassis], 6.5f), 10.0f, juce::Justification::centredLeft, active);
+        g.setFont (font);
+        g.setColour (draw::readable (p[Role::label], p[Role::chassis], 6.5f));
+        g.drawText (name, line, juce::Justification::centredLeft, false);
     }
 
     void resized() override                             { front = {}; }
@@ -573,7 +560,8 @@ public:
             }
             y += (to - from + n - 1) / n * (PresetCard::tileH + PresetCard::gap) + 8;
         };
-        section ("Factory");
+        if (cards.size() > numFactory) section ("Factory");         // (with nothing of theirs there is nothing to tell apart)
+        else                           y += 6;
         gallery (0, numFactory);
         if (cards.size() > numFactory)
         {
@@ -757,6 +745,7 @@ ThemeEditor::ThemeEditor()
 
     for (auto* b : { &saveButton, &importButton, &exportButton, &deleteButton })
         addAndMakeVisible (b);
+    for (auto* b : { &importButton, &exportButton, &deleteButton }) b->getProperties().set ("quiet", true);
 
     themeChanged();
 }
@@ -787,7 +776,7 @@ void ThemeEditor::themeChanged()
     bool isUser = false;
     for (auto& t : themeManager().getUserThemes())
         if (t.name == theme().name) isUser = true;
-    deleteButton.setEnabled (isUser);
+    if (deleteButton.isVisible() != isUser) { deleteButton.setVisible (isUser); resized(); }
 
     nameField.applyColourToAllText (theme()[Role::label]);
     repaint();
@@ -833,14 +822,15 @@ void ThemeEditor::resized()
     if (message.isNotEmpty()) r.removeFromBottom (messageHeight);
     auto row1 = footer.removeFromTop (28);
     saveButton.setBounds (row1.removeFromRight (70));
-    row1.removeFromRight (6);
+    row1.removeFromRight (8);
     nameField.setBounds (row1);
     footer.removeFromTop (8);
-    const int bw = (footer.getWidth() - 12) / 3;
+    // what is done now and then, quieter than SAVE; DELETE only for a theme that can be
+    const int shown = deleteButton.isVisible() ? 3 : 2, bw = (footer.getWidth() - 8 * (shown - 1)) / shown;
     importButton.setBounds (footer.removeFromLeft (bw));
-    footer.removeFromLeft (6);
+    footer.removeFromLeft (8);
     exportButton.setBounds (footer.removeFromLeft (bw));
-    footer.removeFromLeft (6);
+    footer.removeFromLeft (8);
     deleteButton.setBounds (footer);
 
     viewport.setBounds (r.withTrimmedTop (6));

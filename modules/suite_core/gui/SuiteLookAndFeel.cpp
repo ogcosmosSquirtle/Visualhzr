@@ -95,6 +95,7 @@ void SuiteLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b,
     const auto& t = theme();
     auto r = b.getLocalBounds().toFloat().reduced (0.5f);
     auto fill = b.getToggleState() ? t[Role::accent] : bg;
+    if (b.getProperties()["quiet"] && ! hi && ! down) return;             // (one of the lesser actions: only its words, until the mouse is there)
     if (down) fill = fill.darker (0.12f);
     else if (hi) fill = fill.brighter (0.06f).interpolatedWith (t[Role::accent], 0.08f);
 

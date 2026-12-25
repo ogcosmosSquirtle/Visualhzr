@@ -583,7 +583,7 @@ static void picturesBehindTheWindow()
     if (! ok || empty.load()) ++failures;
 }
 
-/** Tower Boot, Hyperdrive and Fighter Jet one after the other by the same renderer, as when the theme changes: each a whole
+/** Every world but Night Drive's, one after the other by the same renderer, as when the theme changes: each a whole
     picture, and what they show is the sound of this moment. */
 static void lightGpuWorlds()
 {
@@ -598,7 +598,7 @@ static void lightGpuWorlds()
     gpu::SceneRenderer::allowSoftware = true;
     gpu::SceneRenderer card;
     auto previous = gpu::World::road;
-    for (auto* name : { "Tower Boot", "Hyperdrive", "Fighter Jet" })
+    for (auto* name : { "Tower Boot", "Hyperdrive", "Fighter Jet", "Carbon", "Lab Cream", "Dusk", "Rust" })
     {
         Theme theme;
         for (auto& t : Theme::factoryPresets()) if (t.name == name) theme = t;
@@ -623,6 +623,13 @@ static void lightGpuWorlds()
         for (int k = 0; k < 2; ++k)
         {
             for (size_t b = 0; b < now.bands.size(); ++b) now.bands[b] = (b < 12) == (k == 0) ? 0.9f : 0.0f;
+            // (blocks that show the last moments: the new sound first has to become one of them)
+            for (int i = 0; i < 20 && kind == scene::skyline; ++i)
+            {
+                now.seconds += 1.0 / 60.0;
+                juce::Graphics g (small);
+                scene::paint (g, area, theme, now, scene_, kind, false);
+            }
             const auto before = card.latest (*world);
             card.submit (scene::worldFrame (kind, area, theme, now, scene_, w, h));
             const auto until = juce::Time::getMillisecondCounterHiRes() + patience;
