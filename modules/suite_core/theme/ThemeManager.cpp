@@ -1,6 +1,22 @@
 namespace suite
 {
 
+/** The theme that was on, as an earlier version kept it: one of ours that has changed since comes back as it is now.
+    (Only if it still has exactly the colours it had then: anything else is the user's own.) */
+static Theme broughtUpToDate (const Theme& kept)
+{
+    static const std::pair<const char*, std::array<juce::uint32, (size_t) numRoles>> before[] = {
+        { "Grime", { 0x141618, 0x2D3236, 0x0A0C0D, 0x1B2226, 0xCFD2C8, 0x6E756F, 0x9DB5A2, 0xE4FF5E, 0x3ED6C8, 0xFF5F1F, 0x8FD14F, 0xFFB000, 0xFF3B30, 0x6FBF4A, 0xE4FF5E, 0xFF3B30 } } };
+    for (auto& [name, colours] : before)
+        if (kept.name == name)
+        {
+            bool same = true;
+            for (size_t i = 0; i < colours.size(); ++i) same = same && (kept.colours[i].getARGB() & 0xffffffu) == colours[i];
+            if (same) for (auto& f : Theme::factoryPresets()) if (f.name == name) return f;
+        }
+    return kept;
+}
+
 ThemeManager::ThemeManager (juce::File dataFolder) : folder (std::move (dataFolder))
 {
     theme = Theme::defaultTheme();
@@ -8,7 +24,7 @@ ThemeManager::ThemeManager (juce::File dataFolder) : folder (std::move (dataFold
     const auto file = getCurrentThemeFile();
     if (file.existsAsFile())
     {
-        theme = Theme::fromJson (file.loadFileAsString(), theme);
+        theme = broughtUpToDate (Theme::fromJson (file.loadFileAsString(), theme));
         lastKnownFileTime = file.getLastModificationTime();
     }
 
@@ -93,7 +109,7 @@ void ThemeManager::reloadFromDiskIfChanged()
     if (t == lastKnownFileTime) return;
     lastKnownFileTime = t;
 
-    auto loaded = Theme::fromJson (file.loadFileAsString(), theme);
+    auto loaded = broughtUpToDate (Theme::fromJson (file.loadFileAsString(), theme));
     if (! (loaded == theme))
     {
         theme = loaded;

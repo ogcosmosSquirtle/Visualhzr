@@ -478,6 +478,19 @@ static void themeFiles()
         yes ("export where it cannot be written: said", m.exportTheme (mine, folder.getChildFile ("notes.json").getChildFile ("x.json")).failed());
     }
     {
+        // the theme that was on, kept by an earlier version: one of ours in its old colours comes back in the new ones
+        auto old = Theme::defaultTheme();
+        const juce::uint32 colours[] = { 0x141618, 0x2D3236, 0x0A0C0D, 0x1B2226, 0xCFD2C8, 0x6E756F, 0x9DB5A2, 0xE4FF5E, 0x3ED6C8, 0xFF5F1F, 0x8FD14F, 0xFFB000, 0xFF3B30, 0x6FBF4A, 0xE4FF5E, 0xFF3B30 };
+        for (size_t i = 0; i < old.colours.size(); ++i) old.colours[i] = juce::Colour (0xff000000u | colours[i]);
+        const auto home = folder.getChildFile ("earlier");
+        home.createDirectory();
+        home.getChildFile ("current-theme.json").replaceWithText (old.toJson());
+        { ThemeManager m (home); yes ("a factory theme kept by an earlier version: in its new colours", m.current().colours == Theme::defaultTheme().colours); }
+        old.colours[3] = juce::Colour (0xff123456);
+        home.getChildFile ("current-theme.json").replaceWithText (old.toJson());
+        { ThemeManager m (home); yes ("...but not if a colour of it was changed", m.current().colours == old.colours); }
+    }
+    {
         ThemeManager blocked (fileOf ("blocked", "a file where the folder should be"));
         auto t = variation ("Lost", 0.5f);
         yes ("save where it cannot be written: said", blocked.saveUserTheme (t).failed());

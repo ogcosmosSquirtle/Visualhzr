@@ -169,7 +169,8 @@ const std::vector<Theme>& Theme::factoryPresets()
       std::vector<Theme> list
       {
         //                                                                                                                                                                  glow  width  after  corner scan   grit  chamf  hud
-        make ("Grime",      { 0x141618, 0x2D3236, 0x0A0C0D, 0x1B2226, 0xCFD2C8, 0x6E756F, 0x9DB5A2, 0xE4FF5E, 0x3ED6C8, 0xFF5F1F, 0x8FD14F, 0xFFB000, 0xFF3B30, 0x6FBF4A, 0xE4FF5E, 0xFF3B30 }, 0.70f, 1.5f, 0.65f, 3.0f, true,  0.65f, 9.0f, true),
+        // (the colours of its own Art, a camera that sees heat: violet, magenta, ember and gold)
+        make ("Grime",      { 0x1A1322, 0x43304F, 0x0C0813, 0x2B1D39, 0xF3E6DC, 0x9A85A0, 0xE3BBA8, 0xFFB42E, 0xDB3A82, 0xFF5B33, 0xB4D455, 0xFFC94A, 0xFF3B30, 0x8C2F92, 0xF25A3C, 0xFFD860 }, 0.70f, 1.5f, 0.65f, 3.0f, true,  0.65f, 9.0f, true),
         make ("Rust",       { 0x1A1512, 0x3A2C22, 0x0C0907, 0x2A1D14, 0xE8D7C3, 0x8C7560, 0xD9A066, 0xFF9A3D, 0x61C0B5, 0xFF4E1A, 0x9BCB5C, 0xFFC247, 0xFF3D2E, 0xB8742E, 0xFFB347, 0xFF3D2E }, 0.70f, 1.5f, 0.65f, 3.0f, true,  0.80f, 9.0f, true),
         make ("Lab Cream",  { 0xE6DECB, 0xBDB39C, 0x16181A, 0x2A2F32, 0x2A2723, 0x7C7466, 0xC8C1AD, 0xF3EAD2, 0xE3A35A, 0xD4552B, 0x5E9F59, 0xD99A2E, 0xD0412A, 0x6FA56B, 0xE0B342, 0xD8452B }, 0.55f, 1.6f, 0.60f, 6.0f, false, 0.12f, 0.0f, false),
         make ("Carbon",     { 0x151515, 0x2B2B2B, 0x0A0A0A, 0x1E1E1E, 0xE7E3D9, 0x7F7B74, 0xBDB8AC, 0xF2EEE4, 0x8DB6FF, 0xFF6B3D, 0x6BCB77, 0xFFC24B, 0xFF5A4E, 0x5FBF6C, 0xF2C94C, 0xFF5A4E }, 0.50f, 1.5f, 0.55f, 6.0f, false, 0.30f, 6.0f, true),
