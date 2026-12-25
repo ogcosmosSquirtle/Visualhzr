@@ -8582,7 +8582,10 @@ namespace
         commonFrame (f, t, in, aspect * 0.5f, 0.5f, juce::jmax (0.60f, aspect * 0.23f), aspect);
         f.set (3, f.seconds);
         f.smear = 0.035f + 0.05f * (in.silent ? 0.0f : in.level + in.beat);
-        f.set (8, st.tunnelZ, 0.22f * std::sin (st.spin), st.wave.x, st.wave.y);
+        const double way = std::fmod ((double) st.tunnelZ, (double) tunnelLength);
+        auto bend = [&] (double times) { return (float) (std::fmod (way * times / (double) tunnelLength, 1.0) * juce::MathConstants<double>::twoPi); };
+        f.set (8, (float) std::fmod (way, 120.0), 0.22f * std::sin (st.spin), st.wave.x, st.wave.y);
+        f.set (9, bend (78.0), bend (34.0), bend (62.0), (float) std::fmod (way * 2.2, 26.0));
     }
 
     /** Rust (GpuReactor.h). */

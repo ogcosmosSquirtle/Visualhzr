@@ -7,17 +7,20 @@ namespace suite::gpu::shaders
 {
 
 static const char* const tunnelWorld = R"CODE(
-#define uTravel uData[8]            /* how far we have come (in steps from tube to tube), the turn of the tubes, a wave of light's place, its strength */
+// (no large numbers here: a card may be less exact with them, each make in its own way.  Tubes, panels and glass come
+//  round every 120 steps; where the long bends are is worked out by the processor.)
+#define uTravel uData[8]            /* how far we have come (0..120 steps from tube to tube), the turn of the tubes, a wave of light's place, its strength */
+#define uBends uData[9]             /* the angles of the three long bends here; the dust's way */
 CONSTANT float STEP = 2.2;          /* metres from tube to tube */
 CONSTANT float W = 0.00091538;      /* once round in the tunnel's whole length (3120 steps): it ends where it began */
 
 // where the tunnel's middle runs, seen from where we are
 vec2 middle (float z)
 {
-    float w = z + uTravel.x * STEP, o = uTravel.x * STEP;
-    vec2 a = vec2 (sin (w * W * 78.0) * 3.4 + sin (w * W * 34.0) * 4.0, cos (w * W * 62.0) * 2.2);
-    vec2 b = vec2 (sin (o * W * 78.0) * 3.4 + sin (o * W * 34.0) * 4.0, cos (o * W * 62.0) * 2.2);
-    vec2 slope = vec2 (cos (o * W * 78.0) * 3.4 * W * 78.0 + cos (o * W * 34.0) * 4.0 * W * 34.0, -sin (o * W * 62.0) * 2.2 * W * 62.0);
+    vec3 o = uBends.xyz, w = o + z * W * vec3 (78.0, 34.0, 62.0);
+    vec2 a = vec2 (sin (w.x) * 3.4 + sin (w.y) * 4.0, cos (w.z) * 2.2);
+    vec2 b = vec2 (sin (o.x) * 3.4 + sin (o.y) * 4.0, cos (o.z) * 2.2);
+    vec2 slope = vec2 (cos (o.x) * 3.4 * W * 78.0 + cos (o.y) * 4.0 * W * 34.0, -sin (o.z) * 2.2 * W * 62.0);
     return a - b - slope * z;                // (we look where it goes from here)
 }
 
@@ -116,7 +119,7 @@ vec4 shade (vec2 at)
     // dust that flies past
     LOOP for (int i = 0; i < 16; ++i)
     {
-        float k = float (i), z = 26.0 - mod (hash1 (k + 5.0) * 26.0 + uTravel.x * STEP * 1.0, 26.0);
+        float k = float (i), z = 26.0 - mod (hash1 (k + 5.0) * 26.0 + uBends.w, 26.0);
         if (z < 0.5 || z > t * rd.z) continue;
         vec2 w = (vec2 (hash1 (k + 17.0), hash1 (k + 29.0)) - 0.5) * 3.2 + middle (z);
         float size = max (0.012, 1.0 * pixelAt (z)), d = length (slope - w / z) * z;

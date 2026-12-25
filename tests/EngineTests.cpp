@@ -689,23 +689,29 @@ static void lightGpuWorlds()
         }
         if (*world == gpu::World::tunnel)
         {
-            // the tunnel's end is its beginning: no light changes its place there
-            juce::Image ends[2];
-            for (int k = 0; k < 2; ++k)
+            // the tunnel's end is its beginning, and its pattern comes round every 120 steps: no light changes its place there
+            auto look = [&] (float way)
             {
-                scene_.tunnelZ = k == 0 ? 0.0f : 3120.0f;
+                scene_.tunnelZ = way;
                 const auto before = card.latest (*world);
                 card.submit (scene::worldFrame (kind, area, theme, now, scene_, w, h));
                 const auto until = juce::Time::getMillisecondCounterHiRes() + patience;
                 while (juce::Time::getMillisecondCounterHiRes() < until && card.latest (*world) == before) juce::Thread::sleep (5);
-                ends[k] = card.latest (*world);
-            }
-            double jump = 0.0;
-            for (int y = 0; y < h; ++y)
-                for (int x = 0; x < w; ++x)
-                    jump += std::abs (ends[0].getPixelAt (x, y).getBrightness() - ends[1].getPixelAt (x, y).getBrightness()) / (double) (w * h);
-            std::printf ("from the end to the beginning: %.4f\n", jump);
-            expect ("the tunnel closes without a jump", jump < 0.006);
+                return card.latest (*world);
+            };
+            auto change = [&] (float from, float to)
+            {
+                const auto a = look (from), b = look (to);
+                double sum = 0.0;
+                for (int y = 0; y < h; ++y)
+                    for (int x = 0; x < w; ++x)
+                        sum += std::abs (a.getPixelAt (x, y).getBrightness() - b.getPixelAt (x, y).getBrightness()) / (double) (w * h);
+                return sum;
+            };
+            const double same = change (77.0f, 77.0f), step = change (1000.400f, 1000.402f), round_ = change (119.999f, 120.001f), end = change (3119.999f, 0.001f);
+            std::printf ("the same place twice %.4f, a small step %.4f, over 120 steps %.4f, from the end to the beginning %.4f\n", same, step, round_, end);
+            expect ("the same place twice is the same picture", same < 0.002);
+            expect ("the tunnel closes without a jump", round_ < step * 2.0 + 0.004 && end < step * 2.0 + 0.004);
         }
     }
 }
