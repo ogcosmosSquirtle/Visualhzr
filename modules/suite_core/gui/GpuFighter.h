@@ -1,6 +1,6 @@
 // Fighter Jet's world for the graphics card: low through a canyon at dusk, a wingman ahead, seen from the cockpit.
 // How high the mountains are is the scene's own rows of the spectrum; the rock itself is unevenness on top of them.
-// The figures of the head-up display are drawn over it by the scene.
+// The figures of the head-up display and the instrument panel are drawn over it by the scene.
 #pragma once
 #include "GpuWorld.h"
 
@@ -102,15 +102,16 @@ float stroke (vec2 slope, vec3 a, vec3 b, float size, float last)
 )CODE";
 
 static const char* const fighterCockpit = R"CODE(
-//------------------------------------------------------------------ inside: the panel, the head-up glass, the canopy's frame
+//------------------------------------------------------------------ inside: the head-up glass, the canopy's frame, and where the
+// shield over the instruments begins (Scene.cpp, fighterShield: the same line; what lies below it is painted there)
 vec4 cockpit (vec2 px)
 {
     float A = uCam.w, H = uPanel.x, u = px.x - uLens.x, one = 1.0 / uRes.y, small = min (1.0, A);
     float edgeX = u / (0.5 * A), hump = smoothstep (0.32 * small, 0.15 * small, abs (u));
-    float top = 1.0 - H * (0.80 - (0.12 + 0.14 * small) * edgeX * edgeX + (0.09 + 0.11 * small) * hump);
+    float top = 1.0 - H * (0.86 - 0.08 * edgeX * edgeX + 0.14 * hump);
     vec3 c = all3 (0.0);
     float cover = 0.0;
-    vec3 lampG = uBeam * (0.10 + 0.05 * uSound.x), dusk = amber();
+    vec3 dusk = amber();
     // the canopy's frame: an arch we sit under.  As round as it is wide, on two nearly straight legs where the window is
     // taller than that (stretched to the window's height it was a bullet's nose)
     {
@@ -134,75 +135,8 @@ vec4 cockpit (vec2 px)
         float glass = within && abs (u) < gx ? 1.0 : 0.0;
         if (cover < 0.01 && glass > 0.0) { c = uBeam * (0.007 + 0.012 * smoothstep (0.03, 0.0, abs (fract ((u + px.y * 0.35) * 2.1) - 0.5))); cover = -0.10; }       // (a breath of green, nearly clear)
     }
-    if (px.y > top - 2.0 * one)
-    {
-        float in_ = smoothstep (top - one, top + one, px.y), deep = (px.y - top) / max (H, 0.01);
-        // the shield over the instruments: stitched black, its rim against the last light
-        float grain = TILE (1, px * 5.0, 0.0).a;
-        vec3 k = vec3 (0.0060, 0.0065, 0.0070) * (0.6 + 0.8 * grain);
-        k += (dusk * (0.16 - 0.10 * edgeX) + hazeAt (vec3 (0.0, 0.0, 1.0)) * 0.3) * exp (-deep * 26.0) * (0.7 + 0.5 * grain);
-        float seam = abs (deep - 0.085) * H / one, stitch = step (0.45, fract (u * 46.0));
-        k += vec3 (0.05, 0.055, 0.05) * smoothstep (1.3, 0.4, seam) * stitch * smoothstep (0.09, 0.14, H);
-        float face = smoothstep (0.215, 0.235, deep);
-        if (face > 0.0)
-        {
-            // the panel in its shade, lit by its own screens
-            float y0 = 1.0 - H * 0.62, h = H * 0.56;                                     // the screens' top and height
-            vec3 p = vec3 (0.0050, 0.0058, 0.0062) * (0.7 + 0.6 * grain) * smoothstep (0.20, 0.42, deep);
-            float wide = min (h * 1.45, 0.27 * A), gapX = 0.5 * wide + min (0.10 * A, h * 0.95);
-            LOOP for (int i = -1; i < 2; ++i)
-            {
-                float w = i == 0 ? min (h * 0.80, 0.16 * A) : wide, cx = float (i) * (0.5 * (min (h * 0.80, 0.16 * A) + wide) + 0.022 * small);
-                vec2 q = vec2 ((u - cx) / (0.5 * w), (px.y - y0) / (0.5 * h) - 1.0);          // -1..1 on the screen
-                vec2 d2 = (abs (q) - 1.0) * vec2 (0.5 * w, 0.5 * h);
-                float d = max (d2.x, d2.y);
-                p += lampG * 0.10 * exp (-max (d, 0.0) * 30.0);
-                p = mix (p, vec3 (0.013, 0.014, 0.015) + dusk * 0.012 * step (q.y, -0.98), smoothstep (0.010, 0.007, d));       // its frame
-                if (d < 0.0)
-                {
-                    float px1 = one / (0.5 * h);
-                    vec3 s = uBeam * 0.010;
-                    if (i < 0)
-                    {
-                        // the 24 bands
-                        float n = 24.0, x = (q.x * 0.94 + 1.0) * 0.5 * n, v = bandAt (int (clamp (x, 0.0, n - 1.0))), y = 0.5 - 0.5 * q.y;
-                        float bar = step (0.14, fract (x)) * step (fract (x), 0.86) * step (y * 1.10 - 0.05, v) * step (0.05, y) * step (abs (q.x), 0.94);
-                        s += mix (uBeam, uAlt, smoothstep (0.55, 0.85, y)) * bar * 0.55 * (0.6 + 0.4 * step (0.25, fract (y * 14.0)));
-                    }
-                    else if (i > 0)
-                    {
-                        // the radar: a fan of light sweeping, the mountains' echoes in it
-                        vec2 f = vec2 (q.x * w / h, 1.0 - q.y);
-                        float rr = length (f) * 0.52, aa = atan2_ (f.x, f.y), beam = sin (uTime.x * 1.9) * 0.95;
-                        float in2 = smoothstep (1.0, 0.98, rr) * smoothstep (1.0, 0.97, abs (aa));
-                        float after = exp (-abs (aa - beam) * 3.0);
-                        float echo = LOOK (0, vec2 ((aa * 1.6 * rr + 0.5), clamp (rr * 0.42, 0.0, 1.0)), 0.0).r * 16.0;
-                        s += uBeam * in2 * (0.05 * after + 0.55 * exp (-abs (aa - beam) * 60.0) + 0.42 * smoothstep (1.4, 4.0, echo) * (0.30 + after));
-                        s += uBeam * 0.16 * in2 * smoothstep (2.2 * px1, 0.6 * px1, abs (fract (rr * 3.0 + 0.5) - 0.5) / 3.0);
-                    }
-                    else
-                    {
-                        // the horizon ball
-                        vec2 f = q * vec2 (w / h, 1.0);
-                        float cs = cos (-uCam.x), sn = sin (-uCam.x), y = sn * f.x + cs * f.y - uCam.z * 5.0, rr = length (f) / min (w / h, 1.0);
-                        vec3 ball = y < 0.0 ? mix (uBeam, vec3 (0.10, 0.35, 0.55), 0.6) * 0.16 : uAlt * 0.09;
-                        ball += all3 (0.45) * smoothstep (2.0 * px1, 0.5 * px1, abs (y));
-                        ball += all3 (0.16) * smoothstep (1.8 * px1, 0.5 * px1, abs (abs (y) - 0.30)) * step (abs (cs * f.x - sn * f.y), 0.25);
-                        s = mix (s, ball, smoothstep (0.92 + px1, 0.92 - px1, rr));
-                        s += uAlt * 0.8 * smoothstep (1.8 * px1, 0.6 * px1, abs (f.y)) * step (abs (f.x), 0.42) * step (0.14, abs (f.x));
-                    }
-                    s += all3 (0.012) * smoothstep (0.2, 0.0, abs (q.x * 0.7 + q.y * 0.5 + 0.55));      // the glass over it
-                    if (uTime.w > 0.5) s += uBad * 0.05;
-                    p = s * (1.0 - 0.25 * dot (q, q) * 0.5);
-                }
-            }
-            k = mix (k, p, face);
-            k += lampG * 0.10 * smoothstep (0.24, 0.215, deep) * smoothstep (0.17, 0.215, deep);
-        }
-        if (uTime.w > 0.5) k += uBad * 0.06 * exp (-deep * 5.0) * (0.5 + 0.5 * sin (uTime.x * 37.7));
-        c = mix (max (cover, 0.0) > 0.0 ? c : all3 (0.0), k, in_);
-        cover = max (cover, in_);
-    }
+    float below = smoothstep (top, top + 2.0 * one, px.y);
+    c = mix (c, vec3 (0.004, 0.005, 0.005), below); cover = max (cover, below);
     return vec4 (c, cover);
 }
 

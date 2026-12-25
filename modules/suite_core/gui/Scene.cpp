@@ -949,8 +949,24 @@ namespace
         g.drawText (text, r, j, false);
     }
 
-    /** How much of the window's height the jet's instrument panel takes, by the window's shape (the graphics card's cockpit). */
-    float fighterPanel (float aspect)       { return aspect > 2.2f ? 0.15f + 0.13f * juce::jlimit (0.0f, 1.0f, (aspect - 2.2f) / 2.0f) : (aspect < 0.8f ? 0.27f : 0.23f); }     // (a strip: still large enough to read)
+    //---- the jet's instrument panel (both versions of the scene; painted further down, with Night Drive's dials)
+    /** How much of the window's height it takes. */
+    float fighterPanel (Rectangle<float> r)
+    {
+        const float aspect = r.getWidth() / juce::jmax (1.0f, r.getHeight());
+        const float share = aspect > 2.2f ? 0.29f + 0.08f * juce::jlimit (0.0f, 1.0f, (aspect - 2.2f) / 2.0f) : 0.29f;
+        return juce::jmax (share, juce::jmin (0.36f, 46.0f / juce::jmax (1.0f, r.getHeight())));      // (in a tiny window still large enough to make out)
+    }
+
+    /** The edge of the shield over it, seen against the world (GpuFighter.h ends the world on the same line). */
+    float fighterShield (Rectangle<float> r, float x)
+    {
+        const float high = juce::jmax (1.0f, r.getHeight()), aspect = r.getWidth() / high, u = (x - r.getCentreX()) / high, edge = u / (0.5f * aspect), small = juce::jmin (1.0f, aspect);
+        const float k = juce::jlimit (0.0f, 1.0f, (std::abs (u) - 0.32f * small) / (-0.17f * small)), hump = k * k * (3.0f - 2.0f * k);
+        return r.getY() + high * (1.0f - fighterPanel (r) * (0.86f - 0.08f * edge * edge + 0.14f * hump));
+    }
+
+    void paintJetPanel (juce::Graphics&, Rectangle<float>, const Theme&, const Input&, State&);
 
     float fighterHorizon (Rectangle<float> r, const State& st)      { return (r.getWidth() > r.getHeight() * 2.2f ? 0.3f : 0.46f) + st.pitch; }
 
@@ -1063,7 +1079,7 @@ namespace
             showWorld (g, r, st);
             juce::Graphics::ScopedSaveState ss (g);
             // (on the glass, not on the instrument panel under it)
-            g.reduceClipRegion (r.withTrimmedBottom (r.getHeight() * fighterPanel (r.getWidth() / juce::jmax (1.0f, r.getHeight()))).toNearestInt());
+            g.reduceClipRegion (r.withTrimmedBottom (r.getHeight() * fighterPanel (r) * 0.9f).toNearestInt());
             g.addTransform (juce::AffineTransform::rotation (st.roll, centre.x, centre.y));
             pitchLadder (g, r, st, centre, hud, bg);
         }
@@ -1121,6 +1137,8 @@ namespace
                                                   .rotated (st.roll, centre.x, centre.y));
         }
         if (! characters) return;      // behind the panels: only the flight, no instruments
+        const bool cockpit = ! bg;
+        if (cockpit) paintJetPanel (g, r, t, in, st);
 
         // fixed HUD: boresight, flight path marker, tapes, G, warnings
         const auto hudCol = hud.withAlpha (0.9f);
@@ -1193,9 +1211,8 @@ namespace
             box ("SPD", juce::String (kts), r.getX() + inset);
             box ("ALT", juce::String (alt), r.getRight() - inset);
             // (over the instrument panel, where there is one)
-            const float panel = framed ? (aspect < 1.0f ? 0.70f : 0.64f) * fighterPanel (aspect) * r.getHeight() : 0.0f;
-            const auto foot = Rectangle<float> (r.getX() + juce::jmax (8.0f, r.getWidth() * 0.06f), r.getBottom() - panel - ts * (panel > 0.0f ? 1.5f : 2.0f),
-                                                r.getWidth() - 2.0f * juce::jmax (8.0f, r.getWidth() * 0.06f), ts * 1.2f);
+            const float side = juce::jmax (8.0f, r.getWidth() * 0.06f);
+            const auto foot = Rectangle<float> (r.getX() + side, cockpit ? fighterShield (r, r.getX() + side + ts * 2.5f) - ts * 1.5f : r.getBottom() - ts * 2.0f, r.getWidth() - 2.0f * side, ts * 1.2f);
             sceneText (g, { "G " + juce::String (1.0f + 6.5f * in.beat, 1) }, foot, figures, hud, juce::Justification::centredLeft, dark);
             sceneText (g, { in.silent ? "AUTOPILOT" : "MASTER ARM" }, foot.withTrimmedLeft (ts * 5.0f), figures, hud, juce::Justification::centredRight, dark);
         }
@@ -7575,6 +7592,547 @@ namespace
         return v;
     }
 
+    //==========================================================================
+    //  THE JET'S INSTRUMENT PANEL: what lives (screens, needles, lamps) is drawn first; over it goes the plate, made once
+    //  per size, with holes where the glass is - so nothing has to be cut to shape, and the plate can be as rich as it likes
+    //==========================================================================
+    struct JetPanel
+    {
+        enum What { ball, bands, radar, map, vuLeft, vuRight, lamps, scope, stereo };
+        struct Item { What what; Rectangle<float> box, glass; bool round; };
+        std::vector<Item> items;
+        Rectangle<float> face;              // the whole panel, up to the shield's lowest edge
+        float unit = 0.0f;                  // the height of a row
+        float top = 0.0f;                   // where the rows begin
+        std::vector<Rectangle<float>> spare;    // what is left over at the sides: switches
+
+        explicit JetPanel (Rectangle<float> r)
+        {
+            const float W = r.getWidth(), H = r.getHeight() * fighterPanel (r);
+            face = r.withTop (r.getBottom() - H);
+            top = r.getBottom() - H * 0.68f;
+            const float high = r.getBottom() - H * 0.05f - top;
+            const bool two = high > 0.30f * W;
+            const float gap = juce::jmax (2.5f, H * 0.035f);
+            unit = two ? (high - gap) * 0.5f : high;
+            auto wide = [] (What w) { return w == bands || w == scope ? 1.36f : w == radar || w == map || w == stereo ? 1.20f : w == lamps ? 0.86f : 0.98f; };
+            // from the middle outwards, as many as there is room for
+            auto row = [&] (std::vector<std::vector<What>> pairs, float y)
+            {
+                std::vector<What> order;
+                float used = 0.0f;
+                for (auto& p : pairs)
+                {
+                    float more = 0.0f;
+                    for (auto w : p) more += wide (w) * unit + gap;
+                    if (used + more > W * 0.985f) break;
+                    used += more;
+                    if (p.size() > 1) { order.insert (order.begin(), p[0]); order.push_back (p[1]); } else order.push_back (p[0]);
+                }
+                float x = r.getCentreX() - (used - gap) * 0.5f;
+                const float from = x - gap;
+                for (auto w : order)
+                {
+                    const auto box = Rectangle<float> (wide (w) * unit, unit).withPosition (x, y);
+                    const bool round = w == ball || w == vuLeft || w == vuRight;
+                    items.push_back ({ w, box, round ? box.withSizeKeepingCentre (unit * 0.86f, unit * 0.86f) : box.reduced (unit * (w == lamps ? 0.05f : 0.115f), unit * (w == lamps ? 0.05f : 0.10f)), round });
+                    x += box.getWidth() + gap;
+                }
+                for (auto side : { Rectangle<float> (r.getX() + gap, y, from - r.getX() - gap, unit), Rectangle<float> (x, y, r.getRight() - gap - x, unit) })
+                    if (side.getWidth() > unit * 0.30f) spare.push_back (side);
+            };
+            if (two)
+            {
+                row ({ { ball }, { bands, radar } }, top);
+                row ({ { map }, { vuLeft, vuRight } }, top + unit + gap);
+            }
+            else row ({ { ball }, { bands, radar }, { vuLeft, vuRight }, { map, lamps }, { scope, stereo } }, top);
+        }
+    };
+
+    /** A toggle switch, a turning knob or a guarded switch, seen from the front. */
+    void jetSwitch (juce::Graphics& g, Point<float> c, float s, int kind, Colour lit)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.45f));
+        g.fillEllipse (Rectangle<float> (s, s).withCentre (c.translated (s * 0.05f, s * 0.10f)));
+        if (kind == 0)          // a knob with its white line
+        {
+            g.setGradientFill (juce::ColourGradient (Colour (0xff4a5150), c.x - s * 0.4f, c.y - s * 0.4f, Colour (0xff0d0f0f), c.x + s * 0.4f, c.y + s * 0.4f, false));
+            g.fillEllipse (Rectangle<float> (s * 0.92f, s * 0.92f).withCentre (c));
+            g.setColour (Colour (0xff1c2020));
+            g.fillEllipse (Rectangle<float> (s * 0.62f, s * 0.62f).withCentre (c));
+            g.setColour (Colour (0xffd8dcd4));
+            g.drawLine ({ c.translated (-s * 0.03f, -s * 0.08f), c.translated (-s * 0.16f, -s * 0.40f) }, juce::jmax (1.0f, s * 0.09f));
+            return;
+        }
+        // the nut, and the lever pointing up or down
+        const bool up = kind != 2;
+        g.setGradientFill (juce::ColourGradient (Colour (0xff8d9590), c.x, c.y - s * 0.3f, Colour (0xff303634), c.x, c.y + s * 0.3f, false));
+        g.fillEllipse (Rectangle<float> (s * 0.56f, s * 0.56f).withCentre (c));
+        const auto tip = c.translated (0.0f, up ? -s * 0.42f : s * 0.42f);
+        g.setColour (Colour (0xff141716));
+        g.drawLine ({ c, tip }, s * 0.26f);
+        g.setGradientFill (juce::ColourGradient (Colour (0xfff2f4ee), tip.x - s * 0.1f, tip.y - s * 0.1f, Colour (0xff7d857f), tip.x + s * 0.12f, tip.y + s * 0.12f, false));
+        g.drawLine ({ c, tip }, s * 0.17f);
+        g.fillEllipse (Rectangle<float> (s * 0.25f, s * 0.25f).withCentre (tip));
+        if (kind == 3)          // under a red guard
+        {
+            const auto guard = Rectangle<float> (s * 0.62f, s * 0.98f).withCentre (c.translated (0.0f, -s * 0.12f));
+            g.setGradientFill (juce::ColourGradient (Colour (0xffd23a2a), guard.getX(), guard.getY(), Colour (0xff6d120c), guard.getRight(), guard.getBottom(), false));
+            g.fillRoundedRectangle (guard, s * 0.10f);
+            g.setColour (juce::Colours::white.withAlpha (0.35f));
+            g.drawLine (guard.getX() + s * 0.12f, guard.getY() + s * 0.12f, guard.getRight() - s * 0.12f, guard.getY() + s * 0.12f, juce::jmax (0.8f, s * 0.05f));
+        }
+        g.setColour (lit);
+        g.fillEllipse (Rectangle<float> (s * 0.14f, s * 0.14f).withCentre (c.translated (0.0f, up ? s * 0.50f : -s * 0.50f)));
+    }
+
+    /** The plate itself: painted metal with its seams, frames, buttons, fasteners and engraving, the shield above it, the glass. */
+    void bakeJetPlate (juce::Graphics& g, Rectangle<float> r, const JetPanel& P, const Theme& t)
+    {
+        const auto glow = t[Role::beam], alt = t[Role::beamAlt];
+        const Colour sun (0xffff9a48);
+        const float u = P.unit, X = r.getX(), R = r.getRight(), B = r.getBottom();
+        const auto paint = t[Role::chassis].interpolatedWith (Colour (0xff4e7a74), 0.42f);          // (the grey-green such cockpits are painted in)
+        const auto ink = t[Role::label].withAlpha (0.78f);
+        const auto small = labelFont (juce::jlimit (7.5f, 11.0f, u * 0.115f));
+        // the panel, with holes for all glass
+        Path plate;
+        plate.setUsingNonZeroWinding (false);
+        plate.addRectangle (Rectangle<float>::leftTopRightBottom (X - 2.0f, P.top - u * 0.07f, R + 2.0f, B + 2.0f));
+        for (auto& i : P.items) { if (i.round) plate.addEllipse (i.glass); else plate.addRoundedRectangle (i.glass, u * (i.what == JetPanel::lamps ? 0.02f : 0.045f)); }
+        {
+            juce::ColourGradient metal (paint.withMultipliedBrightness (0.80f), 0.0f, P.top - u * 0.1f, paint.withMultipliedBrightness (0.34f), 0.0f, B, false);
+            metal.addColour (0.35, paint.withMultipliedBrightness (0.62f));
+            g.setGradientFill (metal);
+            g.fillPath (plate);
+            // what is left of the sun comes in from the left
+            g.setGradientFill (juce::ColourGradient (sun.withAlpha (0.24f), X, P.top, sun.withAlpha (0.0f), X + r.getWidth() * 0.62f, B, false));
+            g.fillPath (plate);
+        }
+        // seams between the units, their fasteners, a little wear along the edges
+        juce::Random rnd (0x4a45);
+        auto fastener = [&] (Point<float> c)
+        {
+            const float s = juce::jmax (2.0f, u * 0.075f);
+            g.setColour (juce::Colours::black.withAlpha (0.5f));
+            g.fillEllipse (Rectangle<float> (s, s).withCentre (c.translated (0.3f, 0.6f)));
+            g.setColour (paint.brighter (0.75f));
+            g.fillEllipse (Rectangle<float> (s * 0.86f, s * 0.86f).withCentre (c));
+            if (s < 3.0f) return;
+            const float a = rnd.nextFloat() * pi;
+            const auto d = Point<float> (std::cos (a), std::sin (a)) * (s * 0.32f);
+            g.setColour (juce::Colours::black.withAlpha (0.7f));
+            g.drawLine ({ c - d, c + d }, juce::jmax (0.7f, s * 0.16f));
+        };
+        auto unitFrame = [&] (Rectangle<float> b)
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            g.drawRoundedRectangle (b.expanded (0.5f), u * 0.05f, 1.2f);
+            g.setColour (juce::Colours::white.withAlpha (0.11f));
+            g.drawLine (b.getX() + u * 0.05f, b.getY() + 1.3f, b.getRight() - u * 0.05f, b.getY() + 1.3f, 0.9f);
+            for (int k = 0; k < (int) (b.getWidth() * 0.12f); ++k)          // chipped paint
+            {
+                const bool upper = rnd.nextBool();
+                const float x = b.getX() + b.getWidth() * rnd.nextFloat(), w = 0.6f + 2.4f * rnd.nextFloat();
+                g.setColour (Colour (0xffc9cfc6).withAlpha (0.10f + 0.22f * rnd.nextFloat()));
+                g.fillRect (x, upper ? b.getY() + 0.4f : b.getBottom() - 1.2f, w, 0.8f);
+            }
+        };
+        for (auto& i : P.items)
+        {
+            unitFrame (i.box);
+            const auto& f = i.glass;
+            const float deep = juce::jmax (1.2f, u * 0.045f);
+            if (i.round)
+            {
+                // a black ring round the glass, bright where the light falls on it
+                const auto c = f.getCentre();
+                const float q = f.getWidth() * 0.5f;
+                g.setGradientFill (juce::ColourGradient (Colour (0xff59615e), c.x - q, c.y - q, Colour (0xff050606), c.x + q * 0.7f, c.y + q * 0.7f, false));
+                g.drawEllipse (f.expanded (deep * 0.5f), deep);
+                g.setColour (sun.withAlpha (0.50f));
+                Path rim; rim.addCentredArc (c.x, c.y, q + deep * 0.8f, q + deep * 0.8f, 0.0f, -pi * 0.62f, -pi * 0.12f, true);
+                g.strokePath (rim, juce::PathStrokeType (juce::jmax (0.8f, deep * 0.28f)));
+                for (float a : { 0.785f, 2.356f, 3.927f, 5.498f }) fastener (c + Point<float> (std::cos (a), std::sin (a)) * (u * 0.585f));
+            }
+            else if (i.what != JetPanel::lamps)
+            {
+                // a screen's frame with its keys along both sides
+                Path frame; frame.setUsingNonZeroWinding (false);
+                const auto outer = i.box.reduced (u * 0.02f);
+                frame.addRoundedRectangle (outer, u * 0.06f); frame.addRoundedRectangle (f, u * 0.045f);
+                g.setGradientFill (juce::ColourGradient (Colour (0xff343a39), 0.0f, outer.getY(), Colour (0xff0c0e0e), 0.0f, outer.getBottom(), false));
+                g.fillPath (frame);
+                g.setColour (sun.withAlpha (0.34f));
+                g.drawLine (outer.getX() + u * 0.06f, outer.getY() + 0.7f, outer.getRight() - u * 0.06f, outer.getY() + 0.7f, juce::jmax (0.8f, u * 0.014f));
+                const int keys = 5;
+                const float kh = f.getHeight() / (float) keys;
+                for (int side = 0; side < 2; ++side)
+                    for (int k = 0; k < keys; ++k)
+                    {
+                        const auto key = Rectangle<float> (u * 0.062f, kh * 0.52f).withCentre ({ side == 0 ? (outer.getX() + f.getX()) * 0.5f : (outer.getRight() + f.getRight()) * 0.5f, f.getY() + kh * ((float) k + 0.5f) });
+                        g.setColour (Colour (0xff59615d));
+                        g.fillRoundedRectangle (key, u * 0.012f);
+                        g.setColour (Colour (0xff1b1f1e));
+                        g.fillRoundedRectangle (key.withTrimmedTop (key.getHeight() * 0.35f), u * 0.012f);
+                    }
+                g.setColour (juce::Colours::black.withAlpha (0.8f));
+                g.drawRoundedRectangle (f, u * 0.045f, juce::jmax (1.0f, u * 0.02f));
+            }
+        }
+        // the instruments' own marks, on the glass
+        auto line = [&] (Point<float> a, Point<float> b, float w) { g.drawLine ({ a, b }, w); };
+        for (auto& i : P.items)
+        {
+            const auto& f = i.glass;
+            const auto c = f.getCentre();
+            const float q = f.getHeight() * 0.5f, hair = juce::jmax (0.7f, u * 0.011f);
+            if (i.what == JetPanel::vuLeft || i.what == JetPanel::vuRight)
+            {
+                paintDialScale (g, c, q * 0.97f, t[Role::screenText], i.what == JetPanel::vuLeft);
+                g.setGradientFill (juce::ColourGradient (Colour (0xff4a504e), c.x - q * 0.12f, c.y - q * 0.12f, Colour (0xff0a0b0b), c.x + q * 0.14f, c.y + q * 0.14f, false));
+                g.fillEllipse (Rectangle<float> (q * 0.30f, q * 0.30f).withCentre (c));
+            }
+            else if (i.what == JetPanel::ball)
+            {
+                g.setColour (alt);
+                for (float s : { -1.0f, 1.0f }) { line (c.translated (s * q * 0.62f, 0.0f), c.translated (s * q * 0.24f, 0.0f), hair * 2.4f); line (c.translated (s * q * 0.24f, 0.0f), c.translated (s * q * 0.24f, q * 0.13f), hair * 2.4f); }
+                g.fillEllipse (Rectangle<float> (q * 0.09f, q * 0.09f).withCentre (c));
+                g.setColour (juce::Colours::white.withAlpha (0.75f));
+                for (int k = -3; k <= 3; ++k) { const float a = (float) k * pi / 9.0f - pi * 0.5f; const Point<float> d (std::cos (a), std::sin (a)); line (c + d * (q * 0.97f), c + d * (q * (k == 0 ? 0.78f : 0.87f)), hair * 1.3f); }
+            }
+            else if (i.what == JetPanel::bands)
+            {
+                g.setColour (glow.withAlpha (0.16f));
+                for (int k = 1; k < 4; ++k) g.fillRect (f.getX(), f.getY() + f.getHeight() * (float) k / 4.0f, f.getWidth(), 0.8f);
+                if (u > 62.0f) { g.setColour (glow.withAlpha (0.85f)); g.setFont (small); g.drawText ("SPECTRUM", f.reduced (u * 0.05f, u * 0.03f), juce::Justification::topLeft, false); }
+            }
+            else if (i.what == JetPanel::radar)
+            {
+                const Point<float> foot (c.x, f.getBottom() - f.getHeight() * 0.06f);
+                g.setColour (glow.withAlpha (0.38f));
+                for (int k = 1; k <= 3; ++k) { Path arc; const float rr = f.getHeight() * 0.86f * (float) k / 3.0f; arc.addCentredArc (foot.x, foot.y, rr, rr, 0.0f, -0.95f, 0.95f, true); g.strokePath (arc, juce::PathStrokeType (hair)); }
+                for (float a : { -0.95f, -0.475f, 0.0f, 0.475f, 0.95f }) line (foot, foot + Point<float> (std::sin (a), -std::cos (a)) * (f.getHeight() * 0.86f), hair * 0.8f);
+            }
+            else if (i.what == JetPanel::scope || i.what == JetPanel::stereo)
+            {
+                g.setColour (glow.withAlpha (0.20f));
+                g.fillRect (f.getX(), c.y, f.getWidth(), hair); g.fillRect (c.x, f.getY(), hair, f.getHeight());
+            }
+            // the glass: a streak of sky across it
+            Path streak;
+            if (i.round) streak.addPieSegment (f.reduced (q * 0.07f), -1.35f, -0.35f, 0.72f);
+            else if (i.what != JetPanel::lamps) { streak.startNewSubPath (f.getX() + 1.0f, f.getY() + 1.0f); streak.lineTo (f.getX() + f.getWidth() * 0.44f, f.getY() + 1.0f); streak.lineTo (f.getX() + f.getWidth() * 0.16f, f.getBottom() - 1.0f); streak.lineTo (f.getX() + 1.0f, f.getBottom() - 1.0f); streak.closeSubPath(); }
+            g.setColour (juce::Colours::white.withAlpha (i.round ? 0.075f : 0.035f));
+            g.fillPath (streak);
+        }
+        // the sides: a handle with yellow and black stripes, cooling slots, switches, engraved plates - never twice the same in a row
+        auto handle = [&] (Rectangle<float> b)
+        {
+            const auto h = b.withSizeKeepingCentre (juce::jmin (b.getWidth() * 0.66f, u * 0.34f), b.getHeight() * 0.78f);
+            g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillRoundedRectangle (h.translated (u * 0.02f, u * 0.035f), u * 0.05f);
+            juce::Graphics::ScopedSaveState ss (g);
+            Path shape; shape.addRoundedRectangle (h, u * 0.05f);
+            g.reduceClipRegion (shape);
+            g.setColour (Colour (0xffe0a81c)); g.fillRect (h);
+            g.setColour (Colour (0xff15130c));
+            Path bars; const float step = u * 0.17f;
+            for (float y = h.getY() - h.getWidth(); y < h.getBottom() + step; y += step) bars.addQuadrilateral (h.getX(), y + h.getWidth(), h.getRight(), y, h.getRight(), y + step * 0.5f, h.getX(), y + h.getWidth() + step * 0.5f);
+            g.fillPath (bars);
+            g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.28f), h.getX(), 0.0f, juce::Colours::black.withAlpha (0.45f), h.getRight(), 0.0f, false));
+            g.fillRect (h);
+        };
+        auto switches = [&] (Rectangle<float> b)
+        {
+            const float s = juce::jlimit (6.0f, 26.0f, u * 0.27f);
+            const int rows = u > 40.0f ? 3 : 2, cols = juce::jmax (1, (int) (b.getWidth() / (s * 1.6f)));
+            for (int y = 0; y < rows; ++y)
+                for (int x = 0; x < cols; ++x)
+                {
+                    const Point<float> at (b.getX() + b.getWidth() * ((float) x + 0.5f) / (float) cols, b.getY() + b.getHeight() * ((float) y + 0.55f) / (float) rows);
+                    const int kind = rnd.nextInt (12);
+                    jetSwitch (g, at, s, kind < 3 ? 0 : (kind < 7 ? 1 : (kind < 11 ? 2 : 3)), (rnd.nextInt (3) == 0 ? glow : alt).withAlpha (0.8f));
+                }
+        };
+        auto slots = [&] (Rectangle<float> b)
+        {
+            const auto in_ = b.reduced (u * 0.13f, u * 0.14f);
+            const int n = juce::jmax (3, (int) (in_.getHeight() / juce::jmax (3.0f, u * 0.13f)));
+            for (int k = 0; k < n; ++k)
+            {
+                const auto slot = in_.withHeight (in_.getHeight() / (float) n * 0.52f).withY (in_.getY() + in_.getHeight() * (float) k / (float) n);
+                g.setColour (Colour (0xff060808)); g.fillRoundedRectangle (slot, slot.getHeight() * 0.4f);
+                g.setColour (paint.brighter (0.35f).withAlpha (0.7f)); g.fillRect (slot.getX() + 1.0f, slot.getBottom(), slot.getWidth() - 2.0f, juce::jmax (0.7f, u * 0.012f));
+            }
+        };
+        auto dial = [&] (Rectangle<float> b)          // one large selector with its positions
+        {
+            const auto c = b.getCentre();
+            const float q = juce::jmin (b.getWidth(), b.getHeight()) * 0.30f;
+            g.setColour (ink);
+            for (int k = 0; k < 7; ++k) { const float a = -2.2f + 4.4f * (float) k / 6.0f; const Point<float> d (std::sin (a), -std::cos (a)); g.drawLine ({ c + d * (q * 1.20f), c + d * (q * 1.42f) }, juce::jmax (0.8f, u * 0.018f)); }
+            jetSwitch (g, c, q * 2.1f, 0, glow);
+        };
+        auto engraved = [&] (Rectangle<float> b)
+        {
+            const auto card = b.reduced (u * 0.12f, u * 0.16f);
+            g.setColour (juce::Colours::black.withAlpha (0.42f)); g.fillRoundedRectangle (card, u * 0.03f);
+            g.setColour (ink.withAlpha (0.55f));
+            const int lines = juce::jmax (3, (int) (card.getHeight() / juce::jmax (3.2f, u * 0.13f)));
+            for (int k = 0; k < lines; ++k)
+                g.fillRect (card.getX() + u * 0.06f, card.getY() + card.getHeight() * ((float) k + 0.6f) / (float) (lines + 0.4f), (card.getWidth() - u * 0.12f) * (k == 0 ? 0.62f : 0.55f + 0.45f * hash (k * 7 + (int) b.getX())), juce::jmax (0.7f, u * (k == 0 ? 0.028f : 0.016f)));
+        };
+        for (auto b : P.spare)
+        {
+            const bool left = b.getCentreX() < r.getCentreX();
+            const float gap = juce::jmax (2.0f, u * 0.06f);
+            // from the outer edge inwards; what is left at the end goes to the last one
+            const float wants[] = { 0.55f, 1.25f, 1.55f, 0.95f, 1.60f, 1.10f, 1.25f, 1.60f, 0.95f };
+            for (int k = 0; b.getWidth() > u * 0.30f; ++k)
+            {
+                float w = b.getWidth() < u * 1.3f && k == 0 ? b.getWidth() : u * wants[k % 9];
+                if (b.getWidth() - w - gap < u * 0.62f) w = b.getWidth();
+                const auto cell = left ? b.removeFromLeft (w) : b.removeFromRight (w);
+                if (left) b.removeFromLeft (gap); else b.removeFromRight (gap);
+                unitFrame (cell);
+                const int what = (k + (left ? 0 : 3) * (k > 0 ? 1 : 0)) % 9;
+                if (k == 0 && cell.getWidth() < u * 0.80f && cell.getWidth() > u * 0.40f) handle (cell);
+                else if (cell.getWidth() < u * 0.62f || what == 2 || what == 4 || what == 7 || what == 0) switches (cell);
+                else if (what == 1 || what == 6) slots (cell);
+                else if (what == 5) engraved (cell);
+                else dial (cell);
+                if (u > 26.0f) for (auto at : { cell.getTopLeft(), cell.getBottomRight() }) fastener (at + (cell.getCentre() - at) * (u * 0.09f / juce::jmax (1.0f, cell.getHeight() * 0.5f)));
+            }
+        }
+        // the shade the shield throws on it all, the light of its own screens under it
+        {
+            const float from = P.top - u * 0.10f;
+            g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.62f), 0.0f, from, juce::Colours::black.withAlpha (0.0f), 0.0f, from + u * 0.55f, false));
+            g.fillPath (plate);
+        }
+        // the shield: black, stitched, its edge against the last light
+        {
+            Path edge, shield;
+            const int n = juce::jmax (24, (int) (r.getWidth() / 5.0f));
+            for (int k = 0; k <= n; ++k)
+            {
+                const float x = X - 2.0f + (r.getWidth() + 4.0f) * (float) k / (float) n;
+                const Point<float> p (x, fighterShield (r, x));
+                if (k == 0) edge.startNewSubPath (p); else edge.lineTo (p);
+            }
+            shield = edge;
+            const float under = P.top - u * 0.055f;
+            shield.lineTo (R + 2.0f, under); shield.lineTo (X - 2.0f, under); shield.closeSubPath();
+            g.setGradientFill (juce::ColourGradient (Colour (0xff232726), 0.0f, P.face.getY(), Colour (0xff070808), 0.0f, under, false));
+            g.fillPath (shield);
+            const float thick = under - fighterShield (r, X + r.getWidth() * 0.25f);
+            juce::ColourGradient rim (sun.withAlpha (0.95f), X, 0.0f, sun.withAlpha (0.30f), R, 0.0f, false);
+            rim.addColour (0.45, sun.withAlpha (0.62f));
+            g.setGradientFill (rim);
+            g.strokePath (edge, juce::PathStrokeType (juce::jmax (1.2f, thick * 0.10f)), juce::AffineTransform::translation (0.0f, juce::jmax (0.6f, thick * 0.05f)));
+            g.setColour (Colour (0xffb8b09a).withAlpha (0.55f));
+            Path seam;
+            const float dash[] = { juce::jmax (2.5f, u * 0.06f), juce::jmax (1.8f, u * 0.040f) };
+            juce::PathStrokeType (juce::jmax (0.8f, u * 0.012f)).createDashedStroke (seam, edge, dash, 2);
+            g.fillPath (seam, juce::AffineTransform::translation (0.0f, juce::jmax (3.0f, thick * 0.30f)));
+            // its lower lip, and the green the screens throw up at it
+            g.setColour (juce::Colours::black);
+            g.fillRect (X - 2.0f, under - 1.0f, r.getWidth() + 4.0f, juce::jmax (1.5f, u * 0.035f));
+            g.setColour (glow.withAlpha (0.20f));
+            g.fillRect (X - 2.0f, under + juce::jmax (0.5f, u * 0.035f) - 1.0f, r.getWidth() + 4.0f, juce::jmax (0.8f, u * 0.012f));
+            // the lens of the head-up display, on the hump
+            const float cx = r.getCentreX(), hump = fighterShield (r, cx), lens = juce::jmin (0.13f * r.getHeight(), 0.16f * r.getWidth());
+            const auto eye = Rectangle<float> (lens * 1.5f, juce::jmax (3.0f, (under - hump) * 0.34f)).withCentre ({ cx, hump + (under - hump) * 0.50f });
+            g.setColour (Colour (0xff030504)); g.fillRoundedRectangle (eye, eye.getHeight() * 0.3f);
+            g.setGradientFill (juce::ColourGradient (glow.withAlpha (0.60f), cx, eye.getCentreY(), glow.withAlpha (0.0f), eye.getRight(), eye.getCentreY(), true));
+            g.fillRoundedRectangle (eye.reduced (1.5f), eye.getHeight() * 0.25f);
+            g.setColour (Colour (0xff4b524f)); g.drawRoundedRectangle (eye, eye.getHeight() * 0.3f, juce::jmax (0.8f, u * 0.014f));
+        }
+    }
+
+    void paintJetPanel (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st)
+    {
+        const JetPanel P (r);
+        const auto glow = t[Role::beam], alt = t[Role::beamAlt], bad = t[Role::bad];
+        const float u = P.unit, hair = juce::jmax (1.0f, u * 0.016f);
+        const bool clipping = in.clip || in.seconds - st.lastClip < 0.9;
+        const auto dark = Colour (0xff040a07).interpolatedWith (glow, 0.05f);
+        draw::DotBatch flat;            // (everything that is a rectangle: one order per colour)
+        for (auto& i : P.items) if (! i.round && i.what != JetPanel::lamps) flat.add (i.glass.expanded (0.5f), dark);
+        for (auto& i : P.items)
+        {
+            const auto& f = i.glass;
+            const auto c = f.getCentre();
+            const float q = f.getHeight() * 0.5f;
+            switch (i.what)
+            {
+                case JetPanel::bands:
+                {
+                    const float n = 24.0f, w = f.getWidth() * 0.94f / n, foot = f.getBottom() - f.getHeight() * 0.05f, high = f.getHeight() * 0.86f, x0 = f.getX() + f.getWidth() * 0.03f;
+                    for (int b = 0; b < 24; ++b)
+                    {
+                        const float v = juce::jlimit (0.0f, 1.0f, in.bands[(size_t) b]) * high, x = x0 + w * ((float) b + 0.12f), low = juce::jmin (v, high * 0.62f);
+                        flat.add (Rectangle<float> (w * 0.76f, juce::jmax (0.8f, low)).withPosition (x, foot - juce::jmax (0.8f, low)), glow.withAlpha (0.88f));
+                        if (v > low) flat.add (Rectangle<float> (w * 0.76f, v - low).withPosition (x, foot - v), alt);
+                    }
+                    break;
+                }
+                case JetPanel::radar:
+                {
+                    // each band an echo at a bearing of its own: it lights up as the beam goes over it
+                    const Point<float> foot (c.x, f.getBottom() - f.getHeight() * 0.06f);
+                    const float reach = f.getHeight() * 0.86f, way = draw::animClock (in.seconds) * 0.55f, ph = way - std::floor (way), beam = (ph < 0.5f ? 4.0f * ph - 1.0f : 3.0f - 4.0f * ph) * 0.95f, dir = ph < 0.5f ? 1.0f : -1.0f;
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        const float a = beam - dir * (0.09f + 0.16f * (float) k), b = a + dir * 0.17f;
+                        Path wedge; wedge.addPieSegment (Rectangle<float> (reach * 2.0f, reach * 2.0f).withCentre (foot), juce::jlimit (-0.95f, 0.95f, juce::jmin (a, b)), juce::jlimit (-0.95f, 0.95f, juce::jmax (a, b)), 0.0f);
+                        if (k == 0) { flat.flush (g); }
+                        g.setColour (glow.withAlpha (0.22f - 0.065f * (float) k));
+                        g.fillPath (wedge);
+                    }
+                    g.setColour (glow);
+                    g.drawLine ({ foot, foot + Point<float> (std::sin (beam), -std::cos (beam)) * reach }, hair);
+                    for (int b = 0; b < 24; ++b)
+                    {
+                        const float at = -0.88f + 1.76f * (float) b / 23.0f, far = 0.30f + 0.62f * hash (b * 37 + 11), since = dir * (beam - at) >= 0.0f ? std::abs (beam - at) : 1.9f + 0.95f * 2.0f - std::abs (beam - at);
+                        const float v = juce::jlimit (0.0f, 1.0f, in.bands[(size_t) b]) * std::exp (-since * 0.9f), d = u * (0.035f + 0.055f * in.bands[(size_t) b]);
+                        if (v > 0.06f) flat.add (foot + Point<float> (std::sin (at), -std::cos (at)) * (reach * far), d, glow.brighter (0.4f).withAlpha (0.1f * (float) juce::jlimit (1, 10, (int) (v * 14.0f))));
+                    }
+                    break;
+                }
+                case JetPanel::map:
+                {
+                    // the land under us, from above: the last seconds of the spectrum
+                    constexpr int rows = 26;
+                    juce::Image land (juce::Image::ARGB, terrainCols, rows, true, juce::SoftwareImageType());
+                    {
+                        juce::Image::BitmapData px (land, juce::Image::BitmapData::writeOnly);
+                        for (int y = 0; y < rows; ++y)
+                            for (int x = 0; x < terrainCols; ++x)
+                            {
+                                const float h = y < (int) st.rows.size() ? juce::jlimit (0.0f, 1.0f, st.rows[(size_t) y][(size_t) x] / 5.0f) : 0.0f;
+                                const auto col = h < 0.6f ? dark.interpolatedWith (glow, h * 1.25f) : glow.interpolatedWith (alt, (h - 0.6f) * 2.5f);
+                                px.setPixelColour (x, rows - 1 - y, col.withAlpha (1.0f));
+                            }
+                    }
+                    flat.flush (g);
+                    g.setOpacity (1.0f);
+                    g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
+                    g.drawImage (land, f);
+                    g.setColour (juce::Colours::white);
+                    Path us; us.addTriangle (c.x, f.getBottom() - q * 0.34f, c.x - q * 0.10f, f.getBottom() - q * 0.08f, c.x + q * 0.10f, f.getBottom() - q * 0.08f);
+                    g.fillPath (us);
+                    break;
+                }
+                case JetPanel::ball:
+                {
+                    // sky and land lean and rise as the world outside does
+                    const auto mid = c.translated (0.0f, juce::jlimit (-0.5f, 0.5f, st.pitch * 6.0f) * q);
+                    const auto lean = juce::AffineTransform::rotation (st.roll, c.x, c.y);
+                    g.setColour (Colour (0xff6b4a22).interpolatedWith (alt, 0.20f).withMultipliedBrightness (0.80f)); g.fillRect (f);
+                    Path sky; sky.addRectangle (Rectangle<float>::leftTopRightBottom (c.x - q * 2.4f, c.y - q * 2.6f, c.x + q * 2.4f, mid.y)); sky.applyTransform (lean);
+                    g.setColour (Colour (0xff2c6f94).interpolatedWith (glow, 0.12f));
+                    g.saveState(); g.reduceClipRegion (f.getSmallestIntegerContainer()); g.fillPath (sky);
+                    g.setColour (juce::Colours::white.withAlpha (0.90f));
+                    auto rung = [&] (float dy, float half, float w) { g.drawLine (juce::Line<float> (Point<float> (c.x - half, mid.y + dy).transformedBy (lean), Point<float> (c.x + half, mid.y + dy).transformedBy (lean)), w); };
+                    rung (0.0f, q * 1.5f, hair * 1.4f);
+                    for (int k = 1; k <= 3; ++k) for (float s : { -1.0f, 1.0f }) rung (s * q * 0.24f * (float) k, q * (k == 2 ? 0.34f : 0.18f), hair * 0.8f);
+                    g.restoreState();
+                    break;
+                }
+                case JetPanel::vuLeft:
+                case JetPanel::vuRight:
+                {
+                    auto& needle = i.what == JetPanel::vuLeft ? st.needleL : st.needleR;
+                    const float to = vuAngle (i.what == JetPanel::vuLeft ? in.vuL : in.vuR);
+                    needle = std::abs (needle) < 1.0e-6f ? to : smooth (needle, to, st.dt, 45.0f);
+                    g.setColour (Colour (0xff0a0d0c)); g.fillEllipse (f.expanded (0.5f));
+                    const Point<float> d (std::cos (needle), std::sin (needle)), side (-d.y, d.x);
+                    Path hand; hand.startNewSubPath (c - side * (q * 0.055f)); hand.lineTo (c + d * (q * 0.84f)); hand.lineTo (c + side * (q * 0.055f)); hand.closeSubPath();
+                    g.setColour (alt.interpolatedWith (juce::Colours::white, 0.25f)); g.fillPath (hand);
+                    break;
+                }
+                case JetPanel::scope:
+                {
+                    flat.flush (g);
+                    Path wave;
+                    for (size_t k = 0; k < in.wave.size(); ++k)
+                    {
+                        const Point<float> p (f.getX() + f.getWidth() * (float) k / (float) (in.wave.size() - 1), c.y - in.wave[k] * q * 0.86f);
+                        if (k == 0) wave.startNewSubPath (p); else wave.lineTo (p);
+                    }
+                    g.setColour (glow);
+                    g.strokePath (wave, juce::PathStrokeType (hair));
+                    break;
+                }
+                case JetPanel::stereo:
+                {
+                    // left against right, turned so that the middle stands upright
+                    flat.flush (g);
+                    Path figure;
+                    for (size_t k = 0; k < in.left.size(); k += 2)
+                    {
+                        const Point<float> p = c + Point<float> (in.right[k] - in.left[k], -(in.left[k] + in.right[k])) * (q * 0.62f);
+                        if (k == 0) figure.startNewSubPath (p); else figure.lineTo (p);
+                    }
+                    g.setColour (alt);
+                    g.strokePath (figure, juce::PathStrokeType (hair));
+                    break;
+                }
+                case JetPanel::lamps: break;
+                default: break;
+            }
+        }
+        flat.flush (g);
+        // the plate over it all
+        const auto area = P.face.withTop (P.face.getY() - 2.0f).getIntersection (r.expanded (2.0f));
+        const auto key = Baked::keyFor (st, area);
+        if (! st.dashImg.isValid() || st.dashFor != key || st.dashC != glow)
+        {
+            st.dashFor = key; st.dashC = glow;
+            st.dashImg = Baked::make (st, key);
+            {
+                Canvas canvas (st.dashImg);
+                Baked::prepare (canvas.g, st, area, key, false);
+                bakeJetPlate (canvas.g, r, P, t);
+            }
+            addGrain (st.dashImg, 0.22f);
+        }
+        Baked::draw (g, st, st.dashImg, area, key);
+        // warning lamps: what is true now
+        for (auto& i : P.items)
+        {
+            if (i.what != JetPanel::lamps) continue;
+            struct Lamp { const char* name; bool on; Colour c; };
+            const bool blink = std::fmod (in.seconds * 4.0, 1.0) < 0.6;
+            const Lamp lamps[] = { { "CLIP", clipping && blink, bad }, { "HOT", ! in.silent && juce::jmax (in.vuL, in.vuR) > 0.0f, alt }, { "BASS", in.low > 0.6f, glow }, { "HIGH", in.high > 0.55f, glow }, { "BEAT", in.beat > 0.5f, alt }, { "STBY", in.silent, alt } };
+            const float cw = i.glass.getWidth() * 0.5f, ch = i.glass.getHeight() / 3.0f;
+            const auto font = labelFont (juce::jlimit (6.5f, 12.0f, ch * 0.46f));
+            const bool named = suite::textWidth (font, "BEAT") < cw * 0.94f && ch > 13.0f;
+            g.setColour (Colour (0xff060807)); g.fillRect (i.glass);
+            for (int k = 0; k < 6; ++k)
+            {
+                const auto cell = Rectangle<float> (cw, ch).withPosition (i.glass.getX() + cw * (float) (k % 2), i.glass.getY() + ch * (float) (k / 2)).reduced (juce::jmax (0.8f, u * 0.018f));
+                const auto& l = lamps[k];
+                g.setColour (l.on ? l.c : l.c.withMultipliedBrightness (0.20f)); g.fillRect (cell);
+                if (named) { g.setColour (l.on ? juce::Colours::black : l.c.withMultipliedBrightness (0.62f)); g.setFont (font); g.drawText (l.name, cell, juce::Justification::centred, false); }
+            }
+        }
+        // the sun through the canopy's frame wanders over the panel as we bank; with an overload the panel reddens
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (Rectangle<float>::leftTopRightBottom (r.getX(), P.top, r.getRight(), r.getBottom()).getSmallestIntegerContainer());
+            const float x = r.getX() + r.getWidth() * (0.30f - 0.55f * st.roll), w = juce::jmin (r.getWidth() * 0.16f, r.getHeight() * 0.5f), slant = r.getBottom() - P.top;
+            Path patch;
+            for (float k : { 0.0f, 1.25f }) patch.addQuadrilateral (x + w * k, P.top, x + w * (k + 1.0f), P.top, x + w * (k + 1.0f) + slant, r.getBottom(), x + w * k + slant, r.getBottom());
+            g.setColour (Colour (0xffffa050).withAlpha (0.085f));
+            g.fillPath (patch);
+            if (clipping) { g.setColour (bad.withAlpha (0.14f)); g.fillRect (r.withTop (P.top)); }
+        }
+    }
+
+
     void paintFractal (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
         buildPalette (t, st);
@@ -9468,7 +10026,7 @@ namespace
         f.set (10, st.roll, 5.0f * st.roll, st.pitch, aspect);
         // the wingman: ahead of us, a little to the side the canyon leaves free, banking with us
         const float bank = st.roll * 1.15f + 0.10f * std::sin (f.seconds * 0.47f), s = f.seconds;
-        f.set (11, fighterPanel (aspect), std::cos (bank), std::sin (bank));
+        f.set (11, fighterPanel (r), std::cos (bank), std::sin (bank));
         f.light (12, t[Role::bad]);
         f.set (13, juce::jmin (0.24f * aspect / f.numbers[1][2], 0.40f) * 10.5f + 0.7f * std::sin (s * 0.37f), 0.95f + 0.45f * std::sin (s * 0.53f), 10.0f + 1.6f * std::sin (s * 0.29f) - 1.2f * in.level,
                juce::jlimit (0.0f, 1.0f, 0.12f + 0.75f * in.low + 0.35f * in.beat));
@@ -9605,11 +10163,8 @@ namespace
 
 Rectangle<float> fighterSpectrum (Rectangle<float> r)
 {
-    // (as in GpuFighter.h: the first of three screens on the instrument panel)
-    const float A = r.getWidth() / juce::jmax (1.0f, r.getHeight()), H = fighterPanel (A), small = juce::jmin (1.0f, A);
-    const float h = H * 0.56f, w = juce::jmin (h * 1.45f, 0.27f * A), mid = juce::jmin (h * 0.80f, 0.16f * A);
-    const float cx = 0.5f * A - (0.5f * (mid + w) + 0.022f * small);
-    return Rectangle<float> (cx - 0.5f * w, 1.0f - H * 0.62f, w, h) * r.getHeight() + r.getPosition();
+    for (auto& i : JetPanel (r).items) if (i.what == JetPanel::bands) return i.glass;
+    return {};
 }
 
 std::optional<gpu::World> worldOf (int kind)
