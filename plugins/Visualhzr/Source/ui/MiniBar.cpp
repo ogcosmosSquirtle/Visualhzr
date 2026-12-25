@@ -71,6 +71,12 @@ void MiniBar::moved()
 
 void MiniBar::paint (juce::Graphics& g)
 {
+    struct Stopwatch
+    {
+        suite::draw::FramePacer& pacer;
+        double start = juce::Time::getMillisecondCounterHiRes();
+        ~Stopwatch() { pacer.painted (juce::Time::getMillisecondCounterHiRes() - start); }
+    } stopwatch { pacer };
     const auto& t = theme();
     const auto& an = proc.analyzer;
     const auto& m = an.meters;

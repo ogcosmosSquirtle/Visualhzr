@@ -478,6 +478,12 @@ void PanelFrame::rebuildContent()
 void PanelFrame::paint (juce::Graphics& g)
 {
     // opaque: draw our piece of the workspace background behind cut corners
+    // (only there: behind a display's glass nothing of it can be seen, and it was made anew for each of them every frame)
+    if (spec.kind == PanelKind::display && content.component != nullptr)
+    {
+        const auto& t = theme();
+        g.excludeClipRegion (content.component->getBounds().reduced (juce::roundToInt (juce::jmax (t.cornerRadius, t.chamfer)) + 8));
+    }
     const auto& bd = workspace.getBackdrop();
     if (bd.isValid())
         g.drawImage (bd, juce::Rectangle<float> ((float) -getX(), (float) -getY(), (float) workspace.getWidth(), (float) workspace.getHeight()));
@@ -1495,6 +1501,7 @@ bool FloatingPanel::hitTest (int x, int y)
 
 void FloatingPanel::paint (juce::Graphics& g)
 {
+    paintStart = juce::Time::getMillisecondCounterHiRes();
     const auto& t = theme();
     juce::Graphics::ScopedSaveState state (g);
     // (behind a display's glass nothing of it can be seen: with a large window, another whole picture a frame)
@@ -1508,6 +1515,12 @@ void FloatingPanel::paint (juce::Graphics& g)
         fg.fillPath (suite::draw::shape (body().toFloat(), t));
     });
     proc.liquid.paint (g, *this, t);      // the liquid sides, in the margin
+}
+
+void FloatingPanel::paintOverChildren (juce::Graphics&)
+{
+    // (what it takes decides which refreshes of the screen are whose; handing the window over takes a little too)
+    pacer.painted (juce::Time::getMillisecondCounterHiRes() - paintStart + 0.15);
 }
 
 void FloatingPanel::themeChanged()

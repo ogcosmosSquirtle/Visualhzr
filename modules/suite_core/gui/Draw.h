@@ -178,6 +178,14 @@ struct DotBatch
         for (auto& l : lists) { g.setColour (juce::Colour (l.first)); g.fillRectList (l.second); }
         lists.clear();
     }
+    /** For dots that lie on one another and are to add up (a cloud): only the graphics card adds them up when they come in one
+        list; the processor would make one flat patch of them.  There one by one costs no more. */
+    void flushAdding (juce::Graphics& g, bool byCard)
+    {
+        if (byCard) { flush (g); return; }
+        for (auto& l : lists) { g.setColour (juce::Colour (l.first)); for (auto& r : l.second) g.fillRect (r); }
+        lists.clear();
+    }
 };
 
 void graticule (juce::Graphics& g, juce::Rectangle<float> plot, const Theme& t, int divX = 10, int divY = 8);

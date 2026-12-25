@@ -251,6 +251,7 @@ void VisualhzrEditor::layoutOverlay()
 //==============================================================================
 void VisualhzrEditor::paint (juce::Graphics& g)
 {
+    paintStart = juce::Time::getMillisecondCounterHiRes();
     // only what is not behind the page: with a theme that is chosen, or a window that is resized, this is made again
     juce::RectangleList<int> shows (getLocalBounds());
     // (a little of it behind the page's edges too: stretched on a screen at 150 %, they would show what is not there)
@@ -274,11 +275,12 @@ void VisualhzrEditor::paint (juce::Graphics& g)
 juce::Rectangle<int> VisualhzrEditor::diagBounds() const
 {
     const auto area = workspace.getBounds();
-    return { area.getX() + 14, area.getBottom() - 112, juce::jmin (450, area.getWidth() - 28), 98 };
+    return { area.getX() + 14, area.getBottom() - 129, juce::jmin (450, area.getWidth() - 28), 115 };
 }
 
 void VisualhzrEditor::paintOverChildren (juce::Graphics& g)
 {
+    pacer.painted (juce::Time::getMillisecondCounterHiRes() - paintStart);
     if (! settings.getBool (id::diag) || overlay == Overlay::help) return;
 
     const auto& t = theme();
@@ -295,15 +297,20 @@ void VisualhzrEditor::paintOverChildren (juce::Graphics& g)
     l2 << juce::String (proc.getSampleRate() / 1000.0, 1) << " kHz  |  block " << proc.lastBlockSize.load() << " (max " << proc.maxBlockSize.load()
        << ")  |  " << proc.getTotalNumInputChannels() << " ch" << (proc.isNonRealtime() ? "  |  OFFLINE" : "")
        << (m.hostIdle ? "  |  idle" : "");
+    const auto load = pacer.load();
     l3 << "UI " << juce::roundToInt (measuredFps) << " fps  |  frame work " << juce::String (workMs, 2) << " ms  |  DSP "
        << juce::String (proc.loadMeasurer.getLoadAsPercentage(), 2) << " %  |  xruns " << proc.loadMeasurer.getXRunCount();
+    // what painting all windows takes, and the most of it that falls into one refresh of the screen: over what there is, refreshes are lost
+    juce::String painting;
+    painting << "painting " << load.windows << (load.windows == 1 ? " window: " : " windows: ") << juce::String (load.together, 1) << " ms  |  at most "
+             << juce::String (load.fullest, 1) << " in one refresh (" << juce::String (load.refresh, 1) << " ms)";
 
     g.setFont (suite::mono (11.0f));
     g.setColour (t[Role::screenText]);
     auto text = r.reduced (12.0f, 6.0f);
     const auto scenes = suite::scene::Stage::report();
     juce::String l4 = scenes.isEmpty() ? juce::String ("scenes: none") : scenes[0], l5 = scenes[1];
-    for (auto* line : { &l1, &l2, &l3, &l4, &l5 })
+    for (auto* line : { &l1, &l2, &l3, &painting, &l4, &l5 })
         g.drawText (*line, text.removeFromTop (17.0f), juce::Justification::centredLeft, true);
 }
 

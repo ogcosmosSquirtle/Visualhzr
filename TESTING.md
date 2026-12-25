@@ -7,7 +7,7 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] Instala a build mais recente com o **instalador** (GitHub → *Actions* → último run verde → *Artifacts* → `Visualhzr-Installer-Windows`/`-macOS`). Testa as opções: só VST3, só Standalone, ambos, pasta VST3 extra. Confirma a desinstalação (*Definições → Aplicações*) e a reinstalação por cima de uma versão aberta no DAW.
 - [ ] **FL Studio**: *Options → Manage plugins → Find installed plugins*; o Visualhzr aparece em *Installed → Effects → VST3*; **estrela** para favorito → aparece no menu do mixer.
 - [ ] No DAW faz *rescan* de plugins. Confirma em **Definições (G) → About** a versão/build (ex.: `0.1.0 (main-a1b2c3d)`).
-- [ ] Liga o **overlay de performance** com a tecla **D** (ou em Definições). Mostra DAW, formato, sample rate, buffer, fps, custo da UI e carga DSP.
+- [ ] Liga o **overlay de performance** com a tecla **D** (ou em Definições). Mostra DAW, formato, sample rate, buffer, fps, custo da UI e carga DSP. A linha *painting* diz quanto demora a pintar todas as janelas e quanto disso cai num só refrescamento do ecrã: se os fps descerem, manda uma imagem deste quadro.
 - [ ] Descarrega o artifact **Visualhzr-test-signals** (ficheiros WAV de referência + `EXPECTED.md`).
 
 ## 1. Smoke test (em cada DAW que uses)
@@ -79,8 +79,8 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] **Quebras de velocidade** (D, janelas pequenas no topo): Dolphin com a música em pausa, Boi Burro num grupo de janelas (o boi ou o burro sai de vez em quando para a janela ao lado), Tower Boot e Dusk: apontar o valor mais baixo de cada um.
 - [ ] **Fighter Jet**: o painel de instrumentos em janela pequena, faixa, quadrado e coluna: os mostradores mexem com o som, nada cortado; no clip acende CLIP.
 - [ ] **Carbon em 3D, janela alta**: de nariz para cima; levanta do chão com o volume; no clip deita fogo pela ventoinha.
-- [ ] **Signal**: ao fim de 15 a 30 s de música muda de obra; ver as cinco.
-- [ ] **Comic Villain em faixa larga**: seis elementos lado a lado (altifalante, gira-discos, vilão com a cidade, VU, olhos); o VU concorda com o monitor VU.
+- [ ] **Signal**: ao fim de 15 a 30 s de música uma obra derrete-se na seguinte (uns 3 s, sem corte nem borda a atravessar a imagem); ver as cinco.
+- [ ] **Comic Villain em faixa larga**: altifalante à esquerda, vilão com a cidade ao centro, olhos à direita; nada por cima da legenda.
 - [ ] **Mudar de tema**: na página Free, passar do Rust para vários outros, uns atrás dos outros: nunca fica nada do tema anterior no fundo.
 - [ ] **Night Drive, qualquer tamanho**: alargar e estreitar a janela devagar: grelhas, rádio, mostradores e botões nunca se tocam; o rádio aparece inteiro ou não aparece.
 - [ ] **Fighter Jet em coluna**: o aro da canópia é redondo em cima, com pernas quase direitas; as caixas SPD/ALT ficam dentro dele.

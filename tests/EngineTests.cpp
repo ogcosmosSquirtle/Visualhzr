@@ -527,6 +527,55 @@ static void framePacing()
         check (name.toRawUTF8(), 100.0 * (pictures - most) / juce::jmax (1, pictures), 0.0, 0.0);      // % out of rhythm
         check ("   between 50 and 90 a second", pictures / 118.0, 70.0, 20.5);
     }
+    // six windows on one screen, painted by one thread, the see-through ones at the refresh after their frame; a refresh that
+    // comes while the last one is still being painted is lost.  They share the refreshes out, so that hardly any is
+    for (const double hz : { 120.0, 144.0, 240.0 })
+        for (const double together : { 0.5, 1.1, 1.45 })                 // (what all of it takes, in refreshes)
+        {
+            const double T = 1000.0 / hz;
+            struct Window { std::unique_ptr<suite::draw::FramePacer> pacer; double share; bool through, asked = false; int pictures = 0; };
+            std::vector<Window> windows;
+            int screen = 0;
+            for (const double share : { 0.25, 0.17, 0.17, 0.19, 0.11, 0.11 })
+            {
+                windows.push_back ({ std::make_unique<suite::draw::FramePacer> (! windows.empty()), share, ! windows.empty() });
+                windows.back().pacer->setScreenHz (hz); windows.back().pacer->setScreen (&screen);
+            }
+            double busy = 0.0;
+            const int from = (int) (hz * 12.0), refreshes = (int) (hz * 40.0);
+            for (int k = 0; k < refreshes; ++k)
+            {
+                const double tick = k * T;
+                if (tick < busy) continue;
+                double now = tick + 0.2 * random.nextDouble();
+                for (auto& w : windows)
+                {
+                    const bool due = w.pacer->due (tick, 60.0);
+                    const double paint = together * T * w.share * (0.9 + 0.2 * random.nextDouble());
+                    if (w.asked) { now += paint; w.asked = false; w.pacer->painted (paint); }
+                    if (! due) continue;
+                    if (k >= from) ++w.pictures;
+                    if (w.through) w.asked = true; else { now += paint; w.pacer->painted (paint); }
+                }
+                busy = now;
+            }
+            const double wanted = hz / suite::draw::FramePacer::refreshesFor (hz, 60.0);
+            double least = 1.0e9;
+            for (auto& w : windows) least = juce::jmin (least, w.pictures / 28.0);
+            const auto name = "six windows, " + juce::String (hz, 0) + " Hz, painting " + juce::String (together, 2) + " refreshes: the slowest";
+            check (name.toRawUTF8(), least, wanted, wanted * 0.02);
+        }
+    // the word of a refresh comes early or late: not one picture more than without that
+    for (const double hz : { 60.0, 100.0, 144.0 })
+    {
+        suite::draw::FramePacer p;
+        p.setScreenHz (hz);
+        int pictures = 0;
+        for (int k = 0; k < (int) (hz * 60.0); ++k) pictures += p.due (1000.0 * k / hz + 0.42 * (random.nextDouble() - 0.5) * 2.0 * 1000.0 / hz, 60.0) ? 1 : 0;
+        const auto name = juce::String (hz, 0) + " Hz, heard of early or late: pictures a second";
+        const double wanted = hz / suite::draw::FramePacer::refreshesFor (hz, 60.0);
+        check (name.toRawUTF8(), pictures / 60.0, wanted, wanted * 0.02);
+    }
     // a busy computer: four refreshes in ten never arrive; the screen's rate is still found
     for (const double hz : { 60.0, 120.0 })
     {
@@ -1062,6 +1111,180 @@ static void fewOrders()
     expectThat ("a monitor that is not home any more shows nothing", roam.shown().empty());
 }
 
+/** Faults that were seen in the scenes, each as it was provoked. */
+static void sceneFaults()
+{
+    using namespace suite;
+    std::printf ("\n--- the scenes: faults that must not come back ---\n");
+    juce::ScopedJuceInitialiser_GUI gui;
+    juce::SharedResourcePointer<Fonts> fonts;
+    auto preset = [] (const juce::String& name) { Theme theme; for (auto& t : Theme::factoryPresets()) if (t.name == name) theme = t.legible(); return theme; };
+    // music at 120 a minute: every band moves
+    auto music = [] (scene::Input& in, double seconds)
+    {
+        const float s = (float) seconds, loud = 0.8f;
+        in.seconds = seconds; in.silent = false;
+        in.beat = std::fmod (s, 0.5f) < 1.0f / 30.0f ? 1.0f : in.beat * std::exp (-1.0f / 30.0f / 0.18f);          // (as hard as a kick drum: the scenes answer to that)
+        in.level = loud * (0.8f + 0.2f * in.beat); in.low = loud * (0.6f + 0.4f * in.beat); in.mid = in.high = loud * 0.7f;
+        for (size_t b = 0; b < in.bands.size(); ++b) in.bands[b] = juce::jlimit (0.0f, 1.0f, loud * (1.1f - 0.03f * (float) b) * (0.75f + 0.25f * std::sin (s * 3.0f + (float) b)));
+        for (size_t k = 0; k < in.wave.size(); ++k) in.wave[k] = loud * std::sin ((float) k * 0.4f + s * 9.0f);
+        for (size_t k = 0; k < in.left.size(); ++k) { in.left[k] = loud * std::sin ((float) k * 0.15f + s * 5.0f); in.right[k] = loud * std::sin ((float) k * 0.1f + s * 5.0f + 0.6f); }
+        in.vuL = -6.0f; in.vuR = -7.0f;
+    };
+    auto grey = [] (const juce::Image& img, juce::Rectangle<int> part)
+    {
+        std::vector<float> v;
+        part = part.getIntersection (img.getBounds());
+        const juce::Image::BitmapData px (img, juce::Image::BitmapData::readOnly);
+        for (int y = part.getY(); y < part.getBottom(); y += 2) for (int x = part.getX(); x < part.getRight(); x += 2) v.push_back (px.getPixelColour (x, y).getBrightness());
+        return v;
+    };
+
+    // the instruments of the jet stand still, whatever the radar shows: over the card's picture and the processor's
+    {
+        const auto theme = preset ("Fighter Jet");
+        double most = 0.0;
+        for (auto size : { juce::Point<int> (420, 420), { 620, 420 }, { 230, 120 }, { 300, 300 }, { 400, 400 } })
+            for (const bool byCard : { true, false })
+            {
+                juce::Image img (juce::Image::ARGB, size.x, size.y, true, juce::SoftwareImageType());
+                scene::State st; scene::Input in;
+                if (byCard) { st.world = juce::Image (juce::Image::ARGB, size.x, size.y, true, juce::SoftwareImageType()); st.world.clear (img.getBounds(), juce::Colour (0xff204020)); }
+                const auto panel = scene::fighterInstruments (img.getBounds().toFloat()).toNearestInt();
+                std::vector<float> before;
+                double worst = 0.0;
+                for (int i = 0; i < 90; ++i)
+                {
+                    music (in, 10.0 + i / 30.0);
+                    { scene::Canvas c (img); scene::paint (c.g, img.getBounds().toFloat(), theme, in, st, scene::fighter, false); }
+                    const auto now = grey (img, panel);
+                    if (i > 10) { int moved = 0; for (size_t k = 0; k < now.size(); ++k) moved += std::abs (now[k] - before[k]) > 0.07f ? 1 : 0; worst = juce::jmax (worst, moved / (double) juce::jmax (1, (int) now.size())); }
+                    before = now;
+                }
+                most = juce::jmax (most, worst);
+            }
+        std::printf ("of the jet's panel, at most %.1f %% changes from one picture to the next\n", most * 100.0);
+        expectThat ("the jet's panel stands still", most > 0.0 && most < 0.20);
+
+        // its BASS and HIGH lamps go by the bands, not by the filters that let half of the neighbours through
+        juce::Image two[2];
+        for (int k = 0; k < 2; ++k)
+        {
+            two[k] = juce::Image (juce::Image::RGB, 620, 420, true, juce::SoftwareImageType());
+            scene::State st; scene::Input in;
+            for (int i = 0; i < 30; ++i)
+            {
+                music (in, 10.0 + i / 30.0);
+                in.bands.fill (0.0f); in.bands[4] = 0.9f; in.beat = 0.0f; in.low = 0.5f; in.high = k == 0 ? 0.0f : 0.9f;       // (an 80 Hz tone, as the filters gave it)
+                scene::Canvas c (two[k]); scene::paint (c.g, two[k].getBounds().toFloat(), theme, in, st, scene::fighter, false);
+            }
+        }
+        const auto panel = scene::fighterInstruments (two[0].getBounds().toFloat()).toNearestInt();
+        const auto a = grey (two[0], panel), b = grey (two[1], panel);
+        int lit = 0;
+        for (size_t k = 0; k < a.size(); ++k) lit += std::abs (a[k] - b[k]) > 0.2f ? 1 : 0;
+        std::printf ("points of the panel that a leaking filter lights: %d\n", lit);
+        expectThat ("a bass tone does not light HIGH", lit == 0);
+    }
+
+    // every scene gets its spectrum, also when no other monitor asks for it
+    {
+        juce::StringArray without;
+        for (int kind = 1; kind < scene::numKinds; ++kind) if (! scene::needsSpectrum (kind)) without.add (scene::names()[kind]);
+        expectThat ("every scene asks for the spectrum", without.isEmpty());
+    }
+
+    // Signal: no strobe light, however often it clips; and one work turns into the next without a jump
+    {
+        const auto theme = preset ("Signal");
+        juce::Image img (juce::Image::RGB, 420, 240, true, juce::SoftwareImageType());
+        auto flips = [&] (bool clipping, double seconds, double& step, int& works)
+        {
+            scene::State st; scene::Input in;
+            std::vector<float> before;
+            int turned = 0; works = 0; step = 0.0;
+            bool wasChanging = false;
+            for (int i = 0; i < (int) (seconds * 30.0); ++i)
+            {
+                music (in, 10.0 + i / 30.0);
+                in.clip = clipping && i % 7 < 2;                    // (some four hits a second)
+                { scene::Canvas c (img); scene::paint (c.g, img.getBounds().toFloat(), theme, in, st, scene::opart, false); }
+                const auto now = grey (img, img.getBounds());
+                double apart = 0.0;
+                if (! before.empty()) for (size_t k = 0; k < now.size(); ++k) apart += std::abs (now[k] - before[k]) / (double) now.size();
+                if (apart > 0.55) ++turned; else if (st.opNext >= 0) step = juce::jmax (step, apart);
+                if (st.opNext >= 0 && ! wasChanging) ++works;
+                wasChanging = st.opNext >= 0;
+                before = now;
+            }
+            return turned;
+        };
+        double step = 0.0; int works = 0;
+        const int strobe = flips (true, 20.0, step, works);
+        std::printf ("clipping for 20 s: black and white changed places %d times\n", strobe);
+        expectThat ("Signal: under a hard limiter it does not strobe", strobe >= 4 && strobe <= 18);         // (there and back, every 2.5 s at most)
+        const int calm = flips (false, 60.0, step, works);
+        std::printf ("%d changes of work in 60 s; of the picture, at most %.0f %% changes at once\n", works, step * 100.0);
+        expectThat ("Signal: one work melts into the next", works >= 2 && calm == 0 && step < 0.30);
+    }
+
+    // Grime: the close-up shows something, not a square of one grey
+    {
+        const auto theme = preset ("Grime");
+        for (auto size : { juce::Point<int> (620, 420), { 940, 146 } })
+        {
+            juce::Image img (juce::Image::RGB, size.x, size.y, true, juce::SoftwareImageType());
+            scene::State st; scene::Input in;
+            int looks = 0, blank = 0;
+            for (int i = 0; i < 30 * 30; ++i)
+            {
+                music (in, 10.0 + i / 30.0);
+                { scene::Canvas c (img); scene::paint (c.g, img.getBounds().toFloat(), theme, in, st, scene::thermal, false); }
+                if (i < 60 || i % 5 != 0 || ! st.noise.isValid()) continue;
+                const auto v = grey (st.noise, st.noise.getBounds());
+                double mean = 0.0, away = 0.0;
+                for (float x : v) mean += x / (double) v.size();
+                for (float x : v) away += std::abs (x - mean) / (double) v.size();
+                ++looks; if (away < 0.06) ++blank;
+            }
+            std::printf ("%d x %d: %d of %d looks through the close-up were blank\n", size.x, size.y, blank, looks);
+            expectThat ("Grime: the close-up has something to show", looks > 100 && blank * 10 < looks);
+        }
+    }
+
+    // a cloud of dots: where many lie on one another it is brighter, with one order for all of them or not
+    {
+        juce::Image img (juce::Image::ARGB, 40, 20, true, juce::SoftwareImageType());
+        {
+            juce::Graphics g (img);                     // (as JUCE's own drawing does it, in a see-through window: a list is one patch to it)
+            g.fillAll (juce::Colours::black);
+            draw::DotBatch dots;
+            for (int k = 0; k < 6; ++k) dots.add (juce::Rectangle<float> (10.0f, 5.0f, 8.0f, 8.0f), juce::Colours::white.withAlpha (0.2f));
+            dots.add (juce::Rectangle<float> (28.0f, 5.0f, 8.0f, 8.0f), juce::Colours::white.withAlpha (0.2f));
+            dots.flushAdding (g, false);
+        }
+        const float many = img.getPixelAt (14, 9).getBrightness(), one = img.getPixelAt (32, 9).getBrightness();
+        std::printf ("six dots on one another %.2f, one %.2f\n", many, one);
+        expectThat ("dots on one another add up", many > 0.6f && one > 0.15f && one < 0.25f);
+    }
+
+    // behind a monitor nothing is painted (its place is left out): so its glass and frame must hide everything, in every theme
+    {
+        juce::StringArray open;
+        for (auto& t : Theme::factoryPresets())
+        {
+            juce::Image img (juce::Image::ARGB, 240, 160, true, juce::SoftwareImageType());
+            { scene::Canvas c (img); draw::screen (c.g, img.getBounds().toFloat().reduced (1.0f), t); }
+            const int in = juce::roundToInt (juce::jmax (t.cornerRadius, t.chamfer)) + 8;
+            int least = 255;
+            for (int y = in; y < 160 - in; ++y) for (int x = in; x < 240 - in; ++x) least = juce::jmin (least, (int) img.getPixelAt (x, y).getAlpha());
+            if (least < 255) open.add (t.name + " " + juce::String (least));
+        }
+        if (! open.isEmpty()) std::printf ("one can see through: %s\n", open.joinIntoString (", ").toRawUTF8());
+        expectThat ("a monitor's glass hides what is behind it", open.isEmpty());
+    }
+}
+
 /** Another theme chosen: its scene looks as if it had been there from the start.  (The Free page's background kept the
     wall of Rust in nearly every theme chosen after it.) */
 static void anotherTheme()
@@ -1313,6 +1536,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--themes") { themeFiles(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--3d") { art3d(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--orders") { fewOrders(); return failures == 0 ? 0 : 1; }
+    if (argc > 1 && juce::String (argv[1]) == "--scenes") { sceneFaults(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--change") { anotherTheme(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--art") { artAndEditor(); return failures == 0 ? 0 : 1; }
     if (argc > 1) return analyseFiles (argc, argv);
@@ -1916,6 +2140,7 @@ int main (int argc, char** argv)
     art3d();
     anotherTheme();
     fewOrders();
+    sceneFaults();
     artAndEditor();
     gpuWorlds();
     { bool ok = true; RendererTests::run (ok); if (! ok) ++failures; }

@@ -600,6 +600,7 @@ public:
         if (auto v = arg ("--view"); v.isNotEmpty())  s.set (visualhzr::id::viewA, v.getIntValue());
         if (auto v = arg ("--viewB"); v.isNotEmpty()) s.set (visualhzr::id::viewB, v.getIntValue());
         s.set (visualhzr::id::split, args.contains ("--split"));
+        if (args.contains ("--diag")) s.set (visualhzr::id::diag, true);
         if (auto v = arg ("--target"); v.isNotEmpty()) s.set (visualhzr::id::target, v.getIntValue());
         if (auto v = arg ("--specMode"); v.isNotEmpty()) s.set (visualhzr::id::specMode, v.getIntValue());
         if (auto v = arg ("--size"); v.isNotEmpty())

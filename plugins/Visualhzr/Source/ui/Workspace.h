@@ -203,6 +203,7 @@ public:
 
     /** Boi Burro's animals (processor's Roam) moved over this part of the screen: redraw it. */
     void lookForGuests();
+    void paintOverChildren (juce::Graphics&) override;
 
     PanelSpec spec;
 
@@ -227,7 +228,12 @@ private:
     suite::draw::DrawingCache frame;        // the shadow and the body behind the content
     std::unique_ptr<juce::VBlankAttachment> vblank;
     uint32_t frameIndex = 0;
+   #if JUCE_WINDOWS
+    suite::draw::FramePacer pacer { true };
+   #else
     suite::draw::FramePacer pacer;
+   #endif
+    double paintStart = 0.0;
     bool hot = false, liquidWasMoving = false;
     uint32_t recCheck = 0;
     unsigned guestsSeen = 0;

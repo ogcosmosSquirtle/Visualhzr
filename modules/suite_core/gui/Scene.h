@@ -28,13 +28,10 @@ inline juce::StringArray names()   { return { "None", "Hyperdrive (3D terrain)",
                                               "Test card", "Terminal (green screen)", "Radar (amber PPI)", "Thermal drone",
                                               "Broadcast scopes", "Op art (black & white)" }; }
 
-/** True if this scene uses the spectrum bands (the host then keeps the FFT running). */
-inline bool needsSpectrum (int kind)
-{
-    return kind == hyperdrive || kind == fighter || kind == dolphin || kind == towers || kind == aurora || kind == skyline || kind == tunnel
-        || kind == highway || kind == fractal || kind == alley || kind == sphere || kind == testcard || kind == terminal || kind == radar
-        || kind == thermal || kind == broadcast || kind == opart;
-}
+/** True if this scene uses the spectrum bands (the host then keeps the FFT running).  All of them do, somewhere; a list of those
+    that do had left out three that had come to need it: their city, their ring and their ridges only moved while another
+    monitor asked for the spectrum. */
+inline bool needsSpectrum (int kind)     { return kind != none; }
 
 /** The 24 bands of `Input::bands`: from 40 Hz to 16 kHz, each as wide as the next to the ear.  Whoever measures them and
     whoever writes a frequency beside them asks here (scales written from memory once stood a band off). */
@@ -117,13 +114,12 @@ struct State
     std::array<float, 4> heatWaves { 9.0f, 9.0f, 9.0f, 9.0f };      // thermal: how far each beat's warmth has come over the roofs
     juce::Point<float> closeAt;                             // thermal: where the second, closer picture looks (in the city)
     int closeOn = -1;                                       // ...and at what
-    float closeGain = 1.2f;                                 // ...and how sensitive it is just now
+    float closeGain = 1.2f, closeZoom = 2.6f;               // ...how sensitive it is just now, and how close
     float heliSide = 1.0f;
-    // op art: the work on show and the one that takes its place (from a growing circle), the three balls, waves of colour
+    // op art: the work on show and the one that it turns into, how far that is, the three balls, waves of colour
     int opAct = 0, opNext = -1;
     double opSince = 0.0;
     float opWipe = 0.0f, opPhase = 0.0f, opTurn = 0.0f, opWasBeat = 0.0f;
-    juce::Point<float> opFrom;
     std::array<float, 3> opBall {};          // how loud the bass, the middle and the highs are, eased
     std::array<float, 24> opBands {};
     std::array<float, 4> opWaves { 9.0f, 9.0f, 9.0f, 9.0f };       // how far each beat's wave has come
@@ -201,8 +197,8 @@ struct State
 
     // comic
     juce::Image halftone;
-    std::array<juce::Image, 4> insets;               // what stands still in its small pictures (the deck, the eyes, the meter, the speaker)
-    std::array<juce::Rectangle<float>, 4> insetsFor;
+    std::array<juce::Image, 2> insets;               // what stands still in its small pictures (the eyes, the speaker)
+    std::array<juce::Rectangle<float>, 2> insetsFor;
     struct Boom { float x = 0, y = 0, size = 0; double start = 0; int seed = 0; };
     std::vector<Boom> booms;                  // comic explosions on the big hits
     struct Note { float x = 0, y = 0, drift = 0; double start = 0; int kind = 0; };
@@ -267,6 +263,8 @@ void paint (juce::Graphics&, juce::Rectangle<float> area, const Theme&, const In
 std::optional<gpu::World> worldOf (int kind);
 /** Where the Fighter Jet's cockpit shows the 24 bands (tests look there). */
 juce::Rectangle<float> fighterSpectrum (juce::Rectangle<float> area);
+/** ...and the plate with all its instruments, below the shield. */
+juce::Rectangle<float> fighterInstruments (juce::Rectangle<float> area);
 
 /** Scene `kind` (one with a world) as painted last into `area` with this state, ready for the graphics card
     (gpu::SceneRenderer): the same traffic, the same mountains, the same camera. */

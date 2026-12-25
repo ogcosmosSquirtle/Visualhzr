@@ -502,7 +502,7 @@ void StereometerDisplay::paintScreen (juce::Graphics& g, juce::Rectangle<float> 
     {
         suite::draw::DotBatch cloud;             // (a thousand of them: one order)
         for (const auto& d : dots) cloud.add (pointAt (d.x, radiusFor (d.y)), 1.6f, t[Role::beam].withAlpha (mode == 2 ? 0.75f : 0.45f));
-        cloud.flush (g);
+        cloud.flushAdding (g, suite::draw::paintedByCard (*this));
     }
 
     // ---- bars: correlation + balance --------------------------------------
@@ -661,7 +661,8 @@ suite::scene::Stage::Job ArtDisplay::makeJob()
     j.height = juce::jlimit (1, drawnByCard ? 2400 : 1600, juce::roundToInt (down * k));
     pictureArea = j.area;
     // four bytes a pixel: what a window's card takes as it is, and what a see-through window is made of (only copied there;
-    // the processor's own drawing has three, and turning it over is worth it only if it is stretched anyway)
+    // the processor's own drawing has three, and turning it over is worth it only if it is stretched anyway: measured, it
+    // takes the scene's thread 1 ms more and the interface's not a hundredth less)
     j.argb = byWindowsCard || (suite::draw::inTransparentWindow (*this) && (drawnByCard || k < 1.0f));
     if (! byWindowsCard)
     {
