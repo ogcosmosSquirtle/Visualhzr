@@ -91,6 +91,8 @@ namespace ghost
     /** Nothing of this window can be seen: minimised, on another desktop, or wholly behind other windows (platform code;
         false where the system does not tell). */
     bool nothingShows (juce::Component& window);
+    /** Tools: behave as if other windows covered all of ours. */
+    inline bool pretendCovered = false;
 }
 
 /** Whether a window is out of sight just now, asked a few times a second: nobody sees it move then, and a few pictures a
@@ -103,7 +105,7 @@ public:
         const auto now = juce::Time::getMillisecondCounterHiRes();
         if (now - asked < (hidden ? 60.0 : 300.0)) return hidden;
         asked = now;
-        return hidden = ghost::nothingShows (window);
+        return hidden = ghost::pretendCovered || ghost::nothingShows (window);
     }
     /** Pictures a second for a window: as wished, or hardly any. */
     double rate (juce::Component& window, double wished)     { return check (window) ? 10.0 : wished; }

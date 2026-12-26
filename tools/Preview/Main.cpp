@@ -488,6 +488,7 @@ public:
             return;
         }
 
+        visualhzr::ghost::pretendCovered = args.contains ("--covered");        // as if other windows were before all of ours
         if (args.contains ("--bench-scenes"))
         {
             // CPU cost of one frame of every theme scene (full window, panel-sized and background)
