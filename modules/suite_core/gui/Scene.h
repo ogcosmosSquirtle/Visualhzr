@@ -18,12 +18,12 @@
 namespace suite::scene
 {
 
-enum Kind { none = 0, hyperdrive, comic, farm, fighter, dolphin, towers, aurora, lissajous, machine, skyline, tunnel,
+enum Kind { none = 0, hyperdrive, comic, farm, fighter, dolphin, towers, aurora, lissajous, rover, skyline, tunnel,
             highway, fractal, alley, sphere, testcard, terminal, radar, thermal, broadcast, opart, numKinds };
 
 inline juce::StringArray names()   { return { "None", "Hyperdrive (3D terrain)", "Comic villain", "Boi Burro (ox + donkey)",
                                               "Fighter jet (cockpit flight)", "Dolphin (car-stereo sea)", "Light towers (3D)",
-                                              "Aurora (frozen lake)", "Vector scope (CRT + knobs)", "Reactor core", "Isometric spectrum", "Neon tunnel",
+                                              "Aurora (frozen lake)", "Vector scope (CRT + knobs)", "Mars (rover + spectrum)", "Isometric spectrum", "Neon tunnel",
                                               "Highway (night drive)", "Fractals", "Neon alley (rain)", "Spectral sphere",
                                               "Test card", "Terminal (green screen)", "Radar (amber PPI)", "Thermal drone",
                                               "Broadcast scopes", "Op art (black & white)" }; }
@@ -101,7 +101,7 @@ struct State
     std::vector<std::array<float, 24>> ridges;      // vector scope: the spectrum of the last seconds, the newest first...
     float ridgeStep = 0.0f, scopeBeat = 0.0f;       // ...and how far the next one is
     std::array<float, 3> echoes { 9.0f, 9.0f, 9.0f };       // vector scope: what a beat throws off the figure, since when
-    float spin = 0.0f, tunnelZ = 0.0f, gear = 0.0f, piston = 0.0f, gauge = 0.0f;
+    float spin = 0.0f, tunnelZ = 0.0f, gauge = 0.0f;
     juce::Point<float> wave { 99.0f, 0.0f };        // tunnel: a beat's wave of light (how far on, how strong)
     struct Spark { float x = 0, y = 0, vx = 0, vy = 0; double start = 0; };
     std::vector<Spark> sparks;
@@ -128,18 +128,34 @@ struct State
     float pengWalk = 0.0f;                                      // arctic: the penguin pacing by the fisherman
     struct Seed { float x, y, vx, vy, age; };
     std::vector<Seed> seeds;                                  // farm close-up: dandelion seeds
-    float doseNeedle = 0.0f;                                  // reactor: the dosimeter's needle (1 = 3.6 R/h, end of scale)
-    juce::Image plasma;                                       // reactor: the core
-    float gizmo = 0.6f;                    // reactor: the core's light on the wall
-    std::array<float, 36> pulse {};        // reactor: how loud it was, from now (the middle) outwards
-    float pulseStep = 0.0f;
+    struct Mars                                               // Rust: what the rover, the helicopter and the mesas are doing...
+    {
+        struct Puff { float x, y, z, vx, vy, age, life, size; };
+        float night = 0.0f, light = 0.0f, speed = 0.0f, lift = 0.0f, nose = 0.0f, lean = 0.0f, jump = 0.0f, jumpV = 0.0f, wasBeat = 0.0f;
+        double goneX = 0.0, goneZ = 0.0, way = 0.0;           // how far it has come over the plain (metres), and along its own way
+        std::array<std::array<float, 3>, 2> feet {};          // how high each wheel stands: our side and the far one, from the front
+        float turn = 0.95f, nod = 0.0f;                       // the head
+        int mood = 0;                                         // ...calm, delighted, frowning
+        std::array<float, 24> mesas {}, slow {};
+        int loudest = -1;                                     // the band the helicopter is at
+        juce::Point<float> drone { -1.0e9f, 0.0f }, droneV, droneFor;
+        float flying = 0.0f, rotor = 0.0f, due = 0.0f;
+        std::vector<Puff> puffs;
+        double storm = -100.0;                                // since the last clip
+        // ...and the pictures of them, at the points of the target
+        juce::Image body, shadow, asleep, drone_, mist;
+        std::vector<juce::Image> heads, wheels, wheelsFar, rocks, mesaPics;
+        juce::Rectangle<float> madeFor;
+        float scale = 1.0f, mesaUp = 1.0f;
+        void dropPictures()                                   { body = shadow = asleep = drone_ = mist = {}; heads.clear(); wheels.clear(); wheelsFar.clear(); rocks.clear(); mesaPics.clear(); madeFor = {}; }
+    } mars;
     juce::Colour towerGlowC;               // towers: the colour the sky + floor glow image was made with
     juce::Image towerFog;                  // towers: cached ground fog
     juce::Colour towerFogC;
     std::vector<juce::Image> fogBanks;     // towers: the drifting fog banks, one picture each (alpha 1 at the core)
     juce::Rectangle<int> fogBanksFor;
     juce::Colour fogBanksC;
-    juce::Colour bakedC;                   // dolphin / reactor: the colour their cached backdrop was made with
+    juce::Colour bakedC;                   // dolphin: the colour its cached backdrop was made with
     juce::Rectangle<int> gridBakedFor;     // iso spectrum: the floor grid is in the backdrop for this size
     juce::Image glowSprite;                // a soft round glow (white, alpha 1 at the centre to 0 at the rim)
     float alleyZ = 0.0f;                     // neon alley: walked distance

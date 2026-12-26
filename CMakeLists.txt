@@ -103,7 +103,8 @@ juce_add_binary_data(suite_assets
         resources/fonts/JetBrainsMono-Bold.ttf
         resources/fonts/Bangers-Regular.ttf
         resources/fonts/PlanetKosmos.ttf
-        resources/icon/icon_256.png)
+        resources/icon/icon_256.png
+        resources/art/mars.webp)
 set_target_properties(suite_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # ---- Plugins -------------------------------------------------------------------

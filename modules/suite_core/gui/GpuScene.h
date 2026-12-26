@@ -12,7 +12,7 @@ bool processRuns (juce::int64 process);
 juce::StringArray cards();
 
 /** What a picture can show: one drawing program each (GpuPasses.h). */
-enum class World { road, towers, hyperdrive, fighter, turbine, blocks, tunnel, reactor, numWorlds };
+enum class World { road, towers, hyperdrive, fighter, turbine, blocks, tunnel, mars, numWorlds };
 
 /** One picture of a world, as its scene left it: what moves and what the sound does to it stay on the processor
     (scene::worldFrame), so that the card and the processor show the same thing. */

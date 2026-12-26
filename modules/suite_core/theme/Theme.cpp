@@ -171,7 +171,8 @@ const std::vector<Theme>& Theme::factoryPresets()
         //                                                                                                                                                                  glow  width  after  corner scan   grit  chamf  hud
         // (the colours of its own Art, a camera that sees heat: violet, magenta, ember and gold)
         make ("Grime",      { 0x1A1322, 0x43304F, 0x0C0813, 0x2B1D39, 0xF3E6DC, 0x9A85A0, 0xE3BBA8, 0xFFB42E, 0xDB3A82, 0xFF5B33, 0xB4D455, 0xFFC94A, 0xFF3B30, 0x8C2F92, 0xF25A3C, 0xFFD860 }, 0.70f, 1.5f, 0.65f, 3.0f, true,  0.65f, 9.0f, true),
-        make ("Rust",       { 0x1A1512, 0x3A2C22, 0x0C0907, 0x2A1D14, 0xE8D7C3, 0x8C7560, 0xD9A066, 0xFF9A3D, 0x61C0B5, 0xFF4E1A, 0x9BCB5C, 0xFFC247, 0xFF3D2E, 0xB8742E, 0xFFB347, 0xFF3D2E }, 0.70f, 1.5f, 0.65f, 3.0f, true,  0.80f, 9.0f, true),
+        // (the colours of its own Art, Mars at the end of the day: rust, sand, and the blue around the sun)
+        make ("Rust",       { 0x1C1210, 0x4A2C20, 0x0F0806, 0x331C12, 0xF4DFCB, 0x9C7A66, 0xE4AE84, 0xFF8F4F, 0x86C8EE, 0xFF5E2B, 0x9CCB74, 0xFFC25A, 0xFF3D2E, 0xB65A30, 0xFFAB55, 0xFF3D2E }, 0.60f, 1.5f, 0.65f, 5.0f, false, 0.45f, 0.0f, false),
         make ("Lab Cream",  { 0xE6DECB, 0xBDB39C, 0x16181A, 0x2A2F32, 0x2A2723, 0x7C7466, 0xC8C1AD, 0xF3EAD2, 0xE3A35A, 0xD4552B, 0x5E9F59, 0xD99A2E, 0xD0412A, 0x6FA56B, 0xE0B342, 0xD8452B }, 0.55f, 1.6f, 0.60f, 6.0f, false, 0.12f, 0.0f, false),
         make ("Carbon",     { 0x151515, 0x2B2B2B, 0x0A0A0A, 0x1E1E1E, 0xE7E3D9, 0x7F7B74, 0xBDB8AC, 0xF2EEE4, 0x8DB6FF, 0xFF6B3D, 0x6BCB77, 0xFFC24B, 0xFF5A4E, 0x5FBF6C, 0xF2C94C, 0xFF5A4E }, 0.50f, 1.5f, 0.55f, 6.0f, false, 0.30f, 6.0f, true),
         make ("Phosphor",   { 0x1A201B, 0x2F3B31, 0x040A05, 0x123019, 0xB9E2BF, 0x5F8166, 0x7CFF9A, 0x66FF8C, 0x2CD9A3, 0x9CFF6A, 0x66FF8C, 0xE6FF6A, 0xFF5F4A, 0x2FBF5A, 0xC8FF4A, 0xFF5F4A }, 0.80f, 1.6f, 0.75f, 4.0f, true,  0.45f, 4.0f, false),
@@ -202,7 +203,7 @@ const std::vector<Theme>& Theme::factoryPresets()
       };
       // every theme has its own Art monitor
       const std::pair<const char*, int> arts[] = {
-          { "Grime", scene::thermal }, { "Rust", scene::machine }, { "Lab Cream", scene::skyline }, { "Carbon", scene::sphere },
+          { "Grime", scene::thermal }, { "Rust", scene::rover }, { "Lab Cream", scene::skyline }, { "Carbon", scene::sphere },
           { "Phosphor", scene::terminal }, { "Amber", scene::radar }, { "Arctic", scene::aurora }, { "Dusk", scene::tunnel },
           { "Oscilloscope", scene::lissajous }, { "OG Towers", scene::towers }, { "Signal", scene::opart } };
       for (auto& t : list)
