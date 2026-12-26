@@ -1089,14 +1089,15 @@ namespace
     }
 
     /** The same at any fraction of a point, and turned: `about`, a point of the picture, comes to lie at `to`; `angle` is
-        clockwise.  `spans`, when known: where each row of the picture begins and ends, so that what is empty is not read. */
+        clockwise.  `spans`, when known: where each row of the picture begins and ends, so that what is empty is not read.
+        `zoom`: how many times as large (a little smaller than it is, usually). */
     void stampTurned (juce::Graphics& g, State& st, const juce::Image& img, Point<float> about, Point<float> to, float angle, float scale, float light = 1.0f,
-                      const std::vector<std::array<int, 2>>* spans = nullptr)
+                      const std::vector<std::array<int, 2>>* spans = nullptr, float zoom = 1.0f)
     {
         if (! img.isValid()) return;
         if (! directTarget (st))
         {
-            const auto xf = juce::AffineTransform::translation (-about.x, -about.y).rotated (angle).scaled (1.0f / scale).translated (to);
+            const auto xf = juce::AffineTransform::translation (-about.x, -about.y).rotated (angle).scaled (zoom / scale).translated (to);
             juce::Graphics::ScopedSaveState s (g);
             g.setOpacity (1.0f);
             g.drawImageTransformed (img, xf);
@@ -1104,9 +1105,9 @@ namespace
             return;
         }
         const auto at = to.transformedBy (st.targetXf);
-        const float c = std::cos (angle), s = std::sin (angle);
+        const float c = std::cos (angle) / zoom, s = std::sin (angle) / zoom;                    // (points of the picture for one of the window)
         const int w = img.getWidth(), h = img.getHeight();
-        const auto whole = Rectangle<float> (-about.x, -about.y, (float) w, (float) h).transformedBy (juce::AffineTransform::rotation (angle)) + at;
+        const auto whole = Rectangle<float> (-about.x, -about.y, (float) w, (float) h).transformedBy (juce::AffineTransform::rotation (angle).scaled (zoom)) + at;
         const auto dst = whole.getSmallestIntegerContainer().expanded (1).getIntersection (st.target->getBounds());
         if (dst.isEmpty()) return;
         const juce::Image::BitmapData sd (img, juce::Image::BitmapData::readOnly);
@@ -6200,10 +6201,10 @@ namespace
                 {
                     if ((q.climbed ? climbed : (q.z < -0.9f ? before : behind)) != which) continue;
                     const float seenAs = q.size / 0.42f * mars::eyeAway / (mars::eyeAway + q.z);
-                    const int size = juce::jlimit (0, 6, juce::roundToInt (std::log (juce::jmax (0.05f, seenAs) / 0.30f) / std::log (1.33f)));
-                    const float to = L.metre * 0.30f * std::pow (1.33f, (float) size);                 // (seven sizes, each a third larger than the one before)
+                    const int size = juce::jlimit (0, 6, (int) std::ceil (std::log (juce::jmax (0.05f, seenAs) / 0.30f) / std::log (1.33f)));
+                    const float to = L.metre * 0.30f * std::pow (1.33f, (float) size);                 // (pictures of seven sizes, each a third larger than the one before; laid down at any size between them, or a stone would jump from one to the next)
                     const auto& pic = marsPart (m.rocks[(size_t) (q.pic * 7 + size)], mars::stone, to * scale / mars::stoneMetre, q.pic % 3, q.pic / 3);
-                    stamp (g, st, pic, (q.climbed ? L.onTrack (q.ahead, q.beside) : L.onGround (q.x, q.z)) + Point<float> (mars::stone.left, -mars::stone.top) * to, scale, lightOn);
+                    stampTurned (g, st, pic, Point<float> (-mars::stone.left, mars::stone.top) * (to * scale), q.climbed ? L.onTrack (q.ahead, q.beside) : L.onGround (q.x, q.z), 0.0f, scale, lightOn, nullptr, L.metre * seenAs / to);
                 }
             };
             stones (behind);
