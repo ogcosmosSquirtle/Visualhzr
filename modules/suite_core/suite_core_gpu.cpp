@@ -297,7 +297,7 @@ void SceneRenderer::Impl::run()
     };
     for (int pass = 0; pass < firstWorld; ++pass)
         if (threadShouldExit() || ! prepare (pass, pass + 1, firstWorld + 1)) return;
-    World platesOf = World::numWorlds;                                  // whose pictures lie on the card: Night Drive's signs, Rust's mesas
+    World platesOf = World::numWorlds;                                  // whose pictures lie on the card: Night Drive's signs, Rust's giants
     bool haveUneven = false;
     std::array<float, 40> stillFor {};                                  // (Night Drive: what the picture of all that never moves in the car was made for)
     World world = World::numWorlds;
@@ -409,7 +409,7 @@ void SceneRenderer::Impl::run()
             bool ok = true;
             if ((f.world == World::road || f.world == World::mars) && platesOf != f.world)
             {
-                const auto from = f.world == World::road ? signs : scene::mesaPictures();
+                const auto from = f.world == World::road ? signs : scene::giantPictures();
                 const juce::Image::BitmapData px (from, juce::Image::BitmapData::readOnly);
                 ok = device->load (plates, px.data, px.lineStride, px.width, px.height);
                 platesOf = f.world;

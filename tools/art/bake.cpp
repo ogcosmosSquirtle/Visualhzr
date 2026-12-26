@@ -18,6 +18,7 @@
 
 using namespace suite;
 #include "scope.h"
+#include "giants.h"
 
 struct Studio : gpu::OpenGL
 {
@@ -83,7 +84,7 @@ static const char* const portrait = R"CODE(
 vec2 world (vec3 p);
 )CODE";
 
-static const char* const portraitLight = R"CODE(
+static const char* const portraitNoise = R"CODE(
 vec3 toThing (vec3 p)        { p.xz = turned (p.xz, uView.w); return p; }
 vec3 fromThing (vec3 p)      { p.xz = turned (p.xz, -uView.w); return p; }
 
@@ -96,11 +97,15 @@ float grain3 (vec3 p)
 }
 float rough3 (vec3 p)   { return grain3 (p) * 0.5 + grain3 (p * 2.1) * 0.27 + grain3 (p * 4.3) * 0.15 + grain3 (p * 8.9) * 0.08; }
 
+)CODE";
+
+static const char* const portraitLight = R"CODE(
 float cragged (vec3 p)      { return rough3 (p); }
 
 vec2 world (vec3 p)
 {
-    if (uKind.x > 4.5) return vec2 (mesa (p, uKind.y), 9.0);
+    if (uKind.x > 5.5) return giantNeck (p, uKind.y);
+    if (uKind.x > 4.5) return giantHead (toThing (p), uKind.y);
     if (uKind.x > 3.5) return drone (toThing (p));
     if (uKind.x > 2.5) return wheel (toThing (p) - vec3 (0.0, 0.0, 0.0), uBody.w, vec2 (100.0, 0.0));
     if (uKind.x > 0.5 && uKind.x < 1.5) return vec2 (stone (p - vec3 (0.0, 0.10 * uKind.z, 0.0), uKind.y, uKind.z), 8.0);
@@ -134,7 +139,7 @@ vec4 shade (vec2 at)
     vec2 s = vec2 (at.x / uRes.y - 0.5 * uRes.x / uRes.y, at.y / uRes.y - 0.5) * uView.z + uView.xy;
     s.y = (0.5 - at.y / uRes.y) * uView.z + uView.y;
     // a long lens, a little from above
-    float tilt = uKind.x > 4.5 ? 0.05 : 0.21, far = uKind.x > 4.5 ? 14.0 : 9.0;
+    float tilt = uKind.x > 4.5 ? -0.10 : 0.21, far = uKind.x > 4.5 ? 14.0 : 9.0;          // (the giants stand far away, and higher than we do)
     vec3 fwd = normalize (vec3 (0.0, -tilt, 1.0)), up = normalize (vec3 (0.0, 1.0, tilt)), right = vec3 (1.0, 0.0, 0.0);
     vec3 eye = -fwd * far, to = right * s.x + up * s.y, ro = eye, rd = normalize (to - eye);
     if (uKind.x > 4.5) { rd = fwd; ro = to - fwd * 14.0; }
@@ -187,33 +192,23 @@ vec4 shade (vec2 at)
         m = vec3 (0.74, 0.30, 0.075); gloss = 34.0; shine = 1.0; dust *= 0.45;
     }
     else if (what < 4.5)  { m = vec3 (0.21, 0.20, 0.195); gloss = 26.0; shine = 0.30; dust = dust * 0.7 + 0.35 * r1; }
+    else if (what > 19.5)  { m = giantPaint (own, n, what, uKind.y, gloss, shine); if (what > 22.9 && what < 23.5) { m = vec3 (0.010, 0.028, 0.045); gloss = 200.0; shine = 1.5; } dust *= 0.55; }
     else if (what < 5.8)  { m = vec3 (0.010, 0.028, 0.045); gloss = 420.0; shine = 3.0; dust = 0.0; glow = 1.0; }
     else if (what < 6.5)  { m = vec3 (1.0, 0.93, 0.80); dust = 0.0; glow = 0.55; }
     else if (what < 7.5)  { m = vec3 (0.80, 0.155, 0.028); gloss = 40.0; shine = 0.25; dust *= 0.7; }
-    else if (what < 8.5)
+    else
     {
         vec3 k = p / uKind.z;
         m = mix (vec3 (0.105, 0.052, 0.034), vec3 (0.235, 0.115, 0.070), rough3 (k * 3.0 + 2.0)) * (0.6 + 0.8 * rough3 (k * 17.0));
         n = normalize (n + (vec3 (rough3 (k * 13.0), rough3 (k * 13.0 + 9.0), rough3 (k * 13.0 + 21.0)) - 0.5) * 0.7);
         gloss = 10.0; shine = 0.03; dust = 0.75 * smoothstep (0.55, 0.95, n.y) + 0.5 * smoothstep (0.13, -0.02, k.y);
     }
-    else
-    {
-        // beds of stone, each with a colour of its own; sand lies on the ledges and the slopes
-        float y = p.y + 0.12 * (rough3 (p * 1.3 + 4.0) - 0.5), a_ = y * 7.0 + 1.6 * rough3 (vec3 (0.0, y * 2.6, uKind.y)), bed = floor (a_), soft = smoothstep (0.0, 0.35, fract (a_));
-        float k = mix (hash1 (bed + 39.0 + uKind.y * 11.0), hash1 (bed + 40.0 + uKind.y * 11.0), soft);
-        m = mix (vec3 (0.215, 0.066, 0.030), vec3 (0.375, 0.140, 0.062), k);
-        m = mix (m, vec3 (0.47, 0.235, 0.125), smoothstep (0.80, 0.95, k) * 0.7) * (0.52 + 0.95 * rough3 (vec3 (p.x * 6.0, p.y * 2.2, p.z * 6.0)));
-        n = normalize (n + (vec3 (rough3 (p * 8.0), rough3 (p * 8.0 + 9.0), rough3 (p * 8.0 + 21.0)) - 0.5) * 0.8);
-        gloss = 8.0; shine = 0.02;
-        dust = 0.9 * smoothstep (0.35, 0.80, n.y) + 0.45 * rubble (bench (p, uKind.y));
-    }
     // the dust of the road, more of it low down and on what faces up
     dust *= 0.55 + 0.9 * r1;
     if (uKind.x < 0.5) dust += 0.30 * smoothstep (0.75, 0.25, own.y) * r1;
     m = mix (m, vec3 (0.52, 0.235, 0.115), clamp (dust * 0.85, 0.0, 0.85)) * (0.86 + 0.28 * r2);
     shine *= 1.0 - 0.7 * clamp (dust, 0.0, 1.0);
-    vec3 key = what > 8.5 ? normalize (vec3 (-0.86, 0.36, -0.36)) : KEY;
+    vec3 key = what > 19.5 ? normalize (vec3 (-0.80, 0.34, -0.50)) : KEY;
     float sun = shade_ (p + n * 0.004, key, 0.055, 3.0) * max (dot (n, key), 0.0), rim = max (dot (n, RIM), 0.0), ao = open_ (p, n);
     rim *= shade_ (p + n * 0.004, RIM, 0.16, 2.0);
     vec3 sky = mix (vec3 (0.42, 0.19, 0.105), vec3 (0.66, 0.50, 0.43), 0.5 + 0.5 * n.y) * (0.30 + 0.70 * ao) * ao * 0.92;
@@ -230,6 +225,8 @@ vec4 shade (vec2 at)
         c += vec3 (0.12, 0.55, 0.85) * 0.55 * pow (max (dot (-rd, n), 0.0), 3.0);
     }
     if (what > 5.8 && what < 6.5) c += vec3 (1.0, 0.86, 0.62) * glow;
+    if (what > 22.9 && what < 23.5) c += vec3 (0.22, 0.95, 1.25) * (0.55 + 1.1 * pow (max (dot (-rd, n), 0.0), 2.0));         // awake
+    if (what > 24.9 && what < 25.5) c += vec3 (0.9, 0.12, 0.05);
     c = clamp ((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
     return vec4 (pow (c, all3 (1.0 / 2.2)), 1.0);
 }
@@ -263,13 +260,19 @@ int main (int argc, char** argv)
     const juce::String what (argv[1]);
     const auto file = juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]);
     const float scale = argc > 3 ? juce::String (argv[3]).getFloatValue() : 1.0f;
-    const std::string thing = std::string (portrait) + gpu::shaders::marsThings + portraitLight;
+    const std::string thing = std::string (portrait) + gpu::shaders::marsThings + portraitNoise + giants + portraitLight;
     float u[64][4];
     auto fresh = [&] (float cx, float cy, float tall, float kind, float seed = 0, float size = 1)
     {
         std::memset (u, 0, sizeof (u));
         u[1][0] = cx; u[1][1] = cy; u[1][2] = tall; u[1][3] = -mars::heading;
         u[2][0] = kind; u[2][1] = seed; u[2][2] = size;
+        for (int side = 0; side < 2; ++side)                    // (it stands on level ground)
+        {
+            const auto l = mars::legs ({}, 0.0f, 0.0f, 0.0f, side == 0 ? -1.0f : 1.0f);
+            auto set = [&] (int i, juce::Point<float> a, juce::Point<float> b) { auto& q = u[55 + side * 4 + i]; q[0] = a.x; q[1] = a.y; q[2] = b.x; q[3] = b.y; };
+            set (0, l.pivot, l.knee); set (1, l.joint, l.front); set (2, l.middle, l.back); set (3, l.springTop[0], l.springTop[1]);
+        }
     };
     auto px = [&] (float v) { return juce::roundToInt (v * scale); };
 
@@ -288,7 +291,7 @@ int main (int argc, char** argv)
         };
         constexpr int fine = 4;
         {
-            shoot (mars::body, 0, mars::perMetre); u[12][3] = 1.0f;
+            shoot (mars::body, 0, mars::perMetre); u[11][0] = 1.0f;
             auto img = studio.take (thing, mars::body.w, mars::body.h, u, fine);
             // its name on its side
             auto on = [&] (float x, float y) { const auto p = mars::seen (x, y, -0.472f); return juce::Point<float> ((p.x - mars::body.left) * mars::perMetre, (mars::body.top - p.y) * mars::perMetre); };
@@ -313,21 +316,26 @@ int main (int argc, char** argv)
         for (int mood = 0; mood < mars::moods; ++mood)
             for (int k = 0; k < mars::turns; ++k)
             {
-                shoot (mars::head, 0, mars::headMetre, 0, 1, neck.x, neck.y); u[12][3] = 2.0f;
+                shoot (mars::head, 0, mars::headMetre, 0, 1, neck.x, neck.y); u[11][0] = 2.0f;
                 u[9][0] = mars::firstTurn + mars::turnStep * (float) k; u[9][2] = mood == 0 ? 0.12f : (mood == 1 ? -0.40f : 0.62f);
                 put (studio.take (thing, mars::head.w, mars::head.h, u, fine), mars::head.x + k * mars::head.w, mars::head.y + mood * mars::head.h);
             }
-        shoot (mars::asleep, 0, mars::headMetre, 0, 1, neck.x, neck.y); u[12][3] = 2.0f; u[9][0] = 0.70f; u[9][1] = -0.42f; u[9][2] = 1.30f;
+        shoot (mars::asleep, 0, mars::headMetre, 0, 1, neck.x, neck.y); u[11][0] = 2.0f; u[9][0] = 0.70f; u[9][1] = -0.42f; u[9][2] = 1.30f;
         put (studio.take (thing, mars::asleep.w, mars::asleep.h, u, fine), mars::asleep.x, mars::asleep.y);
         for (int k = 0; k < mars::wheelSteps; ++k)
         {
             shoot (mars::wheel, 3, mars::perMetre); u[10][3] = juce::MathConstants<float>::twoPi / 5.0f * (float) k / (float) mars::wheelSteps;
             put (studio.take (thing, mars::wheel.w, mars::wheel.h, u, fine), mars::wheel.x + k * mars::wheel.w, mars::wheel.y);
         }
-        for (int k = 0; k < mars::mesas; ++k)
+        for (int k = 0; k < mars::pieces * mars::neckKinds; ++k)
         {
-            shoot (mars::mesa, 5, mars::mesaStep, (float) k + 1.0f);
-            put (studio.take (thing, mars::mesa.w, mars::mesa.h, u, fine), mars::mesa.x + k * mars::mesa.w, mars::mesa.y);
+            shoot (mars::neck, 6, mars::giantStep, (float) k); u[1][3] = 0;
+            put (studio.take (thing, mars::neck.w, mars::neck.h, u, fine), mars::neck.x + k * mars::neck.w, mars::neck.y);
+        }
+        for (int k = 0; k < mars::giants * mars::looks; ++k)
+        {
+            shoot (mars::giant, 5, mars::giantStep, (float) (k / mars::looks)); u[1][3] = mars::lookStep * (float) (k % mars::looks - mars::looks / 2);
+            put (studio.take (thing, mars::giant.w, mars::giant.h, u, fine), mars::giant.x + (k % mars::looksInRow) * mars::giant.w, mars::giant.y + (k / mars::looksInRow) * mars::giant.h);
         }
         return keep (all, file) ? 0 : 1;
     }
@@ -342,7 +350,7 @@ int main (int argc, char** argv)
     if (what.startsWith ("look:head"))
     {
         fresh (0.50f, 2.02f, 0.80f, 0);
-        u[9][0] = what.fromLastOccurrenceOf (":", false, false).getFloatValue(); u[9][2] = 0.1f; u[12][3] = 2.0f;
+        u[9][0] = what.fromLastOccurrenceOf (":", false, false).getFloatValue(); u[9][2] = 0.1f; u[11][0] = 2.0f;
         return write (studio.take (thing, px (360), px (300), u, 3), file) ? 0 : 1;
     }
     if (what.startsWith ("look:stone"))
@@ -351,10 +359,23 @@ int main (int argc, char** argv)
         fresh (0.0f, 0.18f, 0.9f, 1, seed, 1.0f); u[1][3] = 0;
         return write (studio.take (thing, px (300), px (200), u, 3), file) ? 0 : 1;
     }
-    if (what.startsWith ("look:mesa"))
+    if (what == "look:giants")
     {
-        fresh (0.0f, -2.9f, 6.4f, 5, what.fromLastOccurrenceOf (":", false, false).getFloatValue());
-        return write (studio.take (thing, px (110), px (350), u, 3), file) ? 0 : 1;
+        // the six heads, each turned three ways, over the pieces of their necks
+        juce::Image all (juce::Image::ARGB, px (1500), px (1250), true, juce::SoftwareImageType());
+        juce::Graphics g (all);
+        for (int k = 0; k < 6; ++k)
+            for (int i = 0; i < 3; ++i)
+            {
+                fresh (0.0f, -0.30f, 1.60f, 5, (float) k); u[1][3] = (float) (i - 1) * 0.87f;
+                g.drawImageAt (studio.take (thing, px (240), px (400), u, 3), k * px (250), i * px (280));
+            }
+        for (int k = 0; k < 8; ++k)
+        {
+            fresh (0.0f, -0.70f, 1.6f, 6, (float) k); u[1][3] = 0;
+            g.drawImageAt (studio.take (thing, px (180), px (400), u, 3), k * px (185), px (860));
+        }
+        return write (all, file) ? 0 : 1;
     }
     if (what == "look:drone")
     {

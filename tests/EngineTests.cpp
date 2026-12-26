@@ -5,6 +5,7 @@
 #include <dsp/MeterEngine.h>
 #include <dsp/TempoKey.h>
 #include <ui/Art3D.h>
+#include <suite_core/gui/MarsPictures.h>
 #include <cstdio>
 #include "RendererTests.h"
 #include "../tools/Preview/CountingContext.h"
@@ -698,7 +699,7 @@ static void lightGpuWorlds()
         for (int k = 0; k < 2; ++k)
         {
             for (size_t b = 0; b < now.bands.size(); ++b) now.bands[b] = (b < 12) == (k == 0) ? 0.9f : 0.0f;
-            // (blocks that show the last moments, mesas that rise and sink: the new sound first has to get there)
+            // (blocks that show the last moments, giants that rise and sink: the new sound first has to get there)
             for (int i = 0; i < (kind == scene::skyline ? 20 : (kind == scene::rover ? 60 : 0)); ++i)
             {
                 now.seconds += 1.0 / 60.0;
@@ -1263,7 +1264,7 @@ static void sceneFaults()
         std::printf ("a tone at line 18.77: %.2f from the band below, %.2f from the one above, %.2f from one that has it\n", below, above, inside);
         expectThat ("a tone at the border of two bands has one frequency", std::abs (below - 18.77f) < 0.02f && std::abs (above - 18.77f) < 0.02f && std::abs (inside - 18.77f) < 0.02f);
     }
-    // Rust: the mesas stand as high as their bands are loud, the helicopter is over the loudest, and the clock is right
+    // Rust: the giants' skulls are as high as their bands are loud, the helicopter is over the loudest, and the clock is right
     {
         const auto rust = preset ("Rust");
         const int W = 960, H = 600;
@@ -1284,14 +1285,62 @@ static void sceneFaults()
         float worst = 0.0f;
         for (size_t k = 7; k < 24; ++k)
         {
+            // the top of its skull: the first row where most of its middle is something else than sky (an aerial is thinner)
             const int x = (int) (left + step * ((float) k + 0.5f));
             int top = 0;
-            auto other = [&] (int y) { const auto p = before.getPixelAt (x, y), q = after.getPixelAt (x, y); return std::abs (p.getRed() - q.getRed()) + std::abs (p.getGreen() - q.getGreen()) + std::abs (p.getBlue() - q.getBlue()) > 22; };
+            auto other = [&] (int y)
+            {
+                int n = 0;
+                for (int i = -3; i <= 3; ++i) { const auto p = before.getPixelAt (x + i, y), q = after.getPixelAt (x + i, y); if (std::abs (p.getRed() - q.getRed()) + std::abs (p.getGreen() - q.getGreen()) + std::abs (p.getBlue() - q.getBlue()) > 22) ++n; }
+                return n >= 5;
+            };
             while (top < (int) horizon && ! (other (top) && other (top + 1) && other (top + 2))) ++top;
             worst = juce::jmax (worst, std::abs ((horizon - (float) top) / rise - some[k]));
         }
-        check ("Rust: a mesa's height against its band (of full height)", worst, 0.0, 0.025);
+        check ("Rust: a giant's height against its band (of full height)", worst, 0.0, 0.025);
         expectThat ("...the helicopter is over the loudest band", b.mars.loudest.band == 2 && std::abs (b.mars.drone.x - (left + step * 2.5f)) < step * 0.5f);
+        // ...and they look to where it is loudest: those to its right look to the left
+        {
+            int wrong = 0;
+            for (size_t k = 7; k < 24; ++k) if (b.mars.shown[k] % mars::looks >= mars::looks / 2) ++wrong;
+            expectThat ("...the giants look at the loudest one, and it at us", wrong == 0 && b.mars.shown[2] % mars::looks == mars::looks / 2);
+        }
+        // the rover's legs: whatever the ground and the music do, none changes its length, and every wheel stands on its stone
+        {
+            scene::State s;
+            scene::Input in;
+            in.silent = false; in.bands.fill (0.5f); in.mid = 0.8f;
+            juce::Image img (juce::Image::RGB, 320, 210, true, juce::SoftwareImageType());
+            float stretched = 0.0f, high = 0.0f, low = 1.0f, out = -1.0f, least = 1.0f, most = 0.0f, off = 0.0f;
+            for (int i = 0; i < 60 * 25; ++i)
+            {
+                in.seconds = 5.0 + i / 60.0;
+                in.beat = juce::jmin (1.0f, std::exp (-std::fmod ((float) i / 60.0f, 0.5f) * 7.0f)); in.level = 0.7f; in.low = 0.5f + 0.5f * in.beat;
+                { scene::Canvas c (img); scene::paint (c.g, { 320.0f, 210.0f }, rust, in, s, scene::rover, false); }
+                const auto& m = s.mars;
+                low = juce::jmin (low, m.lift); out = juce::jmax (out, m.lift);
+                for (int side = 0; side < 2; ++side)
+                {
+                    const auto l = mars::legs (m.feet[(size_t) side], m.lift, m.nose, m.lean, side == 0 ? -1.0f : 1.0f);
+                    stretched = juce::jmax (stretched, std::abs (l.pivot.getDistanceFrom (l.knee) - mars::thigh), std::abs (l.knee.getDistanceFrom (l.front) - mars::shin), std::abs (l.pivot.getDistanceFrom (l.joint) - mars::rearBeam));
+                    stretched = juce::jmax (stretched, std::abs (l.middle.getDistanceFrom (l.back) - mars::axles));
+                    for (size_t k = 0; k < 2; ++k) { const float d = l.springTop[k].getDistanceFrom (l.springFoot[k]); least = juce::jmin (least, d); most = juce::jmax (most, d); }
+                    for (size_t k = 0; k < 3; ++k) high = juce::jmax (high, m.feet[(size_t) side][k]);
+                    // (the ground under each hub: nothing but the unevenness, 1.5 cm, may lie between it and the stone's own height)
+                    for (size_t k = 0; k < 3; ++k)
+                    {
+                        const float x = (float) m.way + (k == 0 ? 0.80f : (k == 1 ? -0.10f : -0.80f));
+                        float up = 0.0f;
+                        for (int j = (int) (x / mars::stretch) - 1; j <= (int) (x / mars::stretch) + 1; ++j) { const auto stone = mars::bump (side, j); up = juce::jmax (up, mars::climbed (x - (float) j * mars::stretch - stone.at, stone.high)); }
+                        off = juce::jmax (off, std::abs (m.feet[(size_t) side][k] - up));
+                    }
+                }
+            }
+            std::printf ("the rover: legs change by %.5f m, wheels climb up to %.3f m, the body rides from %.3f to %.3f m, its springs are %.2f to %.2f m long\n", stretched, high, low, out, least, most);
+            expectThat ("...the rover's legs keep their length", stretched < 0.0005f);
+            expectThat ("...its wheels climb over the stones in their way", high > 0.06f && off < 0.016f);
+            expectThat ("...and its springs give way to the music", low < -0.05f && out > 0.02f && most - least > 0.08f && least > 0.12f && most < 0.42f);
+        }
         // two bands nearly as loud: it goes to the louder one after a moment, but not for a flicker
         {
             scene::Loudest l;
@@ -1316,6 +1365,29 @@ static void sceneFaults()
             expectThat ("...clipping that goes on is a storm that goes on", least > 0.9f);
         }
         expectThat ("...and the time on Mars is the published one (6 January 2000: 23:59; 26 December 2026, 3:00 here: 13:13)", scene::marsClock (947116800000LL) == "23:59" && scene::marsClock (1798254000000LL) == "13:13");
+    }
+
+    // the graphics card's picture is what one sees: a window draws its instruments straight upon it, and nothing else first
+    {
+        juce::StringArray covered;
+        for (auto& t : Theme::factoryPresets())
+            if (scene::worldOf (t.artKind()))
+                for (const auto size : { juce::Point<int> (620, 420), { 972, 120 }, { 240, 560 } })
+                {
+                    juce::Image card (juce::Image::ARGB, size.x, size.y, true, juce::SoftwareImageType());
+                    auto sent = [] (int x, int y) { return juce::Colour ((uint8_t) (90 + (x * 7 + y * 3) % 140), (uint8_t) (90 + (x * 5 + y * 11) % 140), (uint8_t) (90 + (x + y * 13) % 140)); };
+                    for (int y = 0; y < size.y; ++y) for (int x = 0; x < size.x; ++x) card.setPixelAt (x, y, sent (x, y));
+                    scene::State st;
+                    scene::Input in;
+                    in.silent = false; in.level = 0.3f; in.bands.fill (0.4f); in.seconds = 4.0;
+                    st.world = card; st.target = &card; st.softwareImages = true;
+                    { scene::Canvas c (card); scene::paint (c.g, { (float) size.x, (float) size.y }, t, in, st, t.artKind(), false); }
+                    int kept = 0;
+                    for (int y = 0; y < size.y; ++y) for (int x = 0; x < size.x; ++x) if (card.getPixelAt (x, y) == sent (x, y)) ++kept;
+                    if (kept * 100 < size.x * size.y * 40) covered.add (t.name + " " + juce::String (size.x) + "x" + juce::String (size.y) + ": " + juce::String (kept * 100 / (size.x * size.y)) + " % left");
+                }
+        if (! covered.isEmpty()) std::printf ("  %s\n", covered.joinIntoString (", ").toRawUTF8());
+        expectThat ("no 3D Art hides the graphics card's picture", covered.isEmpty());
     }
 
     // a page squeezed to nothing: no scene closes the program over it, or never comes to an end

@@ -1088,6 +1088,89 @@ namespace
         }
     }
 
+    /** The same at any fraction of a point, and turned: `about`, a point of the picture, comes to lie at `to`; `angle` is
+        clockwise.  `spans`, when known: where each row of the picture begins and ends, so that what is empty is not read. */
+    void stampTurned (juce::Graphics& g, State& st, const juce::Image& img, Point<float> about, Point<float> to, float angle, float scale, float light = 1.0f,
+                      const std::vector<std::array<int, 2>>* spans = nullptr)
+    {
+        if (! img.isValid()) return;
+        if (! directTarget (st))
+        {
+            const auto xf = juce::AffineTransform::translation (-about.x, -about.y).rotated (angle).scaled (1.0f / scale).translated (to);
+            juce::Graphics::ScopedSaveState s (g);
+            g.setOpacity (1.0f);
+            g.drawImageTransformed (img, xf);
+            if (light < 0.99f) { g.setColour (Colour (0xff0b0d1c).withAlpha (1.0f - light)); g.reduceClipRegion (img, xf); g.fillAll(); }
+            return;
+        }
+        const auto at = to.transformedBy (st.targetXf);
+        const float c = std::cos (angle), s = std::sin (angle);
+        const int w = img.getWidth(), h = img.getHeight();
+        const auto whole = Rectangle<float> (-about.x, -about.y, (float) w, (float) h).transformedBy (juce::AffineTransform::rotation (angle)) + at;
+        const auto dst = whole.getSmallestIntegerContainer().expanded (1).getIntersection (st.target->getBounds());
+        if (dst.isEmpty()) return;
+        const juce::Image::BitmapData sd (img, juce::Image::BitmapData::readOnly);
+        juce::Image::BitmapData dd (*st.target, dst.getX(), dst.getY(), dst.getWidth(), dst.getHeight(), juce::Image::BitmapData::readWrite);
+        const int kr = juce::roundToInt (256.0f * juce::jmap (light, 0.10f, 1.0f)), kg = juce::roundToInt (256.0f * juce::jmap (light, 0.12f, 1.0f)), kb = juce::roundToInt (256.0f * juce::jmap (light, 0.22f, 1.0f));
+        const bool plain = light > 0.99f;
+        const int stepX = juce::roundToInt (c * 65536.0f), stepY = juce::roundToInt (-s * 65536.0f);
+        for (int y = 0; y < dst.getHeight(); ++y)
+        {
+            const float dy = (float) (dst.getY() + y) + 0.5f - at.y, dx = (float) dst.getX() + 0.5f - at.x;
+            // (where in the picture this row begins, half a point back: between which four it lies)
+            const float u0 = c * dx + s * dy + about.x - 0.5f, v0 = c * dy - s * dx + about.y - 0.5f;
+            // only as much of the row as lies on the picture
+            float from = 0.0f, until = (float) dst.getWidth();
+            auto within = [&] (float start, float step, float size)
+            {
+                if (std::abs (step) < 1.0e-6f) { if (start <= -1.0f || start >= size) until = 0.0f; return; }
+                const float a = (-1.0f - start) / step, b = (size - start) / step;
+                from = juce::jmax (from, juce::jmin (a, b)); until = juce::jmin (until, juce::jmax (a, b));
+            };
+            within (u0, c, (float) w); within (v0, -s, (float) h);
+            if (spans != nullptr && c > 0.5f && until > from)
+            {
+                // (this row of the window crosses these of the picture: the widest of them)
+                const float a = v0 - s * from, b = v0 - s * until;
+                int left = w, right = -1;
+                for (int j = juce::jmax (0, (int) std::floor (juce::jmin (a, b))), end = juce::jmin (h - 1, (int) std::floor (juce::jmax (a, b)) + 1); j <= end; ++j) { left = juce::jmin (left, (*spans)[(size_t) j][0]); right = juce::jmax (right, (*spans)[(size_t) j][1]); }
+                if (right < left) continue;
+                from = juce::jmax (from, ((float) left - 1.0f - u0) / c); until = juce::jmin (until, ((float) right + 1.0f - u0) / c);
+            }
+            const int first = juce::jmax (0, (int) std::ceil (from)), last = juce::jmin (dst.getWidth(), (int) std::ceil (until));
+            int u = juce::roundToInt ((u0 + c * (float) first) * 65536.0f), v = juce::roundToInt ((v0 - s * (float) first) * 65536.0f);
+            auto* q = reinterpret_cast<juce::PixelRGB*> (dd.getLinePointer (y));
+            for (int x = first; x < last; ++x, u += stepX, v += stepY)
+            {
+                const int iu = u >> 16, iv = v >> 16;
+                auto read = [&] (int i, int j) -> juce::uint32
+                {
+                    if (i < 0 || j < 0 || i >= w || j >= h) return 0;
+                    juce::uint32 p; std::memcpy (&p, sd.getPixelPointer (i, j), 4); return p;
+                };
+                juce::uint32 p[4];
+                if (iu >= 0 && iv >= 0 && iu + 1 < w && iv + 1 < h)
+                {
+                    const auto* a = sd.getPixelPointer (iu, iv);
+                    std::memcpy (p, a, 8); std::memcpy (p + 2, a + sd.lineStride, 8);
+                }
+                else { p[0] = read (iu, iv); p[1] = read (iu + 1, iv); p[2] = read (iu, iv + 1); p[3] = read (iu + 1, iv + 1); }
+                if ((p[0] | p[1] | p[2] | p[3]) == 0) continue;
+                const auto fu = (juce::uint32) ((u >> 8) & 255), fv = (juce::uint32) ((v >> 8) & 255);
+                const auto w3 = (fu * fv) >> 8, w1 = fu - w3, w2 = fv - w3, w0 = 256u - fu - w2;
+                constexpr juce::uint32 lanes = 0x00ff00ffu;
+                const auto mixed = ((((p[0] & lanes) * w0 + (p[1] & lanes) * w1 + (p[2] & lanes) * w2 + (p[3] & lanes) * w3) >> 8) & lanes)
+                                 | (((((p[0] >> 8) & lanes) * w0 + ((p[1] >> 8) & lanes) * w1 + ((p[2] >> 8) & lanes) * w2 + ((p[3] >> 8) & lanes) * w3)) & ~lanes);
+                juce::PixelARGB o;
+                std::memcpy (static_cast<void*> (&o), &mixed, 4);
+                const auto alpha = o.getAlpha();
+                if (alpha == 0) continue;
+                if (! plain) o = juce::PixelARGB (alpha, (uint8_t) ((o.getRed() * kr) >> 8), (uint8_t) ((o.getGreen() * kg) >> 8), (uint8_t) ((o.getBlue() * kb) >> 8));
+                if (alpha == 255) q[x].set (o); else q[x].blend (o, juce::BlendMode::sourceOver);
+            }
+        }
+    }
+
     /** A caption inside a scene: the first of the wordings (longest first) that fits `area` whole - none if none
         does - on a plate when `behind` is given, so that it reads over the picture. */
     void sceneText (juce::Graphics& g, std::initializer_list<juce::String> wordings, Rectangle<float> area, const juce::Font& f,
@@ -5383,9 +5466,9 @@ namespace
 
     //==========================================================================
     //  9  MARS (Rust): everything here is rust.  A small rover crosses the
-    //  plain at the end of the day; the mesas on the horizon are the spectrum,
+    //  plain at the end of the day; the giants on the horizon are the spectrum,
     //  and a little helicopter hovers over the loudest one and says which
-    //  frequency that is.  Rover, stones and mesas are pictures taken of 3D
+    //  frequency that is.  Rover, stones and giants are pictures taken of 3D
     //  models (MarsPictures.h); the ground moves under it all in perspective.
     //==========================================================================
     /** Unevenness that repeats every 256 points, 0..1: for materials that are worked out pixel by pixel. */
@@ -5426,18 +5509,41 @@ namespace
             juce::WebPImageFormat webp;
             auto img = webp.decodeImage (in);
             if (! img.isValid() || img.getWidth() != mars::width || img.getHeight() != mars::height) return juce::Image (juce::Image::ARGB, mars::width, mars::height, true, juce::SoftwareImageType());
-            return juce::SoftwareImageType().convert (img.convertedToFormat (juce::Image::ARGB));
+            img = juce::SoftwareImageType().convert (img.convertedToFormat (juce::Image::ARGB));
+            // a giant's skull shows how loud its band is: its top is brought to the same row in every picture
+            img.duplicateIfShared();
+            const juce::Image::BitmapData px (img, juce::Image::BitmapData::readWrite);
+            const auto& s = mars::giant;
+            const int row = juce::roundToInt (s.top * mars::giantStep), middle = juce::roundToInt (-s.left * mars::giantStep);
+            for (int k = 0; k < mars::giants * mars::looks; ++k)
+            {
+                const int x = s.x + (k % mars::looksInRow) * s.w, y = s.y + (k / mars::looksInRow) * s.h;
+                auto solid = [&] (int j) { int n = 0; for (int i = middle - 12; i < middle + 12; ++i) n += reinterpret_cast<const juce::PixelARGB*> (px.getPixelPointer (x + i, y + j))->getAlpha() > 128 ? 1 : 0; return n >= 12; };
+                int top = 0;
+                while (top < s.h && ! solid (top)) ++top;
+                const int off = juce::jlimit (-20, 20, top - row), bytes = s.w * px.pixelStride;
+                for (int i = 0; i < s.h; ++i)
+                {
+                    const int j = off > 0 ? i : s.h - 1 - i, from = j + off;
+                    if (from >= 0 && from < s.h) std::memmove (px.getPixelPointer (x, y + j), px.getPixelPointer (x, y + from), (size_t) bytes);
+                    else                         std::memset (px.getPixelPointer (x, y + j), 0, (size_t) bytes);
+                }
+            }
+            return img;
         }();
         return all;
     }
+
+    /** Who stands where on the horizon.  (Every other one further away: each head is only ever seen near or far.) */
+    constexpr std::array<int, 24> marsGiants { 0, 1, 4, 5, 2, 3, 0, 5, 2, 1, 4, 3, 0, 1, 2, 3, 4, 5, 2, 3, 0, 5, 4, 1 };
 
     /** Where things are on Mars, for the processor and for the graphics card. */
     struct MarsLook
     {
         float top = 0;
-        float horizon = 0, rise = 0, ground = 0;        // rows: the horizon, the highest a mesa gets above it, where the rover's origin stands
+        float horizon = 0, rise = 0, ground = 0;        // rows: the horizon, the highest a giant's skull gets above it, where the rover's origin stands
         float metre = 0;                                // of the scene, where the rover is
-        float roverX = 0, left = 0, step = 0;           // the mesas: where the first begins, from one to the next
+        float roverX = 0, left = 0, step = 0;           // the giants: where the first one's place begins, from one to the next
         bool strip = false, tall = false, small = false;
         Point<float> sun;                               // where it stands, and how large everything in the sky is
         float unit = 0;
@@ -5470,7 +5576,7 @@ namespace
         L.left = r.getX() + W * 0.025f;
         if (L.strip && ! bg)
         {
-            // a low window: the rover would stand before the mesas, and hide how high they are.  It has the left end to itself
+            // a low window: the rover would stand before the giants, and hide how high they are.  It has the left end to itself
             L.roverX = r.getX() + L.metre * 1.70f + W * 0.008f;
             L.left = L.roverX + L.metre * 1.75f;
             L.step = (r.getX() + W * 0.985f - L.left) / 24.0f;
@@ -5584,11 +5690,20 @@ namespace
                 const auto du = (juce::uint32) ((double) across * per * 65536.0), v = wrapped (z0 * per), mask = (juce::uint32) n - 1u;
                 const auto* tex = ground.level[(size_t) l].data();
                 const auto* line = tex + ((v >> 16) & mask) * (juce::uint32) n;
-                // wide patches of darker and lighter sand, so that the five metres do not show
-                for (size_t k = 0; k < patches.size(); ++k)
+                // wide patches of darker and lighter sand, so that the five metres do not show (gone where they would lie closer
+                // than they are looked up: there they only flickered)
+                const float shows = juce::jlimit (0.0f, 1.0f, 2.0f - across * 16.0f);
+                if (shows <= 0.0f) std::fill (patches.begin(), patches.end(), 256);
+                else
                 {
-                    const float wx = (float) (x0 + (double) ((float) k * 16.0f * across)), wz = (float) z0;
-                    patches[k] = juce::roundToInt (256.0f * juce::jlimit (0.62f, 1.22f, 0.62f + 0.76f * rough (std::fmod (wx, 2560.0f) * 0.9f, std::fmod (wz, 2560.0f) * 0.9f)));
+                    const size_t every = across * 32.0f < 0.8f ? 2 : 1;
+                    const float wx = std::fmod ((float) x0, 2560.0f), wz = std::fmod ((float) z0, 2560.0f) * 0.9f;
+                    for (size_t k = 0; k < patches.size() + every - 1; k += every)
+                    {
+                        const int here = juce::roundToInt (256.0f * (1.0f + shows * (juce::jlimit (0.62f, 1.22f, 0.62f + 0.76f * rough ((wx + (float) k * 16.0f * across) * 0.9f, wz)) - 1.0f)));
+                        if (k < patches.size()) patches[k] = here;
+                        if (every == 2 && k > 0) patches[k - 1] = (patches[k - 2] + here) / 2;
+                    }
                 }
                 const float hazy = 1.0f - std::exp (-juce::jmax (0.0f, z - 6.0f) * 0.026f);
                 const int keep = juce::roundToInt (256.0f * (1.0f - hazy));
@@ -5727,28 +5842,77 @@ namespace
         for (size_t b = 0; b < 24; ++b)
         {
             const float to = in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.bands[b]);
-            m.mesas[b] = smooth (m.mesas[b], to, dt, to > m.mesas[b] ? 45.0f : 190.0f);
+            m.bands[b] = smooth (m.bands[b], to, dt, to > m.bands[b] ? 45.0f : 190.0f);
         }
         m.loudest.follow (in, dt);
 
-        // the wheels climb over what lies in the way, each at its own moment; a kick makes it all jump
-        const bool struck = beat > 0.70f && m.wasBeat <= 0.70f;
-        m.wasBeat = beat;
-        if (struck) m.jumpV += 0.55f + 0.9f * in.low;
-        m.jumpV += (-m.jump * 190.0f - m.jumpV * 13.0f) * dt;
-        m.jump = juce::jlimit (-0.05f, 0.11f, m.jump + m.jumpV * dt);
+        // the giants look to where it is loudest, each in its own time; the loudest one looks at us
+        {
+            const float clock = draw::animClock (in.seconds);
+            for (int b = 0; b < 24; ++b)
+            {
+                const float idle = 0.24f * std::sin (clock * (0.21f + 0.23f * hash (b * 5 + 901)) + 6.28f * hash (b * 5 + 902));
+                const float to = in.silent || m.loudest.band == b ? 0.0f : (m.loudest.band < 0 ? 2.0f * idle : juce::jlimit (-1.0f, 1.0f, (float) (m.loudest.band - b) * 0.19f + idle));
+                auto& g = m.gaze[(size_t) b];
+                g = m.met ? smooth (g, to, dt, 150.0f + 260.0f * hash (b * 5 + 903)) : to;
+                // (its picture changes once it has clearly turned: it does not tremble between two)
+                const int was = m.shown[(size_t) b] % mars::looks - mars::looks / 2, now = juce::jlimit (-mars::looks / 2, mars::looks / 2, juce::roundToInt (g / mars::lookStep));
+                const bool turned = ! m.met || std::abs (g / mars::lookStep - (float) was) > 0.62f;
+                m.shown[(size_t) b] = marsGiants[(size_t) b] * mars::looks + mars::looks / 2 + (turned ? now : was);
+            }
+            m.met = true;
+        }
+
+        // the wheels climb over the stones in their way, each at its own moment
         for (int side = 0; side < 2; ++side)
             for (int k = 0; k < 3; ++k)
             {
-                const float x = (float) m.way + (k == 0 ? 0.80f : (k == 1 ? -0.10f : -0.80f)), row = side == 0 ? 11.0f : 77.0f;
-                const float stoneUp = juce::jlimit (0.0f, 1.0f, (rough (x * 9.0f, row) - 0.60f) * 6.0f);
-                m.feet[(size_t) side][(size_t) k] = 0.050f * (rough (x * 3.0f, row + 50.0f) - 0.5f) + 0.085f * stoneUp;
+                const float hub = k == 0 ? 0.80f : (k == 1 ? -0.10f : -0.80f), x = (float) std::fmod (m.way, 4096.0) + hub, row = side == 0 ? 11.0f : 77.0f;
+                float up = 0.0f;
+                const int here = (int) std::floor (x / mars::stretch);
+                for (int i = here - 1; i <= here + 1; ++i)
+                {
+                    const auto stone = mars::bump (side, i);
+                    up = juce::jmax (up, mars::climbed (x - (float) i * mars::stretch - stone.at, stone.high));
+                }
+                m.feet[(size_t) side][(size_t) k] = up + 0.030f * (rough (x * 3.0f, row + 50.0f) - 0.5f);
             }
-        const auto& f = m.feet;
-        const float stand = (f[0][0] + f[0][1] + f[0][2] + f[1][0] + f[1][1] + f[1][2]) / 6.0f;
-        m.lift = smooth (m.lift, stand + m.jump, dt, 45.0f);
-        m.nose = smooth (m.nose, ((f[0][0] + f[1][0]) - (f[0][2] + f[1][2])) * 0.25f, dt, 60.0f);
-        m.lean = smooth (m.lean, ((f[1][0] + f[1][1]) - (f[0][0] + f[0][1])) * 0.22f, dt, 60.0f);
+        // ...and the body rides on its springs above them: the beat pushes it down and it swings back, to one side, then the
+        // other; the more bass there is, the deeper it sits; it leans to the side the sound comes from
+        {
+            const auto& f = m.feet;
+            const bool struck = beat > 0.70f && m.wasBeat <= 0.70f;
+            m.wasBeat = beat;
+            const float bass = in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.low);
+            if (struck)
+            {
+                const float hard = 0.45f + 0.75f * bass, way = (++m.kicks & 1) != 0 ? 1.0f : -1.0f;
+                m.liftV -= 1.15f * hard;
+                m.noseV += way * 0.95f * hard;
+                m.leanV += ((m.kicks & 2) != 0 ? 1.0f : -1.0f) * 0.70f * hard;
+                m.due += 3.0f + 3.0f * bass;                                      // (dust)
+            }
+            float stand = 0.0f, up = 0.0f, over = 0.0f;
+            for (size_t i = 0; i < 2; ++i)
+            {
+                stand += 0.5f * (0.36f * f[i][0] + 0.32f * (f[i][1] + f[i][2]));
+                up += 0.5f * 0.62f * (f[i][0] - 0.5f * (f[i][1] + f[i][2])) / 1.25f;
+                over += (i == 0 ? -1.0f : 1.0f) * 0.35f * (0.4f * f[i][0] + 0.3f * (f[i][1] + f[i][2])) / 1.36f;
+            }
+            stand -= 0.035f * bass * level;
+            up -= 0.045f * juce::jlimit (-1.0f, 1.0f, in.silent ? 0.0f : in.balance * 2.0f);          // (it drives to the right)
+            constexpr float quick = 14.5f, damped = 0.27f;                       // 2.3 swings a second, gone after three
+            const int steps = juce::jlimit (1, 24, (int) std::ceil (dt / 0.006f));
+            const float h = dt / (float) steps;
+            auto swing = [&] (float& at, float& v, float to, float most)
+            {
+                for (int i = 0; i < steps; ++i) { v += ((to - at) * quick * quick - 2.0f * damped * quick * v) * h; at += v * h; }
+                if (std::abs (at) > most) { at = juce::jlimit (-most, most, at); v = 0.0f; }
+            };
+            swing (m.lift, m.liftV, stand, 0.125f);
+            swing (m.nose, m.noseV, up, 0.13f);
+            swing (m.lean, m.leanV, over, 0.10f);
+        }
 
         // the head: mostly it looks at us, now and then around; to the side the sound comes from
         // clipping raises a storm, which lasts as long as it goes on
@@ -5766,7 +5930,7 @@ namespace
         m.turn = smooth (m.turn, juce::jlimit (mars::firstTurn, mars::firstTurn + mars::turnStep * (float) (mars::turns - 1), turn), dt, m.mood == 2 ? 30.0f : 230.0f);
         m.nod = smooth (m.nod, beat * (0.4f + 0.6f * level), dt, beat > m.nod ? 30.0f : 120.0f);
 
-        // the helicopter: over the loudest mesa; asleep on the ground beside the rover when there is nothing to hear
+        // the helicopter: over the loudest giant; asleep on the ground beside the rover when there is nothing to hear
         const auto rest = L.onGround (L.strip ? 3.0f : 1.95f, L.strip ? 1.0f : 1.6f);
         const float size = L.metre * 0.5f;
         Point<float> to = rest;
@@ -5787,7 +5951,7 @@ namespace
         // dust: behind the wheels, more of it the faster it goes and on every kick
         for (auto& p : m.puffs) { p.age += dt; p.x += (p.vx - m.speed * 0.87f) * dt; p.z += m.speed * 0.5f * dt; p.y += p.vy * dt; p.vx *= 1.0f - 1.4f * dt; p.vy *= 1.0f - 1.6f * dt; }
         m.puffs.erase (std::remove_if (m.puffs.begin(), m.puffs.end(), [] (const auto& p) { return p.age > p.life; }), m.puffs.end());
-        m.due += dt * (m.speed * 5.0f + 7.0f * in.low * level) + (struck ? 3.0f + 3.0f * in.low : 0.0f);
+        m.due += dt * (m.speed * 5.0f + 7.0f * in.low * level);
         while (m.due >= 1.0f)
         {
             m.due -= 1.0f;
@@ -5799,9 +5963,9 @@ namespace
     }
 
     /** A picture out of the file, `to` times as large: made when it is first wanted at a size, and kept. */
-    const juce::Image& marsPart (juce::Image& kept, const mars::Shot& s, float to, int col = 0, int row = 0)
+    const juce::Image& marsPart (juce::Image& kept, const mars::Shot& s, float to, int col = 0, int row = 0, float drawnOut = 1.0f, float hazy = 0.0f)
     {
-        if (! kept.isValid()) kept = resized (marsShots(), { s.x + col * s.w, s.y + row * s.h, s.w, s.h }, juce::roundToInt ((float) s.w * to), juce::roundToInt ((float) s.h * to));
+        if (! kept.isValid()) kept = resized (marsShots(), { s.x + col * s.w, s.y + row * s.h, s.w, s.h }, juce::roundToInt ((float) s.w * to), juce::roundToInt ((float) s.h * to * drawnOut), marsHaze, hazy);
         return kept;
     }
 
@@ -5818,23 +5982,23 @@ namespace
         const auto sun = (L.sun - r.getPosition()) * k;
         st.sky = marsSky (w, sky, U, sun, false, t);
         st.skyNight = {};                                              // (made when it gets dark)
-        const auto& all = marsShots();
         auto part = [&] (const mars::Shot& s, float to) { juce::Image p; return marsPart (p, s, to); };
         const float rover = L.metre * k / mars::perMetre;
         m.body = part (mars::body, rover);
+        {
+            const juce::Image::BitmapData px (m.body, juce::Image::BitmapData::readOnly);
+            m.bodyFrom.assign ((size_t) px.height, { px.width, -1 });
+            for (int y = 0; y < px.height; ++y)
+                for (int x = 0; x < px.width; ++x)
+                    if (reinterpret_cast<const juce::PixelARGB*> (px.getPixelPointer (x, y))->getAlpha() > 0) { auto& q = m.bodyFrom[(size_t) y]; q[0] = juce::jmin (q[0], x); q[1] = x; }
+        }
         m.shadow = part (mars::shadow, L.metre * k / mars::shadowMetre);
         m.asleep = {};
         m.heads.assign ((size_t) (mars::moods * mars::turns), {}); m.wheels.assign ((size_t) mars::wheelSteps, {}); m.wheelsFar = m.wheels; m.rocks.assign ((size_t) (mars::stones * 7), {});
-        m.mesaPics.clear();
+        m.giants.assign ((size_t) (mars::giants * mars::looks), {}); m.necks.assign ((size_t) (mars::pieces * mars::neckKinds), {});
         m.drone_ = part (mars::drone, L.metre * k * 0.62f / mars::perMetre);
-        // mesas: as wide as their step wants, as high as they may get; every other one stands a little further away
-        const float wide = L.step * k / mars::mesaStep, high = juce::jmax (wide, ((L.rise + 6.0f) * k) / 585.0f), across = juce::jmax (wide, juce::jmin (high / 1.5f, wide * 1.5f));
-        const int rows = juce::jlimit (1, mars::mesa.h, (int) std::ceil ((L.rise + 6.0f) * k / high + (float) mars::perMetre * 0.0f + mars::mesa.top * mars::mesaStep));
-        m.mesaUp = high;
-        for (int i = 0; i < mars::mesas; ++i)
-            m.mesaPics.push_back (resized (all, { mars::mesa.x + i * mars::mesa.w, mars::mesa.y, mars::mesa.w, rows }, juce::roundToInt ((float) mars::mesa.w * across), juce::roundToInt ((float) rows * high), marsHaze, i % 2 == 0 ? 0.12f : 0.26f));
-        // dust that hangs over the foot of the mesas
-        const int deep = juce::jmax (2, juce::roundToInt (L.rise * k * 0.42f));
+        // dust that hangs over the horizon
+        const int deep = juce::jmax (2, juce::roundToInt (L.rise * k * 0.30f));
         m.mist = juce::Image (juce::Image::ARGB, w, deep, true, juce::SoftwareImageType());
         {
             const juce::Image::BitmapData d (m.mist, juce::Image::BitmapData::writeOnly);
@@ -5850,8 +6014,8 @@ namespace
     }
 
     /** The stones that lie about, the furthest first (metres from the rover): always the same ones, that come round again far off
-        to the side; none in its way. */
-    struct MarsStone { float x, z, size; int pic; };
+        to the side; and those in its way. */
+    struct MarsStone { float x, z, size; int pic; bool climbed = false; };       // (climbed: it lies where the wheels go)
     std::vector<MarsStone> marsStones (Rectangle<float> r, const MarsLook& L, const State& st)
     {
         std::vector<MarsStone> lying;
@@ -5866,6 +6030,15 @@ namespace
             if (std::abs (beside) < 1.25f && along > -9.0f) continue;                  // (in its way)
             lying.push_back ({ x, z, (0.22f + 0.75f * std::pow (hash (i * 3 + 503), 3.0f)) * (z < -1.0f ? 0.6f : 1.0f), i % mars::stones });
         }
+        // ...and those the wheels climb over
+        const float way = (float) std::fmod (st.mars.way, 4096.0);
+        for (int side = 0; side < 2; ++side)
+            for (int i = (int) std::floor ((way - 9.0f) / mars::stretch); (float) i * mars::stretch < way + 6.0f; ++i)
+                if (const auto stone = mars::bump (side, i); stone.high > 0.0f)
+                {
+                    const float ahead = (float) i * mars::stretch + stone.at - way, beside = side == 0 ? -0.68f : 0.68f;
+                    lying.push_back ({ c * ahead + s * beside, c * beside - s * ahead, stone.high / mars::stoneTop, ((i % mars::stones) + mars::stones) % mars::stones, true });
+                }
         std::sort (lying.begin(), lying.end(), [] (const auto& a, const auto& b) { return a.z > b.z; });
         return lying;
     }
@@ -5888,22 +6061,44 @@ namespace
         const float beat = in.silent ? 0.0f : in.beat;
         const auto alt = t[Role::beamAlt];
 
-        // the frequencies along the foot of the mesas (none where the rover would hide a part of it)
+        // the frequencies along the horizon (none where the rover would hide a part of it)
         const auto ink = Colour (0xfffff0de), plate = Colour (0xff2a130b).withAlpha (0.62f);
         const auto font = mono (juce::jlimit (9.0f, 13.0f, r.getHeight() * (L.strip ? 0.075f : 0.026f)), true);
         auto marks = [&]
         {
-            const float rowY = L.horizon + font.getHeight() * 0.35f;
-            if (bg || L.small || L.step * 5.0f < textWidth (font, "2.5k") + 6.0f || r.getBottom() - rowY < font.getHeight() * 1.6f) return;
-            const auto hull = Rectangle<float> (L.at (-1.25f, 1.45f, 0.0f), L.at (1.25f, 0.0f, 0.0f)), mast = Rectangle<float> (L.metre * 0.48f, L.metre * 1.4f).withCentre (L.at (0.57f, 1.60f, -0.06f)), dish = Rectangle<float> (L.metre * 0.36f, L.metre * 0.62f).withCentre (L.at (-0.53f, 1.58f, 0.1f));
-            for (const auto& mark : Bands::marks)
+            const float rowY = L.horizon + font.getHeight() * 0.35f, high = font.getHeight();
+            if (bg || L.small || r.getBottom() - rowY < high * 1.6f) return;
+            // (setting a line of text took as long as the whole row of giants: they are drawn once for a size, and then only laid down)
+            const float fine = st.target != nullptr ? std::abs (st.targetXf.mat00) : 0.0f;
+            if (! juce::exactlyEqual (m.figuresFor, high) || ! juce::exactlyEqual (m.figuresScale, fine))
             {
+                m.figuresFor = high; m.figuresScale = fine;
+                for (size_t i = 0; i < m.figures.size(); ++i)
+                {
+                    const auto* text = Bands::marks[i].text;
+                    const float w = m.figureWide[i] = textWidth (font, text) + 2.0f;
+                    m.figures[i] = {};
+                    if (fine <= 0.0f) continue;
+                    m.figures[i] = juce::Image (juce::Image::ARGB, (int) std::ceil ((w + 6.0f) * fine), (int) std::ceil ((high + 2.0f) * fine), true, juce::SoftwareImageType());
+                    Canvas canvas (m.figures[i]);
+                    canvas.g.addTransform (juce::AffineTransform::scale (fine));
+                    sceneText (canvas.g, { text }, { 3.0f, 1.0f, w, high }, font, ink.withAlpha (0.92f), juce::Justification::centred, plate);
+                }
+            }
+            if (L.step * 5.0f < m.figureWide[3] + 4.0f) return;
+            const auto hull = Rectangle<float> (L.at (-1.25f, 1.45f, 0.0f), L.at (1.25f, 0.0f, 0.0f)), mast = Rectangle<float> (L.metre * 0.48f, L.metre * 1.4f).withCentre (L.at (0.57f, 1.60f, -0.06f)), dish = Rectangle<float> (L.metre * 0.36f, L.metre * 0.62f).withCentre (L.at (-0.53f, 1.58f, 0.1f));
+            for (size_t i = 0; i < m.figures.size(); ++i)
+            {
+                const auto& mark = Bands::marks[i];
                 const float x = L.left + L.step * Bands::place (mark.hz);
-                auto box = Rectangle<float> (textWidth (font, mark.text) + 2.0f, font.getHeight()).withCentre ({ x, rowY + font.getHeight() * 0.5f });
+                auto box = Rectangle<float> (m.figureWide[i], high).withCentre ({ x, rowY + high * 0.5f });
                 box.setX (juce::jlimit (r.getX() + 5.0f, r.getRight() - box.getWidth() - 5.0f, box.getX()));
                 const auto room = box.expanded (3.0f, 1.0f);
                 if (hull.intersects (room) || mast.intersects (room) || dish.intersects (room)) continue;
-                sceneText (g, { mark.text }, box, font, ink.withAlpha (0.92f), juce::Justification::centred, plate);
+                if (! m.figures[i].isValid()) { sceneText (g, { mark.text }, box, font, ink.withAlpha (0.92f), juce::Justification::centred, plate); continue; }
+                const auto at = room.getPosition().transformedBy (st.targetXf).roundToInt();
+                if (directTarget (st)) blendARGB (*st.target, m.figures[i], at);
+                else { g.setOpacity (1.0f); g.drawImageTransformed (m.figures[i], juce::AffineTransform::translation (at.toFloat()).followedBy (st.targetXf.inverted())); }
             }
         };
 
@@ -5922,17 +6117,26 @@ namespace
             // the sun burns brighter the louder it is
             if (day > 0.05f) softGlow (g, st, L.sun, L.unit * (0.12f + 0.20f * m.light + 0.05f * beat), alt.interpolatedWith (juce::Colours::white, 0.72f).withAlpha (day * (0.16f + 0.42f * m.light)));
 
-            // the mesas: how loud each band is.  The further ones first
-            for (int pass = 1; pass >= 0; --pass)
-                for (int b = pass; b < 24; b += 2)
-                {
-                    const auto& pic = m.mesaPics[(size_t) (b % mars::mesas)];
-                    const float up = L.rise * m.mesas[(size_t) b];
-                    if (up < 0.6f) continue;
-                    const float cap = mars::mesa.top * mars::mesaStep * m.mesaUp;           // (rows of the picture above its flat top)
-                    const int rows = juce::roundToInt (up * scale + cap);
-                    stamp (g, st, pic, { L.left + L.step * ((float) b + 0.5f) - (float) pic.getWidth() * 0.5f / scale, L.horizon - up - cap / scale }, scale, 1.0f - 0.9f * night, 0, juce::jmin (pic.getHeight(), rows));
-                }
+            // the giants: each skull as high as its band is loud.  The further ones first
+            {
+                const float to = L.step * scale / mars::giantStep, piece = L.rise / (float) mars::pieces, drawnOut = juce::jmax (1.0f, piece / L.step / 4.7f), lit = 1.0f - 0.9f * night;
+                for (int pass = 1; pass >= 0; --pass)
+                    for (int b = pass; b < 24; b += 2)
+                    {
+                        const int cell = m.shown[(size_t) b], which = cell / mars::looks, kind = which % mars::neckKinds;
+                        const float up = L.rise * m.bands[(size_t) b], x = L.left + L.step * ((float) b + 0.5f), neck = up - mars::chin[(size_t) which] * L.step, hazy = pass == 0 ? 0.08f : 0.20f;
+                        // the neck, from the chin down: each piece as far out of the one below as it goes
+                        for (int n = mars::pieces - 1; n >= 0; --n)
+                        {
+                            const float from = piece * (float) n, top = juce::jmin (neck, from + piece);
+                            if (top <= from) continue;
+                            const auto& pic = marsPart (m.necks[(size_t) (n + mars::pieces * kind)], mars::neck, to, n + mars::pieces * kind, 0, drawnOut, hazy);
+                            stamp (g, st, pic, { x + mars::neck.left * L.step, L.horizon - top }, scale, lit, 0, juce::jmin (pic.getHeight(), juce::roundToInt ((top - from) * scale) + 1));
+                        }
+                        const auto& head = marsPart (m.giants[(size_t) cell], mars::giant, to, cell % mars::looksInRow, cell / mars::looksInRow, 1.0f, hazy);
+                        stamp (g, st, head, { x + mars::giant.left * L.step, L.horizon - up - mars::giant.top * L.step }, scale, lit, 0, juce::jmin (head.getHeight(), juce::roundToInt ((up + mars::giant.top * L.step) * scale)));
+                    }
+            }
             if (night < 0.98f)
             {
                 const auto at = Rectangle<float> (r.getX(), L.horizon - (float) m.mist.getHeight() / scale + 1.0f, r.getWidth(), (float) m.mist.getHeight() / scale);
@@ -5983,7 +6187,7 @@ namespace
             {
                 for (const auto& q : lying)
                 {
-                    if ((q.z < -0.9f) != front) continue;
+                    if ((q.z < -0.9f && ! q.climbed) != front) continue;
                     const float seenAs = q.size / 0.42f * mars::eyeAway / (mars::eyeAway + q.z);
                     const int size = juce::jlimit (0, 6, juce::roundToInt (std::log (juce::jmax (0.05f, seenAs) / 0.30f) / std::log (1.33f)));
                     const float to = L.metre * 0.30f * std::pow (1.33f, (float) size);                 // (seven sizes, each a third larger than the one before)
@@ -6000,105 +6204,143 @@ namespace
                 const Point<float> origin (L.roverX, L.ground);
                 auto put = [&] (const juce::Image& pic, const mars::Shot& s, Point<float> at) { stamp (g, st, pic, at + Point<float> (s.left, -s.top) * L.metre, scale, lightOn); };
                 put (m.shadow, mars::shadow, origin);
-                const float up = m.lift;
                 const auto steel = Colour (0xff6b5b51).interpolatedWith (Colour (0xff14121c), night * 0.85f), shine = Colour (0xffc9ad97).interpolatedWith (Colour (0xff3a3a4a), night * 0.85f);
                 const auto joint_ = Colour (0xffdd6a2a).interpolatedWith (Colour (0xff2c1a18), night * 0.85f);
+                // the body is one picture, which swings about its middle; what is fixed to it swings along
+                const auto middle = L.at (0.0f, 0.8f, 0.0f), swung = middle.translated (0.0f, -m.lift * L.metre);
+                const float angle = -m.nose * std::cos (mars::heading), ca = std::cos (angle), sa = std::sin (angle);
+                auto onBody = [&] (float x, float y, float z) { const auto p = L.at (x, y, z) - middle; return swung + Point<float> (ca * p.x - sa * p.y, sa * p.x + ca * p.y); };
                 auto side = [&] (int which)
                 {
-                    const float z = which == 0 ? -1.0f : 1.0f;
-                    const auto& f = m.feet[(size_t) which];
-                    auto& pics = which == 0 ? m.wheels : m.wheelsFar;
-                    const float bend = 0.565f * z;
-                    const Point<float> hubs[] = { L.at (0.80f, 0.275f + f[0], bend), L.at (-0.10f, 0.275f + f[1], bend), L.at (-0.80f, 0.275f + f[2], bend) };
-                    const auto pivot = L.at (0.12f, 0.86f + up, 0.515f * z), joint = L.at (-0.45f, 0.66f + 0.5f * (f[1] + f[2]), 0.545f * z), knee = L.at (0.74f, 0.70f + f[0], 0.535f * z);
-                    const float w = L.metre * 0.064f;
+                    const float z = which == 0 ? -1.0f : 1.0f, w = L.metre * 0.064f;
+                    // (seen from the side its leaning does not show)
+                    const auto l = mars::legs (m.feet[(size_t) which], m.lift, m.nose, 0.0f, z);
+                    auto see = [&] (Point<float> p, float away) { return L.at (p.x, p.y, away * z); };
+                    const auto pivot = see (l.pivot, 0.515f), joint = see (l.joint, 0.545f), knee = see (l.knee, 0.535f), front = see (l.front, 0.565f), mid = see (l.middle, 0.565f), back = see (l.back, 0.565f);
+                    auto spring = [&] (Point<float> a, Point<float> b)
+                    {
+                        const auto d = b - a;
+                        const float len = juce::jmax (1.0f, d.getDistanceFromOrigin()), R = L.metre * 0.050f, thick = juce::jmax (0.8f, L.metre * 0.027f);
+                        const auto u = d / len, n = Point<float> (-u.y, u.x) * R;
+                        g.setColour (steel.darker (0.6f));                g.drawLine ({ a, b }, juce::jmax (1.0f, L.metre * 0.030f));
+                        g.setColour (shine.brighter (0.25f));             g.drawLine ({ a, a + d * 0.60f }, juce::jmax (1.0f, L.metre * 0.045f));
+                        std::vector<juce::Line<float>> behind, before;
+                        for (int i = 0; i < 5; ++i)
+                        {
+                            auto coil = [&] (float t, float s_) { return a + d * (0.10f + 0.80f * t / 5.0f) + n * s_; };
+                            before.push_back ({ coil ((float) i, -1.0f), coil ((float) i + 0.5f, 1.0f) });
+                            behind.push_back ({ coil ((float) i + 0.5f, 1.0f), coil ((float) i + 1.0f, -1.0f) });
+                        }
+                        g.setColour (joint_.darker (0.9f));               fillSegments (g, behind, thick);
+                        g.setColour (joint_.brighter (0.10f));            fillSegments (g, before, thick);
+                        g.setColour (steel.darker (0.2f));                fillSegments (g, { { a + d * 0.08f - n * 1.25f, a + d * 0.08f + n * 1.25f }, { a + d * 0.92f - n * 1.25f, a + d * 0.92f + n * 1.25f } }, thick);
+                    };
                     auto beams = [&]
                     {
-                        Path legs;
-                        legs.startNewSubPath (hubs[0]); legs.lineTo (knee); legs.lineTo (pivot); legs.lineTo (joint);
-                        legs.startNewSubPath (hubs[1]); legs.lineTo (joint); legs.lineTo (hubs[2]);
+                        if (which == 0) for (size_t i = 0; i < 2; ++i) spring (onBody (i == 0 ? 0.42f : -0.285f, 0.985f, -0.53f), see (l.springFoot[i], 0.53f));
+                        Path legs_;
+                        legs_.startNewSubPath (front); legs_.lineTo (knee); legs_.lineTo (pivot); legs_.lineTo (joint);
+                        legs_.startNewSubPath (mid); legs_.lineTo (joint); legs_.lineTo (back);
                         g.setColour (steel.darker (which == 0 ? 0.35f : 0.9f));
-                        g.strokePath (legs, juce::PathStrokeType (w, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                        g.strokePath (legs_, juce::PathStrokeType (w, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                         g.setColour (which == 0 ? steel.brighter (0.15f) : steel.darker (0.5f));
-                        g.strokePath (legs, juce::PathStrokeType (w * 0.62f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded), juce::AffineTransform::translation (-w * 0.10f, -w * 0.12f));
+                        g.strokePath (legs_, juce::PathStrokeType (w * 0.62f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded), juce::AffineTransform::translation (-w * 0.10f, -w * 0.12f));
                         if (which == 0)
                         {
                             g.setColour (shine.withAlpha (0.75f));
-                            g.strokePath (legs, juce::PathStrokeType (juce::jmax (0.7f, w * 0.16f)), juce::AffineTransform::translation (-w * 0.16f, -w * 0.28f));
-                            for (auto [p, R] : { std::pair (pivot, 0.078f), std::pair (joint, 0.052f) })
+                            g.strokePath (legs_, juce::PathStrokeType (juce::jmax (0.7f, w * 0.16f)), juce::AffineTransform::translation (-w * 0.16f, -w * 0.28f));
+                            struct Pin { Point<float> at; float R; Colour colour; };
+                            for (const auto& pin : { Pin { pivot, 0.078f, joint_ }, Pin { joint, 0.052f, joint_ }, Pin { knee, 0.046f, shine } })
                             {
-                                g.setColour (joint_.darker (0.5f)); g.fillEllipse (Rectangle<float> (R * 2.0f * L.metre, R * 2.0f * L.metre).withCentre (p));
-                                g.setColour (joint_);               g.fillEllipse (Rectangle<float> (R * 1.7f * L.metre, R * 1.7f * L.metre).withCentre (p.translated (-L.metre * 0.008f, -L.metre * 0.010f)));
+                                g.setColour (pin.colour.darker (0.5f)); g.fillEllipse (Rectangle<float> (pin.R * 2.0f * L.metre, pin.R * 2.0f * L.metre).withCentre (pin.at));
+                                g.setColour (pin.colour);               g.fillEllipse (Rectangle<float> (pin.R * 1.7f * L.metre, pin.R * 1.7f * L.metre).withCentre (pin.at.translated (-L.metre * 0.008f, -L.metre * 0.010f)));
                             }
                         }
                     };
                     auto roll = [&]
                     {
-                        const double turned_ = m.way / 0.275 / ((double) pi * 2.0 / 5.0);          // in fifths of a turn
+                        auto& pics = which == 0 ? m.wheels : m.wheelsFar;
+                        const double turned_ = m.way / (double) mars::wheelR / ((double) pi * 2.0 / 5.0);          // in fifths of a turn
                         const int step = (int) ((turned_ - std::floor (turned_)) * mars::wheelSteps) % mars::wheelSteps;
                         const auto& pic = marsPart (pics[(size_t) step], mars::wheel, L.metre * scale / mars::perMetre * (which == 0 ? 1.06f : 0.93f), step);
-                        for (int i = 0; i < 3; ++i)
-                        {
-                            const auto hub = L.at (i == 0 ? 0.80f : (i == 1 ? -0.10f : -0.80f), 0.275f + f[(size_t) i], 0.68f * z);
-                            const float s = which == 0 ? 1.06f : 0.93f;
-                            stamp (g, st, pic, hub + Point<float> (mars::wheel.left, -mars::wheel.top) * (L.metre * s), scale, lightOn * (which == 0 ? 1.0f : 0.80f));
-                        }
+                        for (const auto& hub : { l.front, l.middle, l.back })
+                            stampTurned (g, st, pic, Point<float> ((float) pic.getWidth(), (float) pic.getHeight()) * 0.5f, L.at (hub.x, hub.y, 0.68f * z), 0.0f, scale, lightOn * (which == 0 ? 1.0f : 0.80f));
                     };
                     if (which == 0) { beams(); roll(); } else { roll(); beams(); }
                 };
-                side (1);
-                const Point<float> raised (0.0f, -up * L.metre);
-                put (m.body, mars::body, origin + raised);
+                auto fixed = [&] (const juce::Image& pic, const mars::Shot& s, Point<float> about, Point<float> to, const std::vector<std::array<int, 2>>* spans = nullptr) { stampTurned (g, st, pic, Point<float> (about.x - s.left, s.top - about.y) * (L.metre * scale), to, angle, scale, lightOn, spans); };
+                // dust behind the wheels: behind them while it is among them, before everything once it lies behind the last one
+                auto dust = [&] (bool before)
                 {
-                    // a pennant in the wind
-                    const auto mast = L.at (-0.752f, 2.08f + up, 0.36f);
+                    const float c = std::cos (mars::heading), s = std::sin (mars::heading);
+                    for (const auto& p : m.puffs)
+                    {
+                        const float age = p.age / p.life, size = p.size * (0.7f + 1.9f * age), near_ = mars::eyeAway / juce::jmax (2.0f, mars::eyeAway + p.z);
+                        const float past = juce::jlimit (-1.0f, 1.0f, (-1.10f - (c * p.x - s * p.z)) / 0.25f), part = (before ? past : -past) * (1.0f - age) * juce::jmin (1.0f, age * 8.0f);       // (a moment thinner as it comes out from behind them)
+                        if (part > 0.05f) softGlow (g, st, L.onGround (p.x, p.z).translated (0.0f, -(p.y + size * 0.35f) * L.metre * near_), size * L.metre * near_, sand.brighter (0.12f).withAlpha (0.44f * part * lightOn));
+                    }
+                };
+                dust (false);
+                side (1);
+                fixed (m.body, mars::body, mars::seen (0.0f, 0.8f, 0.0f), swung, &m.bodyFrom);
+                {
+                    // a pennant in the wind; the side of it that turns away is darker
+                    const auto mast = onBody (-0.752f, 2.08f, 0.36f);
                     const float clock = draw::animClock (in.seconds), wind = 0.35f + 0.65f * juce::jmin (1.0f, m.light + storm);
-                    Path flag;
+                    auto at = [&] (float q, float half) { return mast + Point<float> (0.44f * q * (0.75f + 0.25f * wind), half + 0.12f * q * (1.0f - wind) + 0.045f * q * std::sin (q * 6.0f - clock * (4.0f + 7.0f * wind))) * L.metre; };
+                    Path flag, fold;
                     for (int way = 0; way < 2; ++way)
                         for (int i = 0; i <= 8; ++i)
                         {
-                            const float q = (float) (way == 0 ? i : 8 - i) / 8.0f, half = 0.085f * (1.0f - q) * (way == 0 ? -1.0f : 1.0f);
-                            const auto p = mast + Point<float> (0.44f * q * (0.75f + 0.25f * wind), half + 0.12f * q * (1.0f - wind) + 0.045f * q * std::sin (q * 6.0f - clock * (4.0f + 7.0f * wind))) * L.metre;
-                            if (way == 0 && i == 0) flag.startNewSubPath (p); else flag.lineTo (p);
+                            const float q = (float) (way == 0 ? i : 8 - i) / 8.0f, half = 0.085f * (1.0f - q);
+                            const auto p = at (q, way == 0 ? -half : half), n = at (q, way == 0 ? half * 0.15f : half);
+                            if (way == 0 && i == 0) { flag.startNewSubPath (p); fold.startNewSubPath (n); } else { flag.lineTo (p); fold.lineTo (n); }
                         }
-                    flag.closeSubPath();
-                    g.setColour (joint_);
-                    g.fillPath (flag);
+                    flag.closeSubPath(); fold.closeSubPath();
+                    g.setColour (joint_);                  g.fillPath (flag);
+                    g.setColour (joint_.darker (0.35f));   g.fillPath (fold);
                 }
                 side (0);
                 // the head; asleep when there is nothing to hear
-                const auto neck = L.at (mars::neckX, mars::neckY, mars::neckZ) + raised + Point<float> (0.0f, m.nod * L.metre * 0.050f);
+                const auto neck = onBody (mars::neckX, mars::neckY, mars::neckZ) + Point<float> (0.0f, m.nod * L.metre * 0.050f);
                 const bool sleeps = night > 0.72f;
                 const int turn = juce::jlimit (0, mars::turns - 1, juce::roundToInt ((m.turn - mars::firstTurn) / mars::turnStep));
                 const float headTo = L.metre * scale / mars::headMetre;
-                put (sleeps ? marsPart (m.asleep, mars::asleep, headTo) : marsPart (m.heads[(size_t) (m.mood * mars::turns + turn)], mars::head, headTo, turn, m.mood), sleeps ? mars::asleep : mars::head, neck);
+                fixed (sleeps ? marsPart (m.asleep, mars::asleep, headTo) : marsPart (m.heads[(size_t) (m.mood * mars::turns + turn)], mars::head, headTo, turn, m.mood), sleeps ? mars::asleep : mars::head, {}, neck);
                 // its lamps come on in the dusk; asleep, only a small red one tells that it is well
                 const float lamps = juce::jlimit (0.0f, 1.0f, night * 2.2f) * (sleeps ? 0.0f : 1.0f);
-                if (lamps > 0.02f) for (const float z : { -0.34f, 0.34f }) softGlow (g, st, L.at (0.80f, 1.02f + up, z), L.metre * 0.34f, Colour (0xffffe0ad).withAlpha (0.65f * lamps));
+                if (lamps > 0.02f) for (const float z : { -0.34f, 0.34f }) softGlow (g, st, onBody (0.80f, 1.02f, z), L.metre * 0.34f, Colour (0xffffe0ad).withAlpha (0.65f * lamps));
                 if (sleeps)
                 {
                     const float blink = juce::jmax (0.0f, std::sin (draw::animClock (in.seconds) * 2.1f));
-                    const auto led = L.at (0.53f, 1.62f + up, -0.11f);
-                    softGlow (g, st, led, L.metre * 0.22f, t[Role::accent].withAlpha (0.75f * blink));
+                    softGlow (g, st, onBody (0.53f, 1.62f, -0.11f), L.metre * 0.22f, t[Role::accent].withAlpha (0.75f * blink));
                 }
-                // dust behind the wheels
-                for (const auto& p : m.puffs)
-                {
-                    const float age = p.age / p.life, size = p.size * (0.7f + 1.9f * age), near_ = mars::eyeAway / juce::jmax (2.0f, mars::eyeAway + p.z);
-                    softGlow (g, st, L.onGround (p.x, p.z).translated (0.0f, -(p.y + size * 0.35f) * L.metre * near_), size * L.metre * near_, sand.brighter (0.12f).withAlpha (0.46f * (1.0f - age) * juce::jmin (1.0f, age * 8.0f) * lightOn));
-                }
+                dust (true);
             }
             stones (true);
         }
 
-        // the helicopter over the loudest mesa, and what it found there
+        // asleep under the sand, only their aerials show, each with a lamp that blinks in its own time
+        if (night > 0.35f && L.step > 6.0f)
+            for (int b = 0; b < 24; ++b)
+            {
+                const int cell = m.shown[(size_t) b];
+                const auto foot = mars::lamp[(size_t) (cell / mars::looks)];
+                const float a = mars::lookStep * (float) (cell % mars::looks - mars::looks / 2), blink = std::pow (juce::jmax (0.0f, std::sin (draw::animClock (in.seconds) * (0.9f + 0.7f * hash (b * 9 + 77)) + 6.28f * hash (b * 9 + 78))), 5.0f);
+                const Point<float> tip (L.left + L.step * ((float) b + 0.5f + std::cos (a) * foot.x - std::sin (a) * foot.y), L.horizon - L.rise * m.bands[(size_t) b] - mars::lampUp * L.step);
+                const float shows = juce::jlimit (0.0f, 1.0f, (night - 0.35f) * 2.0f), R = juce::jmax (1.6f, L.step * 0.075f);
+                softGlow (g, st, tip, R * (2.0f + 3.0f * blink), Colour (0xffff4a30).withAlpha (shows * (0.10f + 0.45f * blink)));
+                softGlow (g, st, tip, R, Colour (0xffff8a6a).withAlpha (shows * (0.35f + 0.65f * blink)));
+            }
+
+        // the helicopter over the loudest giant, and what it found there
         if (characters || ! bg)
         {
             const auto d = m.drone;
             const float size = L.metre * 0.62f, lightOn = 1.0f - 0.80f * night;
             if (m.loudest.band >= 0 && ! in.silent)
             {
-                const float top = L.horizon - L.rise * m.mesas[(size_t) m.loudest.band], x = L.left + L.step * ((float) m.loudest.band + 0.5f), from = d.y + size * 0.12f;
+                const float top = L.horizon - L.rise * m.bands[(size_t) m.loudest.band], x = L.left + L.step * ((float) m.loudest.band + 0.5f), from = d.y + size * 0.12f;
                 if (top > from + 2.0f)
                 {
                     Path ray;
@@ -6132,12 +6374,12 @@ namespace
             const float clock = draw::animClock (in.seconds);
             for (int i = 0; i < many; ++i)
             {
-                const float pace = 0.55f + 1.1f * hash (i * 11 + 5) + 1.2f * storm, y = r.getY() + r.getHeight() * (0.30f + 0.70f * hash (i * 11 + 7)), at = clock * pace * 0.55f + hash (i * 11 + 9), way = at - std::floor (at);
+                const float pace = 0.55f + 1.1f * hash (i * 11 + 5) + 1.2f * storm, y = L.horizon + (r.getBottom() - L.horizon) * (0.06f + 0.92f * hash (i * 11 + 7)), at = clock * pace * 0.55f + hash (i * 11 + 9), way = at - std::floor (at);
                 const float x = r.getX() + r.getWidth() * (way * 1.2f - 0.1f), len = L.metre * (0.12f + 0.30f * hash (i * 11 + 13)) * pace;
                 const float dip = std::sin (at * 9.0f + (float) i) * r.getHeight() * 0.012f;
                 blown.push_back ({ { x, y + dip }, { x + len, y + dip - len * 0.05f } });
             }
-            g.setColour (Colour (0xffffe3c4).withAlpha (juce::jlimit (0.0f, 0.62f, 0.12f + 0.45f * grains + 0.25f * storm)));
+            g.setColour (Colour (0xfff0c49a).withAlpha (juce::jlimit (0.0f, 0.55f, 0.10f + 0.32f * grains + 0.25f * storm)));
             fillSegments (g, blown, juce::jmax (0.8f, L.metre * 0.011f));
         }
         // clipping: a wall of dust goes over it all
@@ -6161,8 +6403,12 @@ namespace
         {
             const auto text = shortHertz (m.loudest.hz);
             const float w = textWidth (font, text) + 4.0f, off = L.metre * 0.44f;
-            const bool right = m.drone.x + off + w < r.getRight() - 6.0f;
-            auto box = Rectangle<float> (right ? m.drone.x + off : m.drone.x - off - w, m.drone.y - font.getHeight() * 0.7f, w, font.getHeight());
+            auto beside = [&] (bool right) { return Rectangle<float> (right ? m.drone.x + off : m.drone.x - off - w, m.drone.y - font.getHeight() * 0.7f, w, font.getHeight()); };
+            // to the right of it, unless that is outside, or before the sun and there is room to the left
+            const float glare = L.unit * 0.07f;
+            const bool before = beside (true).expanded (2.0f).intersects (Rectangle<float> (glare * 2.0f, glare * 2.0f).withCentre (L.sun));
+            const bool right = beside (true).getRight() < r.getRight() - 6.0f && ! (before && beside (false).getX() > r.getX() + 6.0f);
+            auto box = beside (right);
             box.setY (juce::jlimit (r.getY() + 4.0f, r.getBottom() - box.getHeight() - 4.0f, box.getY()));
             sceneText (g, { text }, box, font, alt.interpolatedWith (juce::Colours::white, 0.55f), juce::Justification::centred, plate);
         }
@@ -6628,9 +6874,6 @@ namespace
     constexpr float tunnelLength = 3120.0f;
     void paintTunnel (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
-        g.setColour (t[Role::screen].darker (0.5f));
-        g.fillRect (r);
-        const auto c = r.getCentre().translated (std::sin (draw::animClock (in.seconds) * 0.5f) * r.getWidth() * 0.05f, std::cos (draw::animClock (in.seconds) * 0.4f) * r.getHeight() * 0.05f);
         // (after a quarter of an hour it begins again where it began: every figure of it fits into this length)
         st.tunnelZ = std::fmod (st.tunnelZ + st.dt * (0.6f + 2.5f * in.level + 2.0f * in.beat), tunnelLength);
         st.spin = std::fmod (st.spin + st.dt * (0.15f + 0.5f * in.mid), 2.0f * pi);
@@ -6640,6 +6883,9 @@ namespace
         st.wave.x += st.dt * 24.0f;
         st.wave.y *= std::exp (-st.dt * 1.6f);
         if (! bg && st.world.isValid()) { showWorld (g, r, st); return; }
+        g.setColour (t[Role::screen].darker (0.5f));
+        g.fillRect (r);
+        const auto c = r.getCentre().translated (std::sin (draw::animClock (in.seconds) * 0.5f) * r.getWidth() * 0.05f, std::cos (draw::animClock (in.seconds) * 0.4f) * r.getHeight() * 0.05f);
         const Colour cols[] = { t[Role::beam], t[Role::beamAlt], t[Role::accent] };
         const int rings = 22;
         const float R = std::hypot (r.getWidth(), r.getHeight()) * 0.6f;
@@ -11002,7 +11248,7 @@ namespace
         f.exposure = 0.78f;
         const auto& m = st.mars;
         f.numbers[1][3] = 1000.0f + (float) std::fmod ((double) f.seconds * 9.0, (double) pi * 2.0);          // the pennant
-        for (size_t b = 0; b < 24; ++b) f.numbers[40 + b / 4][b % 4] = m.mesas[b];              // (as the mesas stand: eased)
+        for (size_t b = 0; b < 24; ++b) { f.numbers[40 + b / 4][b % 4] = m.bands[b]; f.numbers[49 + b / 4][b % 4] = (float) m.shown[b]; }        // (as the giants stand: eased)
         const float U = L.unit / H, day = 1.0f - m.night, beat = in.silent ? 0.0f : in.beat;
         auto come = [] (double v) { v = std::fmod (v, 80.0); return (float) (v < 0.0 ? v + 80.0 : v); };
         f.set (3, f.seconds, (float) std::fmod (m.way * 0.16, 64.0));
@@ -11010,17 +11256,23 @@ namespace
         const bool sleeps = m.night > 0.72f;
         f.set (9, sleeps ? 0.70f : m.turn, sleeps ? -0.42f : -0.35f * m.nod, sleeps ? 1.30f : (m.mood == 0 ? 0.12f : (m.mood == 1 ? -0.40f : 0.62f)), 1.2f * juce::jlimit (0.0f, 1.0f, m.night * 2.2f) * (sleeps ? 0.0f : 1.0f));
         f.set (10, m.lift, m.nose, m.lean, (float) std::fmod (m.way / 0.275, (double) pi * 2.0));
-        f.set (11, m.feet[0][0], m.feet[0][1], m.feet[0][2], (sleeps ? 0.0f : 1.0f) * (0.3f + 0.7f * beat));
-        f.set (12, m.feet[1][0], m.feet[1][1], m.feet[1][2], 0.0f);
-        // the mesas' pictures: how many of their points for the height of this one (as marsMake sizes them)
-        const float wide = L.step / mars::mesaStep, high = juce::jmax (wide, (L.rise + 6.0f) / 585.0f), across = juce::jmax (wide, juce::jmin (high / 1.5f, wide * 1.5f));
-        f.set (13, (L.left - r.getX()) / H, L.step / H, L.rise / H, H / across);
+        f.set (11, 0.0f, (sleeps ? 0.0f : 1.0f) * (0.3f + 0.7f * beat));
+        for (int side = 0; side < 2; ++side)
+        {
+            const auto l = mars::legs (m.feet[(size_t) side], m.lift, m.nose, m.lean, side == 0 ? -1.0f : 1.0f);
+            auto set = [&] (int i, Point<float> a, Point<float> b) { f.set (55 + side * 4 + i, a.x, a.y, b.x, b.y); };
+            set (0, l.pivot, l.knee); set (1, l.joint, l.front); set (2, l.middle, l.back); set (3, l.springTop[0], l.springTop[1]);
+        }
+        f.set (13, (L.left - r.getX()) / H, L.step / H, L.rise / H, 1.0f / juce::jmax (1.0f, L.rise / (float) mars::pieces / L.step / 4.7f));
         f.set (14, (L.sun.x - r.getX()) / H, (L.sun.y - r.getY()) / H, U, day * m.light);
         f.set (15, (m.drone.x - r.getX()) / H, (m.drone.y - r.getY()) / H, L.metre * 0.62f / H, m.flying);
-        f.set (16, m.rotor, H / high, juce::jlimit (0.0f, 1.0f, m.speed * 0.30f + 0.55f * in.low * beat) * day, (float) std::fmod (m.way, 1.65));
-        const auto stones = marsStones (r, L, st);
-        for (size_t i = 0; i < 22; ++i)
-            if (i < stones.size()) { const auto& q = stones[stones.size() - 1 - i]; f.set ((int) (17 + i), q.x, q.z, q.size, (float) (q.pic + 1)); }
+        f.set (16, m.rotor, 0.0f, juce::jlimit (0.0f, 1.0f, m.speed * 0.30f + 0.55f * in.low * beat) * day, (float) std::fmod (m.way, 1.65));
+        // stones: first those near the wheels, then the nearest to us
+        size_t n = 0;
+        const auto lying = marsStones (r, L, st);
+        for (const bool climbed : { true, false })
+            for (auto q = lying.rbegin(); q != lying.rend() && n < 22; ++q)
+                if (q->climbed == climbed && (! climbed || std::abs (q->x) < 5.0f)) f.set ((int) (17 + n++), q->x, q->z, q->size, (float) (q->pic + 1));
     }
 } // namespace
 
@@ -11101,7 +11353,15 @@ juce::String marsClock (juce::int64 when)
     return juce::String (minutes / 60).paddedLeft ('0', 2) + ":" + juce::String (minutes % 60).paddedLeft ('0', 2);
 }
 
-juce::Image mesaPictures()             { return marsShots().getClippedImage ({ mars::mesa.x, mars::mesa.y, mars::mesa.w * mars::mesas, mars::mesa.h }).createCopy(); }
+juce::Image giantPictures()
+{
+    juce::Image all (juce::Image::ARGB, 1300, 1408, true, juce::SoftwareImageType());
+    const juce::Image::BitmapData from (marsShots(), juce::Image::BitmapData::readOnly), to (all, juce::Image::BitmapData::writeOnly);
+    auto lay = [&] (int y, int w, int h, int at) { for (int j = 0; j < h; ++j) std::memcpy (to.getLinePointer (at + j), from.getLinePointer (y + j), (size_t) w * 4); };
+    lay (mars::giant.y, mars::giant.w * mars::looksInRow, 880, 0);
+    lay (mars::neck.y, mars::neck.w * mars::pieces * mars::neckKinds, mars::neck.h, 880);
+    return all;
+}
 
 //==============================================================================
 bool stillEmpty (const State& st)       { return st.dive != nullptr && st.dive->shown.image.isNull(); }

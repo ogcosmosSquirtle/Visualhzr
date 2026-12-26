@@ -1,6 +1,7 @@
 // Rust's world for the graphics card: Mars, where everything is rust, at the end of the day (the sky is blue only where
-// the sun goes down).  A small rover crosses the plain; the spectrum are mesas on the horizon.  The rover and the
-// stones are described once, here: the processor's version shows pictures taken of them (tools/art/bake.cpp).
+// the sun goes down).  A small rover crosses the plain; on the horizon giants stretch their necks, each as far as its
+// band is loud.  The rover and the stones are described once, here: the processor's version shows pictures taken of them
+// (tools/art/bake.cpp); the giants (tools/art/giants.h) are pictures in both.
 #pragma once
 #include "GpuWorld.h"
 
@@ -11,9 +12,10 @@ namespace suite::gpu::shaders
 static const char* const marsThings = R"CODE(
 #define uHead uData[9]              /* the head: turn, nod, the lid over its eyes, how bright its lamps are */
 #define uBody uData[10]             /* the body: how high it stands, nose up, leaning, how far the wheels have turned */
-#define uFeet uData[11]             /* how high the wheels stand on our side: front, middle, back; the lens' light */
-#define uFeet2 uData[12]            /* ...and on the far side; which part of all this is wanted (0: everything) */
+#define uPart uData[11].x           /* which part of all this is wanted (0: everything) */
+#define uLens2 uData[11].y          /* the light in its eyes */
 #define uFlag uData[1].w            /* the pennant's waves (0: none) */
+#define uLegs(i) uData[55 + (i)]    /* its legs on our side (mars::Legs): pivot and knee, joint and front hub, middle and back hub, the tops of the springs; then the far side's */
 
 float box (vec3 p, vec3 b, float r)
 {
@@ -143,29 +145,54 @@ vec2 bodyShape (vec3 p, vec2 best)
     return nearer (best, disc (l.zyx, 0.050, 0.045, 0.012), l.x > 0.036 ? 6.0 : 2.0);
 }
 
+// a spring round a rod from a to b (both as far away): five coils, whatever its length
+vec2 spring (vec3 p, vec3 a, vec3 b, vec2 best)
+{
+    vec3 d = b - a, q = p - a;
+    float len = length (d.xy), far = rod_ (p, a, b, 0.0);
+    if (far - 0.075 > best.x) return best;
+    if (far > 0.12) return nearer (best, far - 0.07, 7.0);
+    vec2 u = d.xy / len;
+    float along = dot (q.xy, u), side = dot (q.xy, vec2 (-u.y, u.x));
+    best = nearer (best, max (far - 0.021, along - len * 0.62), 1.0);                                       // the damper's tube, and its piston
+    best = nearer (best, far - 0.012, 2.0);
+    float from = 0.10 * len, step_ = len * 0.80 / 5.0, t = (along - from) / step_ - atan2_ (q.z, side) / 6.2831853;
+    float turn = clamp (floor (t + 0.5), 0.0, 5.0), off = (t - turn) * step_;
+    best = nearer (best, (length (vec2 (length (vec2 (side, q.z)) - 0.047, off)) - 0.0135) * 0.75, 7.0);
+    best = nearer (best, disc (vec3 (side, q.z, along - from + 0.012), 0.062, 0.008, 0.004), 2.0);
+    return nearer (best, disc (vec3 (side, q.z, along - len * 0.90 - 0.012), 0.062, 0.008, 0.004), 2.0);
+}
 // the six legs: a long beam on each side that rocks about the body, a short one behind it that carries two wheels
 vec2 legs (vec3 p, vec2 best)
 {
-    vec3 feet = p.z < 0.0 ? uFeet.xyz : uFeet2.xyz;
+    vec3 near_ = vec3 (max (abs (p.x) - 0.90, 0.0), max (abs (p.y - 0.62) - 0.52, 0.0), max (abs (abs (p.z) - 0.54) - 0.09, 0.0));
+    float away = length (near_);
+    if (away > best.x) return best;
+    if (away > 0.15) return nearer (best, away, 2.0);
+    int k = p.z < 0.0 ? 0 : 4;
+    vec4 a = uLegs (k), b = uLegs (k + 1), c = uLegs (k + 2), t = uLegs (k + 3);
     p.z = abs (p.z);
     float z = 0.565;
-    vec3 front = vec3 (0.80, 0.275 + feet.x, z), middle_ = vec3 (-0.10, 0.275 + feet.y, z), back = vec3 (-0.80, 0.275 + feet.z, z);
-    vec3 pivot = vec3 (0.12, 0.86 + 0.35 * (feet.x + feet.y), z - 0.05), joint = vec3 (-0.45, 0.66 + 0.5 * (feet.y + feet.z), z - 0.02), knee = vec3 (0.74, 0.70 + feet.x, z - 0.03);
+    vec3 front = vec3 (b.zw, z), middle_ = vec3 (c.xy, z), back = vec3 (c.zw, z), pivot = vec3 (a.xy, z - 0.05), joint = vec3 (b.xy, z - 0.02), knee = vec3 (a.zw, z - 0.03);
     float beam = min (rod_ (p, pivot, knee, 0.032), rod_ (p, knee, front, 0.030));
     beam = min (beam, rod_ (p, pivot, joint, 0.032));
     beam = min (beam, min (rod_ (p, joint, middle_, 0.027), rod_ (p, joint, back, 0.027)));
     best = nearer (best, beam, 2.0);
     best = nearer (best, disc (p - pivot, 0.075, 0.050, 0.012), 7.0);
-    return nearer (best, disc (p - joint, 0.050, 0.045, 0.010), 7.0);
+    best = nearer (best, disc (p - joint, 0.050, 0.045, 0.010), 7.0);
+    best = nearer (best, disc (p - knee, 0.046, 0.042, 0.010), 1.0);
+    vec2 f = mix (a.xy, a.zw, 0.75), r = mix (a.xy, b.xy, 0.75);
+    best = spring (p, vec3 (t.xy, z), vec3 (f, z), best);
+    return spring (p, vec3 (t.zw, z), vec3 (r, z), best);
 }
 vec2 wheels (vec3 p, vec2 best)
 {
-    vec3 feet = p.z < 0.0 ? uFeet.xyz : uFeet2.xyz;
+    int k = p.z < 0.0 ? 0 : 4;
+    vec4 b = uLegs (k + 1), c = uLegs (k + 2);
     p.z = abs (p.z);
     LOOP for (int i = 0; i < 3; ++i)
     {
-        vec3 at = vec3 (i == 0 ? 0.80 : (i == 1 ? -0.10 : -0.80), 0.275 + (i == 0 ? feet.x : (i == 1 ? feet.y : feet.z)), 0.68);
-        vec3 q = p - at;
+        vec3 q = p - vec3 (i == 0 ? b.zw : (i == 1 ? c.xy : c.zw), 0.68);
         q.z = -q.z;
         best = wheel (q, uBody.w, best);
     }
@@ -192,7 +219,7 @@ float pennant (vec3 p)              // on its aerial, in the wind
 vec2 rover (vec3 p)
 {
     vec2 best = vec2 (100.0, 0.0);
-    float part = uFeet2.w;
+    float part = uPart;
     if (part < 0.5 || part > 2.5) best = wheels (p, best);
     if (part < 0.5 || part > 2.5) best = legs (p, best);
     vec3 q = toBody (p);
@@ -231,35 +258,16 @@ float stone (vec3 p, float seed, float size)
     }
     return (d + (cragged (q * 1.7 + seed) - 0.5) * 0.085) * size * 0.75;
 }
-
-// a mesa, one step wide: its flat top at y = 0, steep walls, and at the foot of each wall a slope of what fell from it
-float bench (vec3 p, float seed)                              // which wall this is (whole), and how far down it (the rest)
-{
-    return max (-p.y / (1.30 + 0.55 * hash1 (seed + 5.0)) + 0.34 * (cragged (vec3 (p.x * 1.6, seed * 3.0, p.z * 1.6)) - 0.5) * smoothstep (0.3, 1.2, -p.y), 0.0);
-}
-float rubble (float k)      { float f = fract (k); return smoothstep (0.40, 0.52, f) * smoothstep (1.0, 0.93, f); }
-float mesa (vec3 p, float seed)
-{
-    float k = bench (p, seed), half_ = 0.385 + 0.095 * (floor (k) + smoothstep (0.42, 1.0, fract (k))), slope = rubble (k);
-    vec3 c = vec3 (p.x, p.y * 0.55, p.z) * 1.7 + seed * 7.3;
-    float crag = cragged (c) - 0.5, fine = cragged (c * 4.1 + 5.0) - 0.5;
-    // buttresses and clefts down the walls; beds of harder stone that stand out
-    float rib_ = abs (cragged (vec3 (p.x * 2.6, p.y * 0.16, p.z * 2.6) + seed * 3.1) - 0.5) * 2.0;
-    float bed = cragged (vec3 (seed * 2.0, p.y * 4.6, seed)) - 0.5;
-    vec2 q = abs (p.xz) - vec2 (half_, half_ * 0.8) + 0.16;
-    float d = length (max (q, all2 (0.0))) + min (max (q.x, q.y), 0.0) - 0.16;
-    d += (crag * 0.26 + bed * 0.085 + 0.085 * smoothstep (0.22, 0.0, rib_)) * (1.0 - 0.7 * slope) + fine * 0.07;
-    return max (d, p.y + 0.05 * crag + 0.02 * fine) * 0.6;
-}
 )CODE";
 
 /** The scene itself: scene::marsFrame says where everything is (the same places as in the processor's version). */
 static const char* const marsWorld = R"CODE(
 #define uGone uData[8]              /* how far we have come over the plain (metres, right and away, coming round every 80), night, eye's height */
-#define uMesas uData[13]            /* the spectrum: where the first begins, from one to the next, how high at most (all / height); points of its picture for the picture's height, across */
+#define uRow uData[13]              /* the giants: where the first stands, from one to the next, how high at most (all / height); how much their necks' pictures are drawn out */
+#define giantOf(b) uData[49 + (b) / 4][(b) % 4]     /* which of the pictures of heads each one shows */
 #define uSky uData[14]              /* the sun: place and size of things around it (/ height); how loud it is */
 #define uDrone uData[15]            /* the helicopter: place, size (/ height), how much it flies */
-#define uMore uData[16]             /* its rotors' turn, points of the mesas' picture for the height downwards, dust behind the wheels, how far along its way (0..1.65) */
+#define uMore uData[16]             /* its rotors' turn, free, dust behind the wheels, how far along its way (0..1.65) */
 #define uStones(i) uData[17 + (i)]  /* 17..38: where stones lie (metres right of and beyond the rover), their size, which */
 
 CONSTANT vec3 KEY = vec3 (-0.6262, 0.5010, -0.5975);
@@ -311,28 +319,39 @@ vec3 skyAt (vec2 p)         // p: on the picture (/ height, y down)
     return c;
 }
 
-// the mesas: their pictures, as high as their band is loud; over what is behind them
-vec3 mesasAt (vec2 p, vec3 c)
+// the giants: pictures of them (scene::giantPictures), each head as high as its band is loud, over what is behind them
+vec4 pictured (vec2 at_, vec2 corner, vec2 size, float lod)
 {
-    float m = (p.x - uMesas.x) / uMesas.y, i0 = floor (m), lod = max (0.0, log2 (max (uMesas.w, uMore.y) / uRes.y) - 0.35);
-    if (m < -1.0 || m > 25.0 || p.y < uLens.y - uMesas.z * 1.05) return c;
+    if (at_.x < 1.0 || at_.y < 1.0 || at_.x > size.x - 1.0 || at_.y > size.y - 1.0) return vec4 (0.0, 0.0, 0.0, 0.0);
+    return LOOK (0, (corner + at_) / vec2 (1300.0, 1408.0), lod);
+}
+float chinOf (float d)      { return d < 0.5 ? 0.80 : (d < 1.5 ? 0.82 : (d < 2.5 ? 0.86 : (d < 3.5 ? 0.74 : (d < 4.5 ? 0.87 : 1.03)))); }
+vec3 giantsAt (vec2 p, vec3 c)
+{
+    float m = (p.x - uRow.x) / uRow.y, i0 = floor (m), up = (uLens.y - p.y) / uRow.y, high = uRow.z / uRow.y, piece = high * 0.25, lod = max (0.0, log2 (110.0 / (uRow.y * uRes.y)) - 0.35);
+    if (m < -1.0 || m > 25.0 || up > high + 0.55) return c;
     LOOP for (int odd = 1; odd >= 0; --odd)
         LOOP for (int k = -1; k < 2; ++k)
         {
-            float b = i0 + float (k);
-            if (b < 0.0 || b > 23.0 || abs (mod (b, 2.0) - float (odd)) > 0.5) continue;
-            float lvl = bandAt (int (b)), top = uLens.y - uMesas.z * lvl;
-            if (lvl < 0.004) continue;
-            vec2 at_ = vec2 ((p.x - uMesas.x - uMesas.y * (b + 0.5)) * uMesas.w + 64.0, (p.y - top) * uMore.y + 7.5);
-            if (at_.x < 1.5 || at_.x > 126.5 || at_.y < 0.5 || at_.y > 598.0) continue;
-            vec4 s = LOOK (0, vec2 (at_.x + 128.0 * mod (b, 8.0), at_.y) / vec2 (1024.0, 600.0), lod);
-            vec3 own = pow (s.rgb / max (s.a, 0.01), all3 (2.2)) * 0.62;
+            float b = i0 + float (k), x = m - b - 0.5;
+            if (b < 0.0 || b > 23.0 || abs (mod (b, 2.0) - float (odd)) > 0.5 || abs (x) > 0.60) continue;
+            float cell = giantOf (int (b)), which = floor (cell / 7.0), top = bandAt (int (b)) * high, neck = top - chinOf (which);
+            vec4 s = vec4 (0.0, 0.0, 0.0, 0.0);
+            if (up < neck)                                          // each piece as far out as it goes, the last one up to the chin
+            {
+                float n = min (floor (up / piece), 3.0), down = min (neck, (n + 1.0) * piece) - up;
+                s = pictured (vec2 (x + 0.40, down * uRow.w) * 110.0, vec2 (88.0 * (n + 4.0 * mod (which, 2.0)), 880.0), vec2 (88.0, 528.0), lod);
+            }
+            vec4 q = pictured (vec2 (x + 0.5909, top - up + 0.50) * 110.0, vec2 (130.0 * mod (cell, 10.0), 176.0 * floor (cell / 10.0)), vec2 (130.0, 176.0), lod);
+            s = q + s * (1.0 - q.a);
+            if (s.a < 0.004) continue;
+            vec3 own = pow (s.rgb / s.a, all3 (2.2)) * 0.66;
             // the side towards the sun takes its colour
-            own *= 1.0 + vec3 (0.02, 0.22, 0.42) * smoothstep (64.0, 14.0, at_.x) * exp (-abs (p.x - uSky.x) / uSky.z * 2.2) * (0.5 + uSky.w);
-            own = mix (own * (0.85 + 0.25 * uSky.w), hazeAt (p.x), odd == 0 ? 0.10 : 0.22) * (1.0 - 0.9 * uGone.z);
+            own *= 1.0 + vec3 (0.02, 0.22, 0.42) * smoothstep (0.1, -0.4, x) * exp (-abs (p.x - uSky.x) / uSky.z * 2.2) * (0.5 + uSky.w);
+            own = mix (own * (0.85 + 0.25 * uSky.w), hazeAt (p.x), odd == 0 ? 0.08 : 0.20) * (1.0 - 0.9 * uGone.z);
             c = mix (c, own, s.a);
         }
-    float low = 1.0 - clamp ((uLens.y - p.y) / (uMesas.z * 0.42), 0.0, 1.0), mist = pow (low, 1.9) * (0.85 + 0.5 * (TILE (1, vec2 (p.x / uSky.z * 0.55 + uTime.x * 0.004, low * 0.2), 0.0).b - 0.5));
+    float low = 1.0 - clamp ((uLens.y - p.y) / (uRow.z * 0.30), 0.0, 1.0), mist = pow (low, 1.9) * (0.80 + 0.5 * (TILE (1, vec2 (p.x / uSky.z * 0.55 + uTime.x * 0.004, low * 0.2), 0.0).b - 0.5));
     return mix (c, hazeAt (p.x), clamp (mist, 0.0, 1.0));
 }
 
@@ -458,7 +477,7 @@ vec3 surface (vec3 p, vec3 own, vec3 n, vec3 rd, float what, float sun, float ao
     {
         vec3 r = reflect (rd, n);
         c += mix (vec3 (0.30, 0.13, 0.07), vec3 (0.70, 0.55, 0.47), smoothstep (-0.1, 0.5, r.y)) * (0.10 + 0.5 * edge) * day;
-        c += mix (vec3 (0.12, 0.55, 0.85), uAlt, 0.4) * (0.55 + 0.9 * uFeet.w) * pow (max (dot (-rd, n), 0.0), 3.0) * (day + 0.12 * uGone.z);
+        c += mix (vec3 (0.12, 0.55, 0.85), uAlt, 0.4) * (0.55 + 0.9 * uLens2) * pow (max (dot (-rd, n), 0.0), 3.0) * (day + 0.12 * uGone.z);
     }
     return c + glow;
 }
@@ -540,7 +559,7 @@ vec4 shade (vec2 at)
         c = mix (c, hazeAt (px.x), 1.0 - exp (-max (near_ - 6.0, 0.0) * 0.026));
     }
     else if (ground < 900.0) c = plain (ro, rd, ground);
-    else c = mesasAt (px, skyAt (px));
+    else c = giantsAt (px, skyAt (px));
 
     // the helicopter
     vec2 u = (px - uDrone.xy) / uDrone.z * vec2 (1.0, -1.0);

@@ -144,15 +144,19 @@ struct State
     float pengWalk = 0.0f;                                      // arctic: the penguin pacing by the fisherman
     struct Seed { float x, y, vx, vy, age; };
     std::vector<Seed> seeds;                                  // farm close-up: dandelion seeds
-    struct Mars                                               // Rust: what the rover, the helicopter and the mesas are doing...
+    struct Mars                                               // Rust: what the rover, the helicopter and the giants are doing...
     {
         struct Puff { float x, y, z, vx, vy, age, life, size; };
-        float night = 0.0f, light = 0.0f, speed = 0.0f, lift = 0.0f, nose = 0.0f, lean = 0.0f, jump = 0.0f, jumpV = 0.0f, wasBeat = 0.0f;
+        float night = 0.0f, light = 0.0f, speed = 0.0f, wasBeat = 0.0f;
+        float lift = 0.0f, nose = 0.0f, lean = 0.0f, liftV = 0.0f, noseV = 0.0f, leanV = 0.0f;       // the body on its springs: height, nose up, leaning (radians), and how fast
+        int kicks = 0;
         double goneX = 0.0, goneZ = 0.0, way = 0.0;           // how far it has come over the plain (metres), and along its own way
         std::array<std::array<float, 3>, 2> feet {};          // how high each wheel stands: our side and the far one, from the front
         float turn = 0.95f, nod = 0.0f;                       // the head
         int mood = 0;                                         // ...calm, delighted, frowning
-        std::array<float, 24> mesas {};
+        std::array<float, 24> bands {}, gaze {};              // the giants: how loud each one's band is (eased), where it looks (radians; to the right)
+        std::array<int, 24> shown {};                         // ...and which picture of its head that is
+        bool met = false;                                     // (they have been given their heads)
         Loudest loudest;                                      // the band the helicopter is at
         juce::Point<float> drone { -1.0e9f, 0.0f }, droneV, droneFor;
         float flying = 0.0f, rotor = 0.0f, due = 0.0f;
@@ -161,10 +165,14 @@ struct State
         float storm = 0.0f, stormWay = 0.0f;                  // how thick the dust is that clipping raises, and how far its clouds have come
         // ...and the pictures of them, at the points of the target
         juce::Image body, shadow, asleep, drone_, mist;
-        std::vector<juce::Image> heads, wheels, wheelsFar, rocks, mesaPics;
+        std::vector<std::array<int, 2>> bodyFrom;             // where in each row of its picture the body begins and ends
+        std::vector<juce::Image> heads, wheels, wheelsFar, rocks, giants, necks;
         juce::Rectangle<float> madeFor;
-        float scale = 1.0f, mesaUp = 1.0f;
-        void dropPictures()                                   { body = shadow = asleep = drone_ = mist = {}; heads.clear(); wheels.clear(); wheelsFar.clear(); rocks.clear(); mesaPics.clear(); madeFor = {}; }
+        float scale = 1.0f;
+        std::array<juce::Image, 5> figures;                   // the frequencies along the horizon, as they are laid down
+        std::array<float, 5> figureWide {};
+        float figuresFor = 0.0f, figuresScale = 0.0f;
+        void dropPictures()                                   { body = shadow = asleep = drone_ = mist = {}; heads.clear(); wheels.clear(); wheelsFar.clear(); rocks.clear(); giants.clear(); necks.clear(); madeFor = {}; }
     } mars;
     juce::Colour towerGlowC;               // towers: the colour the sky + floor glow image was made with
     juce::Image towerFog;                  // towers: cached ground fog
@@ -293,8 +301,8 @@ struct State
 /** Rust: the time of day on Mars where its day begins (its Greenwich), from this computer's clock (milliseconds since 1970). */
 juce::String marsClock (juce::int64 when);
 
-/** Rust: the eight pictures of a mesa beside each other, as the graphics card needs them. */
-juce::Image mesaPictures();
+/** Rust: the pictures of the giants' heads and necks, as the graphics card needs them. */
+juce::Image giantPictures();
 
 /** Whether a scene still waits for its first picture from a thread of its own (the fractal): until then it shows an empty ground. */
 bool stillEmpty (const State&);
