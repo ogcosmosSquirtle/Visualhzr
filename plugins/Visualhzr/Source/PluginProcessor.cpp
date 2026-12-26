@@ -664,6 +664,7 @@ juce::String VisualhzrProcessor::getDiagnostics() const
       << "3D Art: " << (Art3D::enabled() ? "on, " + juce::String (Art3D::numChosen()) + " of " + juce::String (Art3D::numWorlds) + " themes" : "off")
       << (Art3D::note().isNotEmpty() ? " - " + Art3D::note() : juce::String())
       << (suite::gpu::SceneRenderer::report().isNotEmpty() ? " (" + suite::gpu::SceneRenderer::report() + ")" : juce::String()) << "\n"
+      << "Pinned windows: " << ghost::keptOnTop() << "\n"
       << "Mini bar: " << (isMiniBarVisible() ? "open" : "closed") << ", floating panels: " << (int) floating.size() << "\n"
       << "Settings: " << settings.tree.toXmlString (juce::XmlElement::TextFormat().singleLine().withoutHeader()) << "\n";
     if (const auto crash = suite::crashlog::last(); crash.isNotEmpty()) d << "\n" << crash;

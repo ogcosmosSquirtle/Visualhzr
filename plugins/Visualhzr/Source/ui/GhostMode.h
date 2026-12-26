@@ -93,6 +93,8 @@ namespace ghost
     /** Puts an always-on-top window back at the top of the always-on-top windows, without taking the
         focus (Windows can let another window cover it, e.g. one that turns itself topmost). */
     void keepOnTop (juce::Component& window);
+    /** For the diagnostics: how often that was needed, and because of what. */
+    juce::String keptOnTop();
     /** Nothing of this window can be seen: minimised, on another desktop, or wholly behind other windows (platform code;
         false where the system does not tell). */
     bool nothingShows (juce::Component& window);

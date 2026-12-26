@@ -48,6 +48,7 @@ void setClickThrough (juce::Component& window, bool on)
     window.setVisible (true);
 }
 
+juce::String keptOnTop()            { return "by the system"; }
 void keepOnTop (juce::Component&) {}      // the window manager keeps always-on-top windows on top
 
 bool nothingShows (juce::Component& window)

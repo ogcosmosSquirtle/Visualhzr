@@ -45,23 +45,27 @@ struct Layer
     HWND window = nullptr;
     HDC dc = nullptr;
     HBITMAP bitmap = nullptr;
-    int w = 0, h = 0, turn = 0;
+    int w = 0, h = 0, turn = 0, count = 0;
+    DWORD* bits = nullptr;
+    bool solid = false;
     Layer (int x, int y, int width, int height, BYTE alpha, DWORD extra, bool layered, const wchar_t* kind) : w (width), h (height)
     {
         window = CreateWindowExW ((layered ? WS_EX_LAYERED : 0) | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | extra, kind, L"layer", WS_POPUP, x, y, w, h, nullptr, nullptr, GetModuleHandleW (nullptr), nullptr);
         BITMAPINFO info {};
         info.bmiHeader.biSize = sizeof (BITMAPINFOHEADER); info.bmiHeader.biWidth = w; info.bmiHeader.biHeight = -h; info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32;
-        void* bits = nullptr;
+        void* memory = nullptr;
         dc = CreateCompatibleDC (nullptr);
-        bitmap = CreateDIBSection (dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+        bitmap = CreateDIBSection (dc, &info, DIB_RGB_COLORS, &memory, nullptr, 0);
         SelectObject (dc, bitmap);
-        auto* p = static_cast<DWORD*> (bits);
+        auto* p = bits = static_cast<DWORD*> (memory);
+        solid = alpha == 255;
         for (int i = 0; i < w * h; ++i) p[i] = alpha == 0 ? 0u : (DWORD) alpha << 24 | 0x202020u;
         ShowWindow (window, SW_SHOWNOACTIVATE);
     }
     ~Layer() { DestroyWindow (window); DeleteDC (dc); DeleteObject (bitmap); }
     void paint (int how)
     {
+        if (solid && how < 6) for (int i = 0; i < w * h; ++i) bits[i] = (++count / (w * h)) % 40 < 20 ? 0xff2060a0u : 0xffa06020u;
         RECT r {};
         GetWindowRect (window, &r);
         POINT at { r.left, r.top }, from {};
@@ -71,6 +75,13 @@ struct Layer
         if (how == 2) UpdateLayeredWindow (window, nullptr, nullptr, &size, dc, &from, 0, &blend, ULW_ALPHA);
         if (how == 3) UpdateLayeredWindow (window, nullptr, nullptr, nullptr, dc, &from, 0, &blend, ULW_ALPHA);
         if (how == 4) { SetWindowPos (window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+        if (how == 5)
+        {
+            // (as JUCE is mended to do it in CMakeLists.txt)
+            const auto shown = reinterpret_cast<HANDLE> (((size_t) size.cx << 20) + (size_t) size.cy + 1);
+            const bool same = GetPropW (window, L"VisualhzrShown") == shown;
+            if (UpdateLayeredWindow (window, nullptr, nullptr, same ? nullptr : &size, dc, &from, 0, &blend, ULW_ALPHA)) { if (! same) SetPropW (window, L"VisualhzrShown", shown); }
+        }
         if (how == 6) { SetWindowPos (window, nullptr, r.left + (++turn & 1), r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
         if (how == 7) { UpdateLayeredWindow (window, nullptr, &at, &size, dc, &from, 0, &blend, ULW_ALPHA); SetCursor (LoadCursorW (nullptr, MAKEINTRESOURCEW (32512))); }
         if (how == 8) ShowWindow (window, ++turn & 1 ? SW_HIDE : SW_SHOWNOACTIVATE);
@@ -78,6 +89,15 @@ struct Layer
     }
 };
 
+std::map<std::string, int> events;
+void CALLBACK happened (HWINEVENTHOOK, DWORD event, HWND w, LONG object, LONG, DWORD, DWORD)
+{
+    if (object != OBJID_WINDOW || w == nullptr) return;
+    char kind[64] {}, title[64] {};
+    GetClassNameA (w, kind, 63); GetWindowTextA (w, title, 63);
+    const char* what = event == EVENT_OBJECT_SHOW ? "shown" : event == EVENT_OBJECT_HIDE ? "hidden" : event == EVENT_OBJECT_REORDER ? "order" : event == EVENT_OBJECT_LOCATIONCHANGE ? "place" : event == EVENT_OBJECT_CREATE ? "made" : event == EVENT_OBJECT_DESTROY ? "gone" : nullptr;
+    if (what != nullptr) ++events[std::string (what) + "  " + title + "  (" + kind + ")"];
+}
 /** For so long: how many of the looks found the pointer on the screen, and what the text field was told. */
 struct Seen { int shown = 0, looks = 0; };
 HWND unseen = nullptr;
@@ -105,15 +125,6 @@ void press (WORD k)
     SendInput (2, key, sizeof (INPUT));
 }
 
-std::map<std::string, int> events;
-void CALLBACK happened (HWINEVENTHOOK, DWORD event, HWND w, LONG object, LONG, DWORD, DWORD)
-{
-    if (object != OBJID_WINDOW || w == nullptr) return;
-    char kind[64] {}, title[64] {};
-    GetClassNameA (w, kind, 63); GetWindowTextA (w, title, 63);
-    const char* what = event == EVENT_OBJECT_SHOW ? "shown" : event == EVENT_OBJECT_HIDE ? "hidden" : event == EVENT_OBJECT_REORDER ? "order" : event == EVENT_OBJECT_LOCATIONCHANGE ? "place" : event == EVENT_OBJECT_CREATE ? "made" : event == EVENT_OBJECT_DESTROY ? "gone" : nullptr;
-    if (what != nullptr) ++events[std::string (what) + "  " + title + "  (" + kind + ")"];
-}
 /** `PointerTest --with <command line>`: the real program beside a text field, for ten seconds. */
 int with (const char* command)
 {
@@ -153,8 +164,10 @@ int with (const char* command)
         for (int i = 0; i < 20; ++i) { press ('A'); wait (12); const auto seen = wait (300); shown += seen.shown; looks += seen.looks; }
         std::printf ("the text field at %ld %ld: told of %d moves in 10 s with the mouse at rest; after a key the pointer is there %d %% of the time\n", at.x, at.y, m, shown * 100 / looks);
         for (auto& e : events) std::printf ("   %5d x  %s\n", e.second, e.first.c_str());
-        answer = m > 3 ? 1 : 0;
-        std::printf ("%s\n", answer == 0 ? "PROGRAM LEAVES THE POINTER ALONE" : "PROGRAM MAKES THE POINTER BLINK");
+        int says = 0;
+        for (auto& e : events) says += e.second;
+        answer = m > 3 || says > 60 ? 1 : 0;
+        std::printf ("%s\n", answer == 0 ? "PROGRAM LEAVES THE POINTER ALONE" : "PROGRAM MAKES THE POINTER BLINK, OR TELLS EVERYBODY FOR NOTHING");
     }
     std::fflush (stdout);
     TerminateProcess (program.hProcess, 0);
@@ -233,6 +246,7 @@ int main (int argc, char** argv)
         { "CONTROL elsewhere, shown and hidden",        820, 300, 180, 120, 255, 0, 8, true },
         { "CONTROL elsewhere, moved to and fro",        820, 300, 180, 120, 255, 0, 6, true },
         { "elsewhere, painted",                         820, 300, 180, 120, 255, 0, 1, false },
+        { "elsewhere, painted as we do now",            820, 300, 180, 120, 255, 0, 5, false },
         { "clear edge under the pointer, painted",      380, 330, 180, 120, 0,   0, 1, false },
         { "see-through under the pointer, painted",     380, 330, 180, 120, 90,  WS_EX_TRANSPARENT, 1, false },
         { "ordinary window under it, never painted",    380, 330, 180, 120, 255, 0, 11, false },
@@ -248,7 +262,7 @@ int main (int argc, char** argv)
     };
     char self[MAX_PATH] {};
     GetModuleFileNameA (nullptr, self, MAX_PATH);
-    std::printf ("\n%-44s %7s %8s %14s   %s   %s\n", "", "moves", "cursors", "back after a key", "ours was told", "hidden at .. ms, back at .. ms");
+    std::printf ("\n%-44s %7s %8s %14s   %s   %s\n", "", "moves", "cursors", "back after a key", "ours was told", "hidden at .. ms, back at .. ms, said to all, picture seen to change");
     bool ok = true;
     for (auto& k : all)
     {
@@ -274,7 +288,15 @@ int main (int argc, char** argv)
         }
         front(); nudge();
         moves = cursors = 0;
-        wait (900);
+        events.clear();
+        auto hook = k.how != 0 ? SetWinEventHook (EVENT_OBJECT_CREATE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, happened, child.dwProcessId, 0, WINEVENT_OUTOFCONTEXT) : nullptr;
+        int one = 0, two = 0;
+        HDC screen = GetDC (nullptr);
+        for (int look = 0; look < 30; ++look) { wait (30); const auto c1 = GetPixel (screen, k.x + 90, k.y + 60); if (c1 == RGB (0x20, 0x60, 0xa0)) ++one; if (c1 == RGB (0xa0, 0x60, 0x20)) ++two; }
+        ReleaseDC (nullptr, screen);
+        if (hook != nullptr) UnhookWinEvent (hook);
+        int says = 0;
+        for (auto& e : events) says += e.second;
         const int m = moves, s = cursors;
         // what our own window is told, and one key followed closely
         const HWND mine = child.hProcess != nullptr ? FindWindowW (nullptr, L"layer") : nullptr;
@@ -299,9 +321,9 @@ int main (int argc, char** argv)
         int shown = 0, looks = 0;
         for (int i = 0; i < 5; ++i) { press ('A'); wait (12); const auto seen = wait (200); shown += seen.shown; looks += seen.looks; }
         const int back = shown * 100 / (looks > 0 ? looks : 1);
-        const bool good = k.how != 5 || (m <= 2 && (! able || back <= 5));
+        const bool good = k.how == 5 && (says > 3 || one == 0 || two == 0) ? false : k.control ? m > 5 : (m <= 2 && (! able || k.x == 380 || back <= 5));         // (over a solid window it is never hidden at all)
         ok = ok && good;
-        std::printf ("%-44s %7d %8d %12d %%   %3d m %3d c   %6.1f  %6.1f\n", k.name, m, s, back, heard / 1000, heard % 1000, gone, again);
+        std::printf ("%-44s %7d %8d %12d %%   %3d m %3d c   %6.1f  %6.1f   %4d   %s   %s\n", k.name, m, s, back, heard / 1000, heard % 1000, gone, again, says, one > 0 && two > 0 ? "yes" : "no ", good ? "ok" : "WRONG");
         std::fflush (stdout);
         if (child.hProcess != nullptr) { TerminateProcess (child.hProcess, 0); WaitForSingleObject (child.hProcess, 1000); CloseHandle (child.hProcess); CloseHandle (child.hThread); wait (60); }
     }

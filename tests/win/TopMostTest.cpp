@@ -69,6 +69,17 @@ int main (int argc, char** argv)
     TerminateProcess (pi.hProcess, 0);
 
     {
+        // what nobody can see is no reason to move anything, nor is one that will not give way a reason to try for ever:
+        // every change of the order brings the mouse pointer back while one types in another program
+        auto pinned = make (L"pinned", 60, 420, 200, 120), second = make (L"second", 300, 420, 200, 120);
+        pump (50);
+        auto order = [&] { for (HWND w = GetWindow (pinned, GW_HWNDPREV); w != nullptr; w = GetWindow (w, GW_HWNDPREV)) if (w == second) return 1; return 0; };
+        const int was = order();
+        for (int k = 0; k < 6; ++k) { visualhzr::ghost::keepAboveOtherPrograms (pinned); visualhzr::ghost::keepAboveOtherPrograms (second); }
+        expect ("nothing over them: the order stays as it is", order() == was);
+        DestroyWindow (pinned); DestroyWindow (second);
+    }
+    {
         using visualhzr::ghost::nothingShows;
         auto base = make (L"base", 500, 420, 200, 150);
         expect ("a window in the open can be seen", ! nothingShows (base));

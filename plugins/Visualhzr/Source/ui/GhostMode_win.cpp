@@ -117,6 +117,12 @@ void keepOnTop (juce::Component& window)
     keepAboveOtherPrograms ((HWND) window.getWindowHandle());
 }
 
+juce::String keptOnTop()
+{
+    const auto& p = putBack();
+    return "put back " + juce::String (p.times) + " times" + (p.by[0] != 0 ? ", last because of \"" + juce::String (p.by) + "\" (" + juce::String (p.title) + ")" : juce::String());
+}
+
 bool nothingShows (juce::Component& window)
 {
     return nothingShows ((HWND) window.getWindowHandle());

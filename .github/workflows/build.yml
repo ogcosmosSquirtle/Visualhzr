@@ -281,8 +281,9 @@ jobs:
           P=$(find build -name "Visualhzr Preview.exe" | head -1)
           for windows in "--float-view 1 --float-size 300x150" "--top-set"; do
             echo "== $windows"
-            MSYS_NO_PATHCONV=1 ./PointerTest.exe --with "\"$(cygpath -w "$P")\" --theme \"Night Drive\" --page 0 --size 640x420 $windows --bench-fps 90" || echo "BLINKS"
+            MSYS_NO_PATHCONV=1 ./PointerTest.exe --with "\"$(cygpath -w "$P")\" --theme \"Night Drive\" --page 0 --size 640x420 $windows --bench-fps 90" || bad=1
           done
+          exit ${bad:-0}
       - name: Drag
         shell: pwsh
         run: |
@@ -323,7 +324,7 @@ jobs:
       - name: Order of the windows, and what can be seen of them
         shell: bash
         run: out/TopMostTest.exe
-      - name: The pointer while one types (every way of painting, for comparison)
+      - name: The pointer while one types in another program
         shell: bash
         run: out/PointerTest.exe
 
