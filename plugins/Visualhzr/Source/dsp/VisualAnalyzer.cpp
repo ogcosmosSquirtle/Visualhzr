@@ -155,14 +155,7 @@ void VisualAnalyzer::updateScene (float dt)
             int at = k0;
             for (int k = k0; k <= k1; ++k) if (specRaw[(size_t) k] > specRaw[(size_t) at]) at = k;
             target = norm (specRaw[(size_t) at], -78.0f, -18.0f);
-            // where exactly its loudest tone is: between the lines of the FFT, by the parabola through three of them
-            float between = 0.0f;
-            if (at > 1 && at < fftSize / 2)
-            {
-                const float a = specRaw[(size_t) at - 1], m = specRaw[(size_t) at], c = specRaw[(size_t) at + 1], bend = a - 2.0f * m + c;
-                if (bend < -1.0e-6f) between = juce::jlimit (-0.5f, 0.5f, 0.5f * (a - c) / bend);
-            }
-            s.peakHz[(size_t) b] = ((float) at + between) * binHz;
+            s.peakHz[(size_t) b] = suite::scene::Loudest::toneIn (specRaw.data(), fftSize / 2 + 1, k0, k1) * binHz;
         }
         follow (s.bands[(size_t) b], target);
     }

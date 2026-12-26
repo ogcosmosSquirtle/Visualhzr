@@ -957,8 +957,14 @@ void SpectrogramDisplay::frame()
 
     // one column for a picture; when they come seldom (nobody sees the window) as many as belong to the time that passed, so
     // that a second is as wide as ever
-    if (an.frameMs < 45.0f) usualMs += (an.frameMs - usualMs) * 0.05f;
-    const int columns = juce::jlimit (1, juce::jmin (12, w - 1), an.frameMs < 60.0f ? 1 : juce::roundToInt (an.frameMs / usualMs));
+    // (by its own clock: another window may be asking for the sound far more often.  After a real pause it just goes on)
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    const auto since = now - lastColumnAt;
+    lastColumnAt = now;
+    int columns = 1;
+    if (since < 45.0)       { usualMs += ((float) since - usualMs) * 0.05f; owed = 0.0; }
+    else if (since < 600.0) { owed += since / (double) usualMs; columns = juce::jlimit (1, w - 1, (int) owed); owed -= columns; }
+    written += columns;
     for (int more = 0; more < columns; ++more, writeX = (writeX + 1) % w)
     {
     juce::Image::BitmapData bd (image, writeX, 0, 1, h, juce::Image::BitmapData::writeOnly);

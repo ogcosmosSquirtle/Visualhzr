@@ -45,12 +45,18 @@ struct HotKey::Impl : private juce::Timer
     void claim()
     {
         const auto m = key.getModifiers();
-        auto code = key.getKeyCode() & 0xffff;               // JUCE codes = virtual keys (letters upper case)
-        if (code >= 'a' && code <= 'z') code -= 'a' - 'A';
         mine = window != nullptr && key.isValid()
-            && RegisterHotKey (window, 1, (m.isCtrlDown() ? MOD_CONTROL : 0u) | (m.isAltDown() ? MOD_ALT : 0u) | (m.isShiftDown() ? MOD_SHIFT : 0u) | MOD_NOREPEAT, (UINT) code) != FALSE;
+            && RegisterHotKey (window, 1, (m.isCtrlDown() ? MOD_CONTROL : 0u) | (m.isAltDown() ? MOD_ALT : 0u) | (m.isShiftDown() ? MOD_SHIFT : 0u) | MOD_NOREPEAT, virtualKey (key.getKeyCode())) != FALSE;
         // another one has it: it may go, and then the shortcut is free
-        if (mine) stopTimer(); else startTimer (3000);
+        if (mine || ! key.isValid()) stopTimer(); else startTimer (3000);
+    }
+
+    /** JUCE names the keys that write something by what they write, and only the others by Windows' own number. */
+    static UINT virtualKey (int code)
+    {
+        if ((code & 0x10000) != 0) return (UINT) (code & 0xffff);
+        const auto k = VkKeyScanW ((WCHAR) code);
+        return (k & 0xff) != 0xff ? (UINT) (k & 0xff) : (UINT) code;
     }
     void release()              { if (mine) UnregisterHotKey (window, 1); mine = false; }
     void timerCallback() override   { claim(); }
@@ -58,7 +64,7 @@ struct HotKey::Impl : private juce::Timer
     /** Taken by a program that is none of ours. */
     bool taken() const
     {
-        if (mine) return false;
+        if (mine || ! key.isValid()) return false;
         for (HWND w = FindWindowExW (nullptr, nullptr, name(), nullptr); w != nullptr; w = FindWindowExW (nullptr, w, name(), nullptr))
             if (w != window) return false;
         return true;

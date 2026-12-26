@@ -5048,7 +5048,8 @@ namespace
                     {
                         const char* figure = i.id == ScopePanel::volts ? levelFigures[k] : hertzFigures[k];
                         const float out_ = k == marks ? 1.10f : 1.0f;                    // (the last one clear of the knob's shadow)
-                        const auto c = i.at + d * Point<float> (i.radius * 1.33f * out_ + textWidth (figures, figure) * 0.18f, i.radius * 1.36f);
+                        const float half = std::abs (d.x) * textWidth (figures, figure) * 0.5f + std::abs (d.y) * figures.getHeight() * 0.36f;
+                        const auto c = i.at + d * (juce::jmax (i.radius * 1.19f + 1.8f + half, i.radius * 1.33f) * out_);
                         g.setColour (ink.withAlpha (0.92f));
                         g.setFont (figures);
                         g.drawText (figure, Rectangle<float> (40.0f, figures.getHeight()).withCentre (c), juce::Justification::centred, false);
@@ -11065,6 +11066,18 @@ gpu::Frame worldFrame (int kind, juce::Rectangle<float> area, const Theme& t, co
         default:         roadFrame (f, area, t, in, st); break;
     }
     return f;
+}
+
+float Loudest::toneIn (const float* s, int lines, int from, int to)
+{
+    int at = from;
+    for (int k = from; k <= to; ++k) if (s[k] > s[at]) at = k;
+    while (at > 1 && s[at - 1] > s[at]) --at;
+    while (at < lines - 1 && s[at + 1] > s[at]) ++at;
+    if (at < 1 || at > lines - 2) return (float) at;
+    // the parabola through three lines
+    const float a = s[at - 1], m = s[at], c = s[at + 1], bend = a - 2.0f * m + c;
+    return (float) at + (bend < -1.0e-6f ? juce::jlimit (-0.5f, 0.5f, 0.5f * (a - c) / bend) : 0.0f);
 }
 
 void Loudest::follow (const Input& in, float dt)

@@ -175,6 +175,14 @@ São ficheiros pequenos e partilháveis entre utilizadores.
 
 ---
 
+## Se um antivírus bloquear o instalador
+
+O programa não tem assinatura digital e poucas pessoas o descarregaram: alguns antivírus desconfiam só por isso. O que fazer:
+
+1. Ver o **nome da ameaça** que o antivírus mostra. Nomes com *Wacatac*, *ML*, *Heur*, *Gen* ou *Generic* são palpites automáticos, não um vírus reconhecido.
+2. Enviar o instalador à Microsoft como falso alarme, em <https://www.microsoft.com/en-us/wdsi/filesubmission> (*Software developer* → *Incorrectly detected as malware*). A resposta vale para todos os computadores com Defender, mas só para esse ficheiro: cada versão nova é outro ficheiro. Os outros antivírus têm uma página igual.
+3. Sem instalador: descarregar `Visualhzr-main-Windows`, e copiar `VST3\Visualhzr.vst3` para `C:\Program Files\Common Files\VST3`; a app sozinha é só o ficheiro `Standalone\Visualhzr.exe`.
+
 ## Licenças e distribuição
 
 | Tema | Situação |

@@ -91,10 +91,12 @@ public:
     AppWindow (const juce::String& title, juce::Colour background, std::unique_ptr<juce::StandalonePluginHolder> holder)
         : juce::StandaloneFilterWindow (title, background, std::move (holder))
     {
+        // (without its bar the window is as much lower: the app keeps its size, which is also what gets remembered)
+        const auto content = getContentComponent() != nullptr ? getContentComponent()->getBounds() : juce::Rectangle<int>();
         setTitleBarHeight (0);
         for (auto* c : getChildren()) if (auto* b = dynamic_cast<juce::Button*> (c)) b->setVisible (false);      // (JUCE's "Options", minimise, close)
         attach();
-        if (auto* editor = currentEditor()) setSize (editor->getWidth() + getContentComponentBorder().getLeftAndRight(), editor->getHeight() + getContentComponentBorder().getTopAndBottom());
+        if (! content.isEmpty()) setContentComponentSize (content.getWidth(), content.getHeight());
     }
 
     /** (all that shows of it is a thin edge) */
@@ -132,7 +134,7 @@ private:
         {
             m.addSectionHeader ("Visualhzr " VHZ_VERSION_STRING);
             auto add = [&] (const char* name, int what) { m.addItem (name, [safe = juce::Component::SafePointer<AppWindow> (this), what] { if (safe != nullptr) safe->choose (what); }); };
-            add ("Audio devices...", 1);
+            add ("Audio input...", 1);
             m.addSeparator();
             add ("Save this setup...", 2);
             add ("Open a setup...", 3);
@@ -146,6 +148,8 @@ private:
     void choose (int what)
     {
         if (what == 5) { closeButtonPressed(); return; }
+        // (our own window for it: JUCE's also offers an output, MIDI and a test tone, which mean nothing here)
+        if (what == 1) { if (auto* p = dynamic_cast<VisualhzrProcessor*> (getAudioProcessor())) p->showInputSettings(); return; }
         if (what != 4) { handleMenuResult (what); return; }
         question = juce::NativeMessageBox::showScopedAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon).withTitle ("Start over?")
                                                .withMessage ("The pages, the settings and the detached windows go back to how they were the first time. Your themes and clips stay.")

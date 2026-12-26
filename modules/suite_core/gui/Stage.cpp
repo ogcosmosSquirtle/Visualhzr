@@ -137,7 +137,10 @@ juce::Image Stage::draw (const Job& j)
     const bool upon = same && state.world.isValid() && byCard && ! before.isValid() && j.veil.isTransparent()
                    && state.world.getFormat() == drawnFormat && state.world.getWidth() == w && state.world.getHeight() == h;
     const bool idle = upon && number == worldSeen && front.isValid() && frontKind == j.kind && front.getWidth() == w && front.getHeight() == h;
-    if (upon && ! idle) canvas = state.world; else ready (canvas, drawnFormat, w, h);
+    // another size (or a glass over it) before the card has sent its next picture: the last one has its instruments already,
+    // so what was shown is shown on, stretched, for the moment that it takes
+    const bool again = ! idle && carded && number == worldUsed && front.isValid() && frontKind == j.kind;
+    if (upon && ! idle && ! again) { canvas = state.world; worldUsed = number; } else ready (canvas, drawnFormat, w, h);
     worldSeen = state.world.isValid() ? number : -1;
     {
         Canvas c (canvas);
@@ -147,7 +150,7 @@ juce::Image Stage::draw (const Job& j)
         // behind the panels the scenes' cached pictures (skies, walls, glows) are resampled without filtering, at
         // half the cost: they are smooth, and there it shows no difference
         if (j.background) c.g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
-        if (idle) c.g.reduceClipRegion (juce::Rectangle<int>());
+        if (idle || again) c.g.reduceClipRegion (juce::Rectangle<int>());
         state.softwareImages = true;
         state.target = &canvas;
         state.targetXf = xf;
@@ -158,6 +161,19 @@ juce::Image Stage::draw (const Job& j)
         state.world = {};
     }
     if (idle) { if (j.then) j.then(); return front; }
+    if (again)
+    {
+        ready (back, shownFormat, sw, sh);
+        {
+            Canvas c (back);
+            c.g.drawImage (front, back.getBounds().toFloat());
+        }
+        if (j.then) j.then();
+        const juce::ScopedLock sl (lock);
+        std::swap (front, back);
+        fresh.store (true);
+        return front;
+    }
     const auto composed = juce::Time::getMillisecondCounterHiRes();
     if (same)
     {

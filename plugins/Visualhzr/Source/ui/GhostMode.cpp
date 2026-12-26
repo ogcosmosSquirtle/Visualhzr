@@ -15,8 +15,7 @@ GhostMode::GhostMode()
     if (! key.isValid()) key = defaultKey();
     clearness = juce::jlimit (least, most, manager->getSuiteSettings().getIntValue ("ghostClearness", usual));
     hotKey.isOn = [this] { return active; };
-    hotKey.onChange = [this] (bool on) { setActive (on); };
-    hotKey.set (key);
+    hotKey.onChange = [this] (bool on) { if (windows > 0) setActive (on); };
 }
 
 GhostMode::~GhostMode() = default;
@@ -25,7 +24,7 @@ void GhostMode::setKey (const juce::KeyPress& k)
 {
     if (! k.isValid()) return;
     key = k;
-    hotKey.set (key);
+    if (windows > 0) hotKey.set (key);
     manager->getSuiteSettings().setValue ("ghostKey", k.getTextDescription());
     manager->getSuiteSettings().saveIfNeeded();
     sendChangeMessage();

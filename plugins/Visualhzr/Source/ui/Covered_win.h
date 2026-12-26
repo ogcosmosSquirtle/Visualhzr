@@ -8,10 +8,22 @@
 namespace visualhzr::ghost
 {
 
+/** While this lives, the thread is told where windows are in the screen's own pixels.  In a host that knows nothing of
+    Windows' scaling, one of the two functions below answers in pixels and the other in the host's larger units. */
+struct RealPixels
+{
+    using Set = DPI_AWARENESS_CONTEXT (WINAPI*) (DPI_AWARENESS_CONTEXT);
+    static Set set()    { static const auto f = (Set) (void*) GetProcAddress (GetModuleHandleW (L"user32.dll"), "SetThreadDpiAwarenessContext"); return f; }
+    RealPixels() : was (set() != nullptr ? set() (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE) : nullptr) {}
+    ~RealPixels()       { if (was != nullptr) set() (was); }
+    DPI_AWARENESS_CONTEXT was;
+};
+
 /** True when the window is minimised, on another virtual desktop, or wholly behind other windows.  A window that may let
     through what is behind it (layered, or transparent to the mouse) covers nothing: better to paint once too often. */
 inline bool nothingShows (HWND window)
 {
+    const RealPixels inPixels;
     const HWND top = GetAncestor (window, GA_ROOT);
     if (top == nullptr || ! IsWindow (window)) return false;
     if (IsIconic (top)) return true;

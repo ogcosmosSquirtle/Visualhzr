@@ -914,6 +914,49 @@ static void gpuGrowing()
     gpu::SceneRenderer::budgetForTests = 0.0f;
 }
 
+/** The instruments are drawn upon the card's own picture.  When the window changes its size before the card's next picture
+    has come, that one has them already: they must not be drawn a second time, in the places of the new size. */
+static void instrumentsOnce()
+{
+    using namespace suite;
+    gpu::SceneRenderer::allowSoftware = true;
+    Theme theme;
+    for (auto& t : Theme::factoryPresets()) if (t.name == "Fighter Jet") theme = t;
+    scene::Stage stage ("test");
+    scene::Stage::Job j;
+    j.theme = theme; j.kind = theme.artKind(); j.argb = true;
+    j.in.silent = false; j.in.level = j.in.low = 0.5f; j.in.bands.fill (0.5f);
+    j.card = std::make_shared<gpu::SceneRenderer>();
+    auto sized = [&] (int w, int h) { j.width = w; j.height = h; j.area = { 0.0f, 0.0f, (float) w, (float) h }; };
+    auto draw = [&] { j.in.seconds += 1.0 / 60.0; return stage.paintNow (j, nullptr); };
+    const auto world = *scene::worldOf (j.kind);
+    sized (620, 420);
+    const auto until = juce::Time::getMillisecondCounterHiRes() + 60000.0;
+    while (juce::Time::getMillisecondCounterHiRes() < until && j.card->status().state != gpu::SceneRenderer::Status::State::unavailable && j.card->latest (world).isNull()) { draw(); juce::Thread::sleep (20); }
+    if (j.card->latest (world).isNull()) { std::printf ("instruments drawn once: NOT CHECKED (no picture from a card)\n"); return; }
+    for (int i = 0; i < 40; ++i) { draw(); juce::Thread::sleep (30); }              // (past the fade from the processor's picture)
+    juce::Thread::sleep (400);                                                       // the card is through with everything
+    const auto was = draw().createCopy();
+    int number = -1, after = -1;
+    j.card->latest (world, &number);
+    sized (900, 420);
+    const auto next = draw();
+    j.card->latest (world, &after);
+    if (after != number) { std::printf ("instruments drawn once: NOT CHECKED (the next picture was there at once)\n"); return; }
+    juce::Image expected (juce::Image::ARGB, 900, 420, true, juce::SoftwareImageType());
+    { juce::Graphics g (expected); g.drawImage (was, expected.getBounds().toFloat()); }
+    const juce::Image::BitmapData a (expected, juce::Image::BitmapData::readOnly), b (next, juce::Image::BitmapData::readOnly);
+    int other = 0;
+    for (int y = 0; y < 420; ++y)
+        for (int x = 0; x < 900; ++x)
+        {
+            const auto p = a.getPixelColour (x, y), q = b.getPixelColour (x, y);
+            if (std::abs (p.getRed() - q.getRed()) + std::abs (p.getGreen() - q.getGreen()) + std::abs (p.getBlue() - q.getBlue()) > 120) ++other;
+        }
+    std::printf ("another size before the next picture: %.2f %% of the points are other ones\n", other / 3780.0);
+    check ("the instruments are never drawn twice", other < 1500 ? 1.0 : 0.0, 1.0, 0.0);
+}
+
 static void gpuWorlds()
 {
     using namespace suite;
@@ -936,6 +979,7 @@ static void gpuWorlds()
 
    #if ! JUCE_MAC                       // (Apple's stand-in takes minutes over so many)
     gpuGrowing();
+    instrumentsOnce();
    #endif
     // the light worlds first: Apple's stand-in stays busy with the road for minutes, and looked at none of them
     lightGpuWorlds();
@@ -1211,6 +1255,14 @@ static void sceneFaults()
         expectThat ("a bass tone does not light HIGH", lit == 0);
     }
 
+    {
+        // a tone between two bands: both know its frequency, not that of the border between them
+        std::vector<float> spectrum (200, -100.0f);
+        for (int k = 0; k < 200; ++k) { const float off = (float) k - 18.77f; spectrum[(size_t) k] = juce::jmax (-100.0f, -10.0f - 6.0f * off * off); }
+        const float below = scene::Loudest::toneIn (spectrum.data(), 200, 15, 18), above = scene::Loudest::toneIn (spectrum.data(), 200, 19, 23), inside = scene::Loudest::toneIn (spectrum.data(), 200, 15, 23);
+        std::printf ("a tone at line 18.77: %.2f from the band below, %.2f from the one above, %.2f from one that has it\n", below, above, inside);
+        expectThat ("a tone at the border of two bands has one frequency", std::abs (below - 18.77f) < 0.02f && std::abs (above - 18.77f) < 0.02f && std::abs (inside - 18.77f) < 0.02f);
+    }
     // Rust: the mesas stand as high as their bands are loud, the helicopter is over the loudest, and the clock is right
     {
         const auto rust = preset ("Rust");

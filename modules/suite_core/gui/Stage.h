@@ -81,7 +81,8 @@ private:
     int frontKind = -1;
     juce::Image before;                         // the processor's last picture, fading into the card's first ones
     double fadeFrom = 0.0;
-    int worldSeen = -1;                         // which of the card's pictures was the last one drawn upon
+    int worldSeen = -1;                         // which of the card's pictures was the last one shown...
+    int worldUsed = -1;                         // ...and which the last one drawn upon: it has the instruments in it
     bool byCard = false;                        // the last picture
     State state;
     std::atomic<bool> fresh { false }, resetRequested { false };

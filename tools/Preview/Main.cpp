@@ -488,7 +488,9 @@ public:
             return;
         }
 
-        visualhzr::ghost::pretendCovered = args.contains ("--covered");        // as if other windows were before all of ours
+        // as if other windows were before all of ours, or (--covered main) before the main one only
+        if (args.contains ("--covered"))
+            visualhzr::ghost::pretendCovered = [mainOnly = arg ("--covered") == "main"] (juce::Component& c) { return ! mainOnly || dynamic_cast<visualhzr::VisualhzrEditor*> (&c) != nullptr; };
         if (args.contains ("--bench-scenes"))
         {
             // CPU cost of one frame of every theme scene (full window, panel-sized and background)
@@ -657,7 +659,7 @@ public:
         // ...and paint offscreen (a headless X server may not flush repaints), so animations advance like on screen
         const bool benchUi = args.contains ("--bench-ui") || args.contains ("--soak") || args.contains ("--selector-test");
         // (not in the frame rate test: that one measures what the running program delivers by itself)
-        if (! args.contains ("--bench-fps")) frameDriver = std::make_unique<FrameDriver> ([this, benchUi]
+        if (! args.contains ("--bench-fps") && ! args.contains ("--spectrogram-test")) frameDriver = std::make_unique<FrameDriver> ([this, benchUi]
         {
             if (auto* e = dynamic_cast<visualhzr::VisualhzrEditor*> (editor.get()))
             {
@@ -1207,6 +1209,43 @@ public:
 
         if (args.contains ("--selector-test")) startSelectorTest();
         if (args.contains ("--freeze-test")) startFreezeTest();
+        if (args.contains ("--spectrogram-test"))
+        {
+            // a second of the spectrogram is as wide while nobody sees its window (run it with --page 4 --float-view 8)
+            juce::Timer::callAfterDelay (2500, [this]
+            {
+                visualhzr::SpectrogramDisplay* found = nullptr;
+                std::function<void (juce::Component&)> look = [&] (juce::Component& c) { if (auto* d = dynamic_cast<visualhzr::SpectrogramDisplay*> (&c)) if (d->isShowing()) found = d; for (auto* k : c.getChildren()) look (*k); };
+                look (*editor);
+                if (found == nullptr) { std::printf ("spectrogram-test: no spectrogram on this page\n"); quit(); return; }
+                struct Run { std::array<double, 4> rate {}; double at = 0.0; juce::int64 columns = 0; };
+                auto run = std::make_shared<Run>();
+                auto start = [run, found] { run->at = juce::Time::getMillisecondCounterHiRes(); run->columns = found->getColumns(); };
+                auto stop  = [run, found] (int k) { run->rate[(size_t) k] = (double) (found->getColumns() - run->columns) * 1000.0 / (juce::Time::getMillisecondCounterHiRes() - run->at); };
+                auto cover = [] (int how) { visualhzr::ghost::pretendCovered = [how] (juce::Component& c) { return how == 2 || (how == 1 && dynamic_cast<visualhzr::VisualhzrEditor*> (&c) != nullptr); }; };
+                const int hows[] = { 0, 1, 2, 0 };
+                for (int k = 0; k < 4; ++k)
+                {
+                    juce::Timer::callAfterDelay (k * 4000,        [cover, how = hows[k]] { cover (how); });
+                    juce::Timer::callAfterDelay (k * 4000 + 700,  start);
+                    juce::Timer::callAfterDelay (k * 4000 + 3900, [stop, k] { stop (k); });
+                }
+                juce::Timer::callAfterDelay (16100, [this, run]
+                {
+                    const char* const what[] = { "seen", "its window covered, another one seen", "all covered", "seen again" };
+                    bool ok = true;
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        const bool good = std::abs (run->rate[(size_t) k] / run->rate[0] - 1.0) < 0.08;
+                        ok = ok && good;
+                        std::printf ("%-40s %5.1f columns a second  %s\n", what[k], run->rate[(size_t) k], good ? "ok" : "WRONG");
+                    }
+                    std::printf ("spectrogram-test: %s\n", ok ? "all ok" : "FAILED");
+                    std::fflush (stdout);
+                    quit();
+                });
+            });
+        }
         if (args.contains ("--ghost-test"))
         {
             // see-through mode: how clear the windows get, at once and only then

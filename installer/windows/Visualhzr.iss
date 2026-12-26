@@ -108,6 +108,9 @@ Filename: "{app}\Visualhzr.exe"; Description: "Open the Visualhzr Standalone app
 ; AppData and stay.  (It used to start the old uninstaller, hidden: to an antivirus program, an unknown file that starts
 ; another one out of sight)
 Type: filesandordirs; Name: "{commoncf64}\VST3\Visualhzr.vst3"
+; ...and the extra copy, where it was put last time (an old one there could be the one that the DAW loads)
+Type: filesandordirs; Name: "{code:GetLastVst3Dir}\Visualhzr.vst3"; Check: LastHadExtraCopy
+Type: filesandordirs; Name: "{code:GetExtraVst3Dir}\Visualhzr.vst3"; Tasks: vst3extra
 Type: files; Name: "{app}\Visualhzr.exe"
 Type: filesandordirs; Name: "{group}"
 Type: files; Name: "{autodesktop}\{#AppName}.lnk"
@@ -124,6 +127,18 @@ var
 function GetExtraVst3Dir (Param: String): String;
 begin
   Result := ExtraDirPage.Values[0];
+end;
+
+// where the extra copy went last time (Documents\VST3 is what was always proposed)
+function GetLastVst3Dir (Param: String): String;
+begin
+  Result := GetPreviousData ('ExtraVst3Dir', ExpandConstant ('{userdocs}\VST3'));
+end;
+
+procedure RegisterPreviousData (PreviousDataKey: Integer);
+begin
+  if WizardIsTaskSelected ('vst3extra') then
+    SetPreviousData (PreviousDataKey, 'ExtraVst3Dir', ExtraDirPage.Values[0]);
 end;
 
 function DirMatches (const Pattern: String): Boolean;
@@ -213,6 +228,17 @@ begin
   RegQueryStringValue (HKCU, UninstallKey, 'DisplayVersion', Result);
 end;
 
+// only a copy that an installer of ours made is removed, never one that somebody put there by hand
+function LastHadExtraCopy: Boolean;
+var
+  Tasks: String;
+begin
+  Tasks := '';
+  if not (IsWin64 and RegQueryStringValue (HKLM64, UninstallKey, 'Inno Setup: Selected Tasks', Tasks)) then
+    RegQueryStringValue (HKLM, UninstallKey, 'Inno Setup: Selected Tasks', Tasks);
+  Result := Pos ('vst3extra', Tasks) > 0;
+end;
+
 // running an old installer by mistake (they all used to have the same name) would put an
 // older build over a newer one: say so and let the user stop
 function InitializeSetup: Boolean;
@@ -231,10 +257,10 @@ procedure InitializeWizard;
 begin
   ExtraDirPage := CreateInputDirPage (wpSelectTasks,
     'Extra VST3 folder', 'Where else should the VST3 be copied?',
-    'Every DAW already scans C:\Program Files\Common Files\VST3. Pick another folder only if your DAW is set to a custom VST3 folder.',
+    'Every DAW already scans C:\Program Files\Common Files\VST3. Pick another folder only if your DAW is set to a custom VST3 folder. If you chose one last time, choose the same: the copy in it is replaced.',
     False, '');
   ExtraDirPage.Add ('');
-  ExtraDirPage.Values[0] := ExpandConstant ('{userdocs}\VST3');
+  ExtraDirPage.Values[0] := GetLastVst3Dir ('');
   DetectDaws;
   DawPage := CreateOutputMsgMemoPage (wpInstalling,
     'Make your DAW find Visualhzr', 'Rescan the plugins once in your DAW',

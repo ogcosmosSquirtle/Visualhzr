@@ -8,9 +8,9 @@ namespace visualhzr::ghost
 {
 
 /*  Here the shortcut is looked for: is it held right now, whichever program has the focus? */
-struct HotKey::Impl : private juce::Timer
+struct HotKey::Impl : juce::Timer
 {
-    explicit Impl (HotKey& o) : owner (o)   { startTimerHz (25); }
+    explicit Impl (HotKey& o) : owner (o)   {}
     ~Impl() override                        { stopTimer(); }
 
     void timerCallback() override
@@ -30,7 +30,7 @@ struct HotKey::Impl : private juce::Timer
 
 HotKey::HotKey() : impl (std::make_unique<Impl> (*this)) {}
 HotKey::~HotKey() = default;
-void HotKey::set (const juce::KeyPress& k)      { impl->key = k; }
+void HotKey::set (const juce::KeyPress& k)      { impl->key = k; if (k.isValid()) impl->startTimerHz (25); else impl->stopTimer(); }
 bool HotKey::isTaken() const                    { return false; }
 
 void setClickThrough (juce::Component& window, bool on)

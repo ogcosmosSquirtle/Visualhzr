@@ -163,6 +163,7 @@ public:
     using Display::Display;
     ViewType type() const override { return ViewType::spectrogram; }
     void frame() override;
+    juce::int64 getColumns() const noexcept     { return written; }      // so far (for the checks)
 protected:
     void paintScreen (juce::Graphics&, juce::Rectangle<float>) override;
     void fillMenu (juce::PopupMenu&) override;
@@ -175,7 +176,9 @@ private:
     int histW = 0, histH = 0;
     bool recolour = false;
     int writeX = 0;
+    juce::int64 written = 0;
     float usualMs = 14.0f;                  // from one picture to the next, while the window is seen
+    double lastColumnAt = 0.0, owed = 0.0;  // (part of a column that the time since has not filled yet)
     uint64_t lastFrame = 0;
     std::vector<juce::PixelARGB> lut;
 };

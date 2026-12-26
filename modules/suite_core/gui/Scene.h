@@ -73,6 +73,9 @@ struct Input
     also when it is only just louder, so that it neither jumps to and fro nor stays where it is no longer true. */
 struct Loudest
 {
+    /** Where in a spectrum the loudest tone of the lines `from` to `to` is, between the lines too.  When it is highest at
+        the border, the tone itself lies beyond: up to its top, or the border would be taken for its frequency. */
+    static float toneIn (const float* spectrum, int lines, int from, int to);
     int band = -1;                    // -1: nothing to hear
     float hz = 0.0f;                  // the frequency of its loudest tone
     std::array<float, 24> level {};   // how loud each band is, eased
