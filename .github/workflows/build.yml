@@ -299,6 +299,25 @@ jobs:
           }
           if ($bad -gt 0) { exit 1 }
 
+  # real windows on a real Windows desktop, without the program: an answer within two minutes
+  windows:
+    name: Windows, order of the windows and the pointer (quick)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        run: |
+          mkdir -p out
+          g++ -std=c++20 -O1 -static -o out/TopMostTest.exe tests/win/TopMostTest.cpp -ldwmapi -lgdi32
+          g++ -std=c++20 -O1 -static -o out/PointerTest.exe tests/win/PointerTest.cpp -lgdi32
+      - name: Order of the windows, and what can be seen of them
+        shell: bash
+        run: out/TopMostTest.exe
+      - name: The pointer while one types (every way of painting, for comparison)
+        shell: bash
+        run: out/PointerTest.exe --all
+
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
