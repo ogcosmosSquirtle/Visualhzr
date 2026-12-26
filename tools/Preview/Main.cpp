@@ -4,7 +4,15 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <PluginProcessor.h>
-#if ! JUCE_WINDOWS
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+ #include <windows.h>
+#else
  #include <sys/resource.h>
 #endif
 #include <ui/PluginEditor.h>
@@ -235,6 +243,7 @@ public:
     void initialise (const juce::String& cmd) override
     {
         args = juce::StringArray::fromTokens (cmd, true);
+        suite::crashlog::install (juce::File::getCurrentWorkingDirectory().getChildFile ("preview-crash.txt"), "Visualhzr Preview " + cmd);
         auto arg = [this] (const juce::String& k, const juce::String& def = {}) {
             const auto i = args.indexOf (k);
             return i >= 0 && i + 1 < args.size() ? args[i + 1].unquoted() : def;
@@ -303,6 +312,7 @@ public:
         {
             visualhzr::Art3D::forced = true;
             suite::gpu::SceneRenderer::allowSoftware = args.contains ("--gpu-any");
+            suite::gpu::SceneRenderer::budgetForTests = arg ("--gpu-budget").getFloatValue();        // (a stand-in chooses its detail as a card would)
         }
         if (auto names = arg ("--gpu-cards"); names.isNotEmpty())       // "One_card|Another_card": what a computer with two would show
             visualhzr::GraphicsCard::pretend = juce::StringArray::fromTokens (names.replaceCharacter ('_', ' '), "|", "");
@@ -1193,6 +1203,7 @@ public:
 
         if (args.contains ("--selector-test")) startSelectorTest();
         if (args.contains ("--freeze-test")) startFreezeTest();
+        if (args.contains ("--resize-test")) startResizeTest (arg ("--resize-test", "20").getDoubleValue(), juce::StringArray::fromTokens (arg ("--themes"), ",", ""), arg ("--largest", "0").getIntValue());
 
         if (args.contains ("--insert-test"))
         {
@@ -1613,6 +1624,67 @@ private:
         Prints, for each of these, how many frames a second were drawn and the longest pause between two. */
     /** Every display that says FROZEN is: its picture one second after freezing and four seconds after are the same
         (and, before freezing, two pictures a second apart are not). */
+    /** Windows dragged larger and smaller without a rest, from next to nothing to more than a screen, now evenly and now in
+        leaps, for `--resize-test <seconds>`; with `--themes "A,B"` another theme every two seconds.  Every size is said
+        before it is taken: the last line is the one that a crash happened at. */
+    void startResizeTest (double seconds, juce::StringArray themes, int largest)
+    {
+        struct Dragger final : juce::Timer
+        {
+            Dragger (visualhzr::VisualhzrProcessor& p, juce::Component& main, double secs, juce::StringArray t, std::function<void()> done)
+                : proc (p), window (main), themes (std::move (t)), end (juce::Time::getMillisecondCounterHiRes() + secs * 1000.0), finished (std::move (done))   { startTimer (12); }
+            void timerCallback() override
+            {
+                const auto now = juce::Time::getMillisecondCounterHiRes();
+                if (now > end)
+                {
+                    stopTimer();
+                    std::printf ("resize-test: %d sizes, still running: ok   (graphics card: %s)\n", steps, suite::gpu::SceneRenderer::report().toRawUTF8());
+                    std::fflush (stdout);
+                    finished();
+                    return;
+                }
+                if (themes.size() > 1 && now - themeSince > 2000.0)
+                {
+                    themeSince = now;
+                    juce::SharedResourcePointer<suite::ThemeManager> tm;
+                    const auto name = themes[(turn++) % themes.size()];
+                    for (auto& t : tm->getAllThemes()) if (t.name == name) { tm->setCurrent (t); break; }
+                    std::printf ("%s\n", name.toRawUTF8());
+                }
+                if (--left <= 0)
+                {
+                    // a new way to go: slowly over, a leap, next to nothing, a whole screen
+                    static const int sizes[][2] = { { 620, 420 }, { 940, 150 }, { 300, 560 }, { 230, 120 }, { 60, 60 }, { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 }, { 24, 700 }, { 1900, 40 }, { 5120, 1440 }, { 90, 24 } };
+                    const auto& to = sizes[random.nextInt ((int) std::size (sizes))];
+                    if (largest > 0 && to[0] * to[1] > largest) return;
+                    from = at; target = { (float) to[0], (float) to[1] };
+                    left = all = random.nextInt (3) == 0 ? 1 : 10 + random.nextInt (40);
+                }
+                const float k = 1.0f - (float) left / (float) all;
+                at = from + (target - from) * (left == 1 ? 1.0f : k);
+                const int w = juce::jmax (1, juce::roundToInt (at.x)), h = juce::jmax (1, juce::roundToInt (at.y));
+                std::printf ("%d x %d\n", w, h);
+                std::fflush (stdout);
+                ++steps;
+                const auto floats = proc.getFloatingWindows();
+                for (auto* f : floats) f->setSize (w, h);
+                if (floats.empty()) window.setSize (w, h);
+            }
+            visualhzr::VisualhzrProcessor& proc;
+            juce::Component& window;
+            juce::StringArray themes;
+            double end, themeSince = 0.0;
+            std::function<void()> finished;
+            juce::Random random { 5 };
+            juce::Point<float> at { 620.0f, 420.0f }, from, target;
+            int left = 0, all = 1, steps = 0, turn = 0, largest = 0;
+        };
+        auto made = std::make_unique<Dragger> (*proc, *editor, seconds, std::move (themes), [this] { quit(); });
+        made->largest = largest;
+        dragger = std::move (made);
+    }
+
     void startFreezeTest()
     {
         auto pictures = [this]
@@ -1782,6 +1854,7 @@ private:
     std::unique_ptr<LambdaTimer> selectorTimer;
 
     std::unique_ptr<FrameDriver> frameDriver;
+    std::unique_ptr<juce::Timer> dragger;
     uint32_t drivenFrames = 0;
 };
 } // namespace

@@ -258,6 +258,7 @@ void SceneRenderer::Impl::run()
         status.card = card;
         status.why = reason;
         shown = {};
+        crashlog::note ("graphics card: gave up, " + reason);
         if (! threadShouldExit()) setReport ((card.isEmpty() ? juce::String() : card + ": ") + "not possible, " + reason);
     };
 
@@ -287,6 +288,7 @@ void SceneRenderer::Impl::run()
     // picture than there is time for: with steps taken now and then, one went from 0.1 to 6 million points at once
     Detail detail;
     int reportIn = 0, drawn = 0;
+    juce::Point<int> noted;
     float ms = 0.0f, prepared = 0.0f;
     const bool adapts = ! device->pretend || budgetForTests > 0.0f;     // (a processor pretending to be a card is only for looking at the picture)
     if (budgetForTests > 0.0f) detail.budget = budgetForTests;
@@ -334,6 +336,11 @@ void SceneRenderer::Impl::run()
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         const float k = adapts ? detail.forSize (f.width, f.height) : 1.0f;
         const int w = juce::jlimit (16, 3840, juce::roundToInt ((float) f.width * k)), h = juce::jlimit (16, 2400, juce::roundToInt ((float) f.height * k));
+        if (f.width != noted.x || f.height != noted.y)
+        {
+            noted = { f.width, f.height };
+            crashlog::note ("graphics card: " + juce::String (f.width) + " x " + juce::String (f.height) + ", drawn at " + juce::String (w) + " x " + juce::String (h));
+        }
         const int gw = juce::jmax (4, f.width / 3), gh = juce::jmax (4, f.height / 3), ww = juce::jmax (4, f.width / 12), wh = juce::jmax (4, f.height / 12);
         if (! (device->make (picture, w, h, true) && device->make (result, f.width, f.height, false)
                && device->make (glowA, gw, gh, true) && device->make (glowB, gw, gh, true) && device->make (wideA, ww, wh, true) && device->make (wideB, ww, wh, true)))

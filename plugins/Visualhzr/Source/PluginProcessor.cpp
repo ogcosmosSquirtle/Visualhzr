@@ -666,6 +666,7 @@ juce::String VisualhzrProcessor::getDiagnostics() const
       << (suite::gpu::SceneRenderer::report().isNotEmpty() ? " (" + suite::gpu::SceneRenderer::report() + ")" : juce::String()) << "\n"
       << "Mini bar: " << (isMiniBarVisible() ? "open" : "closed") << ", floating panels: " << (int) floating.size() << "\n"
       << "Settings: " << settings.tree.toXmlString (juce::XmlElement::TextFormat().singleLine().withoutHeader()) << "\n";
+    if (const auto crash = suite::crashlog::last(); crash.isNotEmpty()) d << "\n" << crash;
     return d;
 }
 

@@ -5227,7 +5227,7 @@ namespace
     {
         darkWall = juce::Image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
         litWall = juce::Image (juce::Image::RGB, w, h, false, juce::SoftwareImageType());
-        const float unit = L.unit;
+        const float unit = juce::jmax (4.0f, L.unit);           // (a window of next to nothing has plates too)
         const auto c = L.c;
         const float plateW = unit * 0.52f, plateH = unit * 0.34f, seam = juce::jmax (1.2f, unit * 0.006f), rivet = juce::jmax (1.1f, unit * 0.0085f), inset = unit * 0.026f, apart = unit * 0.062f;
         const float middle = (L.ringIn + L.ringOut) * 0.5f, half = (L.ringOut - L.ringIn) * 0.5f, B = L.block;

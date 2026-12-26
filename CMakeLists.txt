@@ -99,6 +99,8 @@ option(SUITE_BUILD_TOOLS "Build the preview app (renders the UI with a synthetic
 option(SUITE_BUILD_TESTS "Build only the measurement tests (used by CI)" OFF)
 if(SUITE_BUILD_TOOLS)
     add_subdirectory(tools/Preview)
+elseif(SUITE_BUILD_TESTS)
+    add_subdirectory(tools/Preview EXCLUDE_FROM_ALL)        # (CI builds it when it needs it, after the installers)
 endif()
 if(SUITE_BUILD_TOOLS OR SUITE_BUILD_TESTS)
     add_subdirectory(tests)

@@ -15,7 +15,6 @@ target_sources(VisualhzrPreview PRIVATE
     ${VHZ_SRC}/ui/Views.cpp
     ${VHZ_SRC}/ui/ClassicViews.cpp
     ${VHZ_SRC}/ui/GhostMode.cpp
-    ${VHZ_SRC}/ui/GhostMode_other.cpp
     ${VHZ_SRC}/ui/MeterBlocks.cpp
     ${VHZ_SRC}/ui/Panels.cpp
     ${VHZ_SRC}/ui/MiniBar.cpp
@@ -24,7 +23,13 @@ target_sources(VisualhzrPreview PRIVATE
     ${VHZ_SRC}/ui/WindowGroup.cpp
     ${VHZ_SRC}/ui/Liquid.cpp
     ${VHZ_SRC}/audio/ClipRecorder.cpp
-    ${VHZ_SRC}/audio/SystemAudioCapture_stub.cpp)
+    ${VHZ_SRC}/audio/SystemAudioCapture_stub.cpp
+    ${VHZ_SRC}/ui/$<IF:$<PLATFORM_ID:Windows>,GhostMode_win.cpp,GhostMode_other.cpp>)
+if(MSVC)
+    # names in a crash's list of calls (it drags real windows about on the build machine)
+    target_compile_options(VisualhzrPreview PRIVATE /Zi)
+    target_link_options(VisualhzrPreview PRIVATE /DEBUG /OPT:REF /OPT:ICF /MAP)
+endif()
 target_include_directories(VisualhzrPreview PRIVATE ${VHZ_SRC})
 target_compile_definitions(VisualhzrPreview PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_XINPUT=0 JUCE_MODAL_LOOPS_PERMITTED=0

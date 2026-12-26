@@ -197,6 +197,34 @@ jobs:
           & $t.FullName
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      # the program itself with real windows, dragged through every size while the scenes are drawn: what only Windows does
+      - name: Windows dragged through every size (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel 4 --target VisualhzrPreview
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $p = (Get-ChildItem -Recurse -Path build -Filter "Visualhzr Preview.exe" | Select-Object -First 1).FullName
+          $worlds = '"Night Drive,Hyperdrive,Tower Boot,Fighter Jet,Rust,Carbon,Dusk,Lab Cream"'
+          $runs = [ordered]@{
+            detached = '--theme "Night Drive" --page 0 --size 700x460 --float-view 8 --float-size 620x420 --gpu-test --gpu-any --gpu-budget 40 --resize-test 40'
+            inside   = '--theme "Night Drive" --page 5 --size 900x600 --gpu-test --gpu-any --gpu-budget 40 --resize-test 40'
+            group    = '--theme "Night Drive" --page 0 --size 700x460 --float-group --screen-scale 1.5 --gpu-test --gpu-any --gpu-budget 40 --resize-test 30'
+            worlds   = "--theme ""Night Drive"" --page 5 --size 900x600 --gpu-test --gpu-any --gpu-budget 40 --resize-test 50 --themes $worlds"
+            basic    = "--theme ""Night Drive"" --page 0 --size 700x460 --float-view 8 --float-size 620x420 --resize-test 30 --themes $worlds"
+          }
+          $bad = 0
+          foreach ($name in $runs.Keys) {
+            $r = Start-Process -FilePath $p -ArgumentList $runs[$name] -PassThru -NoNewWindow -RedirectStandardOutput "$name.txt" -RedirectStandardError "$name.err"
+            $null = $r.Handle
+            $ended = $r.WaitForExit(170000)
+            $ok = $ended -and (Select-String -Quiet -Path "$name.txt" -Pattern "still running: ok")
+            Write-Host "== $name : $(if ($ok) { 'ok' } elseif ($ended) { 'CLOSED, 0x{0:X8}' -f $r.ExitCode } else { 'HANGS' })"
+            Get-Content "$name.txt" -Tail $(if ($ok) { 1 } else { 25 }) | Write-Host
+            if (-not $ok) { $bad++; Get-Content "$name.err" -Tail 90 | Write-Host; if (-not $ended) { $r.Kill() } }
+          }
+          if ($bad -gt 0) { exit 1 }
+
       - name: Validate with pluginval
         shell: bash
         run: |

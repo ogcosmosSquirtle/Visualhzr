@@ -29,6 +29,7 @@
 #include <unordered_map>
 
 #include "realtime/Realtime.h"
+#include "system/CrashLog.h"
 #include "theme/Theme.h"
 #include "theme/ThemeManager.h"
 #include "gui/Fonts.h"

@@ -626,6 +626,7 @@ ArtDisplay::~ArtDisplay()
 
 void ArtDisplay::layoutChanged()
 {
+    suite::crashlog::note ("art " + juce::String (getWidth()) + " x " + juce::String (getHeight()) + (suite::draw::inTransparentWindow (*this) ? ", detached, " : ", in the window, ") + theme().name + (card != nullptr ? ", by the card" : ""));
     endRoam();
     if (stage != nullptr) stage->restart();
     quality = 0; costMs = 0.0f; calmFrames = 0;     // a new size: measure again from full quality

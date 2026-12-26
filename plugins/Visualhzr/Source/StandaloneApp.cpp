@@ -106,6 +106,11 @@ public:
 
     void initialise (const juce::String&) override
     {
+        {
+            juce::SharedResourcePointer<suite::ThemeManager> m;
+            suite::crashlog::install (m->getSuiteSettings().getFile().getSiblingFile ("last-crash.txt"),
+                                      "Visualhzr " VHZ_VERSION_STRING " (" VHZ_BUILD_ID "), " + juce::SystemStats::getOperatingSystemName());
+        }
         if (! juce::Desktop::getInstance().getDisplays().displays.isEmpty())
         {
             splash = std::make_unique<SplashWindow>();
