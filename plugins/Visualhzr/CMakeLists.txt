@@ -12,6 +12,11 @@ if(SUITE_AAX_SDK_PATH)
     list(APPEND VHZ_FORMATS AAX)          # Pro Tools (needs PACE signing to ship)
 endif()
 
+# (macOS puts an icon of any other shape than its own into a grey box)
+set(VHZ_ICON icon_1024.png)
+if(APPLE)
+    set(VHZ_ICON icon_mac_1024.png)
+endif()
 juce_add_plugin(Visualhzr
     PRODUCT_NAME              "Visualhzr"
     VERSION                   ${PROJECT_VERSION}
@@ -22,7 +27,7 @@ juce_add_plugin(Visualhzr
     PLUGIN_MANUFACTURER_CODE  ${SUITE_MANUFACTURER}
     PLUGIN_CODE               Vhz1
     DESCRIPTION               "Real-time audio visualiser and loudness meter"
-    ICON_BIG                  "${CMAKE_SOURCE_DIR}/resources/icon/icon_1024.png"
+    ICON_BIG                  "${CMAKE_SOURCE_DIR}/resources/icon/${VHZ_ICON}"
     ICON_SMALL                "${CMAKE_SOURCE_DIR}/resources/icon/icon_256.png"
     FORMATS                   ${VHZ_FORMATS}
     IS_SYNTH                  FALSE

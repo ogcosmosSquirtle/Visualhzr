@@ -52,6 +52,8 @@ private:
     VisualhzrProcessor& proc;
     void showNames();
     juce::Rectangle<float> namePlate() const;
+    float namePlateWidth (bool wholeName) const;
+    static constexpr float titleHeight = 16.0f;      // of the name in the bar
     std::optional<Window> window;
     juce::ComponentDragger dragger;
     bool plateHot = false, dragging = false;
@@ -219,7 +221,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         suite::draw::splash (g, getLocalBounds().toFloat(), theme(), (juce::Time::getMillisecondCounterHiRes() - shownAt) / 1000.0,
-                             "VISUAL", "HZR", "by hyzer", "v" VHZ_VERSION_STRING);
+                             "by hyzer", "v" VHZ_VERSION_STRING);
         painted = true;
     }
 

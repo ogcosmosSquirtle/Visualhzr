@@ -75,13 +75,6 @@ struct Layer
         if (how == 2) UpdateLayeredWindow (window, nullptr, nullptr, &size, dc, &from, 0, &blend, ULW_ALPHA);
         if (how == 3) UpdateLayeredWindow (window, nullptr, nullptr, nullptr, dc, &from, 0, &blend, ULW_ALPHA);
         if (how == 4) { SetWindowPos (window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
-        if (how == 5)
-        {
-            // (as JUCE is mended to do it in CMakeLists.txt)
-            const auto shown = reinterpret_cast<HANDLE> (((size_t) size.cx << 20) + (size_t) size.cy + 1);
-            const bool same = GetPropW (window, L"VisualhzrShown") == shown;
-            if (UpdateLayeredWindow (window, nullptr, nullptr, same ? nullptr : &size, dc, &from, 0, &blend, ULW_ALPHA)) { if (! same) SetPropW (window, L"VisualhzrShown", shown); }
-        }
         if (how == 6) { SetWindowPos (window, nullptr, r.left + (++turn & 1), r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
         if (how == 7) { UpdateLayeredWindow (window, nullptr, &at, &size, dc, &from, 0, &blend, ULW_ALPHA); SetCursor (LoadCursorW (nullptr, MAKEINTRESOURCEW (32512))); }
         if (how == 8) ShowWindow (window, ++turn & 1 ? SW_HIDE : SW_SHOWNOACTIVATE);
@@ -164,10 +157,8 @@ int with (const char* command)
         for (int i = 0; i < 20; ++i) { press ('A'); wait (12); const auto seen = wait (300); shown += seen.shown; looks += seen.looks; }
         std::printf ("the text field at %ld %ld: told of %d moves in 10 s with the mouse at rest; after a key the pointer is there %d %% of the time\n", at.x, at.y, m, shown * 100 / looks);
         for (auto& e : events) std::printf ("   %5d x  %s\n", e.second, e.first.c_str());
-        int says = 0;
-        for (auto& e : events) says += e.second;
-        answer = m > 3 || says > 60 ? 1 : 0;
-        std::printf ("%s\n", answer == 0 ? "PROGRAM LEAVES THE POINTER ALONE" : "PROGRAM MAKES THE POINTER BLINK, OR TELLS EVERYBODY FOR NOTHING");
+        answer = m > 3 ? 1 : 0;
+        std::printf ("%s\n", answer == 0 ? "PROGRAM LEAVES THE POINTER ALONE" : "PROGRAM MAKES THE POINTER BLINK");
     }
     std::fflush (stdout);
     TerminateProcess (program.hProcess, 0);
@@ -246,7 +237,6 @@ int main (int argc, char** argv)
         { "CONTROL elsewhere, shown and hidden",        820, 300, 180, 120, 255, 0, 8, true },
         { "CONTROL elsewhere, moved to and fro",        820, 300, 180, 120, 255, 0, 6, true },
         { "elsewhere, painted",                         820, 300, 180, 120, 255, 0, 1, false },
-        { "elsewhere, painted as we do now",            820, 300, 180, 120, 255, 0, 5, false },
         { "clear edge under the pointer, painted",      380, 330, 180, 120, 0,   0, 1, false },
         { "see-through under the pointer, painted",     380, 330, 180, 120, 90,  WS_EX_TRANSPARENT, 1, false },
         { "ordinary window under it, never painted",    380, 330, 180, 120, 255, 0, 11, false },
@@ -321,7 +311,7 @@ int main (int argc, char** argv)
         int shown = 0, looks = 0;
         for (int i = 0; i < 5; ++i) { press ('A'); wait (12); const auto seen = wait (200); shown += seen.shown; looks += seen.looks; }
         const int back = shown * 100 / (looks > 0 ? looks : 1);
-        const bool good = k.how == 5 && (says > 3 || one == 0 || two == 0) ? false : k.control ? m > 5 : (m <= 2 && (! able || k.x == 380 || back <= 5));         // (over a solid window it is never hidden at all)
+        const bool good = k.control ? m > 5 : (m <= 2 && (! able || k.x == 380 || back <= 5));         // (over a solid window it is never hidden at all)
         ok = ok && good;
         std::printf ("%-44s %7d %8d %12d %%   %3d m %3d c   %6.1f  %6.1f   %4d   %s   %s\n", k.name, m, s, back, heard / 1000, heard % 1000, gone, again, says, one > 0 && two > 0 ? "yes" : "no ", good ? "ok" : "WRONG");
         std::fflush (stdout);

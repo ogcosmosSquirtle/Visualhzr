@@ -38,12 +38,16 @@ void TopBar::setWindow (Window w)
     repaint();
 }
 
+float TopBar::namePlateWidth (bool wholeName) const
+{
+    return (wholeName ? suite::draw::titleWidth (titleHeight) + 22.0f : (float) getHeight() - 2.0f) + (window ? 13.0f : 0.0f);
+}
+
 juce::Rectangle<float> TopBar::namePlate() const
 {
     const auto r = getLocalBounds().toFloat().withTrimmedBottom (1.0f);
-    const auto h = r.getHeight() - 16.0f, arrow = window ? 13.0f : 0.0f;
-    return juce::Rectangle<float> ((wordmark ? h + 8.0f + suite::textWidth (suite::titleFont (17.5f), "VISUALHZR") + 14.0f : h + 10.0f) + arrow, h + 6.0f)
-               .withPosition (7.0f, r.getCentreY() - (h + 6.0f) * 0.5f);
+    const auto h = r.getHeight() - 10.0f;
+    return juce::Rectangle<float> (namePlateWidth (wordmark), h).withPosition (7.0f, r.getCentreY() - h * 0.5f);
 }
 
 bool TopBar::isGrip (juce::Point<int> p) const
@@ -93,12 +97,12 @@ void TopBar::resized()
     const int b = r.getHeight();
     const int rw = rec.getPreferredWidth();
     // the page tabs come first, with their names whole.  When the bar is too narrow for everything, this goes, in
-    // this order: the word beside the signal light, the wordmark beside its glyph, then the row of icons becomes
+    // this order: the word beside the signal light, the name (its mark stays), then the row of icons becomes
     // one menu of names; only then are the tabs abbreviated
     constexpr int sep = 13, grip = 34;           // (grip: an empty part at least, to drag the window by)
     struct Plan { bool word, mark, icons; };
     const Plan plans[] = { { true, true, true }, { false, true, true }, { false, false, true }, { false, true, false }, { false, false, false } };
-    const int tabsNeed = juce::roundToInt (std::ceil (tabs.fullWidth())), name = window ? 180 : 166, glyphOnly = b + (window ? 24 : 10), own = window ? 2 * (b + 2) + sep + grip : 0;
+    const int tabsNeed = juce::roundToInt (std::ceil (tabs.fullWidth())), name = juce::roundToInt (namePlateWidth (true)) + 7, glyphOnly = juce::roundToInt (namePlateWidth (false)) + 7, own = window ? 2 * (b + 2) + sep + grip : 0;
     auto othersFor = [&] (const Plan& p)
     {
         const int buttons = p.icons ? 8 * (b + 2) + 2 * sep : 2 * (b + 2) + sep;
@@ -172,7 +176,7 @@ void TopBar::paint (juce::Graphics& g)
     g.setColour (t[Role::labelDim].withAlpha (0.35f));
     for (auto x : separators) g.fillRect ((float) x, r.getCentreY() - 9.0f, 1.0f, 18.0f);
 
-    // logo: a beam glyph + wordmark, on a subtle plate so busy theme backgrounds never get in the way
+    // the plate of the name
     {
         const auto plate = namePlate();
         g.setColour (t[Role::screen].withAlpha (t.isLightChassis() ? 0.10f : 0.55f));
@@ -182,31 +186,11 @@ void TopBar::paint (juce::Graphics& g)
         g.drawRoundedRectangle (plate.reduced (0.5f), 6.0f, 1.0f);
         if (window) suite::drawIcon (g, suite::Icon::chevron, plate.withTrimmedLeft (plate.getWidth() - 15.0f).withSizeKeepingCentre (9.0f, 9.0f).translated (-2.0f, 0.0f), plateHot ? t[Role::label] : t[Role::labelDim], 1.3f);
     }
-    auto logo = getLocalBounds().toFloat().reduced (12.0f, 8.0f).withWidth (154.0f);
-    auto glyph = logo.removeFromLeft (logo.getHeight()).reduced (2.0f);
-    g.setColour (t[Role::screen]);
-    g.fillRoundedRectangle (glyph, 4.0f);
-    juce::Path beam;
-    for (int i = 0; i <= 24; ++i)
+    // the name, or in a narrow bar its mark alone; a subtle plate under it, so that busy backgrounds never get in the way
     {
-        const auto fx = (float) i / 24.0f;
-        const auto x = glyph.getX() + 3.0f + fx * (glyph.getWidth() - 6.0f);
-        const auto y = glyph.getCentreY() - std::sin (fx * juce::MathConstants<float>::twoPi * 1.5f) * glyph.getHeight() * 0.28f * (1.0f - fx * 0.4f);
-        if (i == 0) beam.startNewSubPath (x, y); else beam.lineTo (x, y);
-    }
-    auto small = t; small.beamWidth = 1.2f;
-    suite::draw::beam (g, beam, t[Role::beam], small);
-
-    logo.removeFromLeft (8.0f);
-    if (wordmark)
-    {
-    // "VISUAL" in the text colour, "HZR" in the brand colour (never orange): the name reads as two parts
-    // the wordmark font sits a little high in its box: nudge it down to centre it on the plate
-    const auto logoFont = suite::titleFont (17.5f);
-    const auto word = logo.translated (0.0f, 1.0f);
-    suite::draw::glitchText (g, "VISUAL", word, t[Role::label], logoFont, juce::Justification::centredLeft, t.grit);
-    suite::draw::glitchText (g, "HZR", word.withTrimmedLeft (suite::textWidth (logoFont, "VISUAL")), suite::draw::brandColour (t), logoFont,
-                             juce::Justification::centredLeft, t.grit);
+        const auto plate = namePlate();
+        if (wordmark) suite::draw::title (g, { plate.getX() + 11.0f, plate.getCentreY() + titleHeight * 0.5f }, titleHeight, t, t.grit);
+        else          suite::draw::mark (g, plate.withTrimmedRight (window ? 13.0f : 0.0f).reduced (6.0f, 6.0f), t);
     }
 
     // signal LED

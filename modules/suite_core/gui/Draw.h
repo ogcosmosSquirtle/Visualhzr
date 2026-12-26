@@ -209,15 +209,21 @@ const std::vector<juce::Point<float>>& dolphinDotPoints();
 void dolphinDissolve (juce::Graphics& g, juce::Rectangle<float> area, const juce::AffineTransform& pose, float progress,
                       const float* wave, int waveSize, juce::Colour c, const Theme& t);
 
-/** The colour of the second half of the wordmark ("HZR"): the theme's accent, unless it is an
+/** The colour of the wave in the mark: the theme's accent, unless it is an
     orange/amber (white + orange on black reads like a well-known adult site's logo); then the
     beam, the second beam or the "OK" colour, whichever is a saturated non-orange; else cyan. */
 juce::Colour brandColour (const Theme& t);
 
-/** Waiting screen while a plugin of the suite opens: the wordmark (second part in the accent
-    colour), the maker's line centred underneath, and a beam that draws itself (seconds since shown). */
-void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, double seconds,
-             const juce::String& name1 = "VISUAL", const juce::String& name2 = "HZR", const juce::String& byline = "by hyzer",
+/** The name of the program: "visual", and HZR as its mark, the three letters with one sound wave running through them
+    (tools/logo).  `height`: from the foot of the letters to the top of the l.  `wave`: how much of the wave is there, 0..1. */
+float titleWidth (float height);
+void title (juce::Graphics& g, juce::Point<float> foot, float height, const Theme& t, float glitch, float wave = 1.0f);
+/** The mark alone, as large as fits into `area`. */
+void mark (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t);
+
+/** Waiting screen while a plugin of the suite opens: the name, its wave running through the last three letters again
+    and again (seconds since shown), and the maker's line centred underneath. */
+void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, double seconds, const juce::String& byline = "by hyzer",
              const juce::String& footnote = {});      // e.g. the version, tiny, at the bottom
 
 /** Formats a dB / LUFS value, "-inf" when below floor. */

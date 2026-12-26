@@ -1,3 +1,5 @@
+<img src="resources/icon/icon_256.png" width="112" alt="HZR">
+
 # VISUALHZR — visualizador de áudio e medidor de loudness em tempo real
 
 Plugin **VST3 / AU / LV2 / Standalone** (AAX preparado) para Windows, macOS e Linux.
@@ -182,6 +184,10 @@ O programa não tem assinatura digital e poucas pessoas o descarregaram: alguns 
 1. Ver o **nome da ameaça** que o antivírus mostra. Nomes com *Wacatac*, *ML*, *Heur*, *Gen* ou *Generic* são quase sempre palpites automáticos, não um vírus reconhecido.
 2. Enviar o instalador à Microsoft como falso alarme, em <https://www.microsoft.com/en-us/wdsi/filesubmission> (*Software developer* → *Incorrectly detected as malware*). A resposta vale para todos os computadores com Defender, mas só para esse ficheiro: cada versão nova é outro ficheiro. Os outros antivírus têm uma página igual.
 3. Sem instalador: descarregar `Visualhzr-main-Windows`, e copiar `VST3\Visualhzr.vst3` para `C:\Program Files\Common Files\VST3`; a app sozinha é só o ficheiro `Standalone\Visualhzr.exe`.
+
+## Logótipo
+
+As letras **HZR** com uma única onda de som a atravessá-las: é a barra do H, sobe como a diagonal do Z e desce como a perna do R. No título, são as últimas três letras de *visualhzr*; sozinhas, são o ícone. Tudo nasce da geometria em `tools/logo/mark.py` (`python3 tools/logo/make_logo.py` refaz os ícones, os SVG a cores, a preto e a branco em `resources/logo/` e o que a app desenha).
 
 ## Licenças e distribuição
 
