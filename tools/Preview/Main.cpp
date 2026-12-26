@@ -1216,11 +1216,11 @@ public:
                 visualhzr::Workspace* ws = nullptr;
                 std::function<void (juce::Component&)> look = [&] (juce::Component& c) { if (auto* w = dynamic_cast<visualhzr::Workspace*> (&c)) ws = w; for (auto* k : c.getChildren()) look (*k); };
                 look (*editor);
-                auto made = std::make_shared<int> (suite::scene::Stage::made());
+                auto made = std::make_shared<int> (suite::scene::Stage::made ("Visualhzr art"));
                 auto good = std::make_shared<bool> (true);
                 auto check = [made, good] (const char* what)
                 {
-                    const int now = suite::scene::Stage::made();
+                    const int now = suite::scene::Stage::made ("Visualhzr art");
                     std::printf ("%-44s %s\n", what, now == *made ? "the same scene goes on  ok" : "STARTED AGAIN");
                     *good = *good && now == *made; *made = now;
                 };
@@ -1235,7 +1235,12 @@ public:
                 juce::Timer::callAfterDelay (2700, [this, check] { check ("in another size"); for (auto* w : proc->getFloatingWindows()) if (auto* p = dynamic_cast<visualhzr::FloatingPanel*> (w)) { p->dockBack(); break; } });
                 juce::Timer::callAfterDelay (4200, [ws, check, home] { check ("back on its page"); ws->setPage (home == 0 ? 1 : 0); });
                 juce::Timer::callAfterDelay (5400, [ws, home] { ws->setPage (home); });
-                juce::Timer::callAfterDelay (6900, [this, check, good] { check ("after a look at another page"); std::printf ("carry-test: %s\n", *good ? "all ok" : "FAILED"); std::fflush (stdout); quit(); });
+                juce::Timer::callAfterDelay (6900, [this, check, good] { check ("after a look at another page"); });
+                // two of them on the page, and a long time away
+                juce::Timer::callAfterDelay (7000, [ws] { ws->addPanel ({ visualhzr::PanelKind::display, (int) visualhzr::ViewType::art, {} }); });
+                juce::Timer::callAfterDelay (8500, [ws, made, home] { *made = suite::scene::Stage::made ("Visualhzr art"); ws->setPage (home == 0 ? 1 : 0); });
+                juce::Timer::callAfterDelay (22500, [ws, home] { ws->setPage (home); });
+                juce::Timer::callAfterDelay (24000, [this, check, good] { check ("two of them, 14 seconds on another page"); std::printf ("carry-test: %s\n", *good ? "all ok" : "FAILED"); std::fflush (stdout); quit(); });
             });
         }
         if (args.contains ("--selector-test")) startSelectorTest();

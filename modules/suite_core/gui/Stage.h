@@ -53,7 +53,7 @@ public:
     };
 
     explicit Stage (const juce::String& name);
-    static int made() noexcept;                 // how many there have been: a scene that goes on in another window needs no new one
+    static int made (const juce::String& name);     // how many of that name there have been: a scene that goes on in another window needs no new one
     ~Stage() override;
 
     void post (Job);                            // returns at once

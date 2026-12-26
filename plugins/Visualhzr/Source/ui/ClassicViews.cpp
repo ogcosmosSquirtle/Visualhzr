@@ -629,8 +629,19 @@ ArtDisplay::~ArtDisplay()
     handed->cardStarting = std::move (cardStarting);
     handed->cardWanted = cardWanted;
     handed->cardKind = cardKind;
-    proc.artInWaiting = std::move (handed);
-    proc.artWaitsSince = juce::Time::getMillisecondCounterHiRes();
+    handed->size = { getWidth(), getHeight() };
+    handed->since = juce::Time::getMillisecondCounterHiRes();
+    proc.artsInWaiting.push_back (std::move (handed));
+    if (proc.artsInWaiting.size() > 4) proc.artsInWaiting.erase (proc.artsInWaiting.begin());
+}
+
+void ArtDisplay::rest (VisualhzrProcessor& p)
+{
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    auto old = [now] (const std::shared_ptr<void>& w) { return now - static_cast<Handed*> (w.get())->since > 180000.0; };
+    if (p.artsInWaiting.size() > 2 && old (p.artsInWaiting.front())) p.artsInWaiting.erase (p.artsInWaiting.begin());
+    for (auto& w : p.artsInWaiting)
+        if (auto& h = *static_cast<Handed*> (w.get()); h.card != nullptr && now - h.since > 180000.0) { h.card.reset(); h.cardStarting.reset(); }
 }
 
 void ArtDisplay::layoutChanged()
@@ -728,8 +739,13 @@ void ArtDisplay::frame()
     if (suite::scene::needsSpectrum (kind)) an.requestSpectrum();
     if (stage == nullptr)
     {
-        if (auto handed = std::static_pointer_cast<Handed> (std::exchange (proc.artInWaiting, {})))
+        // (the one that had a window most like this one, of two equal ones the first)
+        auto& waiting = proc.artsInWaiting;
+        auto apart = [this] (const std::shared_ptr<void>& w) { const auto s = static_cast<Handed*> (w.get())->size; return std::abs (s.x - getWidth()) + std::abs (s.y - getHeight()); };
+        if (const auto best = std::min_element (waiting.begin(), waiting.end(), [&] (const auto& a, const auto& b) { return apart (a) < apart (b); }); best != waiting.end())
         {
+            const auto handed = std::static_pointer_cast<Handed> (*best);
+            waiting.erase (best);
             stage = std::move (handed->stage);
             card = std::move (handed->card);
             cardStarting = std::move (handed->cardStarting);

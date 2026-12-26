@@ -1552,9 +1552,9 @@ static void sceneFaults()
         // the helicopter over the portal, and what there is to read, in windows of every shape
         {
             struct Window { int w, h; };
-            int dark = 0, looked = 0, covered = 0, clash = 0, outside = 0, unread = 0, moves = 0;
+            int cut = 0, dark = 0, looked = 0, covered = 0, clash = 0, outside = 0, unread = 0, moves = 0;
             float leap = 0.0f, shortest = 1.0e9f;
-            for (const auto size : { Window { 972, 120 }, { 700, 110 }, { 620, 420 }, { 960, 650 }, { 300, 560 }, { 300, 900 }, { 1900, 1000 } })
+            for (const auto size : { Window { 972, 120 }, { 700, 110 }, { 620, 420 }, { 960, 650 }, { 300, 560 }, { 300, 900 }, { 1900, 1000 }, { 200, 400 }, { 400, 500 }, { 180, 120 }, { 240, 160 }, { 260, 260 } })
                 for (const auto& sound : { std::array<float, 3> { 0.70f, 0.02f, 0.62f }, { 0.42f, 0.16f, 0.50f }, { 0.40f, 0.42f, 0.80f }, { 0.02f, 0.70f, 0.62f }, { 0.60f, 0.10f, 1.00f }, { 0.60f, 0.10f, 0.25f } })
                 {
                     const juce::Rectangle<float> area (0.0f, 0.0f, (float) size.w, (float) size.h);
@@ -1586,8 +1586,21 @@ static void sceneFaults()
                         const auto& read = s.mars.read;
                         leap = juce::jmax (leap, s.mars.aim.getDistanceFrom (aim) / place.reach); aim = s.mars.aim;
                         shortest = juce::jmin (shortest, read.beam / (float) size.h);
-                        if (read.beam < juce::jmax (8.0f, 0.10f * U)) ++dark;
-                        if (read.found.isEmpty()) { ++unread; continue; }
+                        if (read.beam < juce::jmax (juce::jmin (8.0f, 0.20f * U), 0.10f * U)) ++dark;
+                        // every lamp of both is inside the window
+                        namespace K = mars::keeper;
+                        std::array<juce::Rectangle<float>, 2> plates_;
+                        for (int who = 0; who < 2; ++who)
+                            for (int k = 0; k < 7; ++k)
+                            {
+                                const float back = s.mars.gate.lean[(size_t) who], x = -K::shoulderX + K::lampAt (k).x, y = K::shoulderY + K::lampAt (k).y - K::hip;
+                                const juce::Point<float> at (place.middle.x + (who == 0 ? -1.0f : 1.0f) * (K::aside - (std::cos (back) * x - std::sin (back) * y)) * U, place.middle.y + 0.60f * U - (K::hip + std::sin (back) * x + std::cos (back) * y) * U);
+                                const auto lamp = juce::Rectangle<float> (0.046f * U, 0.046f * U).withCentre (at);
+                                if (! area.contains (lamp)) ++cut;
+                                plates_[(size_t) who] = k == 0 ? lamp : plates_[(size_t) who].getUnion (lamp);
+                            }
+                        if (read.found.isEmpty()) { if (size.w >= 300) ++unread; continue; }           // (in a tiny window there may be no room for it)
+                        if (read.found.intersects (plates_[0]) || read.found.intersects (plates_[1])) ++covered;
                         if (const auto now = read.found.getCentre() - s.mars.drone; now.getDistanceFrom (side) > 0.5f * U) ++moves; 
                         side = read.found.getCentre() - s.mars.drone;
                         if (! area.contains (read.found)) ++outside;
@@ -1600,10 +1613,11 @@ static void sceneFaults()
                         }
                     }
                 }
-            std::printf ("%d pictures of the portal: %d without a beam (the shortest %.3f of the height), %d with the width over a face, %d over the clock, %d outside, %d without it; it changed its place %d times, the lamp's aim leapt by %.3f of the portal's reach\n",
-                         looked, dark, shortest, covered, clash, outside, unread, moves, leap);
+            std::printf ("%d pictures of the portal: %d lamps cut off, %d without a beam (the shortest %.3f of the height), %d with the width over a face, %d over the clock, %d outside, %d without it; it changed its place %d times, the lamp's aim leapt by %.3f of the portal's reach\n",
+                         looked, cut, dark, shortest, covered, clash, outside, unread, moves, leap);
             expectThat ("Rust in 3D: the helicopter's lamp always reaches the portal", dark == 0);
             expectThat ("...the lamp moves smoothly, whatever the shape", leap < 0.06f);
+            expectThat ("...every lamp of the two is inside the window", cut == 0);
             expectThat ("...the width is there to read, and hides no face", covered == 0 && unread == 0);
             expectThat ("...nor the clock, whole inside the window, and does not jump about", clash == 0 && outside == 0 && moves < 40);
         }
@@ -1828,16 +1842,20 @@ static void anotherSize()
     for (const auto& t : presets)
     {
         const int kind = t.artKind();
-        auto run = [&] (bool changes)
+        auto run = [&] (bool changes, juce::Point<int> before, juce::Point<int> after, int frames)
         {
             scene::State st;
             st.softwareImages = true;
             scene::Input in;
             in.silent = false; in.level = 0.6f; in.low = 0.5f; in.mid = 0.45f; in.high = 0.4f; in.vuL = -5.0f; in.vuR = -7.0f; in.bpm = 120.0f;
             juce::Image img;
-            for (int i = 0; i < 150; ++i)
+            // (the fractal is worked out on a thread of its own, more slowly than this goes: at the end it gets the time it needs)
+            const int rest = kind == scene::fractal ? 60 : 0;
+            for (int n = 0; n < frames + rest; ++n)
             {
-                const auto size = changes && i < 40 ? juce::Point<int> (300, 420) : (changes && i < 80 ? juce::Point<int> (640, 120) : juce::Point<int> (380, 240));
+                const int i = juce::jmin (n, frames - 1);
+                if (n > i) juce::Thread::sleep (25);
+                const auto size = changes && i < 40 ? juce::Point<int> (300, 420) : (changes && i < 80 ? before : after);
                 if (! img.isValid() || img.getWidth() != size.x || img.getHeight() != size.y) img = juce::Image (juce::Image::RGB, size.x, size.y, true, juce::SoftwareImageType());
                 in.seconds = 20.0 + i / 30.0;
                 in.beat = std::exp (-std::fmod ((float) i / 30.0f, 0.5f) * 7.0f);
@@ -1853,7 +1871,11 @@ static void anotherSize()
         // (Grime's city, Comic Villain's explosions, the birds and acorns of Boi Burro and the fractal's own thread leave something to
         // chance: only that they are whole)
         const bool chance = kind == scene::thermal || kind == scene::comic || kind == scene::farm || kind == scene::fractal;
-        const auto a = run (true), b = run (false);
+        // (a good while after the last change, and a tenth of a second after one: from a square to the strip along the top of the screen)
+        for (const bool soon : { false, true })
+        {
+        const juce::Point<int> before = soon ? juce::Point<int> (380, 240) : juce::Point<int> (640, 120), after = soon ? juce::Point<int> (640, 120) : juce::Point<int> (380, 240);
+        const auto a = run (true, before, after, soon ? 83 : 150), b = run (false, before, after, soon ? 83 : 150);
         double sum = 0.0, light = 0.0;
         for (int y = 0; y < a.getHeight(); ++y)
             for (int x = 0; x < a.getWidth(); ++x)
@@ -1863,8 +1885,9 @@ static void anotherSize()
                 light += p.getBrightness() - q.getBrightness();
             }
         const double points = (double) (a.getWidth() * a.getHeight());
-        if (! chance && sum / points > 1.5) { ++again; std::printf ("%s: %.1f of 255 apart\n", t.name.toRawUTF8(), sum / points); }
+        if (! chance && sum / points > (soon ? 8.0 : 1.5)) { ++again; std::printf ("%s%s: %.1f of 255 apart\n", t.name.toRawUTF8(), soon ? ", just after" : "", sum / points); }
         if (std::abs (light / points) > 0.12) { ++off; std::printf ("%s: lighter or darker by %.2f\n", t.name.toRawUTF8(), light / points); }
+        }
     }
     std::printf ("%-52s %s\n", "another size: every scene goes on, nothing starts over", again == 0 ? "ok" : "FAILED");
     std::printf ("%-52s %s\n", "...and nothing is left of the size before", off == 0 ? "ok" : "FAILED");

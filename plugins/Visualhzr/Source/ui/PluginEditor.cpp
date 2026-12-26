@@ -65,7 +65,7 @@ VisualhzrEditor::VisualhzrEditor (VisualhzrProcessor& p)
 VisualhzrEditor::~VisualhzrEditor()
 {
     proc.editorOpen = false;                  // (no scene waits for another window any more: its thread and the graphics card go now)
-    proc.artInWaiting.reset();
+    proc.artsInWaiting.clear();
     settings.tree.removeListener (this);
     cancelPendingUpdate();
     setLookAndFeel (nullptr);

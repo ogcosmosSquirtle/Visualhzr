@@ -284,6 +284,8 @@ private:
 class ArtDisplay : public Display
 {
 public:
+    /** Scenes that wait for their next window keep their place in the picture; the graphics card is given back after some minutes. */
+    static void rest (VisualhzrProcessor&);
     using Display::Display;
     ~ArtDisplay() override;
     ViewType type() const override { return ViewType::art; }
@@ -338,6 +340,8 @@ private:
         std::unique_ptr<Art3D::Starting> cardStarting;
         juce::String cardWanted;
         int cardKind = 0;
+        juce::Point<int> size;       // of the window that has gone: of two, each finds its own again
+        double since = 0.0;
     };
 };
 

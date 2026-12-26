@@ -99,6 +99,7 @@ struct State
     std::vector<std::array<float, 33>> rows;
     std::vector<std::array<float, 33>> rowsShown;  // iso spectrum: the heights on screen, easing to `rows`
     float scroll = 0.0f, terrainSpeed = 0.0f;
+    float terrainHigh = 0.0f;                      // how high the mountains of `rows` were made (a low window has lower ones)
     juce::uint32 rowCount = 0;                     // rows that have come so far
     std::array<float, 4> pulses { -1.0f, -1.0f, -1.0f, -1.0f };   // beat waves rushing towards the viewer (z)
     float lastBeat = 0.0f;

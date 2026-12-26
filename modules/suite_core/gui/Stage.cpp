@@ -19,19 +19,22 @@ Canvas::Canvas (const juce::Image& image) : context (contextFor (image)), g (*co
 //==============================================================================
 namespace
 {
-    struct Stages { juce::CriticalSection lock; std::vector<const Stage*> all; };
+    struct Stages { juce::CriticalSection lock; std::vector<const Stage*> all; std::map<juce::String, int> made; };
     Stages& stages()   { static Stages s; return s; }
-    std::atomic<int> stagesMade { 0 };
 }
 
-int Stage::made() noexcept   { return stagesMade.load(); }
+int Stage::made (const juce::String& name)
+{
+    const juce::ScopedLock sl (stages().lock);
+    return stages().made[name];
+}
 
 Stage::Stage (const juce::String& name) : juce::Thread (name, 4 * 1024 * 1024)
 {
-    ++stagesMade;
     {
         const juce::ScopedLock sl (stages().lock);
         stages().all.push_back (this);
+        ++stages().made[name];
     }
     startThread (juce::Thread::Priority::normal);
 }

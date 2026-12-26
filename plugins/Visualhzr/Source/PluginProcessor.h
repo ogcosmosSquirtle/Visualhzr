@@ -71,9 +71,8 @@ public:
     LiquidField liquid;             // "water drops" between floating windows that join
     suite::scene::Roam roam;        // Boi Burro's animals visiting the windows of a group
     // the Art's scene of a window that has just gone (detached, put back, another page): the next one goes on with it
-    // (ArtDisplay; the message thread only; not beyond the life of the editor, nor for long)
-    std::shared_ptr<void> artInWaiting;
-    double artWaitsSince = 0.0;
+    // (ArtDisplay::Handed; the message thread only; not beyond the life of the editor)
+    std::vector<std::shared_ptr<void>> artsInWaiting;
     bool editorOpen = false;
     /** ...as the windows show them: each looks with its own frame whether there is something new. */
     std::vector<suite::scene::Roam::Guest> guests;

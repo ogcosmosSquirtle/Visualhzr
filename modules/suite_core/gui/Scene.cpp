@@ -591,6 +591,10 @@ namespace
         {
             keepNewest (st.rows, (size_t) numRows);
         }
+        // (a window of another shape: the mountains that are there already are as high as those to come)
+        if (st.terrainHigh > 0.0f && ! juce::exactlyEqual (st.terrainHigh, L.heightScale))
+            for (auto& row : st.rows) for (auto& h : row) h *= L.heightScale / st.terrainHigh;
+        st.terrainHigh = L.heightScale;
         const float speed = st.terrainSpeed = L.speed * ((bg ? 3.5f : 5.0f) + 12.0f * in.level + 8.0f * in.beat);
         st.scroll += st.dt * speed;
         const bool haveBands = std::any_of (in.bands.begin(), in.bands.end(), [] (float b) { return b > 0.001f; });
@@ -4065,6 +4069,7 @@ namespace
         const bool strip = r.getWidth() > r.getHeight() * 2.2f;
         const int n = strip ? 8 : 6;
         const float spacing = strip ? 2.9f : 2.2f;
+        const bool others = ! st.towerH.empty() && (int) st.towerH.size() != n * n;       // (a window of another shape shows another field: as high as the sound is now)
         if ((int) st.towerH.size() != n * n) st.towerH.assign ((size_t) (n * n), 1.0f);
         float sum = 0.0f, top = 0.0f;
         for (int i = 0; i < n; ++i)
@@ -4074,12 +4079,12 @@ namespace
                 const int b = juce::jlimit (0, 23, (int) (dist * 23.0f));
                 const float target = 1.0f + 2.2f * hash (i * 7 + j) + 7.0f * in.bands[(size_t) b] * (1.0f - 0.3f * dist);
                 auto& h = st.towerH[(size_t) (i * n + j)];
-                h = smooth (h, target, st.dt, target > h ? 60.0f : 300.0f);
+                h = others ? target : smooth (h, target, st.dt, target > h ? 60.0f : 300.0f);
                 sum += h; top = juce::jmax (top, h);
             }
         // a wide, low window: the camera rides with the towers, low among them in silence, rising with the sound
         const float follow = 0.45f * sum / (float) (n * n) + 0.35f * top;         // where the eye wants to look
-        if (strip) st.towerLift = smooth (st.towerLift, follow, st.dt, follow > st.towerLift ? 350.0f : 900.0f);
+        if (strip) st.towerLift = others ? follow : smooth (st.towerLift, follow, st.dt, follow > st.towerLift ? 350.0f : 900.0f);
     }
 
     void paintTowers (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
@@ -5654,7 +5659,7 @@ namespace
         L.giant = juce::jmin (L.step, L.rise * 0.46f);
         {
             const float sky = L.horizon - r.getY(), first = L.strip ? L.left : r.getX(), middle = L.strip ? L.left + 12.0f * L.step : r.getX() + W * 0.5f, side = juce::jmin (middle - first, r.getRight() - middle);
-            const float U = juce::jmin (sky * (L.strip ? 0.78f : 0.72f), side / 1.26f);
+            const float U = juce::jmin (sky * (L.strip ? 0.78f : 0.72f), side / 1.42f);           // (room for their shoulders, also when they lean back: the lamps are there)
             L.reach = U * 0.55f;
             L.gate = { middle, L.horizon - 0.60f * U };
         }
@@ -6774,26 +6779,28 @@ namespace
                 for (const float side : { -1.0f, 1.0f })
                 {
                     taken[many++] = Rectangle<float> (0.44f * U, 0.42f * U).withCentre ({ L.gate.x + side * (K::aside - 0.02f) * U, L.horizon - 1.02f * U });
-                    taken[many++] = Rectangle<float> (0.14f * U, 0.30f * U).withCentre ({ L.gate.x + side * (K::aside - 0.194f) * U, L.horizon - 0.525f * U });
+                    const float back = m.gate.lean[side < 0.0f ? 0 : 1], x = -std::cos (back) * K::shoulderX - std::sin (back) * (K::shoulderY - K::hip), y = K::hip - std::sin (back) * K::shoulderX + std::cos (back) * (K::shoulderY - K::hip);
+                    taken[many++] = Rectangle<float> (0.44f * U, 0.44f * U).withCentre ({ L.gate.x + side * (K::aside - x) * U, L.horizon - y * U });
                 }
+                if (! L.small) taken[many++] = clockAt.withLeft (clockAt.getRight() - textWidth (font, "MARS TIME 00:00"));
+                const size_t always = many;                    // (in a tiny window it may be before the sun or the rover, never before what can be read)
                 taken[many++] = Rectangle<float> (glare * 2.0f, glare * 2.0f).withCentre (L.sun);
                 taken[many++] = Rectangle<float> (L.at (-1.25f, 2.2f, 0.0f), L.at (1.25f, 0.0f, 0.0f));
-                if (! L.small) taken[many++] = clockAt.withLeft (clockAt.getRight() - textWidth (font, "MARS TIME 00:00"));
                 const float high = font.getHeight();
                 const std::array<Rectangle<float>, 5> places { beside (true), beside (false), Rectangle<float> (w, high).withCentre ({ m.drone.x, m.drone.y - L.droneSize (true) * 0.44f - high * 0.8f }),
-                                                               Rectangle<float> (w, high).withCentre ({ L.gate.x, L.horizon + high * 1.1f }), Rectangle<float> (w, high).withCentre ({ L.gate.x + 1.32f * U + w * 0.5f, L.horizon - 0.62f * U }) };
-                auto free = [&] (int i, float margin)
+                                                               Rectangle<float> (w, high).withCentre ({ L.gate.x, L.horizon + high * 1.1f }), Rectangle<float> (w, high).withCentre ({ L.gate.x + 1.50f * U + w * 0.5f, L.horizon - 0.62f * U }) };
+                auto free = [&] (int i, float margin, bool strict)
                 {
                     const auto b = places[(size_t) i].expanded (3.0f + margin, 1.0f + margin);
                     if (! r.reduced (2.0f).contains (b)) return false;
-                    for (size_t k = 0; k < many; ++k) if (taken[k].intersects (b)) return false;
+                    for (size_t k = 0; k < (strict ? many : always); ++k) if (taken[k].intersects (b)) return false;
                     return true;
                 };
                 int best = 0;
-                while (best < 4 && ! free (best, 3.0f)) ++best;
+                while (best < 10 && ! free (best % 5, best < 5 ? 3.0f : 1.0f, best < 5)) ++best;
                 m.foundFree = best < m.foundAt ? m.foundFree + st.dt : 0.0f;
-                if (! free (m.foundAt, 0.0f) || m.foundFree > 2.0f) { m.foundAt = best; m.foundFree = 0.0f; }
-                box = places[(size_t) m.foundAt];
+                if (m.foundAt > 9 || ! free (m.foundAt % 5, 0.0f, m.foundAt < 5) || m.foundFree > 2.0f) { m.foundAt = best; m.foundFree = 0.0f; }
+                if (m.foundAt < 10) box = places[(size_t) (m.foundAt % 5)];            // (no room at all: not there, rather than over something)
             }
             else
             {
@@ -6802,10 +6809,13 @@ namespace
                 const bool before = beside (true).expanded (2.0f).intersects (Rectangle<float> (glare * 2.0f, glare * 2.0f).withCentre (L.sun));
                 box = beside (beside (true).getRight() < r.getRight() - 6.0f && ! (before && beside (false).getX() > r.getX() + 6.0f));
             }
+            if (! box.isEmpty())
+            {
             box.setX (juce::jlimit (r.getX() + 6.0f, juce::jmax (r.getX() + 6.0f, r.getRight() - w - 6.0f), box.getX()));
             box.setY (juce::jlimit (r.getY() + 4.0f, r.getBottom() - box.getHeight() - 4.0f, box.getY()));
             sceneText (g, { text }, box, font, alt.interpolatedWith (juce::Colours::white, 0.55f), juce::Justification::centred, plate);
             m.read.found = box.expanded (1.0f);
+            }
         }
         const auto corner = clockAt;
         const auto now = marsClock (juce::Time::currentTimeMillis());
