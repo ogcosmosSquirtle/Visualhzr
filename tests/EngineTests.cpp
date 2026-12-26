@@ -684,6 +684,7 @@ static void lightGpuWorlds()
         constexpr int w = 480, h = 320;
         const juce::Rectangle<float> area (0.0f, 0.0f, (float) w, (float) h);
         scene::State scene_;
+        scene_.byCard = true;
         scene::Input now;
         juce::Image small (juce::Image::RGB, w / 8, h / 8, true, juce::SoftwareImageType());
         now.silent = false; now.level = now.low = now.mid = now.high = 0.6f; now.bands.fill (0.6f);
@@ -699,6 +700,8 @@ static void lightGpuWorlds()
         for (int k = 0; k < 2; ++k)
         {
             for (size_t b = 0; b < now.bands.size(); ++b) now.bands[b] = (b < 12) == (k == 0) ? 0.9f : 0.0f;
+            // (Rust shows no bands there but the stereo image: first mono, then wide)
+            if (kind == scene::rover) for (size_t j = 0; j < 128; ++j) { const float m = 0.45f * std::sin ((float) j * 0.21f), d = k == 0 ? 0.0f : 0.45f * std::sin ((float) j * 0.37f); now.left[j] = m - d; now.right[j] = m + d; }
             // (blocks that show the last moments, giants that rise and sink: the new sound first has to get there)
             for (int i = 0; i < (kind == scene::skyline ? 20 : (kind == scene::rover ? 60 : 0)); ++i)
             {
@@ -774,7 +777,67 @@ static void lightGpuWorlds()
                 for (int x = 0; x < w; x += 2)
                     change += std::abs (pictures[0].getPixelAt (x, y).getBrightness() - pictures[1].getPixelAt (x, y).getBrightness()) / (double) (w * h / 4);
             std::printf ("change %.3f\n", change);
-            expect ("other bands, other lights", change > 0.02);
+            expect ("other bands, other lights", change > (kind == scene::rover ? 0.01 : 0.02));
+        }
+        if (*world == gpu::World::mars)
+        {
+            // the portal that the card draws is the one that the scene has worked out: its bright edge, looking up and to the sides from its middle
+            constexpr int W = 960, H = 640;
+            const juce::Rectangle<float> all (0.0f, 0.0f, (float) W, (float) H);
+            const auto place = scene::gatePlace (all);
+            auto listen = [&] (float mid, float side, bool silent, int frames)
+            {
+                now.silent = silent; now.level = silent ? 0.0f : 0.8f; now.beat = 0.0f; now.vuL = silent ? -40.0f : -8.0f; now.vuR = silent ? -40.0f : -14.0f;
+                for (size_t j = 0; j < 128; ++j) { const float m = mid * std::sin ((float) j * 0.21f), d = side * std::sin ((float) j * 0.37f); now.left[j] = m - d; now.right[j] = m + d; }
+                for (int i = 0; i < frames; ++i) { now.seconds += 1.0 / 60.0; juce::Graphics g (small); scene::paint (g, all, theme, now, scene_, kind, false); }
+                const auto before = card.latest (*world);
+                card.submit (scene::worldFrame (kind, all, theme, now, scene_, W, H));
+                const auto until = juce::Time::getMillisecondCounterHiRes() + patience;
+                while (juce::Time::getMillisecondCounterHiRes() < until && card.latest (*world) == before) juce::Thread::sleep (5);
+                return card.latest (*world);
+            };
+            auto lit = [&] (const juce::Image& img, juce::Point<float> at) { float sum = 0.0f; for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) sum += img.getPixelAt (juce::roundToInt (at.x) + x, juce::roundToInt (at.y) + y).getBrightness() / 9.0f; return sum; };
+            float worst = 0.0f, inside = 0.0f;
+            for (const auto& ms : { juce::Point<float> (0.5f, 0.0f), { 0.5f, 0.10f }, { 0.42f, 0.42f } })
+            {
+                const auto img = listen (ms.x, ms.y, false, 120);
+                const auto figure = scene_.mars.gate.figure;
+                for (const float lean : { -1.5708f, -0.35f, -0.18f, 0.0f, 0.18f, 0.35f, 1.5708f })
+                {
+                    const juce::Point<float> way (std::sin (lean), std::cos (lean));
+                    float edge = 0.0f, seen = 0.0f, most = -1.0f;
+                    for (float r = 0.03f; r < 1.4f; r += 0.01f) if (scene::gateEdge (way * r, figure) < 0.0f) edge = r;
+                    if (std::abs (lean) > 0.1f && (std::abs (lean) < 1.0f) == (figure[3] < 0.3f)) continue;      // (their hands are there)
+                    for (float r = juce::jmax (0.0f, edge - 0.25f); r < edge + 0.25f; r += 0.01f)
+                    {
+                        // where it gets darker the most, going out
+                        const float fall = lit (img, place.middle + juce::Point<float> (way.x, -way.y) * (r * place.reach)) - lit (img, place.middle + juce::Point<float> (way.x, -way.y) * ((r + 0.05f) * place.reach));
+                        if (fall > most) { most = fall; seen = r + 0.025f; }
+                    }
+                    worst = juce::jmax (worst, std::abs (seen - edge));
+                    std::printf ("  side %.2f, leaning %+.2f: worked out %.3f, seen %.3f (falls by %.2f)\n", ms.y, lean, edge, seen, most);
+                }
+                if (const auto to = juce::SystemStats::getEnvironmentVariable ("VHZ_TEST_PICTURES", {}); to.isNotEmpty()) { juce::File f (to + "/gate" + juce::String (juce::roundToInt (ms.y * 100.0f)) + ".png"); f.deleteFile(); juce::FileOutputStream o (f); juce::PNGImageFormat().writeImageToStream (img, o); }
+                inside = lit (img, place.middle);
+                if (ms.y < 0.4f) continue;
+                // the lamps on their chests, counted on the picture
+                int counted[2] {};
+                for (int who = 0; who < 2; ++who)
+                    for (int k = 0; k < 7; ++k)
+                    {
+                        const float U = place.reach / 0.55f, side = who == 0 ? -1.0f : 1.0f;
+                        if (lit (img, { place.middle.x + side * (0.74f - 0.155f) * U, place.middle.y + 0.60f * U - (0.422f + 0.0262f * (float) k) * U }) > 0.6f) ++counted[who];
+                    }
+                std::printf ("lamps lit on the picture: %d and %d (-8 and -14 VU)\n", counted[0], counted[1]);
+                expect ("the keepers' lamps on the picture are the levels", counted[0] == 4 && counted[1] == 2);
+            }
+            std::printf ("the portal's edge on the picture against the one worked out: at most %.3f of its reach away\n", worst);
+            expect ("the portal on the picture is the X-Y figure's", worst < 0.09f);
+            const auto dark = listen (0.0f, 0.0f, true, 400);
+            float brightest = 0.0f;
+            for (float a = 0.0f; a < 6.2f; a += 0.3f) for (float r = 0.0f; r < 0.7f; r += 0.05f) brightest = juce::jmax (brightest, lit (dark, place.middle + juce::Point<float> (std::cos (a), std::sin (a)) * (r * place.reach)));
+            std::printf ("with sound %.2f in its middle, in silence at most %.2f\n", inside, brightest);
+            expect ("...and in silence there is none", brightest < 0.55f * inside && scene_.mars.gate.open == 0.0f);
         }
         if (*world == gpu::World::tunnel)
         {
@@ -1377,6 +1440,75 @@ static void sceneFaults()
             const bool calm = l.band == 10;
             in.bands[14] = 0.63f; pass (4.0f);
             expectThat ("...which is really the louder of two that are nearly alike", first && calm && l.band == 14);
+        }
+        // the portal of the 3D version: the shape of the X-Y figure, the size of the sound, shut when there is none
+        {
+            // (mid and side as they are heard; the shape is read after two seconds)
+            auto listen = [&] (scene::State& s, float mid, float side, float level, float seconds, float vuL = -10.0f, float vuR = -10.0f)
+            {
+                juce::Image img (juce::Image::RGB, 320, 210, true, juce::SoftwareImageType());
+                s.byCard = true;
+                scene::Input in;
+                in.silent = level <= 0.0f; in.level = level; in.vuL = vuL; in.vuR = vuR; in.width = in.silent ? -1.0f : 0.5f;
+                const double from = s.mars.gate.since + 100.0 + (double) s.mars.gate.at;
+                for (int i = 0; i < (int) (seconds * 60.0f); ++i)
+                {
+                    in.seconds = from + i / 60.0;
+                    for (size_t j = 0; j < 128; ++j)
+                    {
+                        const float m = mid * std::sin ((float) j * 0.21f + (float) i * 0.7f), d = side * std::sin ((float) j * 0.37f + (float) i * 0.3f);
+                        in.left[j] = in.silent ? 0.0f : m - d; in.right[j] = in.silent ? 0.0f : m + d;
+                    }
+                    scene::Canvas c (img); scene::paint (c.g, { 320.0f, 210.0f }, rust, in, s, scene::rover, false);
+                }
+                return s.mars.gate;
+            };
+            scene::State mono_, wide_, against_, one_, quiet_;
+            const auto mono = listen (mono_, 0.8f, 0.0f, 0.7f, 2.0f), wide = listen (wide_, 0.42f, 0.42f, 0.7f, 2.0f), against = listen (against_, 0.0f, 0.8f, 0.7f, 2.0f);
+            auto broad = [] (const auto& q) { return q.figure[3] / juce::jmax (0.001f, q.figure[2]); };
+            std::printf ("the portal, half its width against half its length: mono %.2f, wide %.2f, channels against each other %.2f\n", broad (mono), broad (wide), broad (against));
+            expectThat ("Rust: the portal is an upright slit for mono", broad (mono) < 0.08f && std::abs (mono.figure[1]) > 0.999f);
+            expectThat ("...round for a wide mix", broad (wide) > 0.80f);
+            expectThat ("...and lies down when the channels work against each other", broad (against) < 0.08f && std::abs (against.figure[0]) > 0.999f);
+            // one channel alone leans to its own side, as on the X-Y monitor
+            for (int side = 0; side < 2; ++side)
+            {
+                scene::State s;
+                s.byCard = true;
+                juce::Image img (juce::Image::RGB, 320, 210, true, juce::SoftwareImageType());
+                scene::Input in;
+                in.silent = false; in.level = 0.7f;
+                for (int i = 0; i < 180; ++i)
+                {
+                    in.seconds = 200.0 + i / 60.0;
+                    for (size_t j = 0; j < 128; ++j) { const float v = 0.8f * std::sin ((float) j * 0.21f + (float) i * 0.7f); in.left[j] = side == 0 ? v : 0.0f; in.right[j] = side == 1 ? v : 0.0f; }
+                    scene::Canvas c (img); scene::paint (c.g, { 320.0f, 210.0f }, rust, in, s, scene::rover, false);
+                }
+                const auto& f = s.mars.gate.figure;
+                const float across = f[1] >= 0.0f ? f[0] : -f[0];
+                expectThat (side == 0 ? "...leans to the left for the left channel alone" : "...and to the right for the right one", std::abs (across - (side == 0 ? -0.7071f : 0.7071f)) < 0.02f);
+            }
+            // wider mix, wider portal; louder, larger
+            float last = -1.0f; bool rises = true;
+            for (const float side : { 0.0f, 0.02f, 0.05f, 0.10f, 0.20f, 0.35f }) { scene::State s; const float b = broad (listen (s, 0.5f, side, 0.7f, 2.0f)); rises = rises && b > last; last = b; }
+            expectThat ("...each wider mix opens it wider", rises);
+            last = 0.0f; rises = true;
+            for (const float level : { 0.05f, 0.25f, 0.50f, 0.75f, 1.0f }) { scene::State s; const float a = listen (s, 0.42f, 0.42f, level, 2.0f).figure[2]; std::printf ("  level %.2f: reaches %.2f\n", level, a); rises = rises && a > last + 0.04f; last = a; }
+            expectThat ("...and the louder it is, the larger", rises);
+            // silence: it shuts, wholly, and stays shut
+            const auto shut = listen (wide_, 0.0f, 0.0f, 0.0f, 3.0f);
+            expectThat ("...in silence it shuts altogether", shut.open == 0.0f && shut.figure[2] == 0.0f && shut.light == 0.0f && shut.lamps[0] == 0 && shut.lamps[1] == 0);
+            const auto never = listen (quiet_, 0.0f, 0.0f, 0.0f, 0.5f);
+            expectThat ("...and does not open when nothing was ever heard", never.open == 0.0f && never.figure[2] == 0.0f);
+            // the lamps on the keepers' chests: -18 to 0 VU in steps of three
+            int wrong = 0;
+            for (const auto& v : { std::pair<float, int> { -18.1f, 0 }, { -17.9f, 1 }, { -15.1f, 1 }, { -14.9f, 2 }, { -9.0f, 4 }, { -0.1f, 6 }, { 0.1f, 7 }, { 3.0f, 7 } })
+            {
+                scene::State s;
+                const auto q = listen (s, 0.4f, 0.1f, 0.7f, 0.05f, v.first, -40.0f);
+                if (q.lamps[0] != v.second || q.lamps[1] != 0) ++wrong;
+            }
+            expectThat ("...the lamps on each keeper's chest are its channel's VU", wrong == 0);
         }
         // clipping without a pause: the storm stays (it once began again with every clip, and was never seen)
         {

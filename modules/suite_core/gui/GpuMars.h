@@ -1,7 +1,7 @@
 // Rust's world for the graphics card: Mars, where everything is rust, at the end of the day (the sky is blue only where
-// the sun goes down).  A small rover crosses the plain; on the horizon giants stretch their necks, each as far as its
-// band is loud.  The rover and the stones are described once, here: the processor's version shows pictures taken of them
-// (tools/art/bake.cpp); the giants (tools/art/giants.h) are pictures in both.
+// the sun goes down).  A small rover crosses the plain, and on the horizon two machines hold a portal open (GpuGate.h).
+// The rover and the stones are described once, here: the processor's version, where giants show the spectrum instead of the
+// portal, shows pictures taken of them (tools/art/bake.cpp).
 #pragma once
 #include "GpuWorld.h"
 
@@ -260,18 +260,18 @@ float stone (vec3 p, float seed, float size)
 }
 )CODE";
 
-/** The scene itself: scene::marsFrame says where everything is (the same places as in the processor's version). */
-static const char* const marsWorld = R"CODE(
+/** The scene itself: scene::marsFrame says where everything is (the same places as in the processor's version).  First
+    what is far away. */
+static const char* const marsAir = R"CODE(
 #define uGone uData[8]              /* how far we have come over the plain (metres, right and away, coming round every 80), night, eye's height */
-#define uRow uData[13]              /* the giants: where the first stands, from one to the next, how high at most (all / height); how much their necks' pictures are drawn out */
-#define giantOf(b) uData[49 + (b) / 4][(b) % 4]     /* which of the pictures of heads each one shows */
 #define uSky uData[14]              /* the sun: place and size of things around it (/ height); how loud it is */
 #define uDrone uData[15]            /* the helicopter: place, size (/ height), how much it flies */
-#define uMore uData[16]             /* its rotors' turn, a giant's own unit in steps, dust behind the wheels, how far along its way (0..1.65) */
+#define uMore uData[16]             /* its rotors' turn, -, dust behind the wheels, how far along its way (0..1.65) */
 #define uStones(i) uData[17 + (i)]  /* 17..38: where stones lie (metres right of and beyond the rover), their size, which */
 
 CONSTANT vec3 KEY = vec3 (-0.6262, 0.5010, -0.5975);
 CONSTANT vec3 RIM = vec3 (-0.6509, 0.3037, 0.6958);
+#define uHighLamp vec3 (1.0, 0.16, 0.05)
 CONSTANT float CH = 0.867819, SH = 0.496880;        /* the way it drives */
 
 float cragged (vec3 p)      { return mix (TILE (1, p.xy * 0.11 + p.z * vec2 (0.043, 0.071), 0.0).b, TILE (1, p.zy * 0.11 + p.x * vec2 (0.057, 0.031) + 0.37, 0.0).b, 0.5); }
@@ -319,54 +319,28 @@ vec3 skyAt (vec2 p)         // p: on the picture (/ height, y down)
     return c;
 }
 
-// the giants: pictures of them (scene::giantPictures), each head as high as its band is loud, over what is behind them
-vec4 pictured (vec2 at_, vec2 corner, vec2 size, float lod)
-{
-    if (at_.x < 1.0 || at_.y < 1.0 || at_.x > size.x - 1.0 || at_.y > size.y - 1.0) return vec4 (0.0, 0.0, 0.0, 0.0);
-    return LOOK (0, (corner + at_) / vec2 (1300.0, 1408.0), lod);
-}
-float chinOf (float d)      { return d < 0.5 ? 0.80 : (d < 1.5 ? 0.82 : (d < 2.5 ? 0.86 : (d < 3.5 ? 0.74 : (d < 4.5 ? 0.87 : 1.03)))); }
-vec3 giantsAt (vec2 p, vec3 c)
-{
-    float m = (p.x - uRow.x) / uRow.y, i0 = floor (m), G = uRow.y * uMore.y, up = (uLens.y - p.y) / G, high = uRow.z / G, piece = high * 0.25, lod = max (0.0, log2 (110.0 / (G * uRes.y)) - 0.35);          // (all in a giant's own units)
-    if (m < -1.0 || m > 25.0 || up > high + 0.55) return c;
-    LOOP for (int odd = 1; odd >= 0; --odd)
-        LOOP for (int k = -1; k < 2; ++k)
-        {
-            float b = i0 + float (k), x = (m - b - 0.5) / uMore.y;
-            if (b < 0.0 || b > 23.0 || abs (mod (b, 2.0) - float (odd)) > 0.5 || abs (x) > 0.60) continue;
-            float cell = giantOf (int (b)), which = floor (cell / 7.0), top = bandAt (int (b)) * high, neck = top - chinOf (which);
-            vec4 s = vec4 (0.0, 0.0, 0.0, 0.0);
-            if (up < neck)                                          // each piece as far out as it goes, the last one up to the chin
-            {
-                float n = min (floor (up / piece), 3.0), down = min (neck, (n + 1.0) * piece) - up;
-                s = pictured (vec2 (x + 0.40, down * uRow.w) * 110.0, vec2 (88.0 * (n + 4.0 * mod (which, 2.0)), 880.0), vec2 (88.0, 528.0), lod);
-            }
-            vec4 q = pictured (vec2 (x + 0.5909, top - up + 0.50) * 110.0, vec2 (130.0 * mod (cell, 10.0), 176.0 * floor (cell / 10.0)), vec2 (130.0, 176.0), lod);
-            s = q + s * (1.0 - q.a);
-            if (s.a < 0.004) continue;
-            vec3 own = pow (s.rgb / s.a, all3 (2.2)) * 0.66;
-            // the side towards the sun takes its colour
-            own *= 1.0 + vec3 (0.02, 0.22, 0.42) * smoothstep (0.1, -0.4, x) * exp (-abs (p.x - uSky.x) / uSky.z * 2.2) * (0.5 + uSky.w);
-            own = mix (own * (0.85 + 0.25 * uSky.w), hazeAt (p.x), odd == 0 ? 0.08 : 0.20) * (1.0 - 0.9 * uGone.z);
-            c = mix (c, own, s.a);
-        }
-    float low = 1.0 - clamp ((uLens.y - p.y) / (uRow.z * 0.30), 0.0, 1.0), mist = pow (low, 1.9) * (0.80 + 0.5 * (TILE (1, vec2 (p.x / uSky.z * 0.55 + uTime.x * 0.004, low * 0.2), 0.0).b - 0.5));
-    return mix (c, hazeAt (p.x), clamp (mist, 0.0, 1.0));
-}
+)CODE";
 
+/** ...and what is near (after marsGate). */
+static const char* const marsWorld = R"CODE(
+// from where to where a ray may meet the rover: a box round all it is, however it swings (the second is less than the first: never)
+vec2 roverBox (vec3 o, vec3 d)
+{
+    vec3 inv = vec3 (1.0 / (abs (d.x) < 1e-5 ? 1e-5 : d.x), 1.0 / (abs (d.y) < 1e-5 ? 1e-5 : d.y), 1.0 / (abs (d.z) < 1e-5 ? 1e-5 : d.z));
+    vec3 a = (vec3 (-1.42, -0.02, -0.86) - o) * inv, b = (vec3 (1.36, 2.52, 0.86) - o) * inv, low = min (a, b), high = max (a, b);
+    return vec2 (max (max (low.x, low.y), max (low.z, 0.0)), min (high.x, min (high.y, high.z)));
+}
 float roverShade (vec3 p, vec3 l, int steps)            // is it in the rover's shadow (0) or not (1)
 {
-    vec3 m = p - vec3 (0.0, 1.05, 0.0);
-    float b = dot (m, l), q = b * b - dot (m, m) + 2.75;
-    if (q < 0.0 || -b + sqrt (q) < 0.0) return 1.0;
-    float t = max (0.02, -b - sqrt (q)), end = -b + sqrt (q), k = 1.0;
     vec3 o = toRover (p), d = toRover (l);
+    vec2 from = roverBox (o, d);
+    if (from.y <= from.x) return 1.0;
+    float t = max (0.02, from.x), k = 1.0;
     LOOP for (int i = 0; i < steps; ++i)
     {
         float h = rover (o + d * t).x;
         k = min (k, 0.5 + 0.5 * h / (0.06 * t + 0.004));
-        if (k < 0.0 || t > end) break;
+        if (k < 0.0 || t > from.y) break;
         t += clamp (h, 0.02, 0.35);
     }
     return smoothstep (0.0, 1.0, clamp (k, 0.0, 1.0));
@@ -425,7 +399,9 @@ vec3 plain (vec3 ro, vec3 rd, float t)
     }
     float day = 1.0 - uGone.z;
     vec3 light = (vec3 (1.00, 0.84, 0.66) * 1.75 * sun + vec3 (0.42, 0.66, 1.0) * 0.85 * max (dot (n, RIM), 0.0) * open + vec3 (0.55, 0.36, 0.27) * 0.85 * open) * (0.80 + 0.30 * uSky.w) * day + vec3 (0.12, 0.16, 0.29) * uGone.z * (0.35 + 0.65 * max (dot (n, RIM), 0.0)) * open;
-    return mix (base * light, hazeAt (p.x / (t * uLens.z + 0.001) + uLens.x), 1.0 - exp (-max (t - 6.0, 0.0) * 0.026));
+    float seen_ = rd.x / rd.z * uLens.z + uLens.x, below = uLens.z * uGone.w / (t * rd.z);
+    light += gateOnSand (seen_, below, n) * open;
+    return mix (base * light, hazeLit (seen_), 1.0 - exp (-max (t - 6.0, 0.0) * 0.026));
 }
 
 // how a surface of the rover, the helicopter or a stone looks (as in tools/art/bake.cpp)
@@ -473,6 +449,7 @@ vec3 surface (vec3 p, vec3 own, vec3 n, vec3 rd, float what, float sun, float ao
     vec3 c = m * ((vec3 (1.00, 0.84, 0.66) * 1.75 * sun + vec3 (0.42, 0.66, 1.0) * 1.05 * rim + sky) * day + vec3 (0.13, 0.17, 0.30) * uGone.z * (0.30 + 1.3 * rim) * ao);
     c += shine * (vec3 (1.0, 0.88, 0.72) * pow (max (dot (n, normalize (KEY - rd)), 0.0), gloss) * min (sun * 2.0, 1.0) * 1.5 * day + vec3 (0.50, 0.74, 1.0) * pow (max (dot (n, normalize (RIM - rd)), 0.0), gloss) * (0.8 * day + 0.10 * uGone.z) * ao);
     c += vec3 (0.48, 0.60, 0.72) * edge * 0.16 * ao * (day + 0.08);
+    c += gateLight () * uGateMore.x * (m * 1.5 * max (dot (n, vec3 (0.0, 0.196, 0.981)), 0.0) + 0.24 * edge) * (0.3 + 0.7 * ao);          // (the portal is behind it)
     if (what > 4.5 && what < 5.8)
     {
         vec3 r = reflect (rd, n);
@@ -491,12 +468,11 @@ vec4 shade (vec2 at)
     float sun = 1.0, ao = 1.0;
 
     // the rover
-    vec3 m = ro - vec3 (0.0, 1.10, 0.0);
-    float b = dot (m, rd), q = b * b - dot (m, m) + 3.10;
-    if (q > 0.0)
+    vec3 o = toRover (ro), d = toRover (rd);
+    vec2 meets = roverBox (o, d);
+    if (meets.y > meets.x)
     {
-        float t = -b - sqrt (q), end = min (-b + sqrt (q), ground), close = 0.35 * pixelAt (8.0);
-        vec3 o = toRover (ro), d = toRover (rd);
+        float t = meets.x, end = min (meets.y, ground), close = 0.35 * pixelAt (8.0);
         LOOP for (int i = 0; i < 72; ++i)
         {
             vec2 h = rover (o + d * t);
@@ -559,7 +535,7 @@ vec4 shade (vec2 at)
         c = mix (c, hazeAt (px.x), 1.0 - exp (-max (near_ - 6.0, 0.0) * 0.026));
     }
     else if (ground < 900.0) c = plain (ro, rd, ground);
-    else c = giantsAt (px, skyAt (px));
+    else c = gateOver (px);
 
     // the helicopter
     vec2 u = (px - uDrone.xy) / uDrone.z * vec2 (1.0, -1.0);

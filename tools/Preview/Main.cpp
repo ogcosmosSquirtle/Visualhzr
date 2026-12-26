@@ -269,6 +269,7 @@ public:
             const auto world = suite::scene::worldOf (kind);
             Renderer card;
             suite::scene::State st;
+            st.byCard = true;
             suite::scene::Input in;
             const juce::Rectangle<float> area (0.0f, 0.0f, (float) w, (float) h);
             const float loud = arg ("--loud", "0.6").getFloatValue();

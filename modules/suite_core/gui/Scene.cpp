@@ -958,10 +958,10 @@ namespace
             if (box.isEmpty()) return;
             // the fade, by squared normalised distance: 256 steps over 0..1
             constexpr int N = 256;
+            static const auto fade = [] { std::array<float, N + 1> f {}; for (int i = 0; i <= N; ++i) f[(size_t) i] = 256.0f * juce::jmax (0.0f, 1.0f - std::sqrt ((float) i / (float) N)); return f; }();
             std::array<uint16_t, N + 1> lut;
             const float a0 = col.getFloatAlpha();
-            for (int i = 0; i <= N; ++i)
-                lut[(size_t) i] = (uint16_t) juce::roundToInt (256.0f * a0 * juce::jmax (0.0f, 1.0f - std::sqrt ((float) i / (float) N)));
+            for (size_t i = 0; i < lut.size(); ++i) lut[i] = (uint16_t) (int) (a0 * fade[i] + 0.5f);
             const int cr = col.getRed(), cg = col.getGreen(), cb = col.getBlue();
             juce::Image::BitmapData d (*st.target, box.getX(), box.getY(), box.getWidth(), box.getHeight(), juce::Image::BitmapData::readWrite);
             const float ix = 1.0f / (rx * rx), iy = 1.0f / (ry * ry);
@@ -5501,6 +5501,56 @@ namespace
         return (at (i, j) * (1.0f - a) + at (i1, j) * a) * (1.0f - b) + (at (i, j1) * (1.0f - a) + at (i1, j1) * a) * b;
     }
 
+    /** A lamp's beam in dusty air, from `from` (half as wide as `w0`) to `to` (`w1`): brightest in its middle and near the
+        lamp, with the dust that drifts through it. */
+    void lightBeam (juce::Graphics& g, State& st, Point<float> from, Point<float> to, float w0, float w1, Colour col, float drift)
+    {
+        const auto way = to - from;
+        const float len = way.getDistanceFromOrigin();
+        if (len < 2.0f || col.getAlpha() == 0) return;
+        const auto& X = st.targetXf;
+        const auto format = st.target != nullptr ? st.target->getFormat() : juce::Image::UnknownFormat;
+        if ((format != juce::Image::RGB && format != juce::Image::ARGB) || std::abs (X.mat01) > 1.0e-4f || std::abs (X.mat10) > 1.0e-4f)
+        {
+            const Point<float> n (-way.y / len, way.x / len);
+            Path p;
+            p.startNewSubPath (from + n * w0); p.lineTo (to + n * w1); p.lineTo (to - n * w1); p.lineTo (from - n * w0); p.closeSubPath();
+            g.setGradientFill (juce::ColourGradient (col, from, col.withMultipliedAlpha (0.45f), to, false));
+            g.fillPath (p);
+            return;
+        }
+        const float k = std::abs (X.mat00);
+        const auto a = from.transformedBy (X), u = way / len;
+        const float L_ = len * k, wa = w0 * k, wb = w1 * k, wide = juce::jmax (wa, wb);
+        const auto box = Rectangle<float> (a, a + u * L_).expanded (wide + 1.0f).getSmallestIntegerContainer().getIntersection (st.target->getBounds());
+        if (box.isEmpty()) return;
+        juce::Image::BitmapData d (*st.target, box.getX(), box.getY(), box.getWidth(), box.getHeight(), juce::Image::BitmapData::readWrite);
+        const int cr = col.getRed(), cg = col.getGreen(), cb = col.getBlue();
+        const float strong = col.getFloatAlpha() * 256.0f;
+        auto rows = [&]<typename Pixel> (Pixel*)
+        {
+            for (int y = 0; y < box.getHeight(); ++y)
+            {
+                auto* px = reinterpret_cast<Pixel*> (d.getLinePointer (y));
+                for (int x = 0; x < box.getWidth(); ++x)
+                {
+                    const float dx = (float) (box.getX() + x) + 0.5f - a.x, dy = (float) (box.getY() + y) + 0.5f - a.y;
+                    const float s = (dx * u.x + dy * u.y) / L_;
+                    if (s <= 0.0f || s >= 1.0f) continue;
+                    const float across = (dx * u.y - dy * u.x) / (wa + (wb - wa) * s), q = 1.0f - across * across;
+                    if (q <= 0.0f) continue;
+                    const float dust = 0.72f + 0.56f * rough ((across * 5.0f + s * 9.0f) * 3.0f + drift * 3.0f, s * 34.0f - drift * 11.0f);
+                    const int m = (int) (strong * q * q * (1.0f - 0.55f * s) * dust * juce::jmin (1.0f, (1.0f - s) * 9.0f));
+                    if (m <= 0) continue;
+                    auto& o = px[x];
+                    const int r_ = o.getRed(), g_ = o.getGreen(), b_ = o.getBlue();
+                    o.setARGB (255, (uint8_t) (r_ + (((cr - r_) * m) >> 8)), (uint8_t) (g_ + (((cg - g_) * m) >> 8)), (uint8_t) (b_ + (((cb - b_) * m) >> 8)));
+                }
+            }
+        };
+        if (format == juce::Image::RGB) rows ((juce::PixelRGB*) nullptr); else rows ((juce::PixelARGB*) nullptr);
+    }
+
     /** The pictures of the rover and the rest, as they lie in the program. */
     const juce::Image& marsShots()
     {
@@ -5548,6 +5598,10 @@ namespace
         float giant = 0;                                // ...and what one of their own units is: a step, or less in a low window, where their heads would hide how long their necks are
         bool strip = false, tall = false, small = false;
         Point<float> sun;                               // where it stands, and how large everything in the sky is
+        Point<float> gate;                              // the portal of the graphics card's version: its middle, how far it may reach,
+        float reach = 0, beside = 0;                    // ...how many stand on each side of it in a wide window, and from one to the next
+        int echoes = 0;
+        float keeper() const        { return reach / 0.55f; }                  // what one of the units is of those who hold it
         float unit = 0;
         float eyeHeight() const     { return (ground - horizon) / metre; }
         float focal() const         { return metre * mars::eyeAway; }
@@ -5592,6 +5646,14 @@ namespace
             L.step = (r.getX() + W * 0.985f - L.left) / 24.0f;
         }
         L.giant = juce::jmin (L.step, L.rise * 0.46f);
+        {
+            const float sky = L.horizon - r.getY(), first = L.strip ? L.left : r.getX(), middle = L.strip ? L.left + 12.0f * L.step : r.getX() + W * 0.5f, side = juce::jmin (middle - first, r.getRight() - middle);
+            const float U = juce::jmin (sky * (L.strip ? 0.80f : 0.72f), side / 1.26f), room = side - 2.15f * U;
+            L.reach = U * 0.55f;
+            L.gate = { middle, L.horizon - 0.60f * U };
+            L.echoes = room < 0.0f ? 0 : juce::jmin (3, 1 + (int) (room / U));
+            L.beside = L.echoes > 1 ? juce::jmin (1.9f * U, room / (float) (L.echoes - 1)) : U;
+        }
         L.unit = juce::jmin (W, H * 1.6f) * 0.62f;
         L.sun = { L.strip && ! bg ? L.left + L.step * 0.6f : r.getX() + W * (L.strip ? 0.10f : (L.tall ? 0.24f : 0.21f)), L.horizon - juce::jmin (L.unit * (L.strip ? 0.40f : 0.50f), (L.horizon - r.getY()) * 0.62f) };
         return L;
@@ -5724,24 +5786,27 @@ namespace
                 const bool near_ = texels < 0.30f;                    // (the grains would show as squares: between four of them)
                 const auto* line2 = tex + (((v >> 16) + 1u) & mask) * (juce::uint32) n;
                 const int fv = (int) ((v >> 8) & 255u);
+                auto word = [] (const std::array<uint8_t, 4>& t) { juce::uint32 v; std::memcpy (&v, t.data(), 4); return v; };
+                constexpr juce::uint32 lanes = 0x00ff00ffu;
                 for (int x = 0, k = 0; x < W; ++k)
                 {
+                    // (how light each colour is here, and how much more a point further on: sixteen points between two patches)
                     const int a = patches[(size_t) k], b = patches[(size_t) k + 1], end = juce::jmin (W, x + 16);
-                    for (int i = 0; x < end; ++x, ++i, u += du)
+                    int fr = a * kr, fg = a * kg, fb = a * kb;
+                    const int dr = (b - a) * kr >> 4, dg = (b - a) * kg >> 4, db = (b - a) * kb >> 4;
+                    for (; x < end; ++x, u += du, fr += dr, fg += dg, fb += db)
                     {
-                        const int p = a + ((b - a) * i >> 4);
-                        int c0, c1, c2;
+                        juce::uint32 c02, c1;                                   // red and blue; green
                         if (near_)
                         {
                             const auto i0 = (u >> 16) & mask, i1 = (i0 + 1u) & mask;
-                            const int fu = (int) ((u >> 8) & 255u), w11 = fu * fv >> 8, w10 = fu - w11, w01 = fv - w11, w00 = 256 - fu - fv + w11;
-                            const auto &t00 = line[i0], &t10 = line[i1], &t01 = line2[i0], &t11 = line2[i1];
-                            c0 = (t00[0] * w00 + t10[0] * w10 + t01[0] * w01 + t11[0] * w11) >> 8;
-                            c1 = (t00[1] * w00 + t10[1] * w10 + t01[1] * w01 + t11[1] * w11) >> 8;
-                            c2 = (t00[2] * w00 + t10[2] * w10 + t01[2] * w01 + t11[2] * w11) >> 8;
+                            const auto fu = (u >> 8) & 255u, w11 = fu * (juce::uint32) fv >> 8, w10 = fu - w11, w01 = (juce::uint32) fv - w11, w00 = 256u - fu - w01;
+                            const auto t00 = word (line[i0]), t10 = word (line[i1]), t01 = word (line2[i0]), t11 = word (line2[i1]);
+                            c02 = (((t00 & lanes) * w00 + (t10 & lanes) * w10 + (t01 & lanes) * w01 + (t11 & lanes) * w11) >> 8) & lanes;
+                            c1 = (((t00 >> 8) & 255u) * w00 + ((t10 >> 8) & 255u) * w10 + ((t01 >> 8) & 255u) * w01 + ((t11 >> 8) & 255u) * w11) >> 8;
                         }
-                        else { const auto& t0 = line[(u >> 16) & mask]; c0 = t0[0]; c1 = t0[1]; c2 = t0[2]; }
-                        o[x].setARGB (255, (uint8_t) juce::jmin (255, ((c0 * p >> 8) * kr + ar) >> 8), (uint8_t) juce::jmin (255, ((c1 * p >> 8) * kg + ag) >> 8), (uint8_t) juce::jmin (255, ((c2 * p >> 8) * kb + ab) >> 8));
+                        else { const auto t = word (line[(u >> 16) & mask]); c02 = t & lanes; c1 = (t >> 8) & 255u; }
+                        o[x].setARGB (255, (uint8_t) juce::jmin (255, ((int) (c02 & 255u) * (fr >> 8) + ar) >> 8), (uint8_t) juce::jmin (255, ((int) c1 * (fg >> 8) + ag) >> 8), (uint8_t) juce::jmin (255, ((int) (c02 >> 16) * (fb >> 8) + ab) >> 8));
                     }
                 }
             }
@@ -5836,6 +5901,111 @@ namespace
         return img;
     }
 
+    /** The portal: its shape is that of the X-Y figure (the lengths drawn together, as the dB scale of such a screen does,
+        so that a narrow mix opens it too), its size how loud it is; and the two who hold it. */
+    void gateMoves (const Input& in, State& st, bool echoes)
+    {
+        auto& q = st.mars.gate;
+        constexpr int N = State::Mars::Gate::size;
+        const float dt = st.dt, clock = draw::animClock (in.seconds);
+        const float level = in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.level), beat = in.silent ? 0.0f : in.beat;
+        const bool on = ! in.silent && level > 0.015f;
+        auto drawn = [] (Point<float> p) { const float r = p.getDistanceFromOrigin(); return r < 1.0e-5f ? p : p * std::pow (r / 0.9f, -0.30f) / 0.9f; };
+        if (q.trace.empty()) q.trace.assign ((size_t) (N * N), 0.0f);
+        const float fade = std::exp (-dt / 0.075f);
+        for (auto& v : q.trace) v *= fade;
+        if (on)
+        {
+            // M up, S across, L to the left: as on the X-Y monitor
+            std::array<Point<float>, 128> p;
+            float xx = 0.0f, xy = 0.0f, yy = 0.0f;
+            for (size_t i = 0; i < p.size(); ++i) { p[i] = { 0.5f * (in.right[i] - in.left[i]), 0.5f * (in.left[i] + in.right[i]) }; xx += p[i].x * p[i].x; xy += p[i].x * p[i].y; yy += p[i].y * p[i].y; }
+            const float k = 1.0f - std::exp (-dt / 0.22f);
+            q.xx += (xx / 128.0f - q.xx) * k; q.xy += (xy / 128.0f - q.xy) * k; q.yy += (yy / 128.0f - q.yy) * k;
+            if (q.xx + q.yy > 1.0e-7f)
+            {
+                const float a = 0.5f * std::atan2 (2.0f * q.xy, q.yy - q.xx);
+                q.axis = { std::sin (a), std::cos (a) };
+            }
+            float far = 0.0f, wide = 0.0f;
+            for (const auto& v : p) { far = juce::jmax (far, std::abs (v.x * q.axis.x + v.y * q.axis.y)); wide = juce::jmax (wide, std::abs (v.x * q.axis.y - v.y * q.axis.x)); }
+            q.longest = smooth (q.longest, far, dt, far > q.longest ? 45.0f : 420.0f);
+            q.widest = smooth (q.widest, wide, dt, wide > q.widest ? 45.0f : 420.0f);
+            // the figure's own line, brighter where it is slow
+            const float scale = (float) N * 0.5f / State::Mars::Gate::reach;
+            auto last = drawn (p[0]);
+            for (size_t i = 1; i < p.size(); ++i)
+            {
+                const auto next = drawn (p[i]);
+                const auto a = Point<float> (last.x, last.y) * scale + Point<float> ((float) N * 0.5f - 0.5f, (float) N * 0.5f - 0.5f), b = Point<float> (next.x, next.y) * scale + Point<float> ((float) N * 0.5f - 0.5f, (float) N * 0.5f - 0.5f);
+                const int steps = juce::jlimit (1, 80, (int) std::ceil (a.getDistanceFrom (b) * 1.2f));
+                const float each = 4.2f * (dt / 0.0167f) / (float) steps;
+                for (int j = 0; j < steps; ++j)
+                {
+                    const auto c = a + (b - a) * (((float) j + 0.5f) / (float) steps);
+                    const int x = (int) std::floor (c.x), y = (int) std::floor (c.y);
+                    if (x < 0 || y < 0 || x >= N - 1 || y >= N - 1) continue;
+                    const float fx = c.x - (float) x, fy = c.y - (float) y;
+                    auto* t = q.trace.data() + (size_t) (y * N + x);
+                    t[0] += each * (1.0f - fx) * (1.0f - fy); t[1] += each * fx * (1.0f - fy); t[N] += each * (1.0f - fx) * fy; t[N + 1] += each * fx * fy;
+                }
+                last = next;
+            }
+        }
+        // they wake, reach for it and pull it apart; in silence they let it shut
+        q.hold = smooth (q.hold, on ? 1.0f : 0.0f, dt, on ? 260.0f : (q.open > 0.05f ? 1500.0f : 700.0f));
+        const float to = on && q.hold > 0.45f ? 0.26f + 0.74f * level : 0.0f;
+        q.open = smooth (q.open, to, dt, on ? (to > q.open ? 150.0f : 240.0f) : 380.0f);
+        if (q.open < 0.004f) q.open = 0.0f;
+        const float size = std::pow (q.open, 0.72f) * (1.0f + 0.045f * beat), narrow = on ? 1.0f : juce::jlimit (0.0f, 1.0f, q.open * 2.2f);
+        auto length = [] (float v) { return std::pow (juce::jlimit (0.0f, 1.0f, v / 0.9f), 0.70f); };
+        q.drawn = size;
+        q.figure = { q.axis.x, q.axis.y, juce::jmin (1.0f, length (q.longest) * size), juce::jmin (1.0f, juce::jmax (0.055f, length (q.widest)) * size * narrow) };
+        const float flash = (q.open - 0.07f) / 0.05f;                                          // (as it opens, and as it shuts)
+        q.light = juce::jmin (1.6f, juce::jmin (1.0f, q.open * 3.0f) * (0.50f + 0.40f * level + 0.55f * beat) + 0.9f * std::exp (-flash * flash) * (q.open > 0.0f ? 1.0f : 0.0f));
+        // what it was: every thirtieth of a second
+        q.since += dt;
+        if (q.since > 1.0f / 30.0f)
+        {
+            q.since = std::fmod (q.since, 1.0f / 30.0f);
+            q.at = (q.at + 1) % State::Mars::Gate::kept;
+            auto& w = q.was[(size_t) q.at];
+            w.figure = q.figure; w.drawn = q.drawn;
+            w.trace.assign (echoes ? q.trace.size() : 0, 0);
+            for (size_t i = 0; i < w.trace.size(); ++i) if (q.trace[i] > 0.004f) w.trace[i] = (uint8_t) (255.0f * (1.0f - 1.0f / (1.0f + q.trace[i] * (1.0f + 0.5f * q.trace[i]))));
+        }
+        // where its upper end is, and where the four hands take hold of its edge
+        const float up = q.axis.y >= 0.0f ? 1.0f : -1.0f, high = std::sqrt (juce::square (q.figure[2] * q.axis.y) + juce::square (q.figure[3] * q.axis.x));
+        q.top = Point<float> (q.axis.x, q.axis.y) * (up * q.figure[2]);
+        if (std::abs (q.axis.y) < 0.6f) q.top = { 0.0f, high };
+        namespace K = mars::keeper;
+        const float ease = q.hold * q.hold * (3.0f - 2.0f * q.hold);
+        for (int who = 0; who < 2; ++who)
+        {
+            const float side = who == 0 ? -1.0f : 1.0f, vu = who == 0 ? in.vuL : in.vuR;
+            q.lamps[(size_t) who] = in.silent ? 0 : juce::jlimit (0, 7, (int) std::floor ((vu + 18.0f) / 3.0f) + 1);
+            for (int hand = 0; hand < 2; ++hand)                  // the near one low, the far one high
+            {
+                const float y = high * (hand == 0 ? -0.36f : 0.44f);
+                float edge = 0.0f;
+                for (float x = 1.2f; x > 0.0f; x -= 0.03f) if (gateEdge ({ side * x, y }, q.figure) <= 0.0f) { edge = x; break; }
+                const Point<float> rest = hand == 0 ? Point<float> (0.16f, 0.07f) : Point<float> (0.52f, 0.08f), grip (0.74f - edge * 0.55f - 0.01f, 0.60f + y * 0.55f);
+                const Point<float> shoulder ((hand == 0 ? -1.0f : 1.0f) * K::shoulderX, K::shoulderY);
+                auto to_ = rest + (grip - rest) * ease - shoulder;
+                const float d = juce::jlimit (0.12f, K::upper + K::lower - 0.01f, to_.getDistanceFromOrigin());
+                to_ = to_ * (d / juce::jmax (1.0e-4f, to_.getDistanceFromOrigin()));
+                const float bend = std::acos (juce::jlimit (-1.0f, 1.0f, (K::upper * K::upper + d * d - K::lower * K::lower) / (2.0f * K::upper * d))), a = std::atan2 (to_.y, to_.x) + (hand == 0 ? -bend : bend);
+                auto& arms = q.arms[(size_t) who];
+                arms[(size_t) hand * 2] = shoulder + Point<float> (std::cos (a), std::sin (a)) * K::upper;
+                arms[(size_t) hand * 2 + 1] = shoulder + to_;
+            }
+            const float n = (float) who, blink = std::fmod (clock * (0.21f + 0.05f * n) + 0.4f * n, 1.0f);
+            const float look = 0.05f + 0.07f * std::sin (clock * (0.60f + 0.17f * n) + 2.0f * n) - 0.09f * beat;
+            q.tilt[(size_t) who] = smooth (q.tilt[(size_t) who], q.hold > 0.35f ? look : -0.42f - 0.02f * std::sin (clock * 1.1f + n), dt, 130.0f);
+            q.eyes[(size_t) who] = juce::jlimit (0.0f, 1.0f, (q.hold - 0.12f) * 2.0f) * (blink < 0.030f ? 0.0f : 0.85f + 0.55f * (float) q.lamps[(size_t) who] / 7.0f);
+        }
+    }
+
     /** What the music does on Mars; the graphics card shows the same. */
     void marsMoves (const Input& in, State& st, const MarsLook& L)
     {
@@ -5872,6 +6042,12 @@ namespace
                 m.shown[(size_t) b] = marsGiants[(size_t) b] * mars::looks + mars::looks / 2 + (turned ? now : was);
             }
             m.met = true;
+            const float hard = in.silent ? 0.0f : beat * (0.35f + 0.65f * in.low);
+            for (int b = 0; b < 24; ++b)
+            {
+                const float to = ((m.kicks + b) % 2 == 0 ? 1.0f : -1.0f) * hard * (0.05f + 0.05f * hash (b * 5 + 905));
+                m.sway[(size_t) b] = smooth (m.sway[(size_t) b], to, dt, std::abs (to) > std::abs (m.sway[(size_t) b]) ? 60.0f : 150.0f);
+            }
         }
 
         // the wheels climb over the stones in their way, each at its own moment
@@ -5942,13 +6118,23 @@ namespace
         m.nod = smooth (m.nod, beat * (0.4f + 0.6f * level), dt, beat > m.nod ? 30.0f : 120.0f);
 
         // the helicopter: over the loudest giant; asleep on the ground beside the rover when there is nothing to hear
+        if (st.byCard) gateMoves (in, st, L.echoes > 0);
+        const bool portal = st.byCard && st.world.isValid();
         const auto rest = L.onGround (L.strip ? 3.0f : 1.95f, L.strip ? 1.0f : 1.6f);
         const float size = L.metre * 0.5f;
         Point<float> to = rest;
-        const bool up = ! in.silent && m.loudest.band >= 0;
-        if (up)
+        const bool up = portal ? m.gate.open > 0.03f : ! in.silent && m.loudest.band >= 0;
+        if (up && portal)
+        {
+            // over the tear, which it measures
+            m.aim = L.gate + Point<float> (m.gate.top.x, -m.gate.top.y) * L.reach;
+            to = m.aim + Point<float> (L.keeper() * 0.16f + std::sin (t * 0.9f) * L.keeper() * 0.10f, -size * 0.75f - L.keeper() * 0.05f + std::sin (t * 2.1f) * L.reach * 0.02f);
+            to.y = juce::jmax (to.y, L.top + L.metre * 0.27f + 3.0f);
+        }
+        else if (up)
         {
             const float top = L.horizon - L.rise * m.loudest.level[(size_t) m.loudest.band];
+            m.aim = { L.left + L.step * ((float) m.loudest.band + 0.5f), top };
             to = { L.left + L.step * ((float) m.loudest.band + 0.5f) + std::sin (t * 1.3f) * L.step * 0.25f, top - size * 0.55f - L.rise * 0.10f + std::sin (t * 2.1f) * L.rise * 0.018f };
             to.y = juce::jmax (to.y, L.top + L.metre * 0.27f + 3.0f);              // (its rotors stay in the picture)
         }
@@ -6006,10 +6192,10 @@ namespace
         m.shadow = part (mars::shadow, L.metre * k / mars::shadowMetre);
         m.asleep = {};
         m.heads.assign ((size_t) (mars::moods * mars::turns), {}); m.wheels.assign ((size_t) mars::wheelSteps, {}); m.wheelsFar = m.wheels; m.rocks.assign ((size_t) (mars::stones * 7), {});
-        m.giants.assign ((size_t) (mars::giants * mars::looks), {}); m.necks.assign ((size_t) (mars::pieces * mars::neckKinds), {});
+        m.giants.assign ((size_t) (mars::giants * mars::looks * 5), {}); m.hatches = {}; m.necks.assign ((size_t) (mars::pieces * mars::neckKinds), {});
         m.drone_ = part (mars::drone, L.metre * k * 0.62f / mars::perMetre);
         // dust that hangs over the horizon
-        const int deep = juce::jmax (2, juce::roundToInt (L.rise * k * 0.30f));
+        const int deep = juce::jmax (2, juce::roundToInt (L.rise * k * 0.20f));
         m.mist = juce::Image (juce::Image::ARGB, w, deep, true, juce::SoftwareImageType());
         {
             const juce::Image::BitmapData d (m.mist, juce::Image::BitmapData::writeOnly);
@@ -6077,8 +6263,8 @@ namespace
         const auto font = mono (juce::jlimit (9.0f, 13.0f, r.getHeight() * (L.strip ? 0.075f : 0.026f)), true);
         auto marks = [&]
         {
-            const float rowY = L.horizon + font.getHeight() * 0.35f, high = font.getHeight();
-            if (bg || L.small || r.getBottom() - rowY < high * 1.6f) return;
+            const float rowY = L.horizon + juce::jmax (font.getHeight() * 0.35f, L.giant * 0.46f), high = font.getHeight();
+            if (bg || card || L.small || r.getBottom() - rowY < high * 1.6f) return;
             // (setting a line of text took as long as the whole row of giants: they are drawn once for a size, and then only laid down)
             const float fine = st.target != nullptr ? std::abs (st.targetXf.mat00) : 0.0f;
             if (! juce::exactlyEqual (m.figuresFor, high) || ! juce::exactlyEqual (m.figuresScale, fine))
@@ -6128,26 +6314,6 @@ namespace
             // the sun burns brighter the louder it is
             if (day > 0.05f) softGlow (g, st, L.sun, L.unit * (0.12f + 0.20f * m.light + 0.05f * beat), alt.interpolatedWith (juce::Colours::white, 0.72f).withAlpha (day * (0.16f + 0.42f * m.light)));
 
-            // the giants: each skull as high as its band is loud.  The further ones first
-            {
-                const float G = L.giant, to = G * scale / mars::giantStep, piece = L.rise / (float) mars::pieces, drawnOut = juce::jmax (1.0f, piece / G / 4.7f), lit = 1.0f - 0.9f * night;
-                for (int pass = 1; pass >= 0; --pass)
-                    for (int b = pass; b < 24; b += 2)
-                    {
-                        const int cell = m.shown[(size_t) b], which = cell / mars::looks, kind = which % mars::neckKinds;
-                        const float up = L.rise * m.bands[(size_t) b], x = L.left + L.step * ((float) b + 0.5f), neck = up - mars::chin[(size_t) which] * G, hazy = pass == 0 ? 0.08f : 0.20f;
-                        // the neck, from the chin down: each piece as far out of the one below as it goes
-                        for (int n = mars::pieces - 1; n >= 0; --n)
-                        {
-                            const float from = piece * (float) n, top = juce::jmin (neck, from + piece);
-                            if (top <= from) continue;
-                            const auto& pic = marsPart (m.necks[(size_t) (n + mars::pieces * kind)], mars::neck, to, n + mars::pieces * kind, 0, drawnOut, hazy);
-                            stamp (g, st, pic, { x + mars::neck.left * G, L.horizon - top }, scale, lit, 0, juce::jmin (pic.getHeight(), juce::roundToInt ((top - from) * scale) + 1));
-                        }
-                        const auto& head = marsPart (m.giants[(size_t) cell], mars::giant, to, cell % mars::looksInRow, cell / mars::looksInRow, 1.0f, hazy);
-                        stamp (g, st, head, { x + mars::giant.left * G, L.horizon - up - mars::giant.top * G }, scale, lit, 0, juce::jmin (head.getHeight(), juce::roundToInt ((up + mars::giant.top * G) * scale)));
-                    }
-            }
             if (night < 0.98f)
             {
                 const auto at = Rectangle<float> (r.getX(), L.horizon - (float) m.mist.getHeight() / scale + 1.0f, r.getWidth(), (float) m.mist.getHeight() / scale);
@@ -6164,6 +6330,129 @@ namespace
                 marsPlain (st.layer, area, L, st, m.light, night);
                 const auto at = directTarget (st) ? Rectangle<float> (key.getX(), (float) juce::roundToInt (Point<float> (r.getX(), top).transformedBy (st.targetXf).y), (float) w, (float) h) : area;
                 showOpaque (g, st, st.layer, area, at);
+            }
+
+            // the giants: each skull as high as its band is loud.  The further ones first
+            {
+                const float G = L.giant, to = G * scale / mars::giantStep, piece = L.rise / (float) mars::pieces, drawnOut = juce::jmax (1.0f, piece / G / 4.7f), lit = 1.0f - 0.9f * night, sunk = 0.075f * G;
+                const float tall = juce::jmin (r.getBottom() - L.horizon, L.rise * 0.8f);
+                // their shadows on the sand, away from the sun and as long as they are high
+                if (day > 0.05f)
+                {
+                    const float dark = day * (0.13f + 0.16f * m.light), y0 = L.horizon + 0.16f * G;
+                    static const auto soft = [] { std::array<int, 33> v {}; for (int i = 0; i <= 32; ++i) { const float q = juce::jlimit (0.0f, 1.0f, ((float) i / 32.0f - 0.30f) / 0.70f); v[(size_t) i] = juce::roundToInt (256.0f * (1.0f - q * q * (3.0f - 2.0f * q))); } return v; }();
+                    const bool straight = directTarget (st);
+                    std::optional<juce::Image::BitmapData> px;
+                    if (straight) px.emplace (*st.target, juce::Image::BitmapData::readWrite);
+                    for (int b = 0; b < 24; ++b)
+                    {
+                        const float x = L.left + L.step * ((float) b + 0.5f), long_ = 0.12f + 0.62f * m.bands[(size_t) b], w = 0.32f * G, on = (x - L.sun.x) * 0.62f * long_, w2 = w * (1.0f + 0.9f * long_), len = tall * 0.34f * long_ + 0.2f * G;
+                        if (! straight)
+                        {
+                            Path p; p.addQuadrilateral (x - w * 0.7f, y0, x + w * 0.7f, y0, x + on + w2 * 0.7f, y0 + len, x + on - w2 * 0.7f, y0 + len);
+                            g.setColour (Colour (0xff3a170c).withAlpha (dark)); g.fillPath (p);
+                            continue;
+                        }
+                        const auto from = Point<float> (x, y0).transformedBy (st.targetXf);
+                        const int rows = juce::jmax (1, (int) (len * scale));
+                        for (int j = 0; j < rows; ++j)
+                        {
+                            const int y = (int) from.y + j;
+                            if (y < 0 || y >= px->height) continue;
+                            const float f = (float) j / (float) rows, mid = from.x + on * scale * f, half = juce::jmax (1.0f, (w + (w2 - w) * f) * scale), per = 32.0f / half;
+                            const int a = juce::roundToInt (256.0f * dark * (1.0f - 0.75f * f) * juce::jmin (1.0f, 6.0f * (1.0f - f)));
+                            const int left = juce::jmax (0, (int) std::ceil (mid - half)), right = juce::jmin (px->width - 1, (int) std::floor (mid + half));
+                            auto* o = reinterpret_cast<juce::PixelRGB*> (px->getLinePointer (y));
+                            for (int i = left; i <= right; ++i)
+                            {
+                                const int k_ = 256 - (a * soft[(size_t) juce::jmin (32, (int) (std::abs ((float) i - mid) * per))] >> 8);
+                                o[i].setARGB (255, (uint8_t) (o[i].getRed() * k_ >> 8), (uint8_t) (o[i].getGreen() * k_ >> 8), (uint8_t) (o[i].getBlue() * k_ >> 8));
+                            }
+                        }
+                    }
+                }
+                // the hatches they come out of: they stand still, so a row of them is one picture (the further ones first)
+                if (! m.hatches[0].isValid())
+                {
+                    const int hw = juce::roundToInt ((float) mars::hatch.w * to), hh = juce::jmax (1, juce::roundToInt ((float) mars::hatch.h * to));
+                    const float first = L.left - r.getX() + L.step * 0.5f + mars::hatch.left * G;
+                    m.hatchesAt = { (int) std::floor (first * scale), juce::roundToInt ((L.horizon - r.getY() - mars::hatch.top * G) * scale) };
+                    for (int front = 0; front < 2; ++front)
+                    {
+                        auto& row = m.hatches[(size_t) front];
+                        row = juce::Image (juce::Image::ARGB, juce::roundToInt (L.step * 23.0f * scale) + hw + 3, hh, true, juce::SoftwareImageType());
+                        juce::Graphics into (row);
+                        for (int pass = 1; pass >= 0; --pass)
+                            for (int b = pass; b < 24; b += 2)
+                            {
+                                juce::Image one;
+                                marsPart (one, mars::hatch, to, (b * 7 + b / 5) % 3, front, 1.0f, pass == 0 ? 0.10f : 0.22f);
+                                into.drawImageAt (one, juce::roundToInt ((first + L.step * (float) b) * scale) - m.hatchesAt.x, 0);
+                            }
+                    }
+                    // (what the row before it covers need not be laid down twice)
+                    const juce::Image::BitmapData whole (m.hatches[0], juce::Image::BitmapData::readWrite), before (m.hatches[1], juce::Image::BitmapData::readOnly);
+                    for (int y = 0; y < whole.height; ++y)
+                        for (int x = 0; x < whole.width; ++x)
+                            if (before.getPixelColour (x, y).getAlpha() == 255) std::memset (whole.getPixelPointer (x, y), 0, (size_t) whole.pixelStride);
+                }
+                auto hatches = [&] (int front) { stamp (g, st, m.hatches[(size_t) front], r.getPosition() + m.hatchesAt.toFloat() / scale, scale, lit); };
+                hatches (0);
+                for (int pass = 1; pass >= 0; --pass)
+                {
+                    for (int b = pass; b < 24; b += 2)
+                    {
+                        const int cell = m.shown[(size_t) b], which = cell / mars::looks, kind = which % mars::neckKinds;
+                        const float up = L.rise * m.bands[(size_t) b], x = L.left + L.step * ((float) b + 0.5f), neck = up - mars::chin[(size_t) which] * G, hazy = pass == 0 ? 0.08f : 0.20f;
+                        // the neck, from the chin down: each piece as far out of the one below as it goes, the lowest out of its hatch
+                        for (int n = mars::pieces - 1; n >= 0; --n)
+                        {
+                            const float from = n == 0 ? -sunk : piece * (float) n, top = juce::jmin (neck, piece * (float) (n + 1));
+                            if (top <= from) continue;
+                            const auto& pic = marsPart (m.necks[(size_t) (n + mars::pieces * kind)], mars::neck, to, n + mars::pieces * kind, 0, drawnOut, hazy);
+                            stamp (g, st, pic, { x + mars::neck.left * G, L.horizon - top }, scale, lit, 0, juce::jmin (pic.getHeight(), juce::roundToInt ((top - from) * scale) + 1));
+                        }
+                        // the head leans to the beat, about its chin
+                        const int lean = juce::jlimit (-2, 2, juce::roundToInt (m.sway[(size_t) b] / 0.045f));
+                        auto& head = m.giants[(size_t) (cell * 5 + lean + 2)];
+                        if (! head.isValid())
+                        {
+                            juce::Image upright;
+                            marsPart (upright, mars::giant, to, cell % mars::looksInRow, cell / mars::looksInRow, 1.0f, hazy);
+                            if (lean == 0) head = upright;
+                            else
+                            {
+                                head = juce::Image (juce::Image::ARGB, upright.getWidth(), upright.getHeight(), true, juce::SoftwareImageType());
+                                juce::Graphics h (head);
+                                h.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+                                h.drawImageTransformed (upright, juce::AffineTransform::rotation ((float) lean * 0.045f, -mars::giant.left * G * scale, (mars::giant.top + mars::chin[(size_t) which]) * G * scale));
+                            }
+                        }
+                        stamp (g, st, head, { x + mars::giant.left * G, L.horizon - up - mars::giant.top * G }, scale, lit, 0, juce::jmin (head.getHeight(), juce::roundToInt ((up + sunk + mars::giant.top * G) * scale)));
+                        // its eyes: brighter the louder its band is; now and then it blinks
+                        if (day > 0.1f && G > 7.0f)
+                        {
+                            const float turned = mars::lookStep * (float) (cell % mars::looks - mars::looks / 2), c = std::cos (turned), s_ = std::sin (turned), ls = std::sin ((float) lean * 0.045f);
+                            const float every = 3.4f + 4.0f * hash (b * 13 + 41), at = std::fmod ((float) std::fmod (in.seconds, 4096.0) + 9.0f * hash (b * 13 + 42), every);
+                            const bool shut = at < 0.14f && m.loudest.band != b;
+                            const float bright = m.bands[(size_t) b] * m.bands[(size_t) b] * (0.30f + 0.35f * beat) + (m.loudest.band == b ? 0.22f + 0.25f * beat : 0.0f);
+                            for (const auto& eye : mars::eyes[(size_t) which])
+                            {
+                                const float facing = std::cos (turned + eye.turned);
+                                if (eye.r <= 0.0f || facing < 0.25f || up + eye.y * G < 0.06f * G) continue;
+                                const Point<float> on (x + G * (c * eye.x - s_ * eye.z + ls * (eye.y + mars::chin[(size_t) which])), L.horizon - up - eye.y * G);
+                                if (shut)
+                                {
+                                    const auto lid = Rectangle<float> (eye.r * 2.1f * facing * G, eye.r * 2.1f * G).withCentre (on);
+                                    g.setColour (Colour (0xffb0622c).interpolatedWith (marsHaze, hazy).withMultipliedBrightness (lit)); g.fillEllipse (lid);
+                                    g.setColour (Colour (0xff4c2010).interpolatedWith (marsHaze, hazy)); g.fillRect (lid.withSizeKeepingCentre (lid.getWidth() * 0.9f, juce::jmax (1.0f, 0.03f * G)));
+                                }
+                                else if (bright > 0.05f) softGlow (g, st, on, eye.r * G * (1.9f + 0.9f * bright), Colour (0xff9ff2ff).withAlpha (juce::jmin (0.62f, bright) * day));
+                            }
+                        }
+                    }
+                }
+                hatches (1);
             }
 
             // the tracks it leaves
@@ -6334,48 +6623,70 @@ namespace
             stones (before);
         }
 
-        // asleep under the sand, only their aerials show, each with a lamp that blinks in its own time
+        // asleep, each has a lamp on its aerial that blinks in its own time: the giants (nothing else of them shows), or the two at the portal
         if (night > 0.35f && L.step > 6.0f)
-            for (int b = 0; b < 24; ++b)
+        {
+            auto lamp = [&] (Point<float> tip, float unit, int who)
             {
-                const int cell = m.shown[(size_t) b];
-                const auto foot = mars::lamp[(size_t) (cell / mars::looks)];
-                const float a = mars::lookStep * (float) (cell % mars::looks - mars::looks / 2), blink = std::pow (juce::jmax (0.0f, std::sin (draw::animClock (in.seconds) * (0.9f + 0.7f * hash (b * 9 + 77)) + 6.28f * hash (b * 9 + 78))), 5.0f);
-                const Point<float> tip (L.left + L.step * ((float) b + 0.5f) + L.giant * (std::cos (a) * foot.x - std::sin (a) * foot.y), L.horizon - L.rise * m.bands[(size_t) b] - mars::lampUp * L.giant);
-                const float shows = juce::jlimit (0.0f, 1.0f, (night - 0.35f) * 2.0f), R = juce::jmax (1.6f, L.giant * 0.075f);
+                const float blink = std::pow (juce::jmax (0.0f, std::sin (draw::animClock (in.seconds) * (0.9f + 0.7f * hash (who * 9 + 77)) + 6.28f * hash (who * 9 + 78))), 5.0f);
+                const float shows = juce::jlimit (0.0f, 1.0f, (night - 0.35f) * 2.0f), R = juce::jmax (1.6f, unit * 0.075f);
                 softGlow (g, st, tip, R * (2.0f + 3.0f * blink), Colour (0xffff4a30).withAlpha (shows * (0.10f + 0.45f * blink)));
                 softGlow (g, st, tip, R, Colour (0xffff8a6a).withAlpha (shows * (0.35f + 0.65f * blink)));
-            }
+            };
+            if (card)
+                for (int who = 0; who < 2; ++who)
+                {
+                    namespace K = mars::keeper;
+                    const auto foot = mars::lamp[(size_t) K::heads[(size_t) who]];
+                    const float U = L.keeper(), a = m.gate.tilt[(size_t) who], x = (std::cos (K::yaw) * foot.x - std::sin (K::yaw) * foot.y) * K::headUnit, y = (mars::chin[(size_t) K::heads[(size_t) who]] + mars::lampUp) * K::headUnit;
+                    const Point<float> on (K::neckX + std::cos (a) * x - std::sin (a) * y, K::neckY + std::sin (a) * x + std::cos (a) * y);
+                    lamp ({ L.gate.x + (who == 0 ? -1.0f : 1.0f) * (0.74f - on.x) * U, L.horizon - on.y * U }, U * 0.35f, who + 40);
+                }
+            else
+                for (int b = 0; b < 24; ++b)
+                {
+                    const int cell = m.shown[(size_t) b];
+                    const auto foot = mars::lamp[(size_t) (cell / mars::looks)];
+                    const float a = mars::lookStep * (float) (cell % mars::looks - mars::looks / 2);
+                    lamp ({ L.left + L.step * ((float) b + 0.5f) + L.giant * (std::cos (a) * foot.x - std::sin (a) * foot.y), L.horizon - L.rise * m.bands[(size_t) b] - mars::lampUp * L.giant }, L.giant, b);
+                }
+        }
 
-        // the helicopter over the loudest giant, and what it found there
+        // the helicopter over the loudest giant, or over the portal, and what it found there
+        const bool there = m.drone.getDistanceFrom (m.aim) < L.keeper() * 0.75f;
         if (characters || ! bg)
         {
             const auto d = m.drone;
             const float size = L.metre * 0.62f, lightOn = 1.0f - 0.80f * night;
-            if (m.loudest.band >= 0 && ! in.silent)
+            // it leans into its flight
+            const float bank = juce::jlimit (-0.32f, 0.32f, m.droneV.x / juce::jmax (1.0f, size * 9.0f)), cb = std::cos (bank), sb = std::sin (bank);
+            auto onIt = [&] (float x, float y) { return d + Point<float> (cb * x - sb * y, sb * x + cb * y) * size; };
+            const bool shines = card ? m.gate.open > 0.03f && there : m.loudest.band >= 0 && ! in.silent;
+            if (shines)
             {
-                const float top = L.horizon - L.rise * m.bands[(size_t) m.loudest.band], x = L.left + L.step * ((float) m.loudest.band + 0.5f), from = d.y + size * 0.12f;
-                if (top > from + 2.0f)
+                // a lamp under its belly, which looks its find over: a beam in the dust, and the light where it falls
+                const auto white = alt.interpolatedWith (juce::Colours::white, 0.62f);
+                const float clock = draw::animClock (in.seconds), wide = card ? L.keeper() * 0.13f : L.step * 0.46f;
+                const auto aim = (card ? m.aim : Point<float> (m.aim.x, L.horizon - L.rise * m.bands[(size_t) m.loudest.band])).translated (std::sin (clock * 1.9f) * wide * 0.30f, 0.0f), from = onIt (0.0f, 0.13f);
+                if (aim.y > from.y + 3.0f)
                 {
-                    Path ray;
-                    ray.addTriangle (d.x, from, x - L.step * 0.42f, top, x + L.step * 0.42f, top);
-                    g.setColour (alt.interpolatedWith (juce::Colours::white, 0.45f).withAlpha (0.16f + 0.42f * beat));
-                    g.fillPath (ray);
+                    lightBeam (g, st, from, aim.translated (0.0f, wide * 0.12f), size * 0.05f, wide, white.withAlpha (0.50f + 0.30f * beat), (float) std::fmod (clock, 64.0f));
+                    softGlow (g, st, from, size * (0.17f + 0.06f * beat), white.withAlpha (0.95f));
                 }
-                g.setColour (alt.interpolatedWith (juce::Colours::white, 0.55f).withAlpha (0.65f + 0.35f * beat));
-                g.fillRect (Rectangle<float> (x - L.step * 0.44f, top - 0.5f, L.step * 0.88f, juce::jmax (1.2f, L.rise * 0.010f)));
+                if (! card) softGlow (g, st, aim.translated (0.0f, wide * 0.10f), wide * 0.80f, white.withAlpha (0.46f + 0.26f * beat));
             }
             if (! card)
             {
-                stamp (g, st, m.drone_, d + Point<float> (mars::drone.left, -mars::drone.top + 0.36f) * size, k, lightOn);
+                stampTurned (g, st, m.drone_, Point<float> (-mars::drone.left, mars::drone.top - 0.36f) * (size * k), d, bank, k, lightOn);
                 // two rotors, one against the other: seen from the side, too fast for the eye
                 for (int i = 0; i < 2; ++i)
                 {
-                    const auto hub = d + Point<float> (0.0f, -(0.250f + 0.075f * (float) i)) * size;
+                    const auto hub = onIt (0.0f, -(0.250f + 0.075f * (float) i));
                     const float R = 0.62f * size, swing = std::cos (m.rotor * (i == 0 ? 1.0f : -1.13f) + (float) i * 1.2f);
-                    if (m.flying > 0.05f) { g.setColour (Colour (0xfff2dcc8).withAlpha (0.20f * m.flying * lightOn)); g.fillEllipse (Rectangle<float> (R * 2.0f, R * 0.26f).withCentre (hub)); }
+                    if (m.flying > 0.05f) { g.setColour (Colour (0xfff2dcc8).withAlpha (0.20f * m.flying * lightOn)); Path blur; blur.addEllipse (Rectangle<float> (R * 2.0f, R * 0.26f).withCentre (hub)); g.fillPath (blur, juce::AffineTransform::rotation (bank, hub.x, hub.y)); }
                     g.setColour (Colour (0xff2a211e).withAlpha (0.45f + 0.45f * (1.0f - m.flying)));
-                    g.drawLine ({ hub - Point<float> (R * swing, R * 0.10f * swing * (i == 0 ? 1.0f : -1.0f)), hub + Point<float> (R * swing, R * 0.10f * swing * (i == 0 ? 1.0f : -1.0f)) }, juce::jmax (0.9f, size * 0.035f));
+                    const Point<float> blade (R * swing, R * (0.10f * (i == 0 ? 1.0f : -1.0f) + sb) * swing);
+                    g.drawLine ({ hub - blade, hub + blade }, juce::jmax (0.9f, size * 0.035f));
                 }
             }
         }
@@ -6413,9 +6724,9 @@ namespace
 
         // what else there is to read: the loudest frequency beside the helicopter, the time there
         if (card) marks();
-        if (m.loudest.band >= 0 && ! in.silent && night < 0.3f)
+        if (const bool tells = card ? in.width >= 0.0f && m.gate.open > 0.05f && there : m.loudest.band >= 0; tells && ! in.silent && night < 0.3f)
         {
-            const auto text = shortHertz (m.loudest.hz);
+            const auto text = card ? "WIDTH " + juce::String (juce::roundToInt (in.width * 100.0f)) + " %" : shortHertz (m.loudest.hz);
             const float w = textWidth (font, text) + 4.0f, off = L.metre * 0.44f;
             auto beside = [&] (bool right) { return Rectangle<float> (right ? m.drone.x + off : m.drone.x - off - w, m.drone.y - font.getHeight() * 0.7f, w, font.getHeight()); };
             // to the right of it, unless that is outside, or before the sun and there is room to the left
@@ -11262,7 +11573,6 @@ namespace
         f.exposure = 0.78f;
         const auto& m = st.mars;
         f.numbers[1][3] = 1000.0f + (float) std::fmod ((double) f.seconds * 9.0, (double) pi * 2.0);          // the pennant
-        for (size_t b = 0; b < 24; ++b) { f.numbers[40 + b / 4][b % 4] = m.bands[b]; f.numbers[49 + b / 4][b % 4] = (float) m.shown[b]; }        // (as the giants stand: eased)
         const float U = L.unit / H, day = 1.0f - m.night, beat = in.silent ? 0.0f : in.beat;
         auto come = [] (double v) { v = std::fmod (v, 80.0); return (float) (v < 0.0 ? v + 80.0 : v); };
         f.set (3, f.seconds, (float) std::fmod (m.way * 0.16, 64.0));
@@ -11277,10 +11587,32 @@ namespace
             auto set = [&] (int i, Point<float> a, Point<float> b) { f.set (55 + side * 4 + i, a.x, a.y, b.x, b.y); };
             set (0, l.pivot, l.knee); set (1, l.joint, l.front); set (2, l.middle, l.back); set (3, l.springTop[0], l.springTop[1]);
         }
-        f.set (13, (L.left - r.getX()) / H, L.step / H, L.rise / H, 1.0f / juce::jmax (1.0f, L.rise / (float) mars::pieces / L.giant / 4.7f));
+        // the portal and its keepers
+        {
+            const auto& q = m.gate;
+            constexpr int N = State::Mars::Gate::size;
+            f.set (40, (L.gate.x - r.getX()) / H, (L.gate.y - r.getY()) / H, L.reach / H, q.open);
+            f.set (41, q.light, (float) L.echoes, L.beside / H, q.hold);
+            std::array<const State::Mars::Gate::Was*, 3> was {};
+            for (int i = 0; i < 3; ++i) was[(size_t) i] = &q.was[(size_t) ((q.at + State::Mars::Gate::kept - 5 * (i + 1)) % State::Mars::Gate::kept)];
+            f.set (42, q.figure[0], q.figure[1], q.figure[2], q.figure[3]);
+            for (int i = 0; i < 3; ++i) { const auto& w = was[(size_t) i]->figure; f.set (43 + i, w[0], w[1], w[2], w[3]); }
+            for (int who = 0; who < 2; ++who)
+            {
+                const auto& a = q.arms[(size_t) who];
+                f.set (46 + who * 3, a[0].x, a[0].y, a[1].x, a[1].y);
+                f.set (47 + who * 3, a[2].x, a[2].y, a[3].x, a[3].y);
+                f.set (48 + who * 3, q.tilt[(size_t) who], (float) q.lamps[(size_t) who] / 7.0f, q.eyes[(size_t) who]);
+            }
+            f.reliefWidth = f.reliefHeight = N;
+            f.relief.assign ((size_t) (N * N), {});
+            f.set (13, q.drawn, was[0]->drawn, was[1]->drawn, was[2]->drawn);
+            if (! q.trace.empty() && q.open > 0.0f) for (size_t i = 0; i < f.relief.size(); ++i) if (const float v = q.trace[i]; v > 0.004f) f.relief[i][0] = gpu::Frame::figure (1.0f - 1.0f / (1.0f + v * (1.0f + 0.5f * v)));
+            for (int k = 0; k < L.echoes; ++k) if (const auto& w = *was[(size_t) k]; w.trace.size() == f.relief.size() && w.figure[2] > 0.02f) for (size_t i = 0; i < f.relief.size(); ++i) f.relief[i][(size_t) k + 1] = (uint16_t) (w.trace[i] * 257);
+        }
         f.set (14, (L.sun.x - r.getX()) / H, (L.sun.y - r.getY()) / H, U, day * m.light);
         f.set (15, (m.drone.x - r.getX()) / H, (m.drone.y - r.getY()) / H, L.metre * 0.62f / H, m.flying);
-        f.set (16, m.rotor, L.giant / L.step, juce::jlimit (0.0f, 1.0f, m.speed * 0.30f + 0.55f * in.low * beat) * day, (float) std::fmod (m.way, 1.65));
+        f.set (16, m.rotor, 0.0f, juce::jlimit (0.0f, 1.0f, m.speed * 0.30f + 0.55f * in.low * beat) * day, (float) std::fmod (m.way, 1.65));
         // stones: first those near the wheels, then the nearest to us
         size_t n = 0;
         const auto lying = marsStones (r, L, st);
@@ -11367,6 +11699,16 @@ juce::String marsClock (juce::int64 when)
     return juce::String (minutes / 60).paddedLeft ('0', 2) + ":" + juce::String (minutes % 60).paddedLeft ('0', 2);
 }
 
+float gateEdge (Point<float> q, const std::array<float, 4>& f)
+{
+    const float a = juce::jmax (0.002f, f[2]), b = juce::jmax (0.001f, f[3]), across = std::abs (q.x * f[1] - q.y * f[0]), up = std::abs (q.x * f[0] + q.y * f[1]), along = up / a;
+    const float lean = std::sqrt (1.0f + 4.0f * b * b * juce::jmin (1.0f, along * along) / (a * a));
+    const float lens = along < 1.0f ? (across - b * (1.0f - along * along)) / lean : std::hypot (across / lean, up - a);
+    const float k = std::hypot (across / b, along), round = k < 0.02f ? -b : k * (k - 1.0f) / juce::jmax (0.001f, std::hypot (across / (b * b), up / (a * a)));
+    const float t = juce::jlimit (0.0f, 1.0f, (b / a - 0.25f) / 0.55f);
+    return lens + (round - lens) * t * t * (3.0f - 2.0f * t);
+}
+
 float roverGap (Rectangle<float> r)
 {
     const auto L = marsLook (r, false);
@@ -11376,14 +11718,19 @@ float roverGap (Rectangle<float> r)
     return most;
 }
 
-juce::Image giantPictures()
+GatePlace gatePlace (Rectangle<float> r)
 {
-    juce::Image all (juce::Image::ARGB, 1300, 1408, true, juce::SoftwareImageType());
-    const juce::Image::BitmapData from (marsShots(), juce::Image::BitmapData::readOnly), to (all, juce::Image::BitmapData::writeOnly);
-    auto lay = [&] (int y, int w, int h, int at) { for (int j = 0; j < h; ++j) std::memcpy (to.getLinePointer (at + j), from.getLinePointer (y + j), (size_t) w * 4); };
-    lay (mars::giant.y, mars::giant.w * mars::looksInRow, 880, 0);
-    lay (mars::neck.y, mars::neck.w * mars::pieces * mars::neckKinds, mars::neck.h, 880);
-    return all;
+    const auto L = marsLook (r, false);
+    return { L.gate, L.reach };
+}
+
+juce::Image keeperPictures()
+{
+    juce::MemoryInputStream in (SuiteAssets::keepers_webp, (size_t) SuiteAssets::keepers_webpSize, false);
+    juce::WebPImageFormat webp;
+    const auto img = webp.decodeImage (in);
+    if (! img.isValid() || img.getWidth() != mars::keeper::width || img.getHeight() != mars::keeper::height) return juce::Image (juce::Image::ARGB, mars::keeper::width, mars::keeper::height, true, juce::SoftwareImageType());
+    return juce::SoftwareImageType().convert (img.convertedToFormat (juce::Image::ARGB));
 }
 
 //==============================================================================

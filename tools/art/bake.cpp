@@ -104,6 +104,10 @@ float cragged (vec3 p)      { return rough3 (p); }
 
 vec2 world (vec3 p)
 {
+    if (uKind.x > 9.5) return keeperHand (p);
+    if (uKind.x > 8.5) return keeperArm (p);
+    if (uKind.x > 7.5) return keeperBody (toThing (p));
+    if (uKind.x > 6.5) return shoulders (p, uKind.y);
     if (uKind.x > 5.5) return giantNeck (p, uKind.y);
     if (uKind.x > 4.5) return giantHead (toThing (p), uKind.y);
     if (uKind.x > 3.5) return drone (toThing (p));
@@ -139,7 +143,7 @@ vec4 shade (vec2 at)
     vec2 s = vec2 (at.x / uRes.y - 0.5 * uRes.x / uRes.y, at.y / uRes.y - 0.5) * uView.z + uView.xy;
     s.y = (0.5 - at.y / uRes.y) * uView.z + uView.y;
     // a long lens, a little from above
-    float tilt = uKind.x > 4.5 ? -0.10 : 0.21, far = uKind.x > 4.5 ? 14.0 : 9.0;          // (the giants stand far away, and higher than we do)
+    float tilt = uKind.x > 7.5 ? 0.0 : (uKind.x > 6.5 ? 0.24 : (uKind.x > 4.5 ? -0.10 : 0.21)), far = uKind.x > 4.5 ? 14.0 : 9.0;          // (the giants stand far away, and higher than we do)
     vec3 fwd = normalize (vec3 (0.0, -tilt, 1.0)), up = normalize (vec3 (0.0, 1.0, tilt)), right = vec3 (1.0, 0.0, 0.0);
     vec3 eye = -fwd * far, to = right * s.x + up * s.y, ro = eye, rd = normalize (to - eye);
     if (uKind.x > 4.5) { rd = fwd; ro = to - fwd * 14.0; }
@@ -172,6 +176,7 @@ vec4 shade (vec2 at)
     }
     if (what < 0.5) return vec4 (0.0, 0.0, 0.0, 0.0);
     vec3 p = ro + rd * t, n = all3 (0.0);
+    if (uKind.x > 6.5 && uKind.x < 7.5 && uKind.z > 1.5 && p.z > 0.0) return vec4 (0.0, 0.0, 0.0, 0.0);             // (only what stands before the neck)
     for (int i = 0; i < 4; ++i)
     {
         vec3 e = 0.0011 * vec3 (i == 0 || i == 3 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0, i == 1 || i == 3 ? 1.0 : -1.0);
@@ -203,6 +208,14 @@ vec4 shade (vec2 at)
         n = normalize (n + (vec3 (rough3 (k * 13.0), rough3 (k * 13.0 + 9.0), rough3 (k * 13.0 + 21.0)) - 0.5) * 0.7);
         gloss = 10.0; shine = 0.03; dust = 0.75 * smoothstep (0.55, 0.95, n.y) + 0.5 * smoothstep (0.13, -0.02, k.y);
     }
+    if (uKind.w > 0.5)
+    {
+        // for parts that the scene lights itself: 1 their colour (darker where little light gets in), 2 which way they face, and what glows
+        float lit = what > 22.9 && what < 23.5 ? 1.0 : 0.0;
+        if (uKind.w > 1.5) return vec4 (n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, lit, 1.0);
+        m = mix (m, vec3 (0.52, 0.235, 0.115), clamp (dust * 0.55, 0.0, 0.6)) * (0.86 + 0.28 * r2) * (0.30 + 0.70 * open_ (p, n));
+        return vec4 (pow (clamp (m, 0.0, 1.0), all3 (1.0 / 2.2)), 1.0);
+    }
     // the dust of the road, more of it low down and on what faces up
     dust *= 0.55 + 0.9 * r1;
     if (uKind.x < 0.5) dust += 0.30 * smoothstep (0.75, 0.25, own.y) * r1;
@@ -228,7 +241,8 @@ vec4 shade (vec2 at)
     if (what > 22.9 && what < 23.5) c += vec3 (0.22, 0.95, 1.25) * (0.55 + 1.1 * pow (max (dot (-rd, n), 0.0), 2.0));         // awake
     if (what > 24.9 && what < 25.5) c += vec3 (0.9, 0.12, 0.05);
     c = clamp ((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
-    return vec4 (pow (c, all3 (1.0 / 2.2)), 1.0);
+    float edge_ = what > 29.5 ? smoothstep (0.62, 0.36, length (p.xz * vec2 (0.92, 1.05))) : 1.0;              // (the sand runs out into the plain)
+    return vec4 (pow (c, all3 (1.0 / 2.2)) * edge_, edge_);
 }
 )CODE";
 
@@ -337,6 +351,38 @@ int main (int argc, char** argv)
             shoot (mars::giant, 5, mars::giantStep, (float) (k / mars::looks)); u[1][3] = mars::lookStep * (float) (k % mars::looks - mars::looks / 2);
             put (studio.take (thing, mars::giant.w, mars::giant.h, u, fine), mars::giant.x + (k % mars::looksInRow) * mars::giant.w, mars::giant.y + (k / mars::looksInRow) * mars::giant.h);
         }
+        for (int k = 0; k < 6; ++k)
+        {
+            shoot (mars::hatch, 7, mars::giantStep, (float) (k % 3), k < 3 ? 1.0f : 2.0f); u[1][3] = 0;
+            put (studio.take (thing, mars::hatch.w, mars::hatch.h, u, fine), mars::hatch.x + (k % 3) * mars::hatch.w, mars::hatch.y + (k / 3) * mars::hatch.h);
+        }
+        return keep (all, file) ? 0 : 1;
+    }
+    if (what == "keepers")
+    {
+        namespace K = mars::keeper;
+        juce::Image all (juce::Image::ARGB, K::width, K::height, true, juce::SoftwareImageType());
+        for (int k = 0; k < 2; ++k)
+            for (int look = 0; look < 2; ++look)
+            {
+                auto take = [&] (const K::Part& at, float kind, float per, float seed, float yaw)
+                {
+                    fresh (at.left * K::unit / per + 0.5f * (float) at.w / per, at.top * K::unit / per - 0.5f * (float) at.h / per, (float) at.h / per, kind, seed);
+                    u[1][3] = yaw; u[2][3] = 1.0f + (float) look;
+                    const auto img = studio.take (thing, at.w, at.h, u, 3);
+                    const juce::Image::BitmapData a (img, juce::Image::BitmapData::readOnly), b (all, juce::Image::BitmapData::readWrite);
+                    for (int j = 0; j < a.height; ++j) std::memcpy (b.getPixelPointer (look == 0 ? at.x : at.lookX, (look == 0 ? at.y : at.lookY) + j), a.getLinePointer (j), (size_t) a.width * 4);
+                };
+                const float paint = k == 0 ? 1.0f : 0.0f;
+                take (K::body[(size_t) k], 8, K::unit, paint, K::yaw);
+                take (K::arm[(size_t) k], 9, K::unit, paint, 0.0f);
+                take (K::hand[(size_t) k], 10, K::unit, paint, 0.0f);
+                // (a head's pictures are taken from the top of its skull: here from its chin)
+                auto head = K::head[(size_t) k];
+                const int who = K::heads[(size_t) k];
+                head.top -= mars::chin[(size_t) who] * K::headUnit;
+                take (head, 5, K::unit * K::headUnit, (float) who, K::yaw);
+            }
         return keep (all, file) ? 0 : 1;
     }
     if (what == "scope") return keep (scopeParts (studio), file) ? 0 : 1;
@@ -358,6 +404,28 @@ int main (int argc, char** argv)
         const float seed = what.fromLastOccurrenceOf (":", false, false).getFloatValue();
         fresh (0.0f, 0.18f, 0.9f, 1, seed, 1.0f); u[1][3] = 0;
         return write (studio.take (thing, px (300), px (200), u, 3), file) ? 0 : 1;
+    }
+    if (what == "look:shoulders" || what == "look:keepers")
+    {
+        juce::Image all (juce::Image::ARGB, px (1500), px (900), true, juce::SoftwareImageType());
+        juce::Graphics g (all);
+        if (what == "look:shoulders")
+            for (int k = 0; k < 3; ++k)
+            {
+                fresh (0.0f, -0.20f, 0.80f, 7, (float) k); u[1][3] = 0;
+                g.drawImageAt (studio.take (thing, px (480), px (300), u, 3), k * px (500), 0);
+            }
+        else
+            for (int pass = 0; pass < 3; ++pass)
+            {
+                fresh (0.0f, 0.42f, 1.10f, 8, 1.0f); u[1][3] = 0.85f; u[2][3] = (float) pass;
+                g.drawImageAt (studio.take (thing, px (440), px (440), u, 3), pass * px (450), 0);
+                fresh (0.24f, 0.0f, 0.36f, 9, 1.0f); u[1][3] = 0; u[2][3] = (float) pass;
+                g.drawImageAt (studio.take (thing, px (440), px (180), u, 3), pass * px (450), px (450));
+                fresh (0.28f, 0.0f, 0.36f, 10, 1.0f); u[1][3] = 0; u[2][3] = (float) pass;
+                g.drawImageAt (studio.take (thing, px (440), px (180), u, 3), pass * px (450), px (640));
+            }
+        return write (all, file) ? 0 : 1;
     }
     if (what == "look:giants")
     {

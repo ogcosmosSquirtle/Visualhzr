@@ -115,6 +115,7 @@ juce::Image Stage::draw (const Job& j)
     int number = -1;
     state.world = world ? j.card->latest (*world, &number) : juce::Image();         // (null until the card is ready, or if it cannot: drawn as usual)
     const bool carded = state.world.isValid();
+    state.byCard = world.has_value();
     // (the scenes draw straight into three bytes a pixel; over a picture from the card there are only instruments to draw)
     const auto shownFormat = j.argb ? juce::Image::ARGB : juce::Image::RGB, drawnFormat = state.world.isValid() ? shownFormat : juce::Image::RGB;
     const bool same = sw == w && sh == h && drawnFormat == shownFormat;            // what is drawn is what is shown

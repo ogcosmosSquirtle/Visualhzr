@@ -21,6 +21,7 @@ constexpr Shot head   { 0, 400, 100, 92, -0.417f, 0.40f };      // thirteen turn
 constexpr Shot wheel  { 0, 676, 124, 124, -0.344f, 0.344f };    // nine steps through a fifth of a turn, after which it looks the same (from its hub)
 constexpr Shot neck   { 0, 800, 88, 528, -0.40f, 0.0f };        // of the giants, eight: the four pieces from the ground up, of two kinds; 110 points for the step from band to band
 constexpr Shot giant  { 0, 1328, 130, 176, -0.5909f, 0.50f };   // their heads: six, each turned seven ways, ten beside each other; from the middle of the skull's top
+constexpr Shot hatch  { 710, 800, 146, 84, -0.6636f, 0.18f };   // what of them shows above the sand, three kinds: whole, and below that only what stands before the neck; from the hole's middle
 constexpr int width = 1300, height = 2208;
 constexpr int stones = 6, turns = 13, moods = 3, wheelSteps = 9;
 constexpr int giants = 6, looks = 7, looksInRow = 10, pieces = 4, neckKinds = 2;
@@ -29,9 +30,34 @@ constexpr float giantStep = 110.0f;
 constexpr std::array<float, giants> chin { 0.80f, 0.82f, 0.86f, 0.74f, 0.87f, 1.03f };          // how far below the top its neck begins, in steps
 constexpr std::array<juce::Point<float>, giants> lamp {{ { 0.27f, 0.14f }, { -0.22f, 0.14f }, { 0.16f, 0.22f }, { 0.11f, 0.15f }, { -0.18f, 0.14f }, { -0.15f, 0.17f } }};      // where its aerial stands (right, away)
 constexpr float lampUp = 0.35f;
+struct Eye { float x, y, z, r, turned; };                       // of a head that looks at us, in steps from the top of its skull; which way it looks itself
+constexpr std::array<std::array<Eye, 3>, giants> eyes {{
+    {{ { -0.115f, -0.375f, -0.30f, 0.130f, 0.0f }, { 0.165f, -0.345f, -0.28f, 0.078f, 0.0f }, {} }},
+    {{ { 0.0f, -0.415f, -0.36f, 0.145f, 0.0f }, {}, {} }},
+    {{ { -0.105f, -0.345f, -0.28f, 0.062f, 0.0f }, { 0.105f, -0.345f, -0.28f, 0.062f, 0.0f }, {} }},
+    {{ { -0.198f, -0.385f, -0.22f, 0.140f, 0.0f }, { 0.198f, -0.385f, -0.22f, 0.140f, 0.0f }, {} }},
+    {{ { 0.0f, -0.445f, -0.36f, 0.150f, 0.0f }, { -0.308f, -0.465f, -0.19f, 0.105f, -1.02f }, { 0.308f, -0.465f, -0.19f, 0.105f, 1.02f } }},
+    {{ { -0.135f, -0.385f, -0.16f, 0.066f, 0.0f }, { 0.135f, -0.385f, -0.16f, 0.066f, 0.0f }, {} }}
+}};
 constexpr float firstTurn = -0.35f, turnStep = 0.175f;          // how far the head is turned in each (0: ahead; 1.05: to us)
 constexpr float headMetre = 120.0f, shadowMetre = 90.0f;
 constexpr float stoneMetre = 200.0f, stoneTop = 0.54f;         // (a stone stands that much of its size out of the sand)
+
+// The two that hold the portal of the graphics card's version (resources/art/keepers.webp): 400 points for one of their
+// units (from the sand to the crown it is a little more than one).  Of each part its colour, and beside it which way it
+// faces and what glows; the scene lights them itself.  They look to the right; the other one is seen in a mirror
+namespace keeper
+{
+    constexpr int width = 1300, height = 1150;
+    constexpr float unit = 400.0f, yaw = 0.85f, headUnit = 0.42f;                               // (how large a head of the giants is on them)
+    struct Part { int x, y, lookX, lookY, w, h; float left, top; };                             // units from its joint to the corner
+    constexpr std::array<Part, 2> body {{ { 0, 0, 420, 0, 420, 440, -0.525f, 1.00f }, { 840, 0, 0, 440, 420, 440, -0.525f, 1.00f } }};      // from the waist's middle on the sand
+    constexpr std::array<Part, 2> head {{ { 420, 440, 620, 440, 200, 270, -0.25f, 0.546f }, { 820, 440, 1020, 440, 200, 270, -0.25f, 0.546f } }};       // from the chin
+    constexpr std::array<Part, 2> arm  {{ { 420, 710, 720, 710, 300, 100, -0.12f, 0.125f }, { 420, 810, 720, 810, 300, 100, -0.12f, 0.125f } }};        // from the shoulder; the elbow is upper to the right
+    constexpr std::array<Part, 2> hand {{ { 0, 910, 340, 910, 340, 120, -0.10f, 0.150f }, { 680, 910, 0, 1030, 340, 120, -0.10f, 0.150f } }};           // from the elbow; it grips at lower to the right
+    constexpr std::array<int, 2> heads { 1, 0 };                                                // whose they are
+    constexpr float upper = 0.50f, lower = 0.56f, shoulderX = 0.224f, shoulderY = 0.575f, neckY = 0.665f, neckX = 0.02f;
+}
 
 constexpr float neckX = 0.53f, neckY = 1.90f, neckZ = -0.06f;
 

@@ -297,7 +297,7 @@ void SceneRenderer::Impl::run()
     };
     for (int pass = 0; pass < firstWorld; ++pass)
         if (threadShouldExit() || ! prepare (pass, pass + 1, firstWorld + 1)) return;
-    World platesOf = World::numWorlds;                                  // whose pictures lie on the card: Night Drive's signs, Rust's giants
+    World platesOf = World::numWorlds;                                  // whose pictures lie on the card: Night Drive's signs, Rust's machines
     bool haveUneven = false;
     std::array<float, 40> stillFor {};                                  // (Night Drive: what the picture of all that never moves in the car was made for)
     World world = World::numWorlds;
@@ -409,7 +409,7 @@ void SceneRenderer::Impl::run()
             bool ok = true;
             if ((f.world == World::road || f.world == World::mars) && platesOf != f.world)
             {
-                const auto from = f.world == World::road ? signs : scene::giantPictures();
+                const auto from = f.world == World::road ? signs : scene::keeperPictures();
                 const juce::Image::BitmapData px (from, juce::Image::BitmapData::readOnly);
                 ok = device->load (plates, px.data, px.lineStride, px.width, px.height);
                 platesOf = f.world;
@@ -458,12 +458,12 @@ void SceneRenderer::Impl::run()
         }
         device->begin();
         if (world == World::road)   device->draw (firstWorld + (int) world, picture, { plates, still }, u);
-        else if (world == World::mars) device->draw (firstWorld + (int) world, picture, { plates, uneven }, u);
-        else if (f.relief.empty()) device->draw (firstWorld + (int) world, picture, { uneven, uneven }, u);
+        else if (f.relief.empty() && world != World::mars) device->draw (firstWorld + (int) world, picture, { uneven, uneven }, u);
         else
         {
-            if (! device->feed (relief, f.relief.front().data(), f.reliefWidth, f.reliefHeight, false)) { fail ("the graphics driver reported an error"); return; }
-            device->draw (firstWorld + (int) world, picture, { relief, uneven }, u);
+            if (f.relief.empty() || ! device->feed (relief, f.relief.front().data(), f.reliefWidth, f.reliefHeight, false)) { fail ("the graphics driver reported an error"); return; }
+            if (world == World::mars) device->draw (firstWorld + (int) world, picture, { plates, uneven, relief }, u);
+            else                      device->draw (firstWorld + (int) world, picture, { relief, uneven }, u);
         }
         device->worldDone();
 

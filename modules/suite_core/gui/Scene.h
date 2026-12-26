@@ -65,6 +65,7 @@ struct Input
     std::array<float, 64> wave {};    // the latest waveform, -1..1 (auto-gained)
     std::array<float, 128> left {}, right {};   // the latest stereo samples (auto-gained), for X-Y figures
     float vuL = -40.0f, vuR = -40.0f; // VU meter levels (0 VU = the user's reference), for VU needles in scenes
+    float width = -1.0f;              // how wide the stereo image is, 0..1, as the X-Y monitor says (-1: not measured)
     float bpm = 0.0f;                 // the tempo as measured (or the DAW's), 0 while it is not known: never guessed by a scene
     bool wantsSpectrum = false;       // set by scenes that use `bands`
 };
@@ -89,6 +90,7 @@ struct FractalDive;     // the Mandelbrot dive's background renderer (Scene.cpp)
 /** Animation memory of one view of a scene (each view keeps its own). */
 struct State
 {
+    bool byCard = false;            // the graphics card has been asked for this scene's pictures
     double lastSeconds = 0.0;
     float dt = 0.016f;
     juce::Random rng { 1234 };
@@ -157,8 +159,28 @@ struct State
         std::array<float, 24> bands {}, gaze {};              // the giants: how loud each one's band is (eased), where it looks (radians; to the right)
         std::array<int, 24> shown {};                         // ...and which picture of its head that is
         bool met = false;                                     // (they have been given their heads)
+        std::array<float, 24> sway {};                        // how far each leans its head to the beat (radians)
+        struct Gate                                           // the portal that the graphics card shows in their place (GpuGate.h)
+        {
+            static constexpr int size = 128, kept = 24;        // points of the figure's picture across; moments remembered
+            static constexpr float reach = 1.25f;             // (the picture shows that much each way)
+            float open = 0.0f, light = 0.0f, hold = 0.0f;     // 0 shut .. 1; how bright; how firmly the two hold it (0: asleep)
+            float xx = 0.0f, xy = 0.0f, yy = 0.0f, longest = 0.0f, widest = 0.0f;       // the X-Y figure: how it spreads, how far it gets along its axis and across
+            juce::Point<float> axis { 0.0f, 1.0f };           // right, up
+            std::array<float, 4> figure {};                   // the tear: its axis, half its length and width (1: as far as it may reach)
+            float drawn = 0.0f;                               // how large the figure is drawn in it
+            std::vector<float> trace;                         // the figure itself, fading
+            struct Was { std::array<float, 4> figure {}; float drawn = 0.0f; std::vector<uint8_t> trace; };
+            std::array<Was, (size_t) kept> was;               // ...every thirtieth of a second, for those beside it
+            int at = 0;
+            float since = 0.0f;
+            std::array<int, 2> lamps {};                      // lit on each keeper's chest
+            std::array<std::array<juce::Point<float>, 4>, 2> arms {};      // near elbow and hand, far elbow and hand
+            std::array<float, 2> tilt {}, eyes {};
+            juce::Point<float> top;                           // the tear's upper end (its reach is 1)
+        } gate;
         Loudest loudest;                                      // the band the helicopter is at
-        juce::Point<float> drone { -1.0e9f, 0.0f }, droneV, droneFor;
+        juce::Point<float> drone { -1.0e9f, 0.0f }, droneV, droneFor, aim;       // ...and what its lamp points at
         float flying = 0.0f, rotor = 0.0f, due = 0.0f;
         std::vector<Puff> puffs;
         double lastClip = -100.0;
@@ -167,12 +189,14 @@ struct State
         juce::Image body, shadow, asleep, drone_, mist;
         std::vector<std::array<int, 2>> bodyFrom;             // where in each row of its picture the body begins and ends
         std::vector<juce::Image> heads, wheels, wheelsFar, rocks, giants, necks;
+        std::array<juce::Image, 2> hatches;                   // all of the giants' hatches in a row: whole, and what of them stands before the necks
+        juce::Point<int> hatchesAt;                           // (points of the target from the scene's corner)
         juce::Rectangle<float> madeFor;
         float scale = 1.0f;
         std::array<juce::Image, 5> figures;                   // the frequencies along the horizon, as they are laid down
         std::array<float, 5> figureWide {};
         float figuresFor = 0.0f, figuresScale = 0.0f;
-        void dropPictures()                                   { body = shadow = asleep = drone_ = mist = {}; heads.clear(); wheels.clear(); wheelsFar.clear(); rocks.clear(); giants.clear(); necks.clear(); madeFor = {}; }
+        void dropPictures()                                   { body = shadow = asleep = drone_ = mist = {}; heads.clear(); wheels.clear(); wheelsFar.clear(); rocks.clear(); giants.clear(); necks.clear(); hatches = {}; madeFor = {}; }
     } mars;
     juce::Colour towerGlowC;               // towers: the colour the sky + floor glow image was made with
     juce::Image towerFog;                  // towers: cached ground fog
@@ -301,8 +325,14 @@ struct State
 /** Rust: the time of day on Mars where its day begins (its Greenwich), from this computer's clock (milliseconds since 1970). */
 juce::String marsClock (juce::int64 when);
 
-/** Rust: the pictures of the giants' heads and necks, as the graphics card needs them. */
-juce::Image giantPictures();
+/** Rust: the pictures of the two that hold its portal, as the graphics card needs them (MarsPictures.h, keeper). */
+juce::Image keeperPictures();
+
+/** Rust's portal: how far a place (right, up; its reach is 1) is outside a tear of that shape, as the graphics card draws it. */
+float gateEdge (juce::Point<float> at, const std::array<float, 4>& figure);
+/** Where Rust's portal stands in a window of that size: its middle, and how far it may reach. */
+struct GatePlace { juce::Point<float> middle; float reach = 0.0f; };
+GatePlace gatePlace (juce::Rectangle<float> area);
 
 /** Rust in a window of this size: how far the stones in the rover's way are drawn from under the wheels that climb them, at most
     (points), when each lies straight below its wheel. */

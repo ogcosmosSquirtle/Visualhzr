@@ -9,5 +9,6 @@ horizon (`giants.h` here; pictures in both versions) and the Oscilloscope's knob
 It is built by hand, with the include paths and object files of the tests (`build/tests/CMakeFiles/VisualhzrTests.dir`):
 
     bake rover resources/art/mars.webp
+    bake keepers resources/art/keepers.webp
     bake scope resources/art/scope.webp
-    bake look:rover picture.png         (also look:head:<turn>, look:stone:<n>, look:giants, look:drone)
+    bake look:rover picture.png         (also look:head:<turn>, look:stone:<n>, look:giants, look:shoulders, look:keepers, look:drone)

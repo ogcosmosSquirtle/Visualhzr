@@ -134,6 +134,7 @@ void VisualAnalyzer::updateScene (float dt)
         s.bpm = (float) (s.silent ? 0.0 : (heard > 0.0 ? heard : (meters.playing ? proc.hostBpm.load (std::memory_order_relaxed) : 0.0)));
     }
     s.clip = juce::jmax (meters.peakDb[0], meters.peakDb[1]) >= -0.05f;
+    s.width = s.silent ? -1.0f : meters.width;                   // (what the X-Y monitor says)
     s.balance += (juce::jlimit (-1.0f, 1.0f, s.silent ? 0.0f : meters.balance) - s.balance) * juce::jlimit (0.0f, 1.0f, dt / 300.0f);
     {
         const float ref = proc.settings.getFloat (id::vuRef);      // the same 0 VU as the VU monitor

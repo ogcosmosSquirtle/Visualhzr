@@ -9,6 +9,7 @@
 #include "GpuBlocks.h"
 #include "GpuTunnel.h"
 #include "GpuMars.h"
+#include "GpuGate.h"
 #include <vector>
 
 namespace suite::gpu
@@ -31,7 +32,7 @@ inline std::vector<const char*> passText (int pass)
         case Pass::firstWorld + 4: return { shared, worldHead, turbineWorld };
         case Pass::firstWorld + 5: return { shared, worldHead, blocksWorld };
         case Pass::firstWorld + 6: return { shared, worldHead, tunnelWorld };
-        case Pass::firstWorld + 7: return { shared, worldHead, marsThings, marsWorld };
+        case Pass::firstWorld + 7: return { shared, worldHead, marsThings, marsAir, marsGate, marsWorld };
         case Pass::standing:       return { shared, roadHead, cabinShape, cabinStanding };       // (Night Drive's dashboard, once for a size)
         default:                   return {};
     }
