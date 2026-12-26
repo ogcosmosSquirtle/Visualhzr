@@ -4796,8 +4796,8 @@ namespace
     }
 
     //  The front panel (Oscilloscope): brushed metal, sections engraved on it, and the controls as pictures taken of 3D
-    //  models (ScopePictures.h).  Every one of them does something that can be told: the loudness turns INTENSITY, the highs
-    //  FOCUS, the lows VOLTS/DIV and the middle TIME/DIV (click by click), the balance POSITION, the beat LEVEL.
+    //  models (ScopePictures.h).  The large ones point at figures, and those are measured: the level (VU) and the loudest
+    //  frequency.  The small ones have none: the loudness turns INTENSITY, the highs FOCUS, BALANCE and TRIGGER do as they say.
     const juce::Image& scopeShots()
     {
         static const juce::Image all = []
@@ -4820,6 +4820,7 @@ namespace
         std::vector<Item> items;
         std::vector<Section> sections;
         float dialR = 0, knobR = 0, small = 0, text = 9.0f;
+        static constexpr float figuresFrom = 21.5f;             // a dial has figures round it from this size on
 
         enum Id { intensity = 0, focus, volts, time, position, level, trig, ready, power, slope, ch1, ch2 };
         struct Want { What what; int id; const char *name, *brief; };
@@ -4830,8 +4831,8 @@ namespace
         explicit ScopePanel (Rectangle<float> p)
         {
             if (p.getWidth() < 40.0f || p.getHeight() < 40.0f) return;
-            const Want INTENSITY { knob, intensity, "INTENSITY", "INT" }, FOCUS { knob, focus, "FOCUS", "FOC" }, VOLTS { dial, volts, "VOLTS/DIV", "V/DIV" }, TIME { dial, time, "TIME/DIV", "T/DIV" },
-                       POSITION { knob, position, "POSITION", "POS" }, LEVEL { knob, level, "LEVEL", "LEV" }, TRIG { lamp, trig, "TRIG'D", "TRIG" }, READY { lamp, ready, "READY", "RDY" },
+            const Want INTENSITY { knob, intensity, "INTENSITY", "INT" }, FOCUS { knob, focus, "FOCUS", "FOC" }, VOLTS { dial, volts, "LEVEL VU", "VU" }, TIME { dial, time, "PEAK HZ", "HZ" },
+                       POSITION { knob, position, "BALANCE", "BAL" }, LEVEL { knob, level, "TRIGGER", "TRG" }, TRIG { lamp, trig, "TRIG'D", "TRIG" }, READY { lamp, ready, "READY", "RDY" },
                        POWER { lever, power, "POWER", "PWR" }, SLOPE { lever, slope, "SLOPE", "SLP" }, CH1 { socket, ch1, "CH 1", "1" }, CH2 { socket, ch2, "CH 2", "2" };
             const float w = p.getWidth(), h = p.getHeight(), gap = juce::jlimit (3.0f, 9.0f, juce::jmin (w, h) * 0.030f);
             text = juce::jlimit (8.5f, 13.0f, juce::jmin (w * 0.040f, h * 0.045f));
@@ -4889,21 +4890,26 @@ namespace
                     rest = s.littleBeside ? in.removeFromRight (in.getWidth() * 0.38f) : in.removeFromBottom (in.getHeight() * 0.40f);
                 else if (s.big.empty()) rest = in;
                 float parts = 0.0f;
-                for (auto& b : s.big) parts += b.what == dial ? 1.75f : 1.0f;
+                for (auto& b : s.big) parts += b.what == dial ? 2.05f : 1.0f;
                 const float width = in.getWidth();
-                for (auto& b : s.big) cells.push_back ({ in.removeFromLeft (width * (b.what == dial ? 1.75f : 1.0f) / parts), b, rows });
+                for (auto& b : s.big) cells.push_back ({ in.removeFromLeft (width * (b.what == dial ? 2.05f : 1.0f) / parts), b, rows });
                 if (s.littleBeside) --rows;                          // (all on one line)
                 const float each = rest.getWidth() / (float) juce::jmax ((size_t) 1, s.little.size());
                 for (auto& b : s.little) cells.push_back ({ rest.removeFromLeft (each), b, rows + 1 });
                 rows += 2;
             }
             // what each kind needs above its middle and below it (of its own radius): its scale, its front standing out, its name
-            const auto above = [this] (What w_) { return w_ == dial ? (dialR > 23.0f ? 1.58f : 1.24f) : (w_ == knob ? 1.20f : (w_ == socket ? 2.0f : 1.0f)); };
+            const auto above = [this] (What w_) { return w_ == dial ? (dialR > figuresFrom ? 1.58f : 1.24f) : (w_ == knob ? 1.20f : (w_ == socket ? 2.0f : 1.0f)); };
             const auto below = [] (What w_)     { return w_ == dial ? 1.42f : (w_ == knob ? 1.44f : (w_ == socket ? 1.7f : (w_ == lever ? 1.72f : 1.45f))); };
             for (auto& c : cells)
             {
                 const float room = c.r.getHeight() - label;
-                if (c.want.what == dial)      dialR = juce::jmin (dialR, c.r.getWidth() * 0.335f, room / (room > 23.0f * 3.0f ? 3.0f : 2.66f));
+                if (c.want.what == dial)
+                {
+                    // with its figures, if there is room for both; else larger, without them
+                    const float with_ = juce::jmin ((c.r.getWidth() * 0.5f - 9.5f) / 1.34f, room / 3.0f), without = juce::jmin (c.r.getWidth() * 0.36f, room / 2.66f);
+                    dialR = juce::jmin (dialR, with_ > figuresFrom ? with_ : juce::jmin (without, figuresFrom));
+                }
                 else if (c.want.what == knob) knobR = juce::jmin (knobR, c.r.getWidth() * 0.36f, room / 2.64f);
                 else                          small = juce::jmin (small, c.r.getWidth() * 0.36f, room / (c.want.what == socket ? 3.7f : 2.75f));
             }
@@ -4928,10 +4934,22 @@ namespace
         }
     };
 
-    /** The figures round a large knob, and how many places it clicks into. */
+    /** The two large knobs point at what is measured: the level (0 VU as the VU monitor has it) and the loudest frequency.
+        The figures round them, and what each stands for. */
     constexpr int dialPlaces = 10;
-    const char* const voltFigures[dialPlaces] = { "50", "20", "10", "5", "2", "1", ".5", ".2", ".1", "50m" };
-    const char* const timeFigures[dialPlaces] = { ".5s", ".2", ".1", "50", "20", "10", "5", "2", "1", ".5" };
+    const char* const levelFigures[dialPlaces] = { "-30", "-20", "-15", "-10", "-7", "-5", "-3", "0", "+3", "+6" };
+    constexpr float levelMarks[dialPlaces] = { -30.0f, -20.0f, -15.0f, -10.0f, -7.0f, -5.0f, -3.0f, 0.0f, 3.0f, 6.0f };
+    const char* const hertzFigures[dialPlaces] = { "40", "80", "160", "315", "630", "1.2k", "2.5k", "5k", "10k", "16k" };
+    constexpr float hertzMarks[dialPlaces] = { 40.0f, 80.0f, 160.0f, 315.0f, 630.0f, 1250.0f, 2500.0f, 5000.0f, 10000.0f, 16000.0f };
+    /** Where a value stands between the marks: 0 at the first .. 1 at the last; just off the scale when there is none. */
+    float onDial (float v, const float (&marks)[dialPlaces], bool byEar)
+    {
+        if (v <= marks[0]) return v <= (byEar ? 1.0f : -39.0f) ? -0.055f : 0.0f;
+        for (int k = 1; k < dialPlaces; ++k)
+            if (v <= marks[k])
+                return ((float) (k - 1) + (byEar ? std::log (v / marks[k - 1]) / std::log (marks[k] / marks[k - 1]) : (v - marks[k - 1]) / (marks[k] - marks[k - 1]))) / (float) (dialPlaces - 1);
+        return 1.0f;
+    }
     float dialAngle (float v)                   { return juce::jmap (v, pi * 0.75f, pi * 2.25f); }
 
     /** Metal that was brushed from side to side, a shade lighter at the top. */
@@ -5016,7 +5034,7 @@ namespace
             {
                 // its scale: marks, and figures where they can be read
                 const bool large = i.what == ScopePanel::dial;
-                const bool written = large && P.dialR > 23.0f && (i.id == ScopePanel::volts || i.id == ScopePanel::time);
+                const bool written = large && P.dialR > ScopePanel::figuresFrom && (i.id == ScopePanel::volts || i.id == ScopePanel::time);
                 const int marks = large ? dialPlaces - 1 : 10;
                 Path thin, thick;
                 for (int k = 0; k <= marks; ++k)
@@ -5027,9 +5045,9 @@ namespace
                     (major ? thick : thin).addLineSegment ({ i.at + d * (i.radius * 1.07f), i.at + d * (i.radius * (major ? 1.19f : 1.15f)) }, 1.0f);
                     if (written)
                     {
-                        const char* figure = i.id == ScopePanel::volts ? voltFigures[k] : timeFigures[k];
+                        const char* figure = i.id == ScopePanel::volts ? levelFigures[k] : hertzFigures[k];
                         const float out_ = k == marks ? 1.10f : 1.0f;                    // (the last one clear of the knob's shadow)
-                        const auto c = i.at + d * Point<float> (i.radius * 1.38f * out_ + textWidth (figures, figure) * 0.18f, i.radius * 1.36f);
+                        const auto c = i.at + d * Point<float> (i.radius * 1.33f * out_ + textWidth (figures, figure) * 0.18f, i.radius * 1.36f);
                         g.setColour (ink.withAlpha (0.92f));
                         g.setFont (figures);
                         g.drawText (figure, Rectangle<float> (40.0f, figures.getHeight()).withCentre (c), juce::Justification::centred, false);
@@ -5320,8 +5338,9 @@ namespace
         // the knobs turn with the music, the lamps light
         st.knobs[0] = smooth (st.knobs[0], 0.3f + 0.6f * in.level, st.dt, 200.0f);   // intensity
         st.knobs[1] = smooth (st.knobs[1], 0.2f + 0.7f * in.high, st.dt, 160.0f);    // focus
-        st.knobs[2] = smooth (st.knobs[2], 0.15f + 0.8f * in.low, st.dt, 120.0f);    // volts / div
-        st.knobs[3] = smooth (st.knobs[3], 0.2f + 0.7f * in.mid, st.dt, 140.0f);     // time / div
+        st.scopeLoudest.follow (in, st.dt);
+        st.dialShown[0] = smooth (st.dialShown[0], onDial (in.silent ? -40.0f : juce::jmax (in.vuL, in.vuR), levelMarks, false), st.dt, 70.0f);
+        st.dialShown[1] = smooth (st.dialShown[1], onDial (in.silent || st.scopeLoudest.band < 0 ? 0.0f : st.scopeLoudest.hz, hertzMarks, true), st.dt, 130.0f);
         st.knobs[4] = smooth (st.knobs[4], 0.5f + 0.4f * in.balance, st.dt, 300.0f); // position
         st.knobs[5] = smooth (st.knobs[5], 0.2f + 0.7f * in.beat, st.dt, 80.0f);     // trigger level
         const float scale = st.scopeScale;
@@ -5331,15 +5350,7 @@ namespace
             if (i.what == ScopePanel::dial || i.what == ScopePanel::knob)
             {
                 const bool large = i.what == ScopePanel::dial;
-                float v = juce::jlimit (0.0f, 1.0f, st.knobs[(size_t) i.id]);
-                if (large)
-                {
-                    // it clicks from place to place, and stays there until the sound clearly wants another
-                    auto& place = st.dialPlace[i.id == ScopePanel::volts ? 0 : 1];
-                    if (std::abs (v * (float) (dialPlaces - 1) - (float) place) > 0.66f) place = juce::roundToInt (v * (float) (dialPlaces - 1));
-                    auto& shown = st.dialShown[i.id == ScopePanel::volts ? 0 : 1];
-                    v = shown = smooth (shown, (float) place / (float) (dialPlaces - 1), st.dt, 38.0f);
-                }
+                const float v = large ? st.dialShown[i.id == ScopePanel::volts ? 0 : 1] : juce::jlimit (0.0f, 1.0f, st.knobs[(size_t) i.id]);
                 const float a = dialAngle (v), period = 2.0f * pi / (large ? 10.0f : 16.0f), turn = (a - pi * 0.75f) / period;
                 const int steps = large ? scope::dialSteps : scope::knobSteps, step = (int) ((turn - std::floor (turn)) * (float) steps) % steps;
                 const auto& q = large ? scope::dial : scope::knob;
@@ -5421,6 +5432,7 @@ namespace
     /** Where things are on Mars, for the processor and for the graphics card. */
     struct MarsLook
     {
+        float top = 0;
         float horizon = 0, rise = 0, ground = 0;        // rows: the horizon, the highest a mesa gets above it, where the rover's origin stands
         float metre = 0;                                // of the scene, where the rover is
         float roverX = 0, left = 0, step = 0;           // the mesas: where the first begins, from one to the next
@@ -5444,17 +5456,25 @@ namespace
     {
         MarsLook L;
         const float W = r.getWidth(), H = r.getHeight();
-        L.strip = W > H * 2.4f; L.tall = H > W * 1.25f; L.small = juce::jmin (W, H) < 150.0f;
+        L.strip = W > H * 2.4f; L.tall = H > W * 1.25f; L.small = H < 100.0f || W < 240.0f;
         L.horizon = r.getY() + std::round (H * (L.strip ? 0.66f : (L.tall ? 0.56f : 0.55f)));
-        L.rise = H * (L.strip ? 0.50f : (L.tall ? 0.34f : 0.39f));
-        L.ground = r.getY() + H * (L.strip ? 0.93f : 0.90f);
-        L.metre = L.strip ? H * 0.305f : juce::jmin (H * 0.190f, W * 0.275f);
+        L.top = r.getY();
+        L.rise = H * (L.strip ? 0.45f : (L.tall ? 0.34f : 0.39f));
+        L.ground = r.getY() + H * (L.strip || ! L.tall ? 0.93f : 0.90f);
+        L.metre = L.strip ? juce::jmin (H * 0.295f, W * 0.052f) : juce::jmin (H * 0.166f, W * 0.275f);
         if (bg) { L.metre *= 0.85f; L.ground = r.getY() + H * 0.95f; }
         L.roverX = r.getX() + W * (L.strip ? 0.30f : (L.tall ? 0.46f : 0.56f));
         L.step = W * 0.95f / 24.0f;
         L.left = r.getX() + W * 0.025f;
+        if (L.strip && ! bg)
+        {
+            // a low window: the rover would stand before the mesas, and hide how high they are.  It has the left end to itself
+            L.roverX = r.getX() + L.metre * 1.70f + W * 0.008f;
+            L.left = L.roverX + L.metre * 1.75f;
+            L.step = (r.getX() + W * 0.985f - L.left) / 24.0f;
+        }
         L.unit = juce::jmin (W, H * 1.6f) * 0.62f;
-        L.sun = { r.getX() + W * (L.strip ? 0.10f : (L.tall ? 0.24f : 0.21f)), L.horizon - juce::jmin (L.unit * (L.strip ? 0.40f : 0.50f), (L.horizon - r.getY()) * 0.62f) };
+        L.sun = { L.strip && ! bg ? L.left + L.step * 0.6f : r.getX() + W * (L.strip ? 0.10f : (L.tall ? 0.24f : 0.21f)), L.horizon - juce::jmin (L.unit * (L.strip ? 0.40f : 0.50f), (L.horizon - r.getY()) * 0.62f) };
         return L;
     }
 
@@ -5464,7 +5484,7 @@ namespace
     /** Its ground from above, five metres that repeat, lit from the left: ripples of sand, pebbles; with smaller copies. */
     struct MarsGround
     {
-        static constexpr int size = 512, levels = 7;
+        static constexpr int size = 512, levels = 8;                    // (level 0 is twice as fine, for large windows)
         static constexpr float metres = 5.12f;
         std::array<std::vector<std::array<uint8_t, 4>>, (size_t) levels> level;
         MarsGround()
@@ -5495,7 +5515,7 @@ namespace
                             stony[at (cx + x, cy + y)] = 0.55f + 0.45f * hash (i * 7 + 3);
                         }
             }
-            level[0].resize ((size_t) (size * size));
+            level[1].resize ((size_t) (size * size));
             for (int y = 0; y < size; ++y)
                 for (int x = 0; x < size; ++x)
                 {
@@ -5507,11 +5527,24 @@ namespace
                     const float tone = rough ((float) x * 0.5f + 150.0f, (float) y * 0.5f + 60.0f), grain = 0.90f + 0.20f * hash (x * 3 + y * 1511);
                     const float k = stony[at (x, y)];
                     const float base[3] = { 176.0f + 26.0f * tone, 96.0f + 24.0f * tone, 56.0f + 18.0f * tone }, rock[3] = { 122.0f * k + 14.0f, 70.0f * k + 8.0f, 48.0f * k + 8.0f };
-                    for (size_t c = 0; c < 3; ++c) level[0][at (x, y)][c] = (uint8_t) juce::jlimit (0.0f, 255.0f, (k > 0.0f ? rock[c] * 1.25f : base[c]) * light * grain);
+                    for (size_t c = 0; c < 3; ++c) level[1][at (x, y)][c] = (uint8_t) juce::jlimit (0.0f, 255.0f, (k > 0.0f ? rock[c] * 1.25f : base[c]) * light * grain);
                 }
-            for (int l = 1; l < levels; ++l)
+            level[0].resize ((size_t) (size * size * 4));
+            for (int y = 0; y < size * 2; ++y)
+                for (int x = 0; x < size * 2; ++x)
+                {
+                    // between four of them, nearer to one; and a grain of its own
+                    const int x0 = (x - 1) >> 1, y0 = (y - 1) >> 1, wx = (x & 1) != 0 ? 1 : 3, wy = (y & 1) != 0 ? 1 : 3;
+                    const float grain = 0.95f + 0.10f * hash (x * 7 + y * 3089);
+                    for (size_t c = 0; c < 3; ++c)
+                    {
+                        const int v = (level[1][at (x0, y0)][c] * (4 - wx) + level[1][at (x0 + 1, y0)][c] * wx) * (4 - wy) + (level[1][at (x0, y0 + 1)][c] * (4 - wx) + level[1][at (x0 + 1, y0 + 1)][c] * wx) * wy;
+                        level[0][(size_t) (y * size * 2 + x)][c] = (uint8_t) juce::jlimit (0.0f, 255.0f, (float) v / 16.0f * grain);
+                    }
+                }
+            for (int l = 2; l < levels; ++l)
             {
-                const int n = size >> l, m = n * 2;
+                const int n = (size * 2) >> l, m = n * 2;
                 level[(size_t) l].resize ((size_t) (n * n));
                 for (int y = 0; y < n; ++y)
                     for (int x = 0; x < n; ++x)
@@ -5542,8 +5575,8 @@ namespace
                 const float down = juce::jmax (0.2f, ((float) y + 0.5f) * sy), z = juce::jmin (900.0f, f * eye / down), across = z / f * sx;          // metres away, metres a point
                 const double x0 = (double) ((r.getX() + 0.5f * sx - L.roverX) * z / f) + st.mars.goneX, z0 = (double) (z - mars::eyeAway) + st.mars.goneZ;
                 const float texels = across * (float) perMetre, deep = z / juce::jmax (1.0f, down) * sy * (float) perMetre;
-                const int l = juce::jlimit (0, MarsGround::levels - 1, (int) std::floor (std::log2 (juce::jmax (1.0f, juce::jmax (texels, deep * 0.62f))) + 0.50f)), n = MarsGround::size >> l;
-                const double per = perMetre / (double) (1 << l);
+                const int l = juce::jlimit (0, MarsGround::levels - 1, 1 + (int) std::floor (std::log2 (juce::jmax (0.30f, juce::jmax (texels, deep * 0.62f))) + 0.50f)), n = (MarsGround::size * 2) >> l;
+                const double per = perMetre * 2.0 / (double) (1 << l);
                 auto wrapped = [n] (double v) { v = std::fmod (v, (double) n); return (juce::uint32) ((v < 0.0 ? v + (double) n : v) * 65536.0); };
                 juce::uint32 u = wrapped (x0 * per);
                 const auto du = (juce::uint32) ((double) across * per * 65536.0), v = wrapped (z0 * per), mask = (juce::uint32) n - 1u;
@@ -5560,7 +5593,7 @@ namespace
                 const int kr = juce::roundToInt ((float) keep * dim[0]), kg = juce::roundToInt ((float) keep * dim[1]), kb = juce::roundToInt ((float) keep * dim[2]);
                 const int ar = juce::roundToInt ((float) far.getRed() * hazy * 256.0f), ag = juce::roundToInt ((float) far.getGreen() * hazy * 256.0f), ab = juce::roundToInt ((float) far.getBlue() * hazy * 256.0f);
                 auto* o = reinterpret_cast<juce::PixelRGB*> (d.getLinePointer (y));
-                const bool near_ = texels < 0.72f;                    // (the grains would show as squares: between four of them)
+                const bool near_ = texels < 0.30f;                    // (the grains would show as squares: between four of them)
                 const auto* line2 = tex + (((v >> 16) + 1u) & mask) * (juce::uint32) n;
                 const int fv = (int) ((v >> 8) & 255u);
                 for (int x = 0, k = 0; x < W; ++k)
@@ -5597,6 +5630,9 @@ namespace
         auto mix = [] (Tone a, Tone b, float k) { k = juce::jlimit (0.0f, 1.0f, k); return Tone { a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k }; };
         const auto alt = t[Role::beamAlt];
         const Tone blue { 0.55f * 200.0f + 0.45f * (float) alt.getRed(), 0.55f * 226.0f + 0.45f * (float) alt.getGreen(), 0.55f * 240.0f + 0.45f * (float) alt.getBlue() };
+        struct Glow { float wide, wider, core, blue; };
+        std::array<Glow, 1025> glows;                                   // by how far from the sun, up to four units
+        for (size_t i = 0; i < glows.size(); ++i) { const float q = (float) i / 256.0f; glows[i] = { std::exp (-q * 4.6f), std::exp (-q * 1.5f), std::exp (-q * 26.0f), std::exp (-q * 2.6f) }; }
         std::vector<float> hill1 ((size_t) w), hill2 ((size_t) w);
         for (int x = 0; x < w; ++x)
         {
@@ -5611,26 +5647,27 @@ namespace
         {
             auto* o = reinterpret_cast<juce::PixelRGB*> (d.getLinePointer (y));
             const float up = ((float) h - (float) y - 0.5f), v = up / (float) h, e = up / U;               // 0 at the horizon
+            const Tone bare = night ? mix ({ 62.0f, 40.0f, 40.0f }, { 15.0f, 14.0f, 26.0f }, std::pow (v, 0.6f) * 1.2f)
+                                    : mix (mix ({ 214.0f, 150.0f, 104.0f }, { 146.0f, 88.0f, 62.0f }, std::pow (v, 0.75f) * 1.25f), { 66.0f, 40.0f, 38.0f }, (v - 0.35f) * 1.35f);
+            const float shows = juce::jlimit (0.0f, 1.0f, e * 3.0f);
             for (int x = 0; x < w; ++x)
             {
                 Tone c;
                 const float dx = ((float) x + 0.5f - sun.x) / U, dy = ((float) y + 0.5f - sun.y) / U, away = std::sqrt (dx * dx * 0.62f + dy * dy);
+                const auto& glow = glows[(size_t) juce::jmin (1024.0f, away * 256.0f)];
                 // thin clouds of ice, drawn out by the wind
                 const float veil = rough ((float) x / U * 11.0f + e * 9.0f, e * 62.0f + 12.0f) * 0.7f + rough ((float) x / U * 31.0f, e * 150.0f) * 0.3f;
-                const float cloud = juce::jlimit (0.0f, 1.0f, (veil - 0.50f) * 4.0f) * juce::jlimit (0.0f, 1.0f, e * 3.0f);
+                const float cloud = juce::jlimit (0.0f, 1.0f, (veil - 0.50f) * 4.0f) * shows;
                 if (! night)
                 {
-                    c = mix ({ 214.0f, 150.0f, 104.0f }, { 146.0f, 88.0f, 62.0f }, std::pow (v, 0.75f) * 1.25f);
-                    c = mix (c, { 66.0f, 40.0f, 38.0f }, (v - 0.35f) * 1.35f);
-                    c = mix (c, blue, 0.92f * std::exp (-away * 4.6f) + 0.10f * std::exp (-away * 1.5f));
-                    c = mix (c, { 250.0f, 250.0f, 246.0f }, 0.85f * std::exp (-away * 26.0f));
-                    c = mix (c, mix ({ 226.0f, 172.0f, 134.0f }, blue, std::exp (-away * 2.6f)), cloud * 0.30f);
+                    c = mix (bare, blue, 0.92f * glow.wide + 0.10f * glow.wider);
+                    c = mix (c, { 250.0f, 250.0f, 246.0f }, 0.85f * glow.core);
+                    if (cloud > 0.0f) c = mix (c, mix ({ 226.0f, 172.0f, 134.0f }, blue, glow.blue), cloud * 0.30f);
                     if (away < 0.030f) c = mix (c, { 255.0f, 255.0f, 255.0f }, (0.030f - away) * 160.0f);
                 }
                 else
                 {
-                    c = mix ({ 62.0f, 40.0f, 40.0f }, { 15.0f, 14.0f, 26.0f }, std::pow (v, 0.6f) * 1.2f);
-                    c = mix (c, { 60.0f, 78.0f, 104.0f }, 0.42f * std::exp (-away * 3.4f));
+                    c = mix (bare, { 60.0f, 78.0f, 104.0f }, 0.42f * glow.blue);
                     c = mix (c, { 70.0f, 60.0f, 74.0f }, cloud * 0.16f);
                 }
                 const float grain = rng.nextFloat() - 0.5f;
@@ -5689,13 +5726,8 @@ namespace
         {
             const float to = in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.bands[b]);
             m.mesas[b] = smooth (m.mesas[b], to, dt, to > m.mesas[b] ? 45.0f : 190.0f);
-            m.slow[b] = smooth (m.slow[b], to, dt, 420.0f);
         }
-        // the loudest: only given up for one that is clearly louder
-        int best = 0;
-        for (int b = 1; b < 24; ++b) if (m.slow[(size_t) b] > m.slow[(size_t) best]) best = b;
-        if (m.loudest < 0 || m.slow[(size_t) best] > m.slow[(size_t) m.loudest] * 1.10f + 0.01f) m.loudest = best;
-        if (m.slow[(size_t) m.loudest] < 0.04f) m.loudest = -1;
+        m.loudest.follow (in, dt);
 
         // the wheels climb over what lies in the way, each at its own moment; a kick makes it all jump
         const bool struck = beat > 0.70f && m.wasBeat <= 0.70f;
@@ -5717,12 +5749,18 @@ namespace
         m.lean = smooth (m.lean, ((f[1][0] + f[1][1]) - (f[0][0] + f[0][1])) * 0.22f, dt, 60.0f);
 
         // the head: mostly it looks at us, now and then around; to the side the sound comes from
-        if (in.clip) m.storm = in.seconds;
-        const float t = draw::animClock (in.seconds), since = (float) (in.seconds - m.storm);
+        // clipping raises a storm, which lasts as long as it goes on
+        if (in.clip) m.lastClip = in.seconds;
+        const bool clips = in.seconds - m.lastClip < 1.3 && in.seconds >= m.lastClip;
+        if (clips && m.storm < 0.04f) m.stormWay = 0.0f;
+        m.storm = smooth (m.storm, clips ? 1.0f : 0.0f, dt, clips ? 220.0f : 800.0f);
+        if (m.storm < 0.01f) m.storm = 0.0f;
+        m.stormWay = std::fmod (m.stormWay + dt * 0.62f, 64.0f);
+        const float t = draw::animClock (in.seconds);
         const float around = std::sin (t * 0.37f) * 0.35f + std::sin (t * 0.83f + 1.0f) * 0.22f + (std::sin (t * 0.19f + 2.0f) > 0.72f ? -0.75f : 0.0f);
         float turn = 0.95f + around * (0.6f + 0.6f * level) + 0.65f * juce::jlimit (-1.0f, 1.0f, -in.balance * 2.0f);
-        m.mood = since < 2.2f && since >= 0.0f ? 2 : (m.mood == 1 ? (m.light > 0.52f ? 1 : 0) : (m.light > 0.62f ? 1 : 0));
-        if (m.mood == 2) turn = 1.05f + 0.35f * std::sin (since * 26.0f) * std::exp (-since * 2.2f);
+        m.mood = m.storm > 0.25f ? 2 : (m.mood == 1 ? (m.light > 0.52f ? 1 : 0) : (m.light > 0.62f ? 1 : 0));
+        if (m.mood == 2) turn = 1.05f + 0.22f * std::sin (t * 13.0f) * m.storm;
         m.turn = smooth (m.turn, juce::jlimit (mars::firstTurn, mars::firstTurn + mars::turnStep * (float) (mars::turns - 1), turn), dt, m.mood == 2 ? 30.0f : 230.0f);
         m.nod = smooth (m.nod, beat * (0.4f + 0.6f * level), dt, beat > m.nod ? 30.0f : 120.0f);
 
@@ -5730,11 +5768,12 @@ namespace
         const auto rest = L.onGround (L.strip ? 3.0f : 1.95f, L.strip ? 1.0f : 1.6f);
         const float size = L.metre * 0.5f;
         Point<float> to = rest;
-        const bool up = ! in.silent && m.loudest >= 0;
+        const bool up = ! in.silent && m.loudest.band >= 0;
         if (up)
         {
-            const float top = L.horizon - L.rise * m.slow[(size_t) m.loudest];
-            to = { L.left + L.step * ((float) m.loudest + 0.5f) + std::sin (t * 1.3f) * L.step * 0.25f, top - size * 0.55f - L.rise * 0.10f + std::sin (t * 2.1f) * L.rise * 0.018f };
+            const float top = L.horizon - L.rise * m.loudest.level[(size_t) m.loudest.band];
+            to = { L.left + L.step * ((float) m.loudest.band + 0.5f) + std::sin (t * 1.3f) * L.step * 0.25f, top - size * 0.55f - L.rise * 0.10f + std::sin (t * 2.1f) * L.rise * 0.018f };
+            to.y = juce::jmax (to.y, L.top + L.metre * 0.27f + 3.0f);              // (its rotors stay in the picture)
         }
         if (m.drone.x < -1.0e8f || m.droneFor != Point<float> (L.step, L.rise)) { m.drone = to; m.droneFor = { L.step, L.rise }; m.droneV = {}; }
         const auto pull = (to - m.drone) * 9.0f - m.droneV * 5.2f;
@@ -5757,7 +5796,14 @@ namespace
         }
     }
 
-    /** Everything that has to be made for a size: the skies and the pictures at the target's own points. */
+    /** A picture out of the file, `to` times as large: made when it is first wanted at a size, and kept. */
+    const juce::Image& marsPart (juce::Image& kept, const mars::Shot& s, float to, int col = 0, int row = 0)
+    {
+        if (! kept.isValid()) kept = resized (marsShots(), { s.x + col * s.w, s.y + row * s.h, s.w, s.h }, juce::roundToInt ((float) s.w * to), juce::roundToInt ((float) s.h * to));
+        return kept;
+    }
+
+    /** What has to be made for a size: the sky and the larger pictures at the target's own points. */
     void marsMake (State& st, Rectangle<float> r, const MarsLook& L, const Theme& t)
     {
         auto& m = st.mars;
@@ -5769,24 +5815,16 @@ namespace
         const int w = juce::jmax (1, (int) key.getWidth()), sky = juce::jmax (1, juce::roundToInt ((L.horizon - r.getY()) * k) + 1);
         const auto sun = (L.sun - r.getPosition()) * k;
         st.sky = marsSky (w, sky, U, sun, false, t);
-        st.skyNight = marsSky (w, sky, U, sun, true, t);
+        st.skyNight = {};                                              // (made when it gets dark)
         const auto& all = marsShots();
-        auto part = [&] (const mars::Shot& s, float to, int col = 0, int row = 0)
-        {
-            return resized (all, { s.x + col * s.w, s.y + row * s.h, s.w, s.h }, juce::roundToInt ((float) s.w * to), juce::roundToInt ((float) s.h * to));
-        };
+        auto part = [&] (const mars::Shot& s, float to) { juce::Image p; return marsPart (p, s, to); };
         const float rover = L.metre * k / mars::perMetre;
         m.body = part (mars::body, rover);
         m.shadow = part (mars::shadow, L.metre * k / mars::shadowMetre);
-        m.asleep = part (mars::asleep, L.metre * k / mars::headMetre);
-        m.heads.clear(); m.wheels.clear(); m.wheelsFar.clear(); m.rocks.clear(); m.mesaPics.clear();
-        for (int row = 0; row < mars::moods; ++row) for (int i = 0; i < mars::turns; ++i) m.heads.push_back (part (mars::head, L.metre * k / mars::headMetre, i, row));
-        for (int i = 0; i < mars::wheelSteps; ++i) { m.wheels.push_back (part (mars::wheel, rover * 1.06f, i)); m.wheelsFar.push_back (part (mars::wheel, rover * 0.93f, i)); }
+        m.asleep = {};
+        m.heads.assign ((size_t) (mars::moods * mars::turns), {}); m.wheels.assign ((size_t) mars::wheelSteps, {}); m.wheelsFar = m.wheels; m.rocks.assign ((size_t) (mars::stones * 7), {});
+        m.mesaPics.clear();
         m.drone_ = part (mars::drone, L.metre * k * 0.62f / mars::perMetre);
-        // stones in seven sizes, each a third larger than the one before
-        for (int i = 0; i < mars::stones; ++i)
-            for (int s = 0; s < 7; ++s)
-                m.rocks.push_back (part (mars::stone, L.metre * k / mars::stoneMetre * 0.30f * std::pow (1.33f, (float) s), i % 3, i / 3));
         // mesas: as wide as their step wants, as high as they may get; every other one stands a little further away
         const float wide = L.step * k / mars::mesaStep, high = juce::jmax (wide, ((L.rise + 6.0f) * k) / 585.0f), across = juce::jmax (wide, juce::jmin (high / 1.5f, wide * 1.5f));
         const int rows = juce::jlimit (1, mars::mesa.h, (int) std::ceil ((L.rise + 6.0f) * k / high + (float) mars::perMetre * 0.0f + mars::mesa.top * mars::mesaStep));
@@ -5832,7 +5870,8 @@ namespace
 
     juce::String shortHertz (float hz)
     {
-        return hz < 1000.0f ? juce::String (juce::roundToInt (hz)) + " Hz" : juce::String (hz / 1000.0f, hz < 9950.0f ? 1 : 0) + " kHz";
+        if (hz < 999.5f) return juce::String (juce::roundToInt (hz)) + " Hz";
+        return hz < 9995.0f ? juce::String (std::round (hz / 10.0f) / 100.0f, 2) + " kHz" : juce::String (std::round (hz / 100.0f) / 10.0f, 1) + " kHz";
     }
 
     void paintMars (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg, bool characters)
@@ -5842,7 +5881,7 @@ namespace
         marsMoves (in, st, L);
         const bool card = ! bg && st.world.isValid();
         const float night = m.night, day = 1.0f - night, k = m.scale;
-        const float since = (float) (in.seconds - m.storm), storm = since >= 0.0f && since < 3.0f ? juce::jmin (1.0f, since * 6.0f) * juce::jmin (1.0f, (3.0f - since) / 2.0f) : 0.0f;
+        const float storm = m.storm;
         const auto sand = marsHaze.interpolatedWith (marsNight, night * 0.85f);
         const float beat = in.silent ? 0.0f : in.beat;
         const auto alt = t[Role::beamAlt];
@@ -5854,13 +5893,14 @@ namespace
         {
             const float rowY = L.horizon + font.getHeight() * 0.35f;
             if (bg || L.small || L.step * 5.0f < textWidth (font, "2.5k") + 6.0f || r.getBottom() - rowY < font.getHeight() * 1.6f) return;
-            const auto hull = Rectangle<float> (L.at (-1.25f, 1.60f, 0.0f), L.at (1.25f, 0.0f, 0.0f)).expanded (4.0f), mast = Rectangle<float> (L.metre * 0.62f, L.metre * 1.5f).withCentre (L.at (0.60f, 1.60f, -0.06f)), dish = Rectangle<float> (L.metre * 0.8f, L.metre).withCentre (L.at (-0.60f, 1.70f, 0.1f));
+            const auto hull = Rectangle<float> (L.at (-1.25f, 1.45f, 0.0f), L.at (1.25f, 0.0f, 0.0f)), mast = Rectangle<float> (L.metre * 0.48f, L.metre * 1.4f).withCentre (L.at (0.57f, 1.60f, -0.06f)), dish = Rectangle<float> (L.metre * 0.36f, L.metre * 0.62f).withCentre (L.at (-0.53f, 1.58f, 0.1f));
             for (const auto& mark : Bands::marks)
             {
                 const float x = L.left + L.step * Bands::place (mark.hz);
                 auto box = Rectangle<float> (textWidth (font, mark.text) + 2.0f, font.getHeight()).withCentre ({ x, rowY + font.getHeight() * 0.5f });
                 box.setX (juce::jlimit (r.getX() + 5.0f, r.getRight() - box.getWidth() - 5.0f, box.getX()));
-                if (hull.intersects (box) || mast.intersects (box) || dish.intersects (box)) continue;
+                const auto room = box.expanded (3.0f, 1.0f);
+                if (hull.intersects (room) || mast.intersects (room) || dish.intersects (room)) continue;
                 sceneText (g, { mark.text }, box, font, ink.withAlpha (0.92f), juce::Justification::centred, plate);
             }
         };
@@ -5875,6 +5915,7 @@ namespace
             const auto skyArea = Rectangle<float> (r.getX(), r.getY(), r.getWidth(), (float) st.sky.getHeight() / scale);
             const auto skyKey = key == r && ! juce::exactlyEqual (scale, 1.0f) ? skyArea : key.withHeight ((float) st.sky.getHeight());
             if (night < 0.996f) showOpaque (g, st, st.sky, skyArea, skyKey == skyArea ? skyArea : skyKey);
+            if (night > 0.004f && ! st.skyNight.isValid()) st.skyNight = marsSky (st.sky.getWidth(), st.sky.getHeight(), L.unit * scale, (L.sun - r.getPosition()) * scale, true, t);
             if (night > 0.004f) { g.setOpacity (juce::jmin (1.0f, night)); g.drawImage (st.skyNight, skyArea); g.setOpacity (1.0f); }
             // the sun burns brighter the louder it is
             if (day > 0.05f) softGlow (g, st, L.sun, L.unit * (0.12f + 0.20f * m.light + 0.05f * beat), alt.interpolatedWith (juce::Colours::white, 0.72f).withAlpha (day * (0.16f + 0.42f * m.light)));
@@ -5907,8 +5948,6 @@ namespace
                 const auto at = directTarget (st) ? Rectangle<float> (key.getX(), (float) juce::roundToInt (Point<float> (r.getX(), top).transformedBy (st.targetXf).y), (float) w, (float) h) : area;
                 showOpaque (g, st, st.layer, area, at);
             }
-
-            marks();
 
             // the tracks it leaves
             const float lightOn = 1.0f - 0.68f * night;
@@ -5945,12 +5984,13 @@ namespace
                     if ((q.z < -0.9f) != front) continue;
                     const float seenAs = q.size / 0.42f * mars::eyeAway / (mars::eyeAway + q.z);
                     const int size = juce::jlimit (0, 6, juce::roundToInt (std::log (juce::jmax (0.05f, seenAs) / 0.30f) / std::log (1.33f)));
-                    const auto& pic = m.rocks[(size_t) (q.pic * 7 + size)];
-                    const float to = L.metre / mars::stoneMetre * 0.30f * std::pow (1.33f, (float) size) * mars::stoneMetre;
+                    const float to = L.metre * 0.30f * std::pow (1.33f, (float) size);                 // (seven sizes, each a third larger than the one before)
+                    const auto& pic = marsPart (m.rocks[(size_t) (q.pic * 7 + size)], mars::stone, to * scale / mars::stoneMetre, q.pic % 3, q.pic / 3);
                     stamp (g, st, pic, L.onGround (q.x, q.z) + Point<float> (mars::stone.left, -mars::stone.top) * to, scale, lightOn);
                 }
             };
             stones (false);
+            marks();
 
             // the rover
             if (characters || ! bg)
@@ -5965,7 +6005,7 @@ namespace
                 {
                     const float z = which == 0 ? -1.0f : 1.0f;
                     const auto& f = m.feet[(size_t) which];
-                    const auto& pics = which == 0 ? m.wheels : m.wheelsFar;
+                    auto& pics = which == 0 ? m.wheels : m.wheelsFar;
                     const float bend = 0.565f * z;
                     const Point<float> hubs[] = { L.at (0.80f, 0.275f + f[0], bend), L.at (-0.10f, 0.275f + f[1], bend), L.at (-0.80f, 0.275f + f[2], bend) };
                     const auto pivot = L.at (0.12f, 0.86f + up, 0.515f * z), joint = L.at (-0.45f, 0.66f + 0.5f * (f[1] + f[2]), 0.545f * z), knee = L.at (0.74f, 0.70f + f[0], 0.535f * z);
@@ -5994,11 +6034,12 @@ namespace
                     {
                         const double turned_ = m.way / 0.275 / ((double) pi * 2.0 / 5.0);          // in fifths of a turn
                         const int step = (int) ((turned_ - std::floor (turned_)) * mars::wheelSteps) % mars::wheelSteps;
+                        const auto& pic = marsPart (pics[(size_t) step], mars::wheel, L.metre * scale / mars::perMetre * (which == 0 ? 1.06f : 0.93f), step);
                         for (int i = 0; i < 3; ++i)
                         {
                             const auto hub = L.at (i == 0 ? 0.80f : (i == 1 ? -0.10f : -0.80f), 0.275f + f[(size_t) i], 0.68f * z);
                             const float s = which == 0 ? 1.06f : 0.93f;
-                            stamp (g, st, pics[(size_t) step], hub + Point<float> (mars::wheel.left, -mars::wheel.top) * (L.metre * s), scale, lightOn * (which == 0 ? 1.0f : 0.80f));
+                            stamp (g, st, pic, hub + Point<float> (mars::wheel.left, -mars::wheel.top) * (L.metre * s), scale, lightOn * (which == 0 ? 1.0f : 0.80f));
                         }
                     };
                     if (which == 0) { beams(); roll(); } else { roll(); beams(); }
@@ -6027,7 +6068,8 @@ namespace
                 const auto neck = L.at (mars::neckX, mars::neckY, mars::neckZ) + raised + Point<float> (0.0f, m.nod * L.metre * 0.050f);
                 const bool sleeps = night > 0.72f;
                 const int turn = juce::jlimit (0, mars::turns - 1, juce::roundToInt ((m.turn - mars::firstTurn) / mars::turnStep));
-                put (sleeps ? m.asleep : m.heads[(size_t) (m.mood * mars::turns + turn)], sleeps ? mars::asleep : mars::head, neck);
+                const float headTo = L.metre * scale / mars::headMetre;
+                put (sleeps ? marsPart (m.asleep, mars::asleep, headTo) : marsPart (m.heads[(size_t) (m.mood * mars::turns + turn)], mars::head, headTo, turn, m.mood), sleeps ? mars::asleep : mars::head, neck);
                 // its lamps come on in the dusk; asleep, only a small red one tells that it is well
                 const float lamps = juce::jlimit (0.0f, 1.0f, night * 2.2f) * (sleeps ? 0.0f : 1.0f);
                 if (lamps > 0.02f) for (const float z : { -0.34f, 0.34f }) softGlow (g, st, L.at (0.80f, 1.02f + up, z), L.metre * 0.34f, Colour (0xffffe0ad).withAlpha (0.65f * lamps));
@@ -6052,9 +6094,9 @@ namespace
         {
             const auto d = m.drone;
             const float size = L.metre * 0.62f, lightOn = 1.0f - 0.80f * night;
-            if (m.loudest >= 0 && ! in.silent)
+            if (m.loudest.band >= 0 && ! in.silent)
             {
-                const float top = L.horizon - L.rise * m.mesas[(size_t) m.loudest], x = L.left + L.step * ((float) m.loudest + 0.5f), from = d.y + size * 0.12f;
+                const float top = L.horizon - L.rise * m.mesas[(size_t) m.loudest.band], x = L.left + L.step * ((float) m.loudest.band + 0.5f), from = d.y + size * 0.12f;
                 if (top > from + 2.0f)
                 {
                     Path ray;
@@ -6099,29 +6141,30 @@ namespace
         // clipping: a wall of dust goes over it all
         if (storm > 0.01f)
         {
-            const float front = r.getX() + r.getWidth() * (since * 2.6f - 0.25f);
-            g.setColour (Colour (0xffb5532a).withAlpha (0.50f * storm * juce::jlimit (0.0f, 1.0f, since * 2.4f)));
+            g.setColour (Colour (0xffb5532a).withAlpha (0.42f * storm));
             g.fillRect (r);
+            // its clouds, one after the other from the left
             for (int i = 0; i < 9; ++i)
             {
-                const float y = r.getY() + r.getHeight() * ((float) i + 0.5f) / 9.0f, R = juce::jmax (r.getHeight() * 0.30f, L.metre * 1.2f) * (0.8f + 0.5f * hash (i + 71));
-                softGlow (g, st, { front - R * hash (i + 91) + std::sin (since * 5.0f + (float) i) * R * 0.2f, y }, R, Colour (0xffd98a52).withAlpha (0.55f * storm));
+                const float pace = 0.8f + 0.5f * hash (i + 51), way = m.stormWay * pace - 0.55f * hash (i + 91), at = way - std::floor (juce::jmax (0.0f, way));
+                const float y = r.getY() + r.getHeight() * ((float) i + 0.5f) / 9.0f, R = juce::jmax (r.getHeight() * 0.32f, L.metre * 1.2f) * (0.8f + 0.5f * hash (i + 71));
+                if (at > 0.0f) softGlow (g, st, { r.getX() - R + (r.getWidth() + 2.0f * R) * at, y }, R, Colour (0xffd98a52).withAlpha (0.60f * storm));
             }
         }
         if (bg) return;
 
         // what else there is to read: the loudest frequency beside the helicopter, the time there
         if (card) marks();
-        if (m.loudest >= 0 && ! in.silent && night < 0.3f)
+        if (m.loudest.band >= 0 && ! in.silent && night < 0.3f)
         {
-            const auto text = shortHertz (Bands::frequency ((float) m.loudest + 0.5f));
+            const auto text = shortHertz (m.loudest.hz);
             const float w = textWidth (font, text) + 4.0f, off = L.metre * 0.44f;
             const bool right = m.drone.x + off + w < r.getRight() - 6.0f;
             auto box = Rectangle<float> (right ? m.drone.x + off : m.drone.x - off - w, m.drone.y - font.getHeight() * 0.7f, w, font.getHeight());
             box.setY (juce::jlimit (r.getY() + 4.0f, r.getBottom() - box.getHeight() - 4.0f, box.getY()));
             sceneText (g, { text }, box, font, alt.interpolatedWith (juce::Colours::white, 0.55f), juce::Justification::centred, plate);
         }
-        const auto corner = r.reduced (10.0f, 8.0f).removeFromTop (font.getHeight()).removeFromRight (r.getWidth() * 0.42f);
+        const auto corner = r.reduced (10.0f, 8.0f).removeFromBottom (font.getHeight()).removeFromRight (r.getWidth() * 0.42f);
         const auto now = marsClock (juce::Time::currentTimeMillis());
         if (! L.small) sceneText (g, { "MARS TIME " + now, "MARS " + now }, corner, font, ink.withAlpha (0.85f), juce::Justification::centredRight, plate);
     }
@@ -11021,6 +11064,19 @@ gpu::Frame worldFrame (int kind, juce::Rectangle<float> area, const Theme& t, co
         default:         roadFrame (f, area, t, in, st); break;
     }
     return f;
+}
+
+void Loudest::follow (const Input& in, float dt)
+{
+    for (size_t b = 0; b < 24; ++b) level[b] += ((in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, in.bands[b])) - level[b]) * juce::jlimit (0.0f, 1.0f, dt / 0.42f);
+    int best = 0;
+    for (int b = 1; b < 24; ++b) if (level[(size_t) b] > level[(size_t) best]) best = b;
+    const int was = band;
+    leading = best == band ? 0.0f : leading + dt;
+    if (band < 0 || leading > 0.7f || level[(size_t) best] > level[(size_t) band] * 1.10f + 0.01f) { band = best; leading = 0.0f; }
+    if (level[(size_t) band] < 0.04f) { band = -1; hz = 0.0f; return; }
+    const float now = in.peakHz[(size_t) band] > 0.0f ? in.peakHz[(size_t) band] : Bands::frequency ((float) band + 0.5f);
+    hz = band != was || hz <= 0.0f ? now : hz + (now - hz) * juce::jlimit (0.0f, 1.0f, dt / 0.18f);
 }
 
 juce::String marsClock (juce::int64 when)

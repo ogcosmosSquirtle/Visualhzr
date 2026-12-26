@@ -4,7 +4,7 @@ namespace suite
 {
 
 enum class Icon { palette, gear, popout, freeze, reset, split, help, close, save, importFile, exportFile, trash, wand, pin, target,
-                  speaker, mic, daw, layout, plus, unlink, windows, menu, chevron };
+                  speaker, mic, daw, layout, plus, unlink, windows, menu, chevron, minimise };
 
 /** Draws one of the built-in vector icons, centred in r. */
 void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour c, float stroke = 1.5f);
@@ -17,12 +17,15 @@ class IconButton : public juce::Button,
 public:
     IconButton (Icon i, const juce::String& tooltip, bool isToggle = false);
     void setIcon (Icon i)   { icon = i; repaint(); }
+    /** Lights up in the colour of what is wrong under the mouse: a button that closes something. */
+    void setWarns()         { warns = true; }
 
     void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 
 private:
     void themeChanged() override   { repaint(); }
     Icon icon;
+    bool warns = false;
 };
 
 //==============================================================================

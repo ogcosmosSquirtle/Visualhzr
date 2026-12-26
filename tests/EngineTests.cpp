@@ -1239,7 +1239,30 @@ static void sceneFaults()
             worst = juce::jmax (worst, std::abs ((horizon - (float) top) / rise - some[k]));
         }
         check ("Rust: a mesa's height against its band (of full height)", worst, 0.0, 0.025);
-        expectThat ("...the helicopter is over the loudest band", b.mars.loudest == 2 && std::abs (b.mars.drone.x - (left + step * 2.5f)) < step * 0.5f);
+        expectThat ("...the helicopter is over the loudest band", b.mars.loudest.band == 2 && std::abs (b.mars.drone.x - (left + step * 2.5f)) < step * 0.5f);
+        // two bands nearly as loud: it goes to the louder one after a moment, but not for a flicker
+        {
+            scene::Loudest l;
+            scene::Input in;
+            in.silent = false; in.bands[10] = 0.60f; in.peakHz[10] = 800.0f;
+            auto pass = [&] (float s) { for (float q = 0.0f; q < s; q += 0.02f) l.follow (in, 0.02f); };
+            pass (2.0f);
+            const bool first = l.band == 10 && std::abs (l.hz - 800.0f) < 1.0f;
+            in.bands[14] = 0.63f; pass (0.5f);  in.bands[14] = 0.0f; pass (0.3f);
+            const bool calm = l.band == 10;
+            in.bands[14] = 0.63f; pass (4.0f);
+            expectThat ("...which is really the louder of two that are nearly alike", first && calm && l.band == 14);
+        }
+        // clipping without a pause: the storm stays (it once began again with every clip, and was never seen)
+        {
+            scene::State s;
+            scene::Input in;
+            in.silent = false; in.clip = true; in.level = 0.9f; in.bands.fill (0.7f);
+            juce::Image img (juce::Image::RGB, 300, 200, true, juce::SoftwareImageType());
+            float least = 1.0f;
+            for (int i = 0; i < 150; ++i) { in.seconds = 5.0 + i / 30.0; scene::Canvas c (img); scene::paint (c.g, { 300.0f, 200.0f }, rust, in, s, scene::rover, false); if (i > 45) least = juce::jmin (least, s.mars.storm); }
+            expectThat ("...clipping that goes on is a storm that goes on", least > 0.9f);
+        }
         expectThat ("...and the time on Mars is the published one (6 January 2000: 23:59; 26 December 2026, 3:00 here: 13:13)", scene::marsClock (947116800000LL) == "23:59" && scene::marsClock (1798254000000LL) == "13:13");
     }
 

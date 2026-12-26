@@ -37,6 +37,9 @@ public:
     /** Brings a display into view (highlights it, or switches to a page that has it). */
     void showView (ViewType);
 
+    /** The program on its own: the top bar is the window's title bar (see TopBar::Window). */
+    TopBar& windowBar()   { return topBar; }
+
     /** Tools without a display refresh signal (headless previews) drive the animation with this. */
     void driveFrame()   { onFrame (juce::Time::getMillisecondCounterHiRes()); }
 

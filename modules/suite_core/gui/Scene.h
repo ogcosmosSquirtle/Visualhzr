@@ -61,11 +61,24 @@ struct Input
     float balance = 0.0f;          // -1 left .. +1 right
 
     std::array<float, 24> bands {};   // spectrum, low -> high (log spaced), 0..1
+    std::array<float, 24> peakHz {};  // the frequency of the loudest tone in each of them (0: not measured)
     std::array<float, 64> wave {};    // the latest waveform, -1..1 (auto-gained)
     std::array<float, 128> left {}, right {};   // the latest stereo samples (auto-gained), for X-Y figures
     float vuL = -40.0f, vuR = -40.0f; // VU meter levels (0 VU = the user's reference), for VU needles in scenes
     float bpm = 0.0f;                 // the tempo as measured (or the DAW's), 0 while it is not known: never guessed by a scene
     bool wantsSpectrum = false;       // set by scenes that use `bands`
+};
+
+/** Which band is the loudest, for something that points at it: at once when another is clearly louder, and after a moment
+    also when it is only just louder, so that it neither jumps to and fro nor stays where it is no longer true. */
+struct Loudest
+{
+    int band = -1;                    // -1: nothing to hear
+    float hz = 0.0f;                  // the frequency of its loudest tone
+    std::array<float, 24> level {};   // how loud each band is, eased
+    void follow (const Input&, float dt);
+private:
+    float leading = 0.0f;             // how long another one has been louder
 };
 
 struct FractalDive;     // the Mandelbrot dive's background renderer (Scene.cpp)
@@ -136,12 +149,13 @@ struct State
         std::array<std::array<float, 3>, 2> feet {};          // how high each wheel stands: our side and the far one, from the front
         float turn = 0.95f, nod = 0.0f;                       // the head
         int mood = 0;                                         // ...calm, delighted, frowning
-        std::array<float, 24> mesas {}, slow {};
-        int loudest = -1;                                     // the band the helicopter is at
+        std::array<float, 24> mesas {};
+        Loudest loudest;                                      // the band the helicopter is at
         juce::Point<float> drone { -1.0e9f, 0.0f }, droneV, droneFor;
         float flying = 0.0f, rotor = 0.0f, due = 0.0f;
         std::vector<Puff> puffs;
-        double storm = -100.0;                                // since the last clip
+        double lastClip = -100.0;
+        float storm = 0.0f, stormWay = 0.0f;                  // how thick the dust is that clipping raises, and how far its clouds have come
         // ...and the pictures of them, at the points of the target
         juce::Image body, shadow, asleep, drone_, mist;
         std::vector<juce::Image> heads, wheels, wheelsFar, rocks, mesaPics;
@@ -183,8 +197,8 @@ struct State
     juce::Image dashImg;                       // night drive: the dashboard's still parts, at the target's pixels
     juce::Rectangle<float> dashFor;            // ...made for this area (target pixels or scene units)
     juce::Colour dashC;
-    std::array<int, 2> dialPlace { 4, 4 };     // vector scope: where the two large knobs have clicked into...
-    std::array<float, 2> dialShown { 0.45f, 0.45f };
+    Loudest scopeLoudest;                      // vector scope: what its large knobs point at: the loudest frequency, and the level
+    std::array<float, 2> dialShown { -0.05f, -0.05f };
     std::vector<juce::Image> scopePics;        // ...pictures of the knobs in each step of a turn, and of the lit lamps
     float scopeScale = 1.0f;
     juce::Image scopeImg;                      // vector scope: the panel, tube, graticule and knob faces (opaque)

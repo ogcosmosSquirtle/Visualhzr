@@ -152,9 +152,17 @@ void VisualAnalyzer::updateScene (float dt)
             const float f1 = suite::scene::Bands::frequency ((float) (b + 1));
             const int k0 = juce::jlimit (1, fftSize / 2, (int) (f0 / binHz));
             const int k1 = juce::jlimit (k0, fftSize / 2, (int) (f1 / binHz));
-            float mx = -150.0f;
-            for (int k = k0; k <= k1; ++k) mx = juce::jmax (mx, specRaw[(size_t) k]);
-            target = norm (mx, -78.0f, -18.0f);
+            int at = k0;
+            for (int k = k0; k <= k1; ++k) if (specRaw[(size_t) k] > specRaw[(size_t) at]) at = k;
+            target = norm (specRaw[(size_t) at], -78.0f, -18.0f);
+            // where exactly its loudest tone is: between the lines of the FFT, by the parabola through three of them
+            float between = 0.0f;
+            if (at > 1 && at < fftSize / 2)
+            {
+                const float a = specRaw[(size_t) at - 1], m = specRaw[(size_t) at], c = specRaw[(size_t) at + 1], bend = a - 2.0f * m + c;
+                if (bend < -1.0e-6f) between = juce::jlimit (-0.5f, 0.5f, 0.5f * (a - c) / bend);
+            }
+            s.peakHz[(size_t) b] = ((float) at + between) * binHz;
         }
         follow (s.bands[(size_t) b], target);
     }

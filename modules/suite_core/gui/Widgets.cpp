@@ -79,6 +79,9 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
             p.startNewSubPath (px (0.15f), py (0.15f)); p.lineTo (px (0.85f), py (0.85f));
             p.startNewSubPath (px (0.85f), py (0.15f)); p.lineTo (px (0.15f), py (0.85f));
             break;
+        case Icon::minimise:
+            p.startNewSubPath (px (0.14f), py (0.66f)); p.lineTo (px (0.86f), py (0.66f));
+            break;
         case Icon::save:
             p.addRoundedRectangle (r, 2.0f);
             p.addRectangle (px (0.25f), y, w * 0.5f, h * 0.3f);
@@ -190,7 +193,7 @@ void IconButton::paintButton (juce::Graphics& g, bool hi, bool down)
 
     if (on || hi)
     {
-        g.setColour (on ? t[Role::accent].withAlpha (hi ? 0.28f : 0.2f) : t[Role::label].withAlpha (0.07f));
+        g.setColour (warns ? t[Role::bad].withAlpha (0.24f) : (on ? t[Role::accent].withAlpha (hi ? 0.28f : 0.2f) : t[Role::label].withAlpha (0.07f)));
         g.fillRoundedRectangle (r, juce::jmin (6.0f, t.cornerRadius));
     }
     if (on)
@@ -199,7 +202,7 @@ void IconButton::paintButton (juce::Graphics& g, bool hi, bool down)
         g.drawRoundedRectangle (r, juce::jmin (6.0f, t.cornerRadius), 1.0f);
     }
 
-    auto c = on ? t[Role::accent] : (hi ? t[Role::label] : t[Role::labelDim]);
+    auto c = on ? t[Role::accent] : (hi ? (warns ? draw::readable (t[Role::bad], t.bodySeen, 4.5f) : t[Role::label]) : t[Role::labelDim]);
     if (down) c = c.withMultipliedAlpha (0.7f);
     if (! isEnabled()) c = c.withMultipliedAlpha (0.4f);
     drawIcon (g, icon, r.reduced (r.getWidth() * 0.12f), c, 1.5f);

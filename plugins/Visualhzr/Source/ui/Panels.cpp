@@ -20,8 +20,71 @@ TopBar::TopBar (VisualhzrProcessor& p) : rec (p), proc (p)
     for (auto* b : { &addButton, &pageButton, &freezeButton, &windowsButton, &miniButton, &themeButton, &settingsButton, &helpButton })
         addAndMakeVisible (b);
     addChildComponent (menuButton);
+    addChildComponent (minimiseButton);
+    addChildComponent (closeButton);
+    closeButton.setWarns();
     menuButton.onClick = [this] { showNames(); };
     rec.setQuiet();
+}
+
+void TopBar::setWindow (Window w)
+{
+    window = std::move (w);
+    minimiseButton.onClick = [this] { if (window && window->minimise) window->minimise(); };
+    closeButton.onClick    = [this] { if (window && window->close) window->close(); };
+    minimiseButton.setVisible (true);
+    closeButton.setVisible (true);
+    resized();
+    repaint();
+}
+
+juce::Rectangle<float> TopBar::namePlate() const
+{
+    const auto r = getLocalBounds().toFloat().withTrimmedBottom (1.0f);
+    const auto h = r.getHeight() - 16.0f, arrow = window ? 13.0f : 0.0f;
+    return juce::Rectangle<float> ((wordmark ? h + 8.0f + suite::textWidth (suite::titleFont (17.5f), "VISUALHZR") + 14.0f : h + 10.0f) + arrow, h + 6.0f)
+               .withPosition (7.0f, r.getCentreY() - (h + 6.0f) * 0.5f);
+}
+
+bool TopBar::isGrip (juce::Point<int> p) const
+{
+    if (! window || ! getLocalBounds().contains (p) || namePlate().contains (p.toFloat())) return false;
+    for (auto* c : getChildren()) if (c->isVisible() && c->getBounds().contains (p)) return false;
+    return true;
+}
+
+void TopBar::mouseDown (const juce::MouseEvent& e)
+{
+    dragging = false;
+    if (! window) return;
+    if (namePlate().contains (e.position))
+    {
+        juce::PopupMenu m;
+        if (window->fillMenu) window->fillMenu (m);
+        suite::showMenu (m, *this, juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (namePlate().toNearestInt())));
+        return;
+    }
+    // (on Windows the system moves the window itself, and none of this is asked: see StandaloneApp)
+    if (auto* top = getTopLevelComponent(); top != nullptr && isGrip (e.getPosition())) { dragging = true; dragger.startDraggingComponent (top, e.getEventRelativeTo (top)); }
+}
+
+void TopBar::mouseDrag (const juce::MouseEvent& e)
+{
+    if (auto* top = getTopLevelComponent(); dragging && top != nullptr) dragger.dragComponent (top, e.getEventRelativeTo (top), nullptr);
+}
+
+void TopBar::mouseMove (const juce::MouseEvent& e)
+{
+    const bool hot = window && namePlate().contains (e.position);
+    if (hot == plateHot) return;
+    plateHot = hot;
+    setMouseCursor (hot ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    repaint();
+}
+
+void TopBar::mouseExit (const juce::MouseEvent&)
+{
+    if (plateHot) { plateHot = false; repaint(); }
 }
 
 void TopBar::resized()
@@ -32,14 +95,14 @@ void TopBar::resized()
     // the page tabs come first, with their names whole.  When the bar is too narrow for everything, this goes, in
     // this order: the word beside the signal light, the wordmark beside its glyph, then the row of icons becomes
     // one menu of names; only then are the tabs abbreviated
-    constexpr int sep = 13;
+    constexpr int sep = 13, grip = 34;           // (grip: an empty part at least, to drag the window by)
     struct Plan { bool word, mark, icons; };
     const Plan plans[] = { { true, true, true }, { false, true, true }, { false, false, true }, { false, true, false }, { false, false, false } };
-    const int tabsNeed = juce::roundToInt (std::ceil (tabs.fullWidth()));
+    const int tabsNeed = juce::roundToInt (std::ceil (tabs.fullWidth())), name = window ? 180 : 166, glyphOnly = b + (window ? 24 : 10), own = window ? 2 * (b + 2) + sep + grip : 0;
     auto othersFor = [&] (const Plan& p)
     {
         const int buttons = p.icons ? 8 * (b + 2) + 2 * sep : 2 * (b + 2) + sep;
-        return (p.mark ? 166 : b + 10) + 8 + (p.word ? 96 : 20) + rw + 2 + buttons;
+        return own + (p.mark ? name : glyphOnly) + 8 + (p.word ? 96 : 20) + rw + 2 + buttons;
     };
     auto plan = plans[4];
     for (auto& p : plans)
@@ -47,10 +110,12 @@ void TopBar::resized()
     statusWord = plan.word;
     wordmark = plan.mark;
 
-    r.removeFromLeft (wordmark ? 166 : b + 10);  // logo
+    r.removeFromLeft (wordmark ? name : glyphOnly);  // logo
+    if (window) r.removeFromLeft (grip);
     separators.clear();
     auto place = [&] (suite::IconButton& button) { button.setBounds (r.removeFromRight (b)); r.removeFromRight (2); };
     auto separate = [&] { r.removeFromRight (sep); separators.push_back (r.getRight() + sep / 2); };
+    if (window) { place (closeButton); place (minimiseButton); separate(); }
     for (auto* button : { &addButton, &pageButton, &windowsButton, &miniButton, &themeButton, &settingsButton, &helpButton })
         button->setVisible (plan.icons);
     menuButton.setVisible (! plan.icons);
@@ -108,15 +173,14 @@ void TopBar::paint (juce::Graphics& g)
     for (auto x : separators) g.fillRect ((float) x, r.getCentreY() - 9.0f, 1.0f, 18.0f);
 
     // logo: a beam glyph + wordmark, on a subtle plate so busy theme backgrounds never get in the way
-    const auto logoFontForPlate = suite::titleFont (17.5f);
     {
-        const auto h = r.getHeight() - 16.0f;
-        auto plate = juce::Rectangle<float> (wordmark ? h + 8.0f + suite::textWidth (logoFontForPlate, "VISUALHZR") + 14.0f : h + 10.0f, h + 6.0f)
-                         .withPosition (7.0f, r.getCentreY() - (h + 6.0f) * 0.5f);
+        const auto plate = namePlate();
         g.setColour (t[Role::screen].withAlpha (t.isLightChassis() ? 0.10f : 0.55f));
         g.fillRoundedRectangle (plate, 6.0f);
-        g.setColour ((t.isLightChassis() ? t[Role::label] : t[Role::chassisEdge].brighter (0.3f)).withAlpha (0.25f));
+        if (plateHot) { g.setColour (t[Role::label].withAlpha (0.07f)); g.fillRoundedRectangle (plate, 6.0f); }
+        g.setColour ((t.isLightChassis() ? t[Role::label] : t[Role::chassisEdge].brighter (0.3f)).withAlpha (plateHot ? 0.6f : 0.25f));
         g.drawRoundedRectangle (plate.reduced (0.5f), 6.0f, 1.0f);
+        if (window) suite::drawIcon (g, suite::Icon::chevron, plate.withTrimmedLeft (plate.getWidth() - 15.0f).withSizeKeepingCentre (9.0f, 9.0f).translated (-2.0f, 0.0f), plateHot ? t[Role::label] : t[Role::labelDim], 1.3f);
     }
     auto logo = getLocalBounds().toFloat().reduced (12.0f, 8.0f).withWidth (154.0f);
     auto glyph = logo.removeFromLeft (logo.getHeight()).reduced (2.0f);

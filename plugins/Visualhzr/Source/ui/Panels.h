@@ -18,6 +18,18 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
+    /** The program on its own (no DAW): this bar is the window's title bar as well.  It is dragged by any empty part of it,
+        closes and minimises the window, and the name plate opens the program's own menu. */
+    struct Window { std::function<void()> minimise, close; std::function<void (juce::PopupMenu&)> fillMenu; };
+    void setWindow (Window);
+    /** Whether the window may be dragged here: an empty part of the bar (`p` in its own coordinates). */
+    bool isGrip (juce::Point<int> p) const;
+
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+
     suite::Segmented tabs { {} };
     RecordControl rec;
     suite::IconButton addButton    { suite::Icon::plus,    "Add a display, levels or a meter to this page (A)" };
@@ -30,6 +42,8 @@ public:
     suite::IconButton helpButton   { suite::Icon::help,    "Quick guide and shortcuts (H)", true };
     /** In a narrow window, one button with a list of names in the place of the seven above. */
     suite::IconButton menuButton   { suite::Icon::menu,    "Add, page, detached windows, mini bar, theme, settings, guide" };
+    suite::IconButton minimiseButton { suite::Icon::minimise, "Minimise" };
+    suite::IconButton closeButton    { suite::Icon::close,    "Close Visualhzr" };
     /** The part of the bar that changes by itself: the signal light and the REC control. */
     juce::Rectangle<int> liveArea() const   { return getLocalBounds().withLeft (tabs.getRight()).withRight (rec.getRight() + 2); }
 
@@ -37,6 +51,10 @@ private:
     void themeChanged() override   { repaint(); }
     VisualhzrProcessor& proc;
     void showNames();
+    juce::Rectangle<float> namePlate() const;
+    std::optional<Window> window;
+    juce::ComponentDragger dragger;
+    bool plateHot = false, dragging = false;
     bool wordmark = true, statusWord = true;       // left out of a narrow window: the page tabs need the room
     std::vector<int> separators;                   // x of the thin lines between the groups of buttons
 };

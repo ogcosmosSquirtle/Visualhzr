@@ -12,6 +12,7 @@
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #include <suite_core/suite_core.h>
 #include <SuiteAssets.h>
+#include "ui/PluginEditor.h"
 
 namespace visualhzr
 {
@@ -79,6 +80,87 @@ private:
 
     double shownAt = 0.0, fadeFrom = -1.0;
     std::function<void()> onClosed;
+};
+
+//==============================================================================
+/** The program's window, without a title bar of its own: the app's top bar is one, in the look of the theme. */
+class AppWindow final : public juce::StandaloneFilterWindow,
+                        private suite::ThemeListener
+{
+public:
+    AppWindow (const juce::String& title, juce::Colour background, std::unique_ptr<juce::StandalonePluginHolder> holder)
+        : juce::StandaloneFilterWindow (title, background, std::move (holder))
+    {
+        setTitleBarHeight (0);
+        for (auto* c : getChildren()) if (auto* b = dynamic_cast<juce::Button*> (c)) b->setVisible (false);      // (JUCE's "Options", minimise, close)
+        attach();
+        if (auto* editor = currentEditor()) setSize (editor->getWidth() + getContentComponentBorder().getLeftAndRight(), editor->getHeight() + getContentComponentBorder().getTopAndBottom());
+    }
+
+    /** (all that shows of it is a thin edge) */
+    void paint (juce::Graphics& g) override   { g.fillAll (theme()[suite::Role::chassisEdge]); }
+
+    /** What lies under the mouse, for the system: dragging, snapping to the sides of the screen and shaking work as with any
+        window (Windows). */
+    WindowControlKind findControlAtPoint (juce::Point<float> p) const override
+    {
+        const auto kind = juce::StandaloneFilterWindow::findControlAtPoint (p);
+        if (kind != WindowControlKind::client) return kind;
+        if (auto* editor = currentEditor())
+        {
+            auto& bar = editor->windowBar();
+            if (bar.isGrip (bar.getLocalPoint (this, p).roundToInt())) return WindowControlKind::caption;
+        }
+        return kind;
+    }
+
+private:
+    VisualhzrEditor* currentEditor() const
+    {
+        auto* processor = getAudioProcessor();
+        return processor != nullptr ? dynamic_cast<VisualhzrEditor*> (processor->getActiveEditor()) : nullptr;
+    }
+
+    void attach()
+    {
+        auto* editor = currentEditor();
+        if (editor == nullptr) return;
+        TopBar::Window w;
+        w.minimise = [this] { setMinimised (true); };
+        w.close    = [this] { closeButtonPressed(); };
+        w.fillMenu = [this] (juce::PopupMenu& m)
+        {
+            m.addSectionHeader ("Visualhzr " VHZ_VERSION_STRING);
+            auto add = [&] (const char* name, int what) { m.addItem (name, [safe = juce::Component::SafePointer<AppWindow> (this), what] { if (safe != nullptr) safe->choose (what); }); };
+            add ("Audio devices...", 1);
+            m.addSeparator();
+            add ("Save this setup...", 2);
+            add ("Open a setup...", 3);
+            add ("Start over: everything as it was at first", 4);
+            m.addSeparator();
+            add ("Close Visualhzr", 5);
+        };
+        editor->windowBar().setWindow (std::move (w));
+    }
+
+    void choose (int what)
+    {
+        if (what == 5) { closeButtonPressed(); return; }
+        if (what != 4) { handleMenuResult (what); return; }
+        question = juce::NativeMessageBox::showScopedAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon).withTitle ("Start over?")
+                                               .withMessage ("The pages, the settings and the detached windows go back to how they were the first time. Your themes and clips stay.")
+                                               .withButton ("Start over", 1).withButton ("Cancel", 0).withAssociatedComponent (this),
+                                           [safe = juce::Component::SafePointer<AppWindow> (this)] (int button)
+                                           {
+                                               if (safe == nullptr || button != 1) return;
+                                               safe->handleMenuResult (4);
+                                               safe->attach();                                // (it has a new editor)
+                                           });
+    }
+
+    void themeChanged() override   { repaint(); }
+
+    juce::ScopedMessageBox question;
 };
 
 //==============================================================================
@@ -154,7 +236,7 @@ private:
     {
         if (! juce::Desktop::getInstance().getDisplays().displays.isEmpty())
         {
-            mainWindow = std::make_unique<juce::StandaloneFilterWindow> (getApplicationName() + "  " VHZ_VERSION_STRING,
+            mainWindow = std::make_unique<AppWindow> (getApplicationName() + "  " VHZ_VERSION_STRING,
                                                                          juce::LookAndFeel::getDefaultLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId),
                                                                          createPluginHolder());
             mainWindow->setVisible (true);
@@ -188,7 +270,7 @@ private:
 
     juce::ApplicationProperties appProperties;
     std::unique_ptr<SplashWindow> splash;
-    std::unique_ptr<juce::StandaloneFilterWindow> mainWindow;
+    std::unique_ptr<AppWindow> mainWindow;
     std::unique_ptr<juce::StandalonePluginHolder> pluginHolder;
 };
 
