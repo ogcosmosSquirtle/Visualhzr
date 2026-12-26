@@ -267,7 +267,7 @@ static const char* const marsWorld = R"CODE(
 #define giantOf(b) uData[49 + (b) / 4][(b) % 4]     /* which of the pictures of heads each one shows */
 #define uSky uData[14]              /* the sun: place and size of things around it (/ height); how loud it is */
 #define uDrone uData[15]            /* the helicopter: place, size (/ height), how much it flies */
-#define uMore uData[16]             /* its rotors' turn, free, dust behind the wheels, how far along its way (0..1.65) */
+#define uMore uData[16]             /* its rotors' turn, a giant's own unit in steps, dust behind the wheels, how far along its way (0..1.65) */
 #define uStones(i) uData[17 + (i)]  /* 17..38: where stones lie (metres right of and beyond the rover), their size, which */
 
 CONSTANT vec3 KEY = vec3 (-0.6262, 0.5010, -0.5975);
@@ -328,12 +328,12 @@ vec4 pictured (vec2 at_, vec2 corner, vec2 size, float lod)
 float chinOf (float d)      { return d < 0.5 ? 0.80 : (d < 1.5 ? 0.82 : (d < 2.5 ? 0.86 : (d < 3.5 ? 0.74 : (d < 4.5 ? 0.87 : 1.03)))); }
 vec3 giantsAt (vec2 p, vec3 c)
 {
-    float m = (p.x - uRow.x) / uRow.y, i0 = floor (m), up = (uLens.y - p.y) / uRow.y, high = uRow.z / uRow.y, piece = high * 0.25, lod = max (0.0, log2 (110.0 / (uRow.y * uRes.y)) - 0.35);
+    float m = (p.x - uRow.x) / uRow.y, i0 = floor (m), G = uRow.y * uMore.y, up = (uLens.y - p.y) / G, high = uRow.z / G, piece = high * 0.25, lod = max (0.0, log2 (110.0 / (G * uRes.y)) - 0.35);          // (all in a giant's own units)
     if (m < -1.0 || m > 25.0 || up > high + 0.55) return c;
     LOOP for (int odd = 1; odd >= 0; --odd)
         LOOP for (int k = -1; k < 2; ++k)
         {
-            float b = i0 + float (k), x = m - b - 0.5;
+            float b = i0 + float (k), x = (m - b - 0.5) / uMore.y;
             if (b < 0.0 || b > 23.0 || abs (mod (b, 2.0) - float (odd)) > 0.5 || abs (x) > 0.60) continue;
             float cell = giantOf (int (b)), which = floor (cell / 7.0), top = bandAt (int (b)) * high, neck = top - chinOf (which);
             vec4 s = vec4 (0.0, 0.0, 0.0, 0.0);

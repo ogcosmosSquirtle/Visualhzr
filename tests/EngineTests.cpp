@@ -1340,6 +1340,9 @@ static void sceneFaults()
             expectThat ("...the rover's legs keep their length", stretched < 0.0005f);
             expectThat ("...its wheels climb over the stones in their way", high > 0.06f && off < 0.016f);
             expectThat ("...and its springs give way to the music", low < -0.05f && out > 0.02f && most - least > 0.08f && least > 0.12f && most < 0.42f);
+            float gap = 0.0f;
+            for (const auto size : { juce::Point<int> (620, 420), { 960, 600 }, { 1900, 1000 }, { 300, 900 }, { 300, 560 }, { 972, 120 } }) gap = juce::jmax (gap, scene::roverGap ({ (float) size.x, (float) size.y }));
+            check ("...no wheel hangs over the stone it climbs (points)", gap, 0.0, 0.5);
         }
         // two bands nearly as loud: it goes to the louder one after a moment, but not for a flicker
         {

@@ -304,6 +304,10 @@ juce::String marsClock (juce::int64 when);
 /** Rust: the pictures of the giants' heads and necks, as the graphics card needs them. */
 juce::Image giantPictures();
 
+/** Rust in a window of this size: how far the stones in the rover's way are drawn from under the wheels that climb them, at most
+    (points), when each lies straight below its wheel. */
+float roverGap (juce::Rectangle<float> area);
+
 /** Whether a scene still waits for its first picture from a thread of its own (the fractal): until then it shows an empty ground. */
 bool stillEmpty (const State&);
 

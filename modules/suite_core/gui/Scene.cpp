@@ -5544,6 +5544,7 @@ namespace
         float horizon = 0, rise = 0, ground = 0;        // rows: the horizon, the highest a giant's skull gets above it, where the rover's origin stands
         float metre = 0;                                // of the scene, where the rover is
         float roverX = 0, left = 0, step = 0;           // the giants: where the first one's place begins, from one to the next
+        float giant = 0;                                // ...and what one of their own units is: a step, or less in a low window, where their heads would hide how long their necks are
         bool strip = false, tall = false, small = false;
         Point<float> sun;                               // where it stands, and how large everything in the sky is
         float unit = 0;
@@ -5558,6 +5559,14 @@ namespace
         {
             const float k = mars::eyeAway / juce::jmax (0.5f, mars::eyeAway + z);
             return { roverX + x * metre * k, horizon + (ground - horizon) * k };
+        }
+        /** A place on the ground along the rover's way.  Near it, seen as the rover is, whose picture was taken from one height
+            (the wheels stood up to 19 points over the stones that they climb); further on as the plain is. */
+        Point<float> onTrack (float ahead, float beside) const
+        {
+            const float c = std::cos (mars::heading), s = std::sin (mars::heading), far = juce::jlimit (0.0f, 1.0f, (std::abs (ahead) - 1.3f) / 2.4f);
+            const auto plain = onGround (c * ahead + s * beside, c * beside - s * ahead);
+            return far >= 1.0f ? plain : at (ahead, 0.0f, beside) + (plain - at (ahead, 0.0f, beside)) * (far * far * (3.0f - 2.0f * far));
         }
     };
     MarsLook marsLook (Rectangle<float> r, bool bg)
@@ -5581,6 +5590,7 @@ namespace
             L.left = L.roverX + L.metre * 1.75f;
             L.step = (r.getX() + W * 0.985f - L.left) / 24.0f;
         }
+        L.giant = juce::jmin (L.step, L.rise * 0.46f);
         L.unit = juce::jmin (W, H * 1.6f) * 0.62f;
         L.sun = { L.strip && ! bg ? L.left + L.step * 0.6f : r.getX() + W * (L.strip ? 0.10f : (L.tall ? 0.24f : 0.21f)), L.horizon - juce::jmin (L.unit * (L.strip ? 0.40f : 0.50f), (L.horizon - r.getY()) * 0.62f) };
         return L;
@@ -6015,7 +6025,7 @@ namespace
 
     /** The stones that lie about, the furthest first (metres from the rover): always the same ones, that come round again far off
         to the side; and those in its way. */
-    struct MarsStone { float x, z, size; int pic; bool climbed = false; };       // (climbed: it lies where the wheels go)
+    struct MarsStone { float x, z, size; int pic; bool climbed = false; float ahead = 0.0f, beside = 0.0f; };       // (climbed: it lies where the wheels go, there)
     std::vector<MarsStone> marsStones (Rectangle<float> r, const MarsLook& L, const State& st)
     {
         std::vector<MarsStone> lying;
@@ -6037,7 +6047,7 @@ namespace
                 if (const auto stone = mars::bump (side, i); stone.high > 0.0f)
                 {
                     const float ahead = (float) i * mars::stretch + stone.at - way, beside = side == 0 ? -0.68f : 0.68f;
-                    lying.push_back ({ c * ahead + s * beside, c * beside - s * ahead, stone.high / mars::stoneTop, ((i % mars::stones) + mars::stones) % mars::stones, true });
+                    lying.push_back ({ c * ahead + s * beside, c * beside - s * ahead, stone.high / mars::stoneTop, ((i % mars::stones) + mars::stones) % mars::stones, true, ahead, beside });
                 }
         std::sort (lying.begin(), lying.end(), [] (const auto& a, const auto& b) { return a.z > b.z; });
         return lying;
@@ -6119,22 +6129,22 @@ namespace
 
             // the giants: each skull as high as its band is loud.  The further ones first
             {
-                const float to = L.step * scale / mars::giantStep, piece = L.rise / (float) mars::pieces, drawnOut = juce::jmax (1.0f, piece / L.step / 4.7f), lit = 1.0f - 0.9f * night;
+                const float G = L.giant, to = G * scale / mars::giantStep, piece = L.rise / (float) mars::pieces, drawnOut = juce::jmax (1.0f, piece / G / 4.7f), lit = 1.0f - 0.9f * night;
                 for (int pass = 1; pass >= 0; --pass)
                     for (int b = pass; b < 24; b += 2)
                     {
                         const int cell = m.shown[(size_t) b], which = cell / mars::looks, kind = which % mars::neckKinds;
-                        const float up = L.rise * m.bands[(size_t) b], x = L.left + L.step * ((float) b + 0.5f), neck = up - mars::chin[(size_t) which] * L.step, hazy = pass == 0 ? 0.08f : 0.20f;
+                        const float up = L.rise * m.bands[(size_t) b], x = L.left + L.step * ((float) b + 0.5f), neck = up - mars::chin[(size_t) which] * G, hazy = pass == 0 ? 0.08f : 0.20f;
                         // the neck, from the chin down: each piece as far out of the one below as it goes
                         for (int n = mars::pieces - 1; n >= 0; --n)
                         {
                             const float from = piece * (float) n, top = juce::jmin (neck, from + piece);
                             if (top <= from) continue;
                             const auto& pic = marsPart (m.necks[(size_t) (n + mars::pieces * kind)], mars::neck, to, n + mars::pieces * kind, 0, drawnOut, hazy);
-                            stamp (g, st, pic, { x + mars::neck.left * L.step, L.horizon - top }, scale, lit, 0, juce::jmin (pic.getHeight(), juce::roundToInt ((top - from) * scale) + 1));
+                            stamp (g, st, pic, { x + mars::neck.left * G, L.horizon - top }, scale, lit, 0, juce::jmin (pic.getHeight(), juce::roundToInt ((top - from) * scale) + 1));
                         }
                         const auto& head = marsPart (m.giants[(size_t) cell], mars::giant, to, cell % mars::looksInRow, cell / mars::looksInRow, 1.0f, hazy);
-                        stamp (g, st, head, { x + mars::giant.left * L.step, L.horizon - up - mars::giant.top * L.step }, scale, lit, 0, juce::jmin (head.getHeight(), juce::roundToInt ((up + mars::giant.top * L.step) * scale)));
+                        stamp (g, st, head, { x + mars::giant.left * G, L.horizon - up - mars::giant.top * G }, scale, lit, 0, juce::jmin (head.getHeight(), juce::roundToInt ((up + mars::giant.top * G) * scale)));
                     }
             }
             if (night < 0.98f)
@@ -6159,14 +6169,14 @@ namespace
             const float lightOn = 1.0f - 0.68f * night;
             if (characters || ! bg)
             {
-                const float c = std::cos (mars::heading), s = std::sin (mars::heading);
                 Path tracks;
+                constexpr std::array<float, 8> along { 0.75f, -0.8f, -1.3f, -1.9f, -2.5f, -3.1f, -3.7f, -60.0f };
                 for (const float side : { -0.68f, 0.68f })
-                    for (const float half : { 1.0f })
-                    {
-                        auto on = [&] (float x, float z) { return L.onGround (c * x + s * z, c * z - s * x); };
-                        tracks.startNewSubPath (on (0.7f, side - 0.105f * half)); tracks.lineTo (on (-60.0f, side - 0.105f)); tracks.lineTo (on (-60.0f, side + 0.105f)); tracks.lineTo (on (0.7f, side + 0.105f)); tracks.closeSubPath();
-                    }
+                {
+                    for (size_t i = 0; i < along.size(); ++i) { const auto p = L.onTrack (along[i], side - 0.105f); if (i == 0) tracks.startNewSubPath (p); else tracks.lineTo (p); }
+                    for (size_t i = along.size(); i-- > 0;) tracks.lineTo (L.onTrack (along[i], side + 0.105f));
+                    tracks.closeSubPath();
+                }
                 g.setColour (Colour (0xff2a120a).withAlpha (0.30f));
                 g.fillPath (tracks);
                 std::vector<juce::Line<float>> cleats;
@@ -6175,7 +6185,7 @@ namespace
                 {
                     const float x = -0.9f - off - (float) i * every * (1.0f + (float) (i / 16));
                     for (const float side : { -0.68f, 0.68f })
-                        cleats.push_back ({ L.onGround (c * x + s * (side - 0.10f), c * (side - 0.10f) - s * x), L.onGround (c * x + s * (side + 0.10f), c * (side + 0.10f) - s * x) });
+                        cleats.push_back ({ L.onTrack (x, side - 0.10f), L.onTrack (x, side + 0.10f) });
                 }
                 g.setColour (Colour (0xff1c0c07).withAlpha (0.30f));
                 fillSegments (g, cleats, juce::jmax (0.8f, L.metre * 0.016f));
@@ -6183,19 +6193,20 @@ namespace
 
             // stones that go by: always the same ones, coming round again far off to the side; none in the rover's way
             const auto lying = marsStones (r, L, st);
-            auto stones = [&] (bool front)
+            enum Which { behind, climbed, before };
+            auto stones = [&] (Which which)
             {
                 for (const auto& q : lying)
                 {
-                    if ((q.z < -0.9f && ! q.climbed) != front) continue;
+                    if ((q.climbed ? climbed : (q.z < -0.9f ? before : behind)) != which) continue;
                     const float seenAs = q.size / 0.42f * mars::eyeAway / (mars::eyeAway + q.z);
                     const int size = juce::jlimit (0, 6, juce::roundToInt (std::log (juce::jmax (0.05f, seenAs) / 0.30f) / std::log (1.33f)));
                     const float to = L.metre * 0.30f * std::pow (1.33f, (float) size);                 // (seven sizes, each a third larger than the one before)
                     const auto& pic = marsPart (m.rocks[(size_t) (q.pic * 7 + size)], mars::stone, to * scale / mars::stoneMetre, q.pic % 3, q.pic / 3);
-                    stamp (g, st, pic, L.onGround (q.x, q.z) + Point<float> (mars::stone.left, -mars::stone.top) * to, scale, lightOn);
+                    stamp (g, st, pic, (q.climbed ? L.onTrack (q.ahead, q.beside) : L.onGround (q.x, q.z)) + Point<float> (mars::stone.left, -mars::stone.top) * to, scale, lightOn);
                 }
             };
-            stones (false);
+            stones (behind);
             marks();
 
             // the rover
@@ -6204,6 +6215,7 @@ namespace
                 const Point<float> origin (L.roverX, L.ground);
                 auto put = [&] (const juce::Image& pic, const mars::Shot& s, Point<float> at) { stamp (g, st, pic, at + Point<float> (s.left, -s.top) * L.metre, scale, lightOn); };
                 put (m.shadow, mars::shadow, origin);
+                stones (climbed);
                 const auto steel = Colour (0xff6b5b51).interpolatedWith (Colour (0xff14121c), night * 0.85f), shine = Colour (0xffc9ad97).interpolatedWith (Colour (0xff3a3a4a), night * 0.85f);
                 const auto joint_ = Colour (0xffdd6a2a).interpolatedWith (Colour (0xff2c1a18), night * 0.85f);
                 // the body is one picture, which swings about its middle; what is fixed to it swings along
@@ -6317,7 +6329,8 @@ namespace
                 }
                 dust (true);
             }
-            stones (true);
+            else stones (climbed);
+            stones (before);
         }
 
         // asleep under the sand, only their aerials show, each with a lamp that blinks in its own time
@@ -6327,8 +6340,8 @@ namespace
                 const int cell = m.shown[(size_t) b];
                 const auto foot = mars::lamp[(size_t) (cell / mars::looks)];
                 const float a = mars::lookStep * (float) (cell % mars::looks - mars::looks / 2), blink = std::pow (juce::jmax (0.0f, std::sin (draw::animClock (in.seconds) * (0.9f + 0.7f * hash (b * 9 + 77)) + 6.28f * hash (b * 9 + 78))), 5.0f);
-                const Point<float> tip (L.left + L.step * ((float) b + 0.5f + std::cos (a) * foot.x - std::sin (a) * foot.y), L.horizon - L.rise * m.bands[(size_t) b] - mars::lampUp * L.step);
-                const float shows = juce::jlimit (0.0f, 1.0f, (night - 0.35f) * 2.0f), R = juce::jmax (1.6f, L.step * 0.075f);
+                const Point<float> tip (L.left + L.step * ((float) b + 0.5f) + L.giant * (std::cos (a) * foot.x - std::sin (a) * foot.y), L.horizon - L.rise * m.bands[(size_t) b] - mars::lampUp * L.giant);
+                const float shows = juce::jlimit (0.0f, 1.0f, (night - 0.35f) * 2.0f), R = juce::jmax (1.6f, L.giant * 0.075f);
                 softGlow (g, st, tip, R * (2.0f + 3.0f * blink), Colour (0xffff4a30).withAlpha (shows * (0.10f + 0.45f * blink)));
                 softGlow (g, st, tip, R, Colour (0xffff8a6a).withAlpha (shows * (0.35f + 0.65f * blink)));
             }
@@ -11263,10 +11276,10 @@ namespace
             auto set = [&] (int i, Point<float> a, Point<float> b) { f.set (55 + side * 4 + i, a.x, a.y, b.x, b.y); };
             set (0, l.pivot, l.knee); set (1, l.joint, l.front); set (2, l.middle, l.back); set (3, l.springTop[0], l.springTop[1]);
         }
-        f.set (13, (L.left - r.getX()) / H, L.step / H, L.rise / H, 1.0f / juce::jmax (1.0f, L.rise / (float) mars::pieces / L.step / 4.7f));
+        f.set (13, (L.left - r.getX()) / H, L.step / H, L.rise / H, 1.0f / juce::jmax (1.0f, L.rise / (float) mars::pieces / L.giant / 4.7f));
         f.set (14, (L.sun.x - r.getX()) / H, (L.sun.y - r.getY()) / H, U, day * m.light);
         f.set (15, (m.drone.x - r.getX()) / H, (m.drone.y - r.getY()) / H, L.metre * 0.62f / H, m.flying);
-        f.set (16, m.rotor, 0.0f, juce::jlimit (0.0f, 1.0f, m.speed * 0.30f + 0.55f * in.low * beat) * day, (float) std::fmod (m.way, 1.65));
+        f.set (16, m.rotor, L.giant / L.step, juce::jlimit (0.0f, 1.0f, m.speed * 0.30f + 0.55f * in.low * beat) * day, (float) std::fmod (m.way, 1.65));
         // stones: first those near the wheels, then the nearest to us
         size_t n = 0;
         const auto lying = marsStones (r, L, st);
@@ -11351,6 +11364,15 @@ juce::String marsClock (juce::int64 when)
     const double sols = (days - 2405522.0028779) / 1.0274912517;                                // days of Mars since the end of 1873
     const int minutes = (int) ((sols - std::floor (sols)) * 1440.0);
     return juce::String (minutes / 60).paddedLeft ('0', 2) + ":" + juce::String (minutes % 60).paddedLeft ('0', 2);
+}
+
+float roverGap (Rectangle<float> r)
+{
+    const auto L = marsLook (r, false);
+    float most = 0.0f;
+    for (const float ahead : { 0.80f, -0.10f, -0.80f })
+        for (const float beside : { -0.68f, 0.68f }) most = juce::jmax (most, L.onTrack (ahead, beside).getDistanceFrom (L.at (ahead, 0.0f, beside)));
+    return most;
 }
 
 juce::Image giantPictures()
