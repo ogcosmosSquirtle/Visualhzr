@@ -12,7 +12,9 @@ namespace suite::gpu::shaders
 static const char* const marsThings = R"CODE(
 #define uHead uData[9]              /* the head: turn, nod, the lid over its eyes, how bright its lamps are */
 #define uBody uData[10]             /* the body: how high it stands, nose up, leaning, how far the wheels have turned */
+#ifndef uPart
 #define uPart uData[11].x           /* which part of all this is wanted (0: everything) */
+#endif
 #define uLens2 uData[11].y          /* the light in its eyes */
 #define uFlag uData[1].w            /* the pennant's waves (0: none) */
 #define uLegs(i) uData[55 + (i)]    /* its legs on our side (mars::Legs): pivot and knee, joint and front hub, middle and back hub, the tops of the springs; then the far side's */
@@ -88,8 +90,14 @@ vec2 headShape (vec3 p, vec2 best)
     return nearer (best, length (h - vec3 (-0.03, 0.18, 0.0)) - 0.020, 6.0);
 }
 
-vec2 bodyShape (vec3 p, vec2 best)
+// how far outside a box: what is further away than something already found need not be looked at
+float off (vec3 p, vec3 middle_, vec3 h)     { return length (max (abs (p - middle_) - h, all3 (0.0))); }
+
+vec2 hullShape (vec3 p, vec2 best)
 {
+    float away = off (p, vec3 (0.0, 0.93, 0.0), vec3 (0.83, 0.34, 0.49));
+    if (away > best.x) return best;
+    if (away > 0.10) return nearer (best, away, 3.0);
     // the hull: a chamfered box, its nose cut
     vec3 q = p - vec3 (0.0, 0.94, 0.0);
     float hull = max (box (q, vec3 (0.80, 0.175, 0.47), 0.035), (q.x * 0.78 + q.y * 0.62 - 0.635));
@@ -103,6 +111,36 @@ vec2 bodyShape (vec3 p, vec2 best)
     best = nearer (best, box (p - vec3 (0.10, 1.165, -0.27), vec3 (0.11, 0.035, 0.10), 0.012), 7.0);
     best = nearer (best, box (p - vec3 (0.10, 1.215, -0.27), vec3 (0.012, 0.030, 0.012), 0.004), 2.0);
     best = nearer (best, box (p - vec3 (-0.20, 1.19, 0.18), vec3 (0.17, 0.060, 0.15), 0.020), 1.0);
+    // two lamps
+    vec3 l = vec3 (p.x, p.y, abs (p.z)) - vec3 (0.745, 1.02, 0.34);
+    return nearer (best, disc (l.zyx, 0.050, 0.045, 0.012), l.x > 0.036 ? 6.0 : 2.0);
+}
+vec2 mastShape (vec3 p, vec2 best)
+{
+    float away = off (p, vec3 (0.530, 1.46, -0.07), vec3 (0.10, 0.40, 0.09));
+    if (away > best.x) return best;
+    if (away > 0.08) return nearer (best, away, 1.0);
+    best = nearer (best, rod_ (p, vec3 (0.53, 1.10, -0.06), vec3 (0.53, 1.80, -0.06), 0.043), 1.0);
+    best = nearer (best, disc ((p - vec3 (0.53, 1.14, -0.06)).xzy, 0.085, 0.035, 0.012), 2.0);              // (its collar)
+    best = nearer (best, disc ((p - vec3 (0.53, 1.50, -0.06)).xzy, 0.058, 0.030, 0.010), 7.0);
+    return nearer (best, rod_ (p, vec3 (0.47, 1.12, -0.10), vec3 (0.48, 1.74, -0.10), 0.011), 2.0);
+}
+vec2 armShape (vec3 p, vec2 best)                           // folded before the nose
+{
+    float away = off (p, vec3 (0.965, 0.82, -0.19), vec3 (0.29, 0.31, 0.13));
+    if (away > best.x) return best;
+    if (away > 0.08) return nearer (best, away, 1.0);
+    vec3 s = p - vec3 (0.0, 0.0, -0.20);
+    best = nearer (best, rod_ (s, vec3 (0.76, 0.84, 0.0), vec3 (1.12, 1.02, 0.0), 0.036), 1.0);
+    best = nearer (best, rod_ (s, vec3 (1.12, 1.02, 0.03), vec3 (1.10, 0.68, 0.03), 0.030), 1.0);
+    best = nearer (best, disc (s - vec3 (1.12, 1.02, 0.015), 0.055, 0.060, 0.012), 7.0);
+    best = nearer (best, disc (s - vec3 (0.77, 0.845, 0.0), 0.062, 0.060, 0.012), 2.0);
+    best = nearer (best, disc (s - vec3 (1.10, 0.66, 0.03), 0.085, 0.045, 0.015), 2.0);
+    return nearer (best, rod_ (s, vec3 (1.10, 0.66, 0.03), vec3 (1.20, 0.58, 0.03), 0.022), 7.0);
+}
+vec2 bodyShape (vec3 p, vec2 best)
+{
+    best = hullShape (p, best);
     // the power source behind: a barrel with fins, tilted
     vec3 r = p - vec3 (-1.00, 1.12, 0.0);
     r.xy = turned (r.xy, -0.60);
@@ -116,9 +154,9 @@ vec2 bodyShape (vec3 p, vec2 best)
     }
     // the dish that listens to the Earth
     vec3 d = p - vec3 (-0.52, 1.52, 0.10);
-    best = nearer (best, rod_ (p, vec3 (-0.52, 1.12, 0.10), vec3 (-0.52, 1.50, 0.10), 0.026), 2.0);
     if (length (d) - 0.45 < best.x)
     {
+        best = nearer (best, rod_ (p, vec3 (-0.52, 1.12, 0.10), vec3 (-0.52, 1.50, 0.10), 0.026), 2.0);
         vec3 look = vec3 (-0.36, 0.70, -0.6165);
         float up = dot (d, look), out_ = length (d - look * up);
         float bowl = max (max (abs (length (vec2 (out_, up - 0.62)) - 0.60) - 0.009, out_ - 0.30), up - 0.30);
@@ -127,22 +165,8 @@ vec2 bodyShape (vec3 p, vec2 best)
         best = nearer (best, length (d - look * 0.21) - 0.030, 7.0);
     }
     best = nearer (best, rod_ (p, vec3 (-0.70, 1.12, 0.36), vec3 (-0.76, 2.12, 0.36), 0.009), 2.0);
-    // the mast, with a collar
-    best = nearer (best, rod_ (p, vec3 (0.53, 1.10, -0.06), vec3 (0.53, 1.80, -0.06), 0.043), 1.0);
-    best = nearer (best, disc ((p - vec3 (0.53, 1.14, -0.06)).xzy, 0.085, 0.035, 0.012), 2.0);
-    best = nearer (best, disc ((p - vec3 (0.53, 1.50, -0.06)).xzy, 0.058, 0.030, 0.010), 7.0);
-    best = nearer (best, rod_ (p, vec3 (0.47, 1.12, -0.10), vec3 (0.48, 1.74, -0.10), 0.011), 2.0);
-    // the arm, folded before the nose
-    vec3 s = p - vec3 (0.0, 0.0, -0.20);
-    best = nearer (best, rod_ (s, vec3 (0.76, 0.84, 0.0), vec3 (1.12, 1.02, 0.0), 0.036), 1.0);
-    best = nearer (best, rod_ (s, vec3 (1.12, 1.02, 0.03), vec3 (1.10, 0.68, 0.03), 0.030), 1.0);
-    best = nearer (best, disc (s - vec3 (1.12, 1.02, 0.015), 0.055, 0.060, 0.012), 7.0);
-    best = nearer (best, disc (s - vec3 (0.77, 0.845, 0.0), 0.062, 0.060, 0.012), 2.0);
-    best = nearer (best, disc (s - vec3 (1.10, 0.66, 0.03), 0.085, 0.045, 0.015), 2.0);
-    best = nearer (best, rod_ (s, vec3 (1.10, 0.66, 0.03), vec3 (1.20, 0.58, 0.03), 0.022), 7.0);
-    // two lamps
-    vec3 l = vec3 (p.x, p.y, abs (p.z)) - vec3 (0.745, 1.02, 0.34);
-    return nearer (best, disc (l.zyx, 0.050, 0.045, 0.012), l.x > 0.036 ? 6.0 : 2.0);
+    best = mastShape (p, best);
+    return armShape (p, best);
 }
 
 // a spring round a rod from a to b (both as far away): five coils, whatever its length
@@ -187,6 +211,8 @@ vec2 legs (vec3 p, vec2 best)
 }
 vec2 wheels (vec3 p, vec2 best)
 {
+    float above = p.y - 0.80;
+    if (above > 0.25) return nearer (best, above, 4.0);
     int k = p.z < 0.0 ? 0 : 4;
     vec4 b = uLegs (k + 1), c = uLegs (k + 2);
     p.z = abs (p.z);
@@ -330,20 +356,25 @@ vec2 roverBox (vec3 o, vec3 d)
     vec3 a = (vec3 (-1.42, -0.02, -0.86) - o) * inv, b = (vec3 (1.36, 2.52, 0.86) - o) * inv, low = min (a, b), high = max (a, b);
     return vec2 (max (max (low.x, low.y), max (low.z, 0.0)), min (high.x, min (high.y, high.z)));
 }
-float roverShade (vec3 p, vec3 l, int steps)            // is it in the rover's shadow (0) or not (1)
+// a stone's flat faces met by a ray (all from its middle, in its own size): where it goes in (1e5: never), and which way that
+// face looks.  The same stones as stone() above, worked out at once instead of felt for step by step
+float stoneFaces (vec3 o, vec3 d, float seed, RESULT(vec3) n)
 {
-    vec3 o = toRover (p), d = toRover (l);
-    vec2 from = roverBox (o, d);
-    if (from.y <= from.x) return 1.0;
-    float t = max (0.02, from.x), k = 1.0;
-    LOOP for (int i = 0; i < steps; ++i)
+    vec3 k = vec3 (0.90, 1.05, 0.95), a = o * k, b = d * k;
+    float A = dot (b, b), B = dot (a, b), D = B * B - A * (dot (a, a) - 0.2704);
+    n = vec3 (0.0, 1.0, 0.0);
+    if (D < 0.0) return 1e5;
+    float in_ = (-B - sqrt (D)) / A, out_ = (-B + sqrt (D)) / A;
+    n = (a + b * in_) * k;
+    LOOP for (int i = 0; i < 13; ++i)
     {
-        float h = rover (o + d * t).x;
-        k = min (k, 0.5 + 0.5 * h / (0.06 * t + 0.004));
-        if (k < 0.0 || t > from.y) break;
-        t += clamp (h, 0.02, 0.35);
+        float m = float (i) + seed * 17.0, up = 0.62 - 1.24 * (float (i) + 0.5) / 13.0 + 0.36, round_ = float (i) * 2.39996 + 6.0 * hash1 (m + 3.0), across = sqrt (max (1.0 - up * up, 0.0));
+        vec3 f = vec3 (across * cos (round_), up, across * sin (round_));
+        float against = dot (d, f), t = (0.24 + 0.20 * hash1 (m + 91.0) - dot (o, f)) / (abs (against) < 1e-5 ? 1e-5 : against);
+        if (against > 0.0) out_ = min (out_, t);
+        else if (t > in_) { in_ = t; n = f; }
     }
-    return smoothstep (0.0, 1.0, clamp (k, 0.0, 1.0));
+    return in_ < out_ ? in_ : 1e5;
 }
 
 float sandHeight (vec2 g, float px)                     // ripples and lumps, metres
@@ -354,7 +385,8 @@ float sandHeight (vec2 g, float px)                     // ripples and lumps, me
     return wave * wave * 0.022 * where + 0.060 * TILE (1, g * 0.05, 0.0).r + 0.060 * TILE (1, g * 0.40, lod).b + 0.012 * TILE (1, g * 1.6, lod + 2.0).a;
 }
 
-vec3 plain (vec3 ro, vec3 rd, float t)
+// the plain where the ray meets it; what stands before the sun there, and how open it lies (the rover, the stones)
+vec3 plain (vec3 ro, vec3 rd, float t, float shade_, float open)
 {
     vec3 p = ro + rd * t;
     vec2 g = p.xz + uGone.xy;
@@ -384,19 +416,10 @@ vec3 plain (vec3 ro, vec3 rd, float t)
         base *= 1.0 - track * (0.30 + 0.30 * smoothstep (0.30, 0.12, cleat) * smoothstep (0.14, 0.04, px));
         n.x += track * (cleat < 0.25 ? 0.18 : 0.0);
     }
-    float sun = max (dot (n, KEY), 0.0) * roverShade (p + vec3 (0.0, 0.01, 0.0), KEY, 20), open = 1.0;
-    // under the rover, and around the stones
+    float sun = max (dot (n, KEY), 0.0) * shade_;
+    // under the rover
     vec2 u = abs (o.xz) - vec2 (0.75, 0.55);
     open *= 1.0 - 0.55 * smoothstep (0.55, -0.3, length (max (u, all2 (0.0))) + min (max (u.x, u.y), 0.0));
-    LOOP for (int i = 0; i < 22; ++i)
-    {
-        vec4 s = uStones (i);
-        vec2 d = p.xz - s.xy;
-        if (s.z <= 0.0 || dot (d, d) > s.z * s.z * 9.0) continue;
-        float a = dot (d, vec2 (0.7235, 0.6903)), b = dot (d, vec2 (-0.6903, 0.7235)), R = s.z * 0.40;
-        sun *= 1.0 - 0.92 * smoothstep (1.15, 0.55, length (vec2 (a > 0.0 ? a / (R * 2.7) : a / R, b / R)));
-        open *= 1.0 - 0.55 * smoothstep (1.7, 0.6, length (d) / R);
-    }
     float day = 1.0 - uGone.z;
     vec3 light = (vec3 (1.00, 0.84, 0.66) * 1.75 * sun + vec3 (0.42, 0.66, 1.0) * 0.85 * max (dot (n, RIM), 0.0) * open + vec3 (0.55, 0.36, 0.27) * 0.85 * open) * (0.80 + 0.30 * uSky.w) * day + vec3 (0.12, 0.16, 0.29) * uGone.z * (0.35 + 0.65 * max (dot (n, RIM), 0.0)) * open;
     float seen_ = rd.x / rd.z * uLens.z + uLens.x, below = uLens.z * uGone.w / (t * rd.z);
@@ -459,110 +482,147 @@ vec3 surface (vec3 p, vec3 own, vec3 n, vec3 rd, float what, float sun, float ao
     return c + glow;
 }
 
+vec3 corner4 (int i)        { return vec3 (i == 0 || i == 3 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0, i == 1 || i == 3 ? 1.0 : -1.0); }       // (where a slope is felt)
+
 vec4 shade (vec2 at)
 {
     vec2 px = vec2 (at.x, uRes.y - at.y) / uRes.y, s = slopeAt (px, 0.0);
     vec3 ro = vec3 (0.0, uGone.w, -9.0), rd = normalize (vec3 (s, 1.0)), c;
-    float ground = rd.y < -0.0005 ? -ro.y / rd.y : 1e5, near_ = ground, what = 0.0;
-    vec3 hit = all3 (0.0), n = all3 (0.0), own = all3 (0.0);
-    float sun = 1.0, ao = 1.0;
+    float ground = rd.y < -0.0005 ? -ro.y / rd.y : 1e5, near_ = ground, what = 0.0, sun = 1.0, ao = 1.0, sunHere = 1.0, open = 1.0, fine = 0.0;
+    vec3 hit = all3 (0.0), n = all3 (0.0), own = all3 (0.0), from = rd;
+    vec2 u = (px - uDrone.xy) / uDrone.z * vec2 (1.0, -1.0);
+    bool flies = abs (u.x) < 0.75 && abs (u.y) < 0.75;
 
-    // the rover
-    vec3 o = toRover (ro), d = toRover (rd);
-    vec2 meets = roverBox (o, d);
-    if (meets.y > meets.x)
+    // the helicopter, before everything else: felt for, then four times round the place for its slope
+    if (flies)
     {
-        float t = meets.x, end = min (meets.y, ground), close = 0.35 * pixelAt (8.0);
-        LOOP for (int i = 0; i < 72; ++i)
+        vec3 o = vec3 (u.x, u.y + 0.72, -2.0), d = normalize (vec3 (0.0, -0.18, 1.0)), q, f = all3 (0.0), g = all3 (0.0);
+        float t = 1.2, w = 0.0, close = 0.7 / (uDrone.z * uRes.y);
+        int k = -1;
+        q = toRover (o + d * t);
+        LOOP for (int i = 0; i < 31; ++i)
         {
-            vec2 h = rover (o + d * t);
-            if (h.x < close) { what = h.y; break; }
-            t += h.x * 0.9;
-            if (t > end) break;
-        }
-        if (what > 0.5)
-        {
-            near_ = t;
-            own = o + d * t;
-            vec3 at_ = own;
-            LOOP for (int i = 0; i < 4; ++i)
+            vec2 h = drone (q);
+            if (k >= 0)
             {
-                vec3 e = 0.0016 * vec3 (i == 0 || i == 3 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0, i == 1 || i == 3 ? 1.0 : -1.0);
-                n += e * rover (own + e).x;
+                g += corner4 (k) * h.x;
+                if (++k > 3) break;
+                q = f + 0.004 * corner4 (k);
+                continue;
             }
-            n = normalize (n);
-            float sum = 0.0;
-            LOOP for (int i = 1; i <= 3; ++i) { float h = 0.05 * float (i) * float (i); sum += (h - rover (own + n * h).x) * (1.25 - 0.25 * float (i)); }
-            ao = clamp (1.0 - 1.35 * sum, 0.0, 1.0);
-            n = fromRover (n);
-            hit = ro + rd * t;
-            own = toBody (at_);
-            sun = dot (n, KEY) > 0.0 ? roverShade (hit + n * 0.012, KEY, 16) : 0.0;
+            if (h.x < close) { w = h.y; f = q; k = 0; q = f + 0.004 * corner4 (0); continue; }
+            t += h.x;
+            if (t > 3.0 || i > 25) break;
+            q = toRover (o + d * t);
         }
+        if (w > 0.5 && k > 3) { what = w; hit = f; own = f + vec3 (0.0, 1.0, 0.0); n = fromRover (normalize (g)); from = d; fine = close; }
     }
-    // stones
-    LOOP for (int i = 0; i < 22; ++i)
+    bool byAir = what > 0.5;
+
+    // stones: the one that the ray meets first, and what they take of the light where it meets the plain
+    vec2 at_ = ro.xz + rd.xz * ground;
+    if (! byAir && ground < 900.0) LOOP for (int i = 0; i < 22; ++i)
     {
         vec4 g = uStones (i);
         if (g.z <= 0.0) continue;
-        vec3 centre = vec3 (g.x, g.z * 0.10, g.y), o = ro - centre;
-        float e = dot (o, rd), w = e * e - dot (o, o) + g.z * g.z * 0.36;
-        if (w < 0.0) continue;
-        float t = -e - sqrt (w), end = min (-e + sqrt (w), near_ + 0.02);
-        if (t > end) continue;
-        bool on = false;
-        LOOP for (int k = 0; k < 18; ++k)
+        vec2 r = at_ - g.xy;
+        if (dot (r, r) < g.z * g.z * 9.0)
         {
-            float h = stone (o + rd * t, g.w, g.z);
-            if (h < 0.5 * pixelAt (t)) { on = true; break; }
-            t += h;
-            if (t > end) break;
+            float a = dot (r, vec2 (0.7235, 0.6903)), b = dot (r, vec2 (-0.6903, 0.7235)), R = g.z * 0.40;
+            sunHere *= 1.0 - 0.92 * smoothstep (1.15, 0.55, length (vec2 (a > 0.0 ? a / (R * 2.7) : a / R, b / R)));
+            open *= 1.0 - 0.55 * smoothstep (1.7, 0.6, length (r) / R);
         }
-        if (! on) continue;
-        near_ = t; what = 8.0; hit = ro + rd * t; own = (o + rd * t) / g.z; n = all3 (0.0);
-        LOOP for (int k = 0; k < 4; ++k)
+        vec3 o = ro - vec3 (g.x, g.z * 0.10, g.y), f;
+        float e = dot (o, rd);
+        if (e * e - dot (o, o) + g.z * g.z * 0.36 < 0.0) continue;
+        float t = stoneFaces (o / g.z, rd, g.w, f) * g.z;
+        if (t > near_ + 0.02) continue;
+        near_ = t; what = 8.0; own = (o + rd * t) / g.z; n = f; fine = g.w;
+    }
+    if (what > 7.5 && ! byAir)
+    {
+        // (its faces are rough)
+        vec3 q = own * 1.7 + fine;
+        float here = cragged (q);
+        n = normalize (normalize (n) + 2.9 * (vec3 (cragged (q + vec3 (0.05, 0.0, 0.0)), cragged (q + vec3 (0.0, 0.05, 0.0)), cragged (q + vec3 (0.0, 0.0, 0.05))) - here));
+        hit = ro + rd * near_;
+        ao = smoothstep (-0.05, 0.25, own.y + 0.10);
+    }
+
+    // the rover.  All that is asked of its shape is asked in one walk, for it is a large thing to describe and stands in the
+    // program once: first it is felt for along the ray, then seven times round the place (its slope, how open it lies), then
+    // on towards the sun from wherever the ray ended, on the rover, on a stone or on the plain
+    if (! byAir)
+    {
+        vec3 o = toRover (ro), d = toRover (rd), sunward = toRover (KEY), q = o, place = all3 (0.0), slope = all3 (0.0);
+        vec2 meets = roverBox (o, d);
+        float t = meets.x, end = min (meets.y, near_), close = 0.35 * pixelAt (8.0), sum = 0.0, k = 1.0;
+        int doing = meets.y > meets.x && t < end ? 0 : 3, round_ = 0;       // 0 feeling for it, 1 round the place, 2 towards the sun, 3 about to
+        q = o + d * t;
+        LOOP for (int i = 0; i < 108; ++i)
         {
-            vec3 f = 0.006 * g.z * vec3 (k == 0 || k == 3 ? 1.0 : -1.0, k >= 2 ? 1.0 : -1.0, k == 1 || k == 3 ? 1.0 : -1.0);
-            n += f * stone (o + rd * t + f, g.w, g.z);
+            if (doing == 3)
+            {
+                if (what < 0.5 && ground > 900.0) break;                    // (the sky)
+                if (what < 0.5 || what > 7.5) place = toRover (ro + rd * near_ + vec3 (0.0, 0.01, 0.0));
+                o = place; d = sunward;
+                meets = roverBox (o, d);
+                if (meets.y <= meets.x) break;
+                t = max (0.02, meets.x); end = meets.y; doing = 2;
+                q = o + d * t;
+            }
+            vec2 h = rover (q);
+            if (doing == 0)
+            {
+                if (h.x < close) { what = h.y; near_ = t; own = q; doing = 1; q = own + 0.0016 * corner4 (0); }
+                else
+                {
+                    t += h.x * 0.9;
+                    if (t > end || i > 71) doing = 3;
+                    q = o + d * t;
+                }
+            }
+            else if (doing == 1)
+            {
+                if (round_ < 4) slope += corner4 (round_) * h.x;
+                else { float far = 0.05 * float (round_ - 3) * float (round_ - 3); sum += (far - h.x) * (1.25 - 0.25 * float (round_ - 3)); }
+                ++round_;
+                if (round_ == 4) slope = normalize (slope);
+                if (round_ < 4) q = own + 0.0016 * corner4 (round_);
+                else if (round_ < 7) q = own + slope * (0.05 * float (round_ - 3) * float (round_ - 3));
+                else
+                {
+                    if (dot (slope, sunward) <= 0.0) { k = 0.0; break; }
+                    place = own + slope * 0.012; doing = 3;
+                }
+            }
+            else
+            {
+                k = min (k, 0.5 + 0.5 * h.x / (0.06 * t + 0.004));
+                t += clamp (h.x, 0.02, 0.35);
+                if (k < 0.0 || t > end) break;
+                q = o + d * t;
+            }
         }
-        n = normalize (n);
-        ao = smoothstep (-0.05, 0.25, own.y + 0.10); sun = roverShade (hit, KEY, 10);
+        sun = smoothstep (0.0, 1.0, clamp (k, 0.0, 1.0));
+        if (round_ > 3) { hit = ro + rd * near_; n = fromRover (slope); ao = clamp (1.0 - 1.35 * sum, 0.0, 1.0); own = toBody (own); }
     }
 
     if (what > 0.5)
     {
-        c = surface (hit, own, n, rd, what, sun, ao, pixelAt (near_));
-        c = mix (c, hazeAt (px.x), 1.0 - exp (-max (near_ - 6.0, 0.0) * 0.026));
+        c = surface (hit, own, n, from, what, sun, ao, byAir ? fine : pixelAt (near_));
+        if (! byAir) c = mix (c, hazeAt (px.x), 1.0 - exp (-max (near_ - 6.0, 0.0) * 0.026));
     }
-    else if (ground < 900.0) c = plain (ro, rd, ground);
+    else if (ground < 900.0) c = plain (ro, rd, ground, sun * sunHere, open);
     else c = gateOver (px);
 
-    // the helicopter
-    vec2 u = (px - uDrone.xy) / uDrone.z * vec2 (1.0, -1.0);
-    if (abs (u.x) < 0.75 && abs (u.y) < 0.75)
+    // its rotors
+    if (flies) LOOP for (int k = 0; k < 2; ++k)
     {
-        vec3 o = vec3 (u.x, u.y + 0.36, -2.0), d = normalize (vec3 (0.0, -0.18, 1.0)); o.y += 0.36;
-        float t = 1.2, w = 0.0, close = 0.7 / (uDrone.z * uRes.y);
-        LOOP for (int i = 0; i < 26; ++i)
-        {
-            vec2 h = drone (toRover (o + d * t));
-            if (h.x < close) { w = h.y; break; }
-            t += h.x;
-            if (t > 3.0) break;
-        }
-        if (w > 0.5)
-        {
-            vec3 f = toRover (o + d * t), g = all3 (0.0);
-            LOOP for (int k = 0; k < 4; ++k) { vec3 e = 0.004 * vec3 (k == 0 || k == 3 ? 1.0 : -1.0, k >= 2 ? 1.0 : -1.0, k == 1 || k == 3 ? 1.0 : -1.0); g += e * drone (f + e).x; }
-            c = surface (f, f + vec3 (0.0, 1.0, 0.0), fromRover (normalize (g)), d, w, 1.0, 1.0, close);
-        }
-        LOOP for (int k = 0; k < 2; ++k)
-        {
-            vec2 h = (u - vec2 (0.0, 0.250 + 0.075 * float (k))) / vec2 (0.62, 0.085);
-            float R = length (h), swing = cos (uMore.x * (k == 0 ? 1.0 : -1.13) + float (k) * 1.2), line_ = abs (u.y - 0.250 - 0.075 * float (k) - u.x * 0.10 * (k == 0 ? 1.0 : -1.0)) - 0.014;
-            c = mix (c, vec3 (0.62, 0.45, 0.34) * (1.0 - 0.9 * uGone.z), 0.24 * uDrone.w * smoothstep (1.0, 0.9, R));
-            if (abs (u.x) < 0.62 * abs (swing)) c = mix (c, vec3 (0.02, 0.013, 0.011), (0.55 + 0.4 * (1.0 - uDrone.w)) * smoothstep (close, -close, line_));
-        }
+        vec2 h = (u - vec2 (0.0, 0.250 + 0.075 * float (k))) / vec2 (0.62, 0.085);
+        float R = length (h), swing = cos (uMore.x * (k == 0 ? 1.0 : -1.13) + float (k) * 1.2), line_ = abs (u.y - 0.250 - 0.075 * float (k) - u.x * 0.10 * (k == 0 ? 1.0 : -1.0)) - 0.014, close = 0.7 / (uDrone.z * uRes.y);
+        c = mix (c, vec3 (0.62, 0.45, 0.34) * (1.0 - 0.9 * uGone.z), 0.24 * uDrone.w * smoothstep (1.0, 0.9, R));
+        if (abs (u.x) < 0.62 * abs (swing)) c = mix (c, vec3 (0.02, 0.013, 0.011), (0.55 + 0.4 * (1.0 - uDrone.w)) * smoothstep (close, -close, line_));
     }
 
     // dust behind the wheels: thickest where the ray passes close to the tracks

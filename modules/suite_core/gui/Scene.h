@@ -162,7 +162,7 @@ struct State
         std::array<float, 24> sway {};                        // how far each leans its head to the beat (radians)
         struct Gate                                           // the portal that the graphics card shows in their place (GpuGate.h)
         {
-            static constexpr int size = 128, kept = 24;        // points of the figure's picture across; moments remembered
+            static constexpr int size = 128;                  // points of the figure's picture across
             static constexpr float reach = 1.25f;             // (the picture shows that much each way)
             float open = 0.0f, light = 0.0f, hold = 0.0f;     // 0 shut .. 1; how bright; how firmly the two hold it (0: asleep)
             float xx = 0.0f, xy = 0.0f, yy = 0.0f, longest = 0.0f, widest = 0.0f;       // the X-Y figure: how it spreads, how far it gets along its axis and across
@@ -170,17 +170,19 @@ struct State
             std::array<float, 4> figure {};                   // the tear: its axis, half its length and width (1: as far as it may reach)
             float drawn = 0.0f;                               // how large the figure is drawn in it
             std::vector<float> trace;                         // the figure itself, fading
-            struct Was { std::array<float, 4> figure {}; float drawn = 0.0f; std::vector<uint8_t> trace; };
-            std::array<Was, (size_t) kept> was;               // ...every thirtieth of a second, for those beside it
-            int at = 0;
-            float since = 0.0f;
             std::array<int, 2> lamps {};                      // lit on each keeper's chest
             std::array<std::array<juce::Point<float>, 4>, 2> arms {};      // near elbow and hand, far elbow and hand
-            std::array<float, 2> tilt {}, eyes {};
-            juce::Point<float> top;                           // the tear's upper end (its reach is 1)
+            std::array<float, 2> tilt {}, eyes {}, lean {};   // ...how its head is held, how bright its eyes are, how far it leans back (radians)
+            float over = 0.0f, inside = 0.0f;                 // how high the tear is, and how high above its middle there is nothing but tear (its reach is 1; eased)
+            struct Grain { float x, y, vx, vy, age, size; };  // sand that falls off them when they heave (their units, from the portal's foot)
+            std::vector<Grain> sand;
         } gate;
+        int foundAt = 0;                                      // which of the places for the helicopter's find is taken, and for how long a better one has been free (s)
+        float foundFree = 0.0f;
+        /** Where on the last picture there was something to read, with its plate, and how long the helicopter's beam was (points). */
+        struct Read { juce::Rectangle<float> found, clock; std::vector<juce::Rectangle<float>> figures; float beam = 0.0f; } read;
         Loudest loudest;                                      // the band the helicopter is at
-        juce::Point<float> drone { -1.0e9f, 0.0f }, droneV, droneFor, aim;       // ...and what its lamp points at
+        juce::Point<float> drone { -1.0e9f, 0.0f }, droneV, aim;       // ...and what its lamp points at
         float flying = 0.0f, rotor = 0.0f, due = 0.0f;
         std::vector<Puff> puffs;
         double lastClip = -100.0;
@@ -319,7 +321,10 @@ struct State
     // colours makes its pictures again
     int madeFor = 0;
     Theme look;
+    juce::Rectangle<float> shownAt;                   // where the last picture was painted, for how large a window
     void dropPictures();
+    /** The window has another size: what is on its way goes on in the new one, in the same place of the picture. */
+    void resized (juce::Rectangle<float> was, juce::Rectangle<float> now);
 };
 
 /** Rust: the time of day on Mars where its day begins (its Greenwich), from this computer's clock (milliseconds since 1970). */

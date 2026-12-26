@@ -302,74 +302,186 @@ vec2 shoulders (vec3 p, float which)
     return nearer (best, dunes (p, which), 30.0);
 }
 
-// the two that hold the portal of the graphics card's version open: buried to the waist, as high as one from the sand to the
-// crown.  In parts, each about the joint it turns on; they face us, and are turned when their pictures are taken
-vec2 keeperBody (vec3 p)                                    // the waist's middle on the sand at the origin
+// the two that hold the portal of the graphics card's version open: old excavators, buried to the waist, a little higher than
+// one from the sand to the crown.  In parts, each about the joint it turns on; they face us, and are turned when their
+// pictures are taken.  uKind.y: whose (0: the right one, 1: the left one)
+float slab (vec3 p, vec3 b, float r, float cut)             // a box with its edges cut
 {
-    vec2 best = vec2 (100.0, 0.0);
-    vec3 s = vec3 (abs (p.x), p.yz);
-    float ring = 0.5 + 0.5 * cos (p.y * 105.0);
-    best = nearer (best, (drum (p - vec3 (0.0, 0.06, 0.02), 0.150, 0.20, 0.02) - 0.012 * ring) * 0.7, 21.0);
-    best = nearer (best, drum (p - vec3 (0.0, 0.215, 0.02), 0.200, 0.028, 0.012), 22.5);
-    // the chest: broad above, cut below
-    vec3 c = p - vec3 (0.0, 0.445, 0.0);
-    float chest = box (c, vec3 (0.285, 0.205, 0.185), 0.075);
-    chest = max (chest, dot (vec2 (s.x, -c.y), vec2 (0.80, 0.60)) - 0.285);
-    chest = max (chest, dot (vec2 (-c.z, -c.y), vec2 (0.86, 0.51)) - 0.205);
-    chest += 0.006 * smoothstep (0.009, 0.002, min (abs (s.x - 0.165), abs (c.y + 0.045)));
-    best = nearer (best, chest, 20.0);
-    best = nearer (best, box (c - vec3 (0.0, 0.055, -0.180), vec3 (0.125, 0.105, 0.020), 0.015), 21.0);
-    best = nearer (best, box (c - vec3 (0.0, 0.055, -0.196), vec3 (0.036, 0.090, 0.010), 0.006), 26.0);         // (where the lamps of its channel are)
-    best = nearer (best, length (vec3 (s.x - 0.100, abs (c.y - 0.055) - 0.080, p.z + 0.200)) - 0.0095, 24.0);
-    best = nearer (best, box (vec3 (s.x - 0.215, c.y - 0.03, p.z + 0.180), vec3 (0.030, 0.070, 0.014), 0.008), 26.0);     // vents
-    for (int i = 0; i < 4; ++i) best = nearer (best, box (vec3 (s.x - 0.215, c.y + 0.025 - 0.036 * float (i), p.z + 0.192), vec3 (0.034, 0.006, 0.012), 0.004), 21.0);
-    // the shoulders under heavy caps
-    best = nearer (best, length (s - vec3 (0.340, 0.575, 0.0)) - 0.098, 21.0);
-    vec3 k = s - vec3 (0.345, 0.590, 0.0);
-    float cap = max (max (abs (length (k * vec3 (1.0, 1.0, 0.95)) - 0.142) - 0.014, -k.y - 0.012 + 0.35 * -k.x), -k.x - 0.115);
-    best = nearer (best, cap * 0.9, 22.0);
-    best = nearer (best, length (vec3 (k.x - 0.07, k.y - 0.115, abs (k.z) - 0.05)) - 0.013, 24.0);
-    // collar, pipes behind, hoses to the waist
-    best = nearer (best, drum (p - vec3 (0.0, 0.660, 0.0), 0.135, 0.030, 0.012), 21.0);
-    best = nearer (best, rod_ (s, vec3 (0.145, 0.50, 0.19), vec3 (0.165, 0.86, 0.23), 0.036), 21.0);
-    best = nearer (best, drum (s - vec3 (0.166, 0.875, 0.231), 0.046, 0.022, 0.008), 22.0);
-    best = nearer (best, rod_ (s, vec3 (0.150, 0.300, -0.10), vec3 (0.185, 0.180, -0.10), 0.022), 21.0);
-    return nearer (best, rod_ (s, vec3 (0.185, 0.180, -0.10), vec3 (0.120, 0.050, -0.11), 0.022), 21.0);
+    vec3 q = abs (p);
+    float d = box (p, b, r);
+    d = max (d, (q.x + q.y - b.x - b.y + cut) * 0.7071);
+    d = max (d, (q.y + q.z - b.y - b.z + cut) * 0.7071);
+    return max (d, (q.x + q.z - b.x - b.z + cut) * 0.7071);
 }
-vec2 keeperArm (vec3 p)                                     // from the shoulder at the origin to the elbow at (0.50, 0)
+float inRow (float x, float step_, float n)                 { return x - step_ * clamp (floor (x / step_ + 0.5), -n, n); }
+float round_ (vec3 p, float R, float n, float size)         // bolts on a circle that lies flat
+{
+    float l = length (p.xz), a = atan (p.x, p.z), k = 6.2831853 / n;
+    a -= k * floor (a / k + 0.5);
+    return length (vec3 (l * cos (a) - R, l * sin (a), p.y)) - size;
+}
+vec2 keeperCap (vec3 k, vec2 best)                          // what covers a shoulder: three plates one over the other; k: from the joint, x outwards
+{
+    vec3 u = vec3 (0.60, 0.80, 0.0);
+    float r = length (k * vec3 (1.0, 1.0, 0.94)), up = dot (k, u) / max (r, 0.001), a = atan (k.z, dot (k, vec3 (0.80, -0.60, 0.0)));
+    for (int i = 0; i < 3; ++i)
+    {
+        float R = 0.226 - 0.013 * float (i), low = i == 0 ? 0.60 : (i == 1 ? 0.22 : -0.10), high = i == 0 ? 2.0 : (i == 1 ? 0.68 : 0.30);
+        float d = max (max (abs (r - R) - 0.013, (low - up) * R), (up - high) * R);
+        best = nearer (best, d * 0.85, i == 1 ? 22.0 : 20.0);
+        // a raised rim, bolted on
+        best = nearer (best, length (vec2 (r - R - 0.006, (up - low - 0.03) * R)) - 0.010, 21.0);
+        float n = 6.2831853 / 12.0, b = a - n * floor (a / n + 0.5), at_ = low + 0.12, out_ = sqrt (max (0.0, 1.0 - at_ * at_)) * R;
+        if (i != 1) { best = nearer (best, length (vec3 (r - R - 0.012, (up - at_) * R, b * out_)) - 0.0085, 24.0); continue; }
+        // sockets for seven lamps (MarsPictures.h, lampAt)
+        for (int j = 0; j < 7; ++j)
+        {
+            float c = 0.832 + 0.33 * float (j - 3);
+            vec3 way = vec3 (0.258, 0.344, 0.0) + 0.903 * (cos (c) * vec3 (0.80, -0.60, 0.0) + sin (c) * vec3 (0.0, 0.0, -1.0));
+            float along = dot (k, way) - R, aside = length (k - way * dot (k, way));
+            best = nearer (best, length (vec2 (aside - 0.027, along - 0.013)) - 0.0065, 24.0);
+            best = nearer (best, max (aside - 0.025, abs (along - 0.010) - 0.008), 26.0);
+        }
+    }
+    return best;
+}
+vec2 keeperBody (vec3 p, float near_)                       // the waist's middle on the sand at the origin; near_: with the cap of the shoulder that is nearer to us
 {
     vec2 best = vec2 (100.0, 0.0);
-    best = nearer (best, length (p) - 0.080, 21.0);
-    best = nearer (best, rod_ (p, all3 (0.0), vec3 (0.50, 0.0, 0.0), 0.040), 21.0);
-    float plate_ = box (p - vec3 (0.245, 0.012, 0.0), vec3 (0.140, 0.066, 0.066), 0.030);
-    plate_ += 0.005 * smoothstep (0.008, 0.002, min (abs (p.x - 0.20), abs (p.x - 0.31)));
-    best = nearer (best, plate_, 20.0);
-    best = nearer (best, rod_ (p, vec3 (0.06, -0.075, 0.0), vec3 (0.44, -0.062, 0.0), 0.017), 24.0);
-    best = nearer (best, rod_ (p, vec3 (0.06, -0.075, 0.0), vec3 (0.24, -0.069, 0.0), 0.028), 21.0);
-    best = nearer (best, disc (p - vec3 (0.50, 0.0, 0.0), 0.072, 0.075, 0.012), 21.0);
-    best = nearer (best, disc (p - vec3 (0.50, 0.0, 0.0), 0.044, 0.088, 0.010), 22.0);
+    vec3 s = vec3 (abs (p.x), p.yz), z = vec3 (abs (p.x), p.y, abs (p.z));
+    // the ring it turns on, half under the sand
+    best = nearer (best, drum (p - vec3 (0.0, 0.020, 0.0), 0.310, 0.045, 0.012), 21.0);
+    best = nearer (best, drum (p - vec3 (0.0, 0.074, 0.0), 0.280, 0.014, 0.006), 22.5);
+    best = nearer (best, round_ (p - vec3 (0.0, 0.070, 0.0), 0.294, 20.0, 0.010), 24.0);
+    // a waist of bellows, with four rams round it
+    best = nearer (best, (drum (p - vec3 (0.0, 0.175, 0.0), 0.165, 0.12, 0.02) - 0.014 * (0.5 + 0.5 * cos (p.y * 125.0))) * 0.62, 21.0);
+    best = nearer (best, rod_ (z, vec3 (0.180, 0.075, 0.160), vec3 (0.165, 0.200, 0.145), 0.032), 21.0);
+    best = nearer (best, rod_ (z, vec3 (0.165, 0.200, 0.145), vec3 (0.150, 0.330, 0.130), 0.017), 24.0);
+    best = nearer (best, slab (p - vec3 (0.0, 0.318, 0.0), vec3 (0.225, 0.045, 0.185), 0.02, 0.05), 20.5);
+    // the chest: narrow below, broad above, its edges cut
+    vec3 c = p - vec3 (0.0, 0.530, 0.0);
+    float wide = mix (0.215, 0.325, smoothstep (-0.20, 0.03, c.y)), deep = mix (0.165, 0.225, smoothstep (-0.20, 0.0, c.y));
+    float chest = slab (c, vec3 (wide, 0.200, deep), 0.035, 0.090) * 0.80;
+    chest += 0.006 * smoothstep (0.009, 0.003, min (abs (c.y - 0.115), min (abs (s.x - 0.190), abs (c.y + 0.085))));
+    best = nearer (best, chest, 20.0);
+    best = nearer (best, length (vec3 (inRow (p.x, 0.045, 6.0), c.y - 0.140, p.z + 0.222)) - 0.0075, 24.0);
+    // on it a thick plate with a window: the lamps of its channel are behind it
+    vec3 b = c - vec3 (0.0, -0.005, -0.232);
+    float plate_ = slab (b, vec3 (0.128, 0.158, 0.032), 0.010, 0.040);
+    plate_ = max (plate_, -box (b - vec3 (0.0, 0.0, -0.030), vec3 (0.056, 0.128, 0.026), 0.012));
+    best = nearer (best, plate_, 22.0);
+    best = nearer (best, box (b - vec3 (0.0, 0.0, 0.004), vec3 (0.056, 0.128, 0.008), 0.004), 26.0);
+    best = nearer (best, length (vec3 (abs (b.x) - 0.093, inRow (b.y, 0.062, 2.0), b.z + 0.032)) - 0.0095, 24.0);
+    // it breathes through these
+    vec3 g = vec3 (s.x - 0.232, c.y - 0.012, p.z + 0.205);
+    best = nearer (best, box (g, vec3 (0.050, 0.082, 0.030), 0.010), 26.0);
+    vec3 h = vec3 (g.x, inRow (g.y, 0.033, 2.0), g.z + 0.026);
+    h.yz = turned (h.yz, 0.6);
+    best = nearer (best, box (h, vec3 (0.052, 0.005, 0.018), 0.003), 21.0);
+    // hoses from the belly round to the engine
+    best = nearer (best, rod_ (s, vec3 (0.100, 0.325, -0.190), vec3 (0.235, 0.350, -0.145), 0.024), 21.0);
+    best = nearer (best, rod_ (s, vec3 (0.235, 0.350, -0.145), vec3 (0.305, 0.470, 0.060), 0.024), 21.0);
+    best = nearer (best, drum ((s - vec3 (0.180, 0.340, -0.166)).yxz, 0.031, 0.010, 0.004), 24.0);
+    // the yoke that carries the arms; a gallery round the neck, with a rail: somebody used to walk there
+    best = nearer (best, slab (p - vec3 (0.0, 0.735, 0.020), vec3 (0.335, 0.038, 0.150), 0.015, 0.045), 20.5);
+    best = nearer (best, drum (p - vec3 (0.0, 0.785, -0.010), 0.200, 0.014, 0.006), 21.0);
+    best = nearer (best, drum (p - vec3 (0.0, 0.810, -0.010), 0.120, 0.045, 0.012), 21.0);
+    vec3 r = p - vec3 (0.0, 0.0, -0.010);
+    float l = length (r.xz), a = atan (r.x, r.z), step_ = 6.2831853 / 16.0;
+    best = nearer (best, length (vec2 (l - 0.194, p.y - 0.858)) - 0.0055, 24.0);
+    best = nearer (best, length (vec2 (l - 0.194, p.y - 0.830)) - 0.0035, 24.0);
+    a -= step_ * floor (a / step_ + 0.5);
+    best = nearer (best, max (length (vec2 (l * cos (a) - 0.194, l * sin (a))) - 0.0045, abs (p.y - 0.825) - 0.034), 24.0);
+    // the engine on its back: ribs, two pairs of stacks
+    best = nearer (best, slab (p - vec3 (0.0, 0.560, 0.300), vec3 (0.245, 0.215, 0.100), 0.02, 0.05) + 0.010 * smoothstep (0.30, 0.10, abs (fract (p.y * 24.0) - 0.5)), 21.0);
+    best = nearer (best, rod_ (s, vec3 (0.165, 0.700, 0.310), vec3 (0.205, 1.000, 0.350), 0.044), 21.0);
+    best = nearer (best, max (length ((s - vec3 (0.207, 1.015, 0.352)).xz) - 0.055, abs (s.y - 1.015) - 0.026), 22.5);
+    best = nearer (best, rod_ (s, vec3 (0.075, 0.700, 0.340), vec3 (0.090, 0.900, 0.370), 0.030), 21.0);
+    best = nearer (best, max (length ((s - vec3 (0.091, 0.910, 0.371)).xz) - 0.038, abs (s.y - 0.910) - 0.016), 22.0);
+    // a ladder up its side, from the ring to the gallery
+    vec3 t = vec3 (s.x - 0.285, p.y, p.z - 0.105);
+    best = nearer (best, max (length (vec2 (t.x - 0.055, abs (t.z) - 0.026)) - 0.005, abs (p.y - 0.420) - 0.330), 24.0);
+    best = nearer (best, max (length (vec2 (t.x - 0.055, inRow (p.y - 0.420, 0.030, 10.0))) - 0.0035, abs (t.z) - 0.026), 24.0);
+    // the shoulders
+    best = nearer (best, length (s - vec3 (0.365, 0.625, 0.0)) - 0.125, 21.0);
+    if (p.x > 0.0 || near_ > 0.5) best = keeperCap (s - vec3 (0.365, 0.625, 0.0), best);
     return best;
+}
+vec2 keeperArm (vec3 p)                                     // from the shoulder at the origin to the elbow at (0.46, 0)
+{
+    vec2 best = vec2 (100.0, 0.0);
+    best = nearer (best, length (p) - 0.100, 21.0);
+    best = nearer (best, rod_ (p, all3 (0.0), vec3 (0.46, 0.0, 0.0), 0.052), 21.0);
+    // armour in two pieces, strapped on
+    float d = slab (p - vec3 (0.170, 0.004, 0.0), vec3 (0.078, 0.092, 0.088), 0.014, 0.030);
+    best = nearer (best, d, 20.0);
+    d = slab (p - vec3 (0.312, 0.002, 0.0), vec3 (0.056, 0.084, 0.080), 0.014, 0.028);
+    best = nearer (best, d, 20.0);
+    best = nearer (best, slab (p - vec3 (0.170, 0.0, 0.0), vec3 (0.022, 0.100, 0.096), 0.006, 0.034), 22.0);
+    best = nearer (best, length (vec3 (abs (p.x - 0.170) - 0.050, abs (p.y) - 0.048, p.z + 0.088)) - 0.0085, 24.0);
+    best = nearer (best, length (vec3 (abs (p.x - 0.312) - 0.036, abs (p.y) - 0.044, p.z + 0.080)) - 0.0080, 24.0);
+    // a ram below, a hose above
+    best = nearer (best, rod_ (p, vec3 (0.060, -0.112, -0.030), vec3 (0.250, -0.106, -0.030), 0.030), 21.0);
+    best = nearer (best, rod_ (p, vec3 (0.060, -0.112, -0.030), vec3 (0.430, -0.092, -0.030), 0.016), 24.0);
+    best = nearer (best, rod_ (p, vec3 (0.040, 0.085, -0.02), vec3 (0.220, 0.112, -0.02), 0.013), 21.0);
+    best = nearer (best, rod_ (p, vec3 (0.220, 0.112, -0.02), vec3 (0.420, 0.070, -0.02), 0.013), 21.0);
+    // the elbow: a drum with a painted lid
+    vec3 e = p - vec3 (0.46, 0.0, 0.0);
+    best = nearer (best, disc (e, 0.098, 0.090, 0.015), 21.0);
+    best = nearer (best, disc (e, 0.070, 0.104, 0.010), 22.0);
+    best = nearer (best, disc (e, 0.024, 0.114, 0.008), 24.0);
+    return nearer (best, boltsAround (e + vec3 (0.0, 0.0, 0.104), 0.050, 6.0, 0.0085), 24.0);
 }
 vec2 keeperHand (vec3 p)                                    // from the elbow at the origin to where it grips, at (0.56, 0)
 {
     vec2 best = vec2 (100.0, 0.0);
-    best = nearer (best, rod_ (p, all3 (0.0), vec3 (0.40, 0.0, 0.0), 0.038), 21.0);
-    float w = 0.082 - 0.050 * clamp (p.x - 0.06, 0.0, 0.3);
-    float sleeve = box (p - vec3 (0.205, 0.0, 0.0), vec3 (0.130, w, w), 0.032);
-    sleeve += 0.005 * smoothstep (0.008, 0.002, min (abs (p.x - 0.13), abs (p.x - 0.28)));
-    best = nearer (best, sleeve, 20.0);
-    best = nearer (best, disc (p.zyx - vec3 (0.0, 0.0, 0.355), 0.070, 0.022, 0.008), 22.5);
-    best = nearer (best, box (p - vec3 (0.425, 0.0, 0.0), vec3 (0.045, 0.058, 0.040), 0.020), 21.0);
-    // three fingers over the edge, a thumb behind it
-    for (int i = -1; i < 2; ++i)
+    best = nearer (best, rod_ (p, all3 (0.0), vec3 (0.36, 0.0, 0.0), 0.050), 21.0);
+    // the forearm: heavier towards the wrist
+    float w = mix (0.072, 0.120, smoothstep (0.05, 0.28, p.x));
+    float d = slab (p - vec3 (0.205, 0.0, 0.0), vec3 (0.135, w, w * 0.92), 0.012, 0.055) * 0.82;
+    d += 0.006 * smoothstep (0.009, 0.003, min (abs (p.x - 0.135), abs (p.y - 0.035) + step (p.x, 0.135)));
+    best = nearer (best, d, 20.0);
+    best = nearer (best, slab (p - vec3 (0.255, 0.112, 0.0), vec3 (0.070, 0.022, 0.050), 0.008, 0.020), 22.0);
+    best = nearer (best, length (vec3 (inRow (p.x - 0.235, 0.034, 2.0), p.y + 0.082, p.z + 0.098)) - 0.0085, 24.0);
+    // a slit in it that glows while it holds on
+    best = nearer (best, box (p - vec3 (0.245, -0.022, -0.108), vec3 (0.062, 0.014, 0.012), 0.006), 26.0);
+    best = nearer (best, box (p - vec3 (0.245, -0.022, -0.112), vec3 (0.054, 0.0065, 0.012), 0.004), 23.0);
+    // the wrist, the palm
+    best = nearer (best, disc (p.zyx - vec3 (0.0, 0.0, 0.362), 0.104, 0.024, 0.008), 22.5);
+    best = nearer (best, disc (p.zyx - vec3 (0.0, 0.0, 0.392), 0.074, 0.020, 0.006), 24.0);
+    best = nearer (best, slab (p - vec3 (0.432, 0.0, 0.004), vec3 (0.040, 0.100, 0.046), 0.012, 0.026), 21.0);
+    best = nearer (best, slab (p - vec3 (0.428, 0.0, -0.038), vec3 (0.030, 0.082, 0.016), 0.006, 0.014), 20.0);
+    // four fingers hooked over the edge, a thumb behind it
+    for (int i = 0; i < 4; ++i)
     {
-        float y = 0.042 * float (i);
-        best = nearer (best, rod_ (p, vec3 (0.455, y, -0.020), vec3 (0.530, y * 1.35, -0.062), 0.0175), 21.0);
-        best = nearer (best, rod_ (p, vec3 (0.530, y * 1.35, -0.062), vec3 (0.592, y * 1.40, -0.028), 0.0155), 22.0);
-        best = nearer (best, length (p - vec3 (0.530, y * 1.35, -0.062)) - 0.021, 24.0);
+        float y = 0.050 * (float (i) - 1.5), y2 = y * 1.10, len = i == 0 || i == 3 ? -0.012 : 0.0;
+        vec3 k0 = vec3 (0.462, y, -0.026), k1 = vec3 (0.532 + len, y2, -0.082), k2 = vec3 (0.590 + len, y2, -0.040);
+        best = nearer (best, rod_ (p, k0, k1, 0.0215), 20.5);
+        best = nearer (best, length (p - k0) - 0.026, 21.0);
+        best = nearer (best, length (p - k1) - 0.0245, 24.0);
+        best = nearer (best, rod_ (p, k1, k2, 0.0185), 21.0);
+        best = nearer (best, rod_ (p, k2, k2 + vec3 (0.018, 0.0, 0.030), 0.0115), 24.0);
     }
-    best = nearer (best, rod_ (p, vec3 (0.440, -0.045, 0.02), vec3 (0.500, -0.085, 0.040), 0.018), 21.0);
-    return nearer (best, rod_ (p, vec3 (0.500, -0.085, 0.040), vec3 (0.560, -0.060, 0.020), 0.015), 22.0);
+    best = nearer (best, rod_ (p, vec3 (0.418, -0.092, 0.020), vec3 (0.490, -0.142, 0.040), 0.024), 20.5);
+    best = nearer (best, length (p - vec3 (0.490, -0.142, 0.040)) - 0.026, 24.0);
+    return nearer (best, rod_ (p, vec3 (0.490, -0.142, 0.040), vec3 (0.560, -0.112, 0.024), 0.018), 21.0);
+}
+
+// what stands painted on the nearer shoulder: L or R, as signs are (x to the right, y up, about one high): 0 outside .. 1
+float channelSign (vec2 p, float left)
+{
+    float d;
+    if (left > 0.5) d = min (plate (p - vec2 (-0.22, 0.0), vec2 (0.11, 0.50), 0.01), plate (p - vec2 (0.05, -0.39), vec2 (0.33, 0.11), 0.01));
+    else
+    {
+        float bow = max (abs (plate (p - vec2 (0.02, 0.22), vec2 (0.225, 0.170), 0.165)) - 0.105, -p.x - 0.25);
+        d = min (plate (p - vec2 (-0.24, 0.0), vec2 (0.11, 0.50), 0.01), bow);
+        vec2 q = p - vec2 (0.15, -0.30); q.x += q.y * 0.45;
+        d = min (d, plate (q, vec2 (0.125, 0.20), 0.01));
+    }
+    // (cut out of tin: two bridges)
+    d = max (d, 0.022 - abs (p.y - 0.12));
+    return smoothstep (0.02, -0.02, d);
 }
 
 /** What it is made of: colour, how it shines; rust eats the paint from the edges and runs down from every seam. */

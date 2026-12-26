@@ -48,7 +48,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         suite::draw::splash (g, getLocalBounds().toFloat(), theme(), (juce::Time::getMillisecondCounterHiRes() - shownAt) / 1000.0,
-                             "by hyzer", "v" VHZ_VERSION_STRING);
+                             "VISUAL", "HZR", "by hyzer", "v" VHZ_VERSION_STRING);
         g.setColour (theme()[suite::Role::chassisEdge]);
         g.drawRect (getLocalBounds(), 1);
     }

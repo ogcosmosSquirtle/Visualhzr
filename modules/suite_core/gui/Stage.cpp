@@ -21,10 +21,14 @@ namespace
 {
     struct Stages { juce::CriticalSection lock; std::vector<const Stage*> all; };
     Stages& stages()   { static Stages s; return s; }
+    std::atomic<int> stagesMade { 0 };
 }
+
+int Stage::made() noexcept   { return stagesMade.load(); }
 
 Stage::Stage (const juce::String& name) : juce::Thread (name, 4 * 1024 * 1024)
 {
+    ++stagesMade;
     {
         const juce::ScopedLock sl (stages().lock);
         stages().all.push_back (this);
@@ -65,8 +69,6 @@ void Stage::post (Job j)
     notify();
 }
 
-void Stage::restart()   { resetRequested.store (true); }
-
 void Stage::withState (const std::function<void (State&)>& fn)
 {
     const juce::ScopedLock sl (drawing);
@@ -83,7 +85,6 @@ juce::Image Stage::latest (int* kind) const
 juce::Image Stage::paintNow (const Job& j, const std::function<void (State&)>& with)
 {
     const juce::ScopedLock sl (drawing);
-    if (resetRequested.exchange (false)) state = {};
     if (with) with (state);
     return draw (j);
 }
@@ -100,7 +101,6 @@ void Stage::run()
         }
         if (! got) { wait (-1); continue; }
         const juce::ScopedLock sl (drawing);
-        if (resetRequested.exchange (false)) state = {};
         if (j.first) j.first (state);
         draw (j);
     }

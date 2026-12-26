@@ -9,6 +9,7 @@ VisualhzrEditor::VisualhzrEditor (VisualhzrProcessor& p)
       topBar (p), statusBar (p), workspace (p),
       vblank (this, [this] (double seconds) { onFrame (1000.0 * seconds); })
 {
+    proc.editorOpen = true;
     setLookAndFeel (&lnf);
     setWantsKeyboardFocus (true);
     setOpaque (true);
@@ -63,6 +64,8 @@ VisualhzrEditor::VisualhzrEditor (VisualhzrProcessor& p)
 
 VisualhzrEditor::~VisualhzrEditor()
 {
+    proc.editorOpen = false;                  // (no scene waits for another window any more: its thread and the graphics card go now)
+    proc.artInWaiting.reset();
     settings.tree.removeListener (this);
     cancelPendingUpdate();
     setLookAndFeel (nullptr);

@@ -53,13 +53,13 @@ public:
     };
 
     explicit Stage (const juce::String& name);
+    static int made() noexcept;                 // how many there have been: a scene that goes on in another window needs no new one
     ~Stage() override;
 
     void post (Job);                            // returns at once
     /** Draws on the calling thread, once the picture under way is done: `with` gets the scene's state first. */
     juce::Image paintNow (const Job&, const std::function<void (State&)>& with);
     void withState (const std::function<void (State&)>&);      // between two pictures
-    void restart();                             // the scene starts over (a new size, another theme)
 
     juce::Image latest (int* kind = nullptr) const;
     bool takeNewPicture() noexcept              { return fresh.exchange (false); }
@@ -85,7 +85,7 @@ private:
     int worldUsed = -1;                         // ...and which the last one drawn upon: it has the instruments in it
     bool byCard = false;                        // the last picture
     State state;
-    std::atomic<bool> fresh { false }, resetRequested { false };
+    std::atomic<bool> fresh { false };
     std::atomic<float> pictureMs { 0.0f }, fixedMs { 0.0f };
     juce::SharedResourcePointer<draw::RowHelper> helper;
 

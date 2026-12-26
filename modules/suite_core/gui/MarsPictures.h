@@ -43,20 +43,29 @@ constexpr float firstTurn = -0.35f, turnStep = 0.175f;          // how far the h
 constexpr float headMetre = 120.0f, shadowMetre = 90.0f;
 constexpr float stoneMetre = 200.0f, stoneTop = 0.54f;         // (a stone stands that much of its size out of the sand)
 
-// The two that hold the portal of the graphics card's version (resources/art/keepers.webp): 400 points for one of their
+// The two that hold the portal of the graphics card's version (resources/art/keepers.webp): 560 points for one of their
 // units (from the sand to the crown it is a little more than one).  Of each part its colour, and beside it which way it
-// faces and what glows; the scene lights them itself.  They look to the right; the other one is seen in a mirror
+// faces, how much of the evening sun gets there and what glows; the scene lights them itself.  They look to the right; the
+// other one is seen in a mirror
 namespace keeper
 {
-    constexpr int width = 1300, height = 1150;
-    constexpr float unit = 400.0f, yaw = 0.85f, headUnit = 0.42f;                               // (how large a head of the giants is on them)
+    constexpr int width = 1904, height = 1600;
+    constexpr float unit = 560.0f, yaw = 0.85f, headUnit = 0.36f;                               // (how large a head of the giants is on them)
     struct Part { int x, y, lookX, lookY, w, h; float left, top; };                             // units from its joint to the corner
-    constexpr std::array<Part, 2> body {{ { 0, 0, 420, 0, 420, 440, -0.525f, 1.00f }, { 840, 0, 0, 440, 420, 440, -0.525f, 1.00f } }};      // from the waist's middle on the sand
-    constexpr std::array<Part, 2> head {{ { 420, 440, 620, 440, 200, 270, -0.25f, 0.546f }, { 820, 440, 1020, 440, 200, 270, -0.25f, 0.546f } }};       // from the chin
-    constexpr std::array<Part, 2> arm  {{ { 420, 710, 720, 710, 300, 100, -0.12f, 0.125f }, { 420, 810, 720, 810, 300, 100, -0.12f, 0.125f } }};        // from the shoulder; the elbow is upper to the right
-    constexpr std::array<Part, 2> hand {{ { 0, 910, 340, 910, 340, 120, -0.10f, 0.150f }, { 680, 910, 0, 1030, 340, 120, -0.10f, 0.150f } }};           // from the elbow; it grips at lower to the right
+    constexpr std::array<Part, 2> body {{ { 0, 0, 672, 0, 672, 616, -0.60f, 1.10f }, { 0, 616, 672, 616, 672, 616, -0.60f, 1.10f } }};             // from the waist's middle on the sand
+    constexpr std::array<Part, 2> head {{ { 1344, 0, 1584, 0, 240, 324, -0.2143f, 0.468f }, { 1344, 616, 1584, 616, 240, 324, -0.2143f, 0.468f } }};     // from the chin
+    constexpr std::array<Part, 2> cap  {{ { 1344, 330, 1624, 330, 280, 280, -0.25f, 0.26f }, { 1344, 946, 1624, 946, 280, 280, -0.25f, 0.26f } }};       // of the nearer shoulder, from its joint
+    constexpr std::array<Part, 2> arm  {{ { 0, 1232, 400, 1232, 400, 168, -0.13f, 0.15f }, { 800, 1232, 1200, 1232, 400, 168, -0.13f, 0.15f } }};        // from the shoulder; the elbow is upper to the right
+    constexpr std::array<Part, 2> hand {{ { 0, 1400, 440, 1400, 440, 200, -0.12f, 0.17f }, { 880, 1400, 1320, 1400, 440, 200, -0.12f, 0.17f } }};        // from the elbow; it grips at lower to the right
     constexpr std::array<int, 2> heads { 1, 0 };                                                // whose they are
-    constexpr float upper = 0.50f, lower = 0.56f, shoulderX = 0.224f, shoulderY = 0.575f, neckY = 0.665f, neckX = 0.02f;
+    constexpr float upper = 0.46f, lower = 0.56f, shoulderX = 0.241f, shoulderY = 0.625f, neckY = 0.845f, neckX = 0.008f;
+    /** The seven lamps along the middle plate of the shoulder that is nearer to us, the lowest first: seen from its joint. */
+    inline juce::Point<float> lampAt (int i)
+    {
+        const float a = 0.832f + 0.33f * (float) (i - 3), R = 0.225f;
+        return { R * (-0.170f - 0.4768f * std::cos (a) + 0.6784f * std::sin (a)), R * (0.344f - 0.5418f * std::cos (a)) };
+    }
+    constexpr float aside = 0.80f, hip = 0.06f;                                                 // how far from the portal's middle they stand; they lean about a point so high over the sand
 }
 
 constexpr float neckX = 0.53f, neckY = 1.90f, neckZ = -0.06f;

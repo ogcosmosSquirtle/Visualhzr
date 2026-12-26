@@ -622,13 +622,21 @@ void ArtDisplay::fillMenu (juce::PopupMenu& m)
 ArtDisplay::~ArtDisplay()
 {
     endRoam();         // (the other windows clear themselves with their next frame)
+    if (stage == nullptr || ! proc.editorOpen) return;
+    auto handed = std::make_shared<Handed>();
+    handed->stage = std::move (stage);
+    handed->card = std::move (card);
+    handed->cardStarting = std::move (cardStarting);
+    handed->cardWanted = cardWanted;
+    handed->cardKind = cardKind;
+    proc.artInWaiting = std::move (handed);
+    proc.artWaitsSince = juce::Time::getMillisecondCounterHiRes();
 }
 
 void ArtDisplay::layoutChanged()
 {
     suite::crashlog::note ("art " + juce::String (getWidth()) + " x " + juce::String (getHeight()) + (suite::draw::inTransparentWindow (*this) ? ", detached, " : ", in the window, ") + theme().name + (card != nullptr ? ", by the card" : ""));
     endRoam();
-    if (stage != nullptr) stage->restart();
     quality = 0; costMs = 0.0f; calmFrames = 0;     // a new size: measure again from full quality
     recentCount = 0; warmup = 0;
     probing = false; probeEveryMs = 20000.0; lastQualityChangeMs = juce::Time::getMillisecondCounterHiRes();
@@ -718,7 +726,18 @@ void ArtDisplay::frame()
 {
     const auto kind = theme().artKind();
     if (suite::scene::needsSpectrum (kind)) an.requestSpectrum();
-    if (stage == nullptr) stage = std::make_unique<suite::scene::Stage> ("Visualhzr art");
+    if (stage == nullptr)
+    {
+        if (auto handed = std::static_pointer_cast<Handed> (std::exchange (proc.artInWaiting, {})))
+        {
+            stage = std::move (handed->stage);
+            card = std::move (handed->card);
+            cardStarting = std::move (handed->cardStarting);
+            cardWanted = handed->cardWanted;
+            cardKind = handed->cardKind;
+        }
+        else stage = std::make_unique<suite::scene::Stage> ("Visualhzr art");
+    }
     if (stage->takeNewPicture())
     {
         adapt (stage->lastMs(), stage->lastFixedMs());

@@ -330,6 +330,15 @@ private:
     juce::String cardWanted;     // the card asked for (empty: automatic)
     int cardKind = 0;
     void paintCardStatus (juce::Graphics&, juce::Rectangle<float>);
+    /** What a window that goes leaves to the next one, so that the scene goes on in it: detached, put back, on another page. */
+    struct Handed
+    {
+        std::unique_ptr<suite::scene::Stage> stage;
+        std::shared_ptr<suite::gpu::SceneRenderer> card;
+        std::unique_ptr<Art3D::Starting> cardStarting;
+        juce::String cardWanted;
+        int cardKind = 0;
+    };
 };
 
 } // namespace visualhzr

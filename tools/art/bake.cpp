@@ -104,9 +104,10 @@ float cragged (vec3 p)      { return rough3 (p); }
 
 vec2 world (vec3 p)
 {
+    if (uKind.x > 10.5) { vec3 k = toThing (p); return keeperCap (vec3 (-k.x, k.yz), vec2 (100.0, 0.0)); }
     if (uKind.x > 9.5) return keeperHand (p);
     if (uKind.x > 8.5) return keeperArm (p);
-    if (uKind.x > 7.5) return keeperBody (toThing (p));
+    if (uKind.x > 7.5) return keeperBody (toThing (p), uKind.z > 1.5 ? 1.0 : 0.0);
     if (uKind.x > 6.5) return shoulders (p, uKind.y);
     if (uKind.x > 5.5) return giantNeck (p, uKind.y);
     if (uKind.x > 4.5) return giantHead (toThing (p), uKind.y);
@@ -211,9 +212,31 @@ vec4 shade (vec2 at)
     if (uKind.w > 0.5)
     {
         // for parts that the scene lights itself: 1 their colour (darker where little light gets in), 2 which way they face, and what glows
-        float lit = what > 22.9 && what < 23.5 ? 1.0 : 0.0;
-        if (uKind.w > 1.5) return vec4 (n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, lit, 1.0);
-        m = mix (m, vec3 (0.52, 0.235, 0.115), clamp (dust * 0.55, 0.0, 0.6)) * (0.86 + 0.28 * r2) * (0.30 + 0.70 * open_ (p, n));
+        float ao = open_ (p, n);
+        if (uKind.w > 1.5)
+        {
+            // (the right one is seen in a mirror: the sun with it.  What turns while it moves only knows how open it lies)
+            float sees = what > 22.9 && what < 23.5 ? 1.0 : 0.45 * (uKind.x > 8.5 && uKind.x < 10.5 ? smoothstep (0.15, 0.75, ao) : shade_ (p + n * 0.004, vec3 (uKind.y > 0.5 ? -0.798 : 0.798, 0.339, -0.499), 0.07, 1.6));
+            return vec4 (n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, sees, 1.0);
+        }
+        // how sharp an edge it is on: there the paint is gone and the iron bright, in the corners dirt has stayed
+        float bend = 0.0, e = 0.011;
+        for (int i = 0; i < 3; ++i) { vec3 d = i == 0 ? vec3 (e, 0.0, 0.0) : (i == 1 ? vec3 (0.0, e, 0.0) : vec3 (0.0, 0.0, e)); bend += world (p + d).x + world (p - d).x; }
+        bend = (bend - 6.0 * world (p).x) / e;
+        bool bare = what > 23.5 || (what > 20.8 && what < 21.5);
+        float worn = smoothstep (0.35, 1.10, bend + 0.7 * (r1 - 0.5)) * (what < 25.5 ? 1.0 : 0.0);
+        m = mix (m, bare ? vec3 (0.42, 0.37, 0.33) : mix (vec3 (0.36, 0.30, 0.26), vec3 (0.33, 0.115, 0.040), r2), worn * 0.75);
+        m *= mix (1.0, 0.45, smoothstep (0.10, 1.0, -bend));
+        // sand lies on what faces up, soot runs down from the seams
+        float run = rough3 (vec3 (own.x * 21.0, own.y * 1.7, own.z * 21.0));
+        m = mix (m, vec3 (0.050, 0.034, 0.028), 0.55 * smoothstep (0.52, 0.74, run) * clamp (1.0 - n.y, 0.0, 1.0));
+        m = mix (m, vec3 (0.52, 0.235, 0.115), clamp (smoothstep (0.45, 0.95, n.y) * (0.35 + 0.7 * r1), 0.0, 0.8)) * (0.84 + 0.32 * r2) * (0.22 + 0.78 * ao);
+        if (uKind.x > 10.5 && what < 20.4)
+        {
+            // which channel is its own, on the plate that turns to us
+            vec2 q = vec2 ((p.x + 0.010) * (uKind.y > 0.5 ? 1.0 : -1.0), p.y - 0.122) / 0.125;         // (as we see it: the right one is seen in a mirror)
+            m = mix (m, vec3 (0.80, 0.75, 0.64) * (0.35 + 0.65 * ao), channelSign (q, uKind.y) * smoothstep (0.80, 0.60, rough3 (own * 9.0 + 4.0)) * 0.94);
+        }
         return vec4 (pow (clamp (m, 0.0, 1.0), all3 (1.0 / 2.2)), 1.0);
     }
     // the dust of the road, more of it low down and on what faces up
@@ -365,16 +388,18 @@ int main (int argc, char** argv)
         for (int k = 0; k < 2; ++k)
             for (int look = 0; look < 2; ++look)
             {
+                const int fine = argc > 3 ? juce::jmax (1, juce::roundToInt (scale)) : 3;          // (1: a quick look)
                 auto take = [&] (const K::Part& at, float kind, float per, float seed, float yaw)
                 {
                     fresh (at.left * K::unit / per + 0.5f * (float) at.w / per, at.top * K::unit / per - 0.5f * (float) at.h / per, (float) at.h / per, kind, seed);
                     u[1][3] = yaw; u[2][3] = 1.0f + (float) look;
-                    const auto img = studio.take (thing, at.w, at.h, u, 3);
+                    const auto img = studio.take (thing, at.w, at.h, u, fine);
                     const juce::Image::BitmapData a (img, juce::Image::BitmapData::readOnly), b (all, juce::Image::BitmapData::readWrite);
                     for (int j = 0; j < a.height; ++j) std::memcpy (b.getPixelPointer (look == 0 ? at.x : at.lookX, (look == 0 ? at.y : at.lookY) + j), a.getLinePointer (j), (size_t) a.width * 4);
                 };
                 const float paint = k == 0 ? 1.0f : 0.0f;
                 take (K::body[(size_t) k], 8, K::unit, paint, K::yaw);
+                take (K::cap[(size_t) k], 11, K::unit, paint, K::yaw);
                 take (K::arm[(size_t) k], 9, K::unit, paint, 0.0f);
                 take (K::hand[(size_t) k], 10, K::unit, paint, 0.0f);
                 // (a head's pictures are taken from the top of its skull: here from its chin)
@@ -418,7 +443,7 @@ int main (int argc, char** argv)
         else
             for (int pass = 0; pass < 3; ++pass)
             {
-                fresh (0.0f, 0.42f, 1.10f, 8, 1.0f); u[1][3] = 0.85f; u[2][3] = (float) pass;
+                fresh (0.0f, 0.55f, 1.20f, 8, 1.0f, 2.0f); u[1][3] = 0.85f; u[2][3] = (float) pass;
                 g.drawImageAt (studio.take (thing, px (440), px (440), u, 3), pass * px (450), 0);
                 fresh (0.24f, 0.0f, 0.36f, 9, 1.0f); u[1][3] = 0; u[2][3] = (float) pass;
                 g.drawImageAt (studio.take (thing, px (440), px (180), u, 3), pass * px (450), px (450));

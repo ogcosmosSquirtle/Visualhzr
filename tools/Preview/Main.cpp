@@ -1208,6 +1208,36 @@ public:
                 });
         }
 
+        if (args.contains ("--carry-test"))
+        {
+            // the Art's scene goes on: in a window of its own, back on its page, in another size, after another page (run it with --page 5)
+            juce::Timer::callAfterDelay (3000, [this]
+            {
+                visualhzr::Workspace* ws = nullptr;
+                std::function<void (juce::Component&)> look = [&] (juce::Component& c) { if (auto* w = dynamic_cast<visualhzr::Workspace*> (&c)) ws = w; for (auto* k : c.getChildren()) look (*k); };
+                look (*editor);
+                auto made = std::make_shared<int> (suite::scene::Stage::made());
+                auto good = std::make_shared<bool> (true);
+                auto check = [made, good] (const char* what)
+                {
+                    const int now = suite::scene::Stage::made();
+                    std::printf ("%-44s %s\n", what, now == *made ? "the same scene goes on  ok" : "STARTED AGAIN");
+                    *good = *good && now == *made; *made = now;
+                };
+                const int home = ws->getPage();
+                juce::Timer::callAfterDelay (0, [ws]
+                {
+                    for (auto* ch : ws->getChildren())
+                        if (auto* f = dynamic_cast<visualhzr::PanelFrame*> (ch); f != nullptr && f->spec.kind == visualhzr::PanelKind::display && f->spec.type == (int) visualhzr::ViewType::art) { ws->detachPanel (*f); return; }
+                    std::printf ("no Art on this page\n");
+                });
+                juce::Timer::callAfterDelay (1500, [this, check] { check ("detached"); for (auto* w : proc->getFloatingWindows()) w->setSize (w->getWidth() * 3 / 2, w->getHeight() * 2 / 3); });
+                juce::Timer::callAfterDelay (2700, [this, check] { check ("in another size"); for (auto* w : proc->getFloatingWindows()) if (auto* p = dynamic_cast<visualhzr::FloatingPanel*> (w)) { p->dockBack(); break; } });
+                juce::Timer::callAfterDelay (4200, [ws, check, home] { check ("back on its page"); ws->setPage (home == 0 ? 1 : 0); });
+                juce::Timer::callAfterDelay (5400, [ws, home] { ws->setPage (home); });
+                juce::Timer::callAfterDelay (6900, [this, check, good] { check ("after a look at another page"); std::printf ("carry-test: %s\n", *good ? "all ok" : "FAILED"); std::fflush (stdout); quit(); });
+            });
+        }
         if (args.contains ("--selector-test")) startSelectorTest();
         if (args.contains ("--freeze-test")) startFreezeTest();
         if (args.contains ("--spectrogram-test"))

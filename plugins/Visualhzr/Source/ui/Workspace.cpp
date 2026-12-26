@@ -727,6 +727,7 @@ void Workspace::frame (bool fullRate)
     for (auto* f : frames)
         if (f->isVisible()) f->frame (fullRate);
 
+    if (proc.artInWaiting != nullptr && juce::Time::getMillisecondCounterHiRes() - proc.artWaitsSince > 12000.0) proc.artInWaiting.reset();
     if (! sceneActive()) { stage.reset(); return; }             // no scene: no thread
     if (getWidth() < 8 || getHeight() < 8) return;              // (a window squeezed to its bars: no page, nothing behind it)
     if (stage == nullptr) stage = std::make_unique<suite::scene::Stage> ("Visualhzr scene");

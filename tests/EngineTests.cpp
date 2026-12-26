@@ -826,13 +826,52 @@ static void lightGpuWorlds()
                     for (int k = 0; k < 7; ++k)
                     {
                         const float U = place.reach / 0.55f, side = who == 0 ? -1.0f : 1.0f;
-                        if (lit (img, { place.middle.x + side * (0.74f - 0.155f) * U, place.middle.y + 0.60f * U - (0.422f + 0.0262f * (float) k) * U }) > 0.6f) ++counted[who];
+                        // (along the plate of its nearer shoulder; it leans back about a point 0.06 over the sand)
+                        namespace K = mars::keeper;
+                        const float back = scene_.mars.gate.lean[(size_t) who], x = -K::shoulderX + K::lampAt (k).x, y = K::shoulderY + K::lampAt (k).y - K::hip;
+                        if (lit (img, { place.middle.x + side * (K::aside - (std::cos (back) * x - std::sin (back) * y)) * U, place.middle.y + 0.60f * U - (K::hip + std::sin (back) * x + std::cos (back) * y) * U }) > 0.6f) ++counted[who];
                     }
                 std::printf ("lamps lit on the picture: %d and %d (-8 and -14 VU)\n", counted[0], counted[1]);
                 expect ("the keepers' lamps on the picture are the levels", counted[0] == 4 && counted[1] == 2);
             }
             std::printf ("the portal's edge on the picture against the one worked out: at most %.3f of its reach away\n", worst);
             expect ("the portal on the picture is the X-Y figure's", worst < 0.09f);
+            {
+                // the strip along the top of the screen: nothing of a neighbouring picture shows above a head (it was green), and the lamps can be told apart from dark ones
+                constexpr int sw = 972, sh = 120;
+                const juce::Rectangle<float> strip (0.0f, 0.0f, (float) sw, (float) sh);
+                const auto at = scene::gatePlace (strip);
+                const float U = at.reach / 0.55f;
+                int green = 0;
+                float lamps[2] {};
+                for (int k = 0; k < 2; ++k)
+                {
+                    now.silent = false; now.level = 0.6f; now.vuL = now.vuR = k == 0 ? -17.0f : -5.0f;       // one lamp, five lamps
+                    for (int i = 0; i < 90; ++i) { now.seconds += 1.0 / 60.0; juce::Graphics g (small); scene::paint (g, strip, theme, now, scene_, kind, false); }
+                    const auto before = card.latest (*world);
+                    card.submit (scene::worldFrame (kind, strip, theme, now, scene_, sw, sh));
+                    const auto until = juce::Time::getMillisecondCounterHiRes() + patience;
+                    while (juce::Time::getMillisecondCounterHiRes() < until && card.latest (*world) == before) juce::Thread::sleep (5);
+                    const auto img = card.latest (*world);
+                    for (const float who : { -1.0f, 1.0f })
+                    {
+                        const float x0 = at.middle.x + who * 0.80f * U, y0 = at.middle.y + 0.60f * U, back = scene_.mars.gate.lean[who < 0.0f ? 0 : 1];
+                        for (int y = juce::jmax (0, (int) (y0 - 1.36f * U)); y < (int) (y0 - 1.20f * U); ++y)
+                            for (int x = (int) (x0 - 0.30f * U); x < (int) (x0 + 0.30f * U); ++x) { const auto c = img.getPixelAt (x, y); if (c.getGreen() > c.getRed() + 6) ++green; }
+                        // the lamps on its shoulder: each of them alight or not
+                        namespace K = mars::keeper;
+                        for (int i = 0; i < 7; ++i)
+                        {
+                            const float x = -K::shoulderX + K::lampAt (i).x, y = K::shoulderY + K::lampAt (i).y - K::hip;
+                            const auto c = img.getPixelAt (juce::roundToInt (x0 - who * (std::cos (back) * x - std::sin (back) * y) * U - 0.5f), juce::roundToInt (y0 - (K::hip + std::sin (back) * x + std::cos (back) * y) * U - 0.5f));
+                            lamps[k] += c.getBrightness() > 0.62f ? 0.5f : 0.0f;
+                        }
+                    }
+                }
+                std::printf ("in the strip: %d green points over the heads; %.1f lamps alight at -17 VU, %.1f at -5 VU\n", green, lamps[0], lamps[1]);
+                expect ("nothing strange over the keepers' heads in the strip", green == 0);
+                expect ("...and their lamps can be read there too", lamps[0] == 1.0f && lamps[1] == 5.0f);
+            }
             const auto dark = listen (0.0f, 0.0f, true, 400);
             float brightest = 0.0f;
             for (float a = 0.0f; a < 6.2f; a += 0.3f) for (float r = 0.0f; r < 0.7f; r += 0.05f) brightest = juce::jmax (brightest, lit (dark, place.middle + juce::Point<float> (std::cos (a), std::sin (a)) * (r * place.reach)));
@@ -1450,7 +1489,7 @@ static void sceneFaults()
                 s.byCard = true;
                 scene::Input in;
                 in.silent = level <= 0.0f; in.level = level; in.vuL = vuL; in.vuR = vuR; in.width = in.silent ? -1.0f : 0.5f;
-                const double from = s.mars.gate.since + 100.0 + (double) s.mars.gate.at;
+                const double from = juce::jmax (100.0, s.lastSeconds) + 1.0 / 60.0;
                 for (int i = 0; i < (int) (seconds * 60.0f); ++i)
                 {
                     in.seconds = from + i / 60.0;
@@ -1509,6 +1548,78 @@ static void sceneFaults()
                 if (q.lamps[0] != v.second || q.lamps[1] != 0) ++wrong;
             }
             expectThat ("...the lamps on each keeper's chest are its channel's VU", wrong == 0);
+        }
+        // the helicopter over the portal, and what there is to read, in windows of every shape
+        {
+            struct Window { int w, h; };
+            int dark = 0, looked = 0, covered = 0, clash = 0, outside = 0, unread = 0, moves = 0;
+            float leap = 0.0f, shortest = 1.0e9f;
+            for (const auto size : { Window { 972, 120 }, { 700, 110 }, { 620, 420 }, { 960, 650 }, { 300, 560 }, { 300, 900 }, { 1900, 1000 } })
+                for (const auto& sound : { std::array<float, 3> { 0.70f, 0.02f, 0.62f }, { 0.42f, 0.16f, 0.50f }, { 0.40f, 0.42f, 0.80f }, { 0.02f, 0.70f, 0.62f }, { 0.60f, 0.10f, 1.00f }, { 0.60f, 0.10f, 0.25f } })
+                {
+                    const juce::Rectangle<float> area (0.0f, 0.0f, (float) size.w, (float) size.h);
+                    juce::Image img (juce::Image::RGB, size.w, size.h, true, juce::SoftwareImageType()), world (juce::Image::ARGB, size.w, size.h, true, juce::SoftwareImageType());
+                    scene::State s;
+                    s.byCard = true;
+                    scene::Input in;
+                    juce::Random rng (5);
+                    in.silent = false; in.level = sound[2]; in.vuL = in.vuR = -6.0f;
+                    in.width = sound[1] / (sound[0] + sound[1]);
+                    const auto place = scene::gatePlace (area);
+                    const float U = place.reach / 0.55f;
+                    juce::Point<float> aim, side;
+                    for (int i = 0; i < 300; ++i)
+                    {
+                        in.seconds = 50.0 + i / 60.0;
+                        in.beat = std::exp (-std::fmod ((float) i / 60.0f, 0.5f) * 7.0f);
+                        // (something like music: two moving tones and a hiss in each of middle and side)
+                        for (size_t j = 0; j < 128; ++j)
+                        {
+                            const float m = sound[0] * (0.8f * std::sin ((float) j * 0.21f + (float) i * 0.7f) + 0.2f * (rng.nextFloat() * 2.0f - 1.0f)), d = sound[1] * (0.8f * std::sin ((float) j * 0.37f + (float) i * 0.3f) + 0.2f * (rng.nextFloat() * 2.0f - 1.0f));
+                            in.left[j] = m - d; in.right[j] = m + d;
+                        }
+                        s.world = world;
+                        { scene::Canvas c (img); scene::paint (c.g, area, rust, in, s, scene::rover, false); }
+                        s.world = {};
+                        if (i < 150) { aim = s.mars.aim; side = s.mars.read.found.getCentre() - s.mars.drone; continue; }
+                        ++looked;
+                        const auto& read = s.mars.read;
+                        leap = juce::jmax (leap, s.mars.aim.getDistanceFrom (aim) / place.reach); aim = s.mars.aim;
+                        shortest = juce::jmin (shortest, read.beam / (float) size.h);
+                        if (read.beam < juce::jmax (8.0f, 0.10f * U)) ++dark;
+                        if (read.found.isEmpty()) { ++unread; continue; }
+                        if (const auto now = read.found.getCentre() - s.mars.drone; now.getDistanceFrom (side) > 0.5f * U) ++moves; 
+                        side = read.found.getCentre() - s.mars.drone;
+                        if (! area.contains (read.found)) ++outside;
+                        if (read.found.intersects (read.clock)) ++clash;
+                        // the faces of the two who hold it: from the chin to the top of the skull, 0.80 of their units from its middle
+                        for (const float who : { -1.0f, 1.0f })
+                        {
+                            const auto middle = juce::Point<float> (place.middle.x + who * 0.78f * U, place.middle.y + 0.60f * U - 1.02f * U);
+                            if (read.found.intersects (juce::Rectangle<float> (0.30f * U, 0.28f * U).withCentre (middle))) { ++covered; break; }
+                        }
+                    }
+                }
+            std::printf ("%d pictures of the portal: %d without a beam (the shortest %.3f of the height), %d with the width over a face, %d over the clock, %d outside, %d without it; it changed its place %d times, the lamp's aim leapt by %.3f of the portal's reach\n",
+                         looked, dark, shortest, covered, clash, outside, unread, moves, leap);
+            expectThat ("Rust in 3D: the helicopter's lamp always reaches the portal", dark == 0);
+            expectThat ("...the lamp moves smoothly, whatever the shape", leap < 0.06f);
+            expectThat ("...the width is there to read, and hides no face", covered == 0 && unread == 0);
+            expectThat ("...nor the clock, whole inside the window, and does not jump about", clash == 0 && outside == 0 && moves < 40);
+        }
+        // the frequencies under the giants and the clock in the corner
+        {
+            int clash = 0, figures = 0;
+            for (const auto size : { juce::Point<int> (972, 120), { 700, 110 }, { 1300, 160 }, { 1900, 140 }, { 620, 420 }, { 960, 650 }, { 300, 560 } })
+            {
+                juce::Image img (juce::Image::RGB, size.x, size.y, true, juce::SoftwareImageType());
+                scene::State s;
+                scene::Input in;
+                in.silent = false; in.level = 0.6f; in.bands.fill (0.5f);
+                for (int i = 0; i < 3; ++i) { in.seconds = 5.0 + i / 60.0; scene::Canvas c (img); scene::paint (c.g, { (float) size.x, (float) size.y }, rust, in, s, scene::rover, false); }
+                for (const auto& f : s.mars.read.figures) { ++figures; if (f.expanded (0.5f).intersects (s.mars.read.clock)) ++clash; }
+            }
+            expectThat ("Rust: the frequencies and the clock do not touch, in windows of every shape", clash == 0 && figures > 15);
         }
         // clipping without a pause: the storm stays (it once began again with every clip, and was never seen)
         {
@@ -1705,6 +1816,59 @@ static void sceneFaults()
         if (! open.isEmpty()) std::printf ("one can see through: %s\n", open.joinIntoString (", ").toRawUTF8());
         expectThat ("a monitor's glass hides what is behind it", open.isEmpty());
     }
+}
+
+/** A window that changes its size: every scene goes on in it, and looks as if it had always had that size.  (It used to start
+    over; and a picture kept from the size before would show here.) */
+static void anotherSize()
+{
+    using namespace suite;
+    const auto presets = Theme::factoryPresets();
+    int again = 0, off = 0;
+    for (const auto& t : presets)
+    {
+        const int kind = t.artKind();
+        auto run = [&] (bool changes)
+        {
+            scene::State st;
+            st.softwareImages = true;
+            scene::Input in;
+            in.silent = false; in.level = 0.6f; in.low = 0.5f; in.mid = 0.45f; in.high = 0.4f; in.vuL = -5.0f; in.vuR = -7.0f; in.bpm = 120.0f;
+            juce::Image img;
+            for (int i = 0; i < 150; ++i)
+            {
+                const auto size = changes && i < 40 ? juce::Point<int> (300, 420) : (changes && i < 80 ? juce::Point<int> (640, 120) : juce::Point<int> (380, 240));
+                if (! img.isValid() || img.getWidth() != size.x || img.getHeight() != size.y) img = juce::Image (juce::Image::RGB, size.x, size.y, true, juce::SoftwareImageType());
+                in.seconds = 20.0 + i / 30.0;
+                in.beat = std::exp (-std::fmod ((float) i / 30.0f, 0.5f) * 7.0f);
+                for (size_t b = 0; b < 24; ++b) in.bands[b] = 0.55f + 0.3f * std::sin ((float) b * 0.7f + (float) i * 0.03f);
+                for (size_t k = 0; k < 64; ++k) in.wave[k] = 0.7f * std::sin ((float) k * 0.4f + (float) i * 0.2f);
+                for (size_t k = 0; k < 128; ++k) { in.left[k] = 0.7f * std::sin ((float) k * 0.15f + (float) i); in.right[k] = 0.6f * std::sin ((float) k * 0.1f + 0.6f + (float) i); }
+                st.target = &img; st.targetXf = {};
+                { scene::Canvas c (img); scene::paint (c.g, { (float) size.x, (float) size.y }, t, in, st, kind, false); }
+                st.target = nullptr;
+            }
+            return img;
+        };
+        // (Grime's city, Comic Villain's explosions, the birds and acorns of Boi Burro and the fractal's own thread leave something to
+        // chance: only that they are whole)
+        const bool chance = kind == scene::thermal || kind == scene::comic || kind == scene::farm || kind == scene::fractal;
+        const auto a = run (true), b = run (false);
+        double sum = 0.0, light = 0.0;
+        for (int y = 0; y < a.getHeight(); ++y)
+            for (int x = 0; x < a.getWidth(); ++x)
+            {
+                const auto p = a.getPixelAt (x, y), q = b.getPixelAt (x, y);
+                sum += (std::abs (p.getRed() - q.getRed()) + std::abs (p.getGreen() - q.getGreen()) + std::abs (p.getBlue() - q.getBlue())) / 3.0;
+                light += p.getBrightness() - q.getBrightness();
+            }
+        const double points = (double) (a.getWidth() * a.getHeight());
+        if (! chance && sum / points > 1.5) { ++again; std::printf ("%s: %.1f of 255 apart\n", t.name.toRawUTF8(), sum / points); }
+        if (std::abs (light / points) > 0.12) { ++off; std::printf ("%s: lighter or darker by %.2f\n", t.name.toRawUTF8(), light / points); }
+    }
+    std::printf ("%-52s %s\n", "another size: every scene goes on, nothing starts over", again == 0 ? "ok" : "FAILED");
+    std::printf ("%-52s %s\n", "...and nothing is left of the size before", off == 0 ? "ok" : "FAILED");
+    failures += again + off;
 }
 
 /** Another theme chosen: its scene looks as if it had been there from the start.  (The Free page's background kept the
@@ -1959,6 +2123,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--3d") { art3d(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--orders") { fewOrders(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--scenes") { sceneFaults(); return failures == 0 ? 0 : 1; }
+    if (argc > 1 && juce::String (argv[1]) == "--sizes") { anotherSize(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--change") { anotherTheme(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--art") { artAndEditor(); return failures == 0 ? 0 : 1; }
     if (argc > 1) return analyseFiles (argc, argv);
@@ -2560,6 +2725,7 @@ int main (int argc, char** argv)
     framePacing();
     picturesBehindTheWindow();
     art3d();
+    anotherSize();
     anotherTheme();
     fewOrders();
     sceneFaults();

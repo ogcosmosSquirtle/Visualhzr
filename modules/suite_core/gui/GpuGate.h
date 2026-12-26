@@ -1,7 +1,7 @@
 // The portal of Rust's world for the graphics card: a tear in the evening sky that opens as far as the sound is loud, in
 // the shape that the sound has on an X-Y screen (upright for mono, broad for a wide mix, lying down when the channels
-// work against each other), and through it a world that has not rusted.  Two old machines hold it open, one for each
-// channel; in silence they let go of it.  In a wide window what it was a moment ago stands beside it, smaller and smaller.
+// work against each other), and through it a world that has not rusted.  Two old excavators hold it open, one for each
+// channel: they pull it apart with all their weight, and in silence they let go of it.
 // Between marsAir and marsWorld (GpuMars.h); scene::marsFrame gives the numbers, the figure itself comes as uTexture2.
 #pragma once
 #include "GpuWorld.h"
@@ -11,12 +11,11 @@ namespace suite::gpu::shaders
 
 static const char* const marsGate = R"CODE(
 #define uGate uData[40]             /* its middle, how far it may reach each way (all / height, y down), how far open it is (0: shut .. 1) */
-#define uGateMore uData[41]         /* its light, how many stand beside it on each side, from the first of those to the next (/ height), how firmly it is held (0: asleep .. 1) */
-#define uFigure(i) uData[42 + (i)]  /* 42..45 its shape, and what that was a moment ago, three times: the long axis (right, up), half its length, half its width (1: as far as it may reach) */
-#define uKeeper(i) uData[46 + (i)]  /* 46..51 for each of the two: near elbow and hand; far elbow and hand (in its own units, from its waist, towards the portal); its head's tilt, how loud its channel is (0..1), its eyes' light, - */
-#define uSizes uData[13]            /* how large its figure is drawn, now and those three times before */
+#define uGateMore uData[41]         /* its light, how large its figure is drawn, -, how firmly it is held (0: asleep .. 1) */
+#define uFigure uData[42]           /* its shape: the long axis (right, up), half its length, half its width (1: as far as it may reach) */
+#define uKeeper(i) uData[46 + (i)]  /* 46..51 for each of the two: near elbow and hand; far elbow and hand (in its own units, from its waist, towards the portal); its head's tilt, how loud its channel is (0..1), its eyes' light, how far it leans back */
 CONSTANT float REACH = 0.55;        /* half the portal's height in the keepers' units */
-CONSTANT float ASIDE = 0.74;        /* how far from its middle they stand */
+CONSTANT float ASIDE = 0.80;        /* how far from its middle they stand */
 
 vec3 gateLight ()           { return mix (uAlt, vec3 (0.42, 0.80, 1.0), 0.55); }
 // the haze with the portal's light in it: what is far away above the horizon and below it turns into the same
@@ -59,16 +58,14 @@ vec3 beyond (vec2 q)
     return c * (0.36 + 0.42 * uSound.x);
 }
 
-// one tear, over what is behind it.  `old`: which of the four shapes; `there`: how much of it is not lost in the haze
-vec3 oneGate (vec2 p, vec3 c, vec2 middle_, float R, int old, float there)
+// the tear, over what is behind it
+vec3 gate (vec2 q, vec3 c)
 {
-    vec2 q = (p - middle_) / R * vec2 (1.0, -1.0);
-    if (abs (q.x) > 1.9 || abs (q.y) > 1.7) return c;
-    vec4 f = uFigure (old);
+    vec4 f = uFigure;
     if (f.z < 0.012) return c;
     // its edge is never still
     float loose = min (f.w * 1.6, 0.30), wob = (TILE (1, q * 0.19 + vec2 (uTime.x * 0.017, -uTime.x * 0.026), 0.0).b - 0.5) * 0.42 + (TILE (1, q * 0.61 - vec2 (uTime.x * 0.045, uTime.x * 0.031), 0.0).b - 0.5) * 0.20;
-    float d = tear (q, f) + wob * loose * (0.65 + 0.7 * uSound.w), px = 1.0 / (R * uRes.y), light = uGateMore.x * there, out_ = max (d, 0.0);
+    float d = tear (q, f) + wob * loose * (0.65 + 0.7 * uSound.w), px = 1.0 / (uGate.z * uRes.y), light = uGateMore.x, out_ = max (d, 0.0);
     vec3 glow = gateLight ();
     c += glow * light * (0.20 * exp (-out_ * 13.0) + 0.085 * exp (-out_ * 3.2)) * smoothstep (1.05, 0.15, out_);
     if (d < px)
@@ -77,102 +74,109 @@ vec3 oneGate (vec2 p, vec3 c, vec2 middle_, float R, int old, float there)
         vec3 w = beyond (q * 0.94);
         float wall = smoothstep (-0.13, 0.0, d), streak = TILE (1, vec2 (atan2_ (q.y, q.x) * 0.9, d * 2.2 - uTime.x * 0.10), 0.0).b;
         w = mix (w, glow * (0.10 + 1.1 * streak * streak) * (0.4 + 0.8 * light), wall * wall * 0.80);
-        vec4 now = LOOK (2, q * 0.4 / max (old == 0 ? uSizes.x : (old == 1 ? uSizes.y : (old == 2 ? uSizes.z : uSizes.w)), 0.03) + 0.5, 0.0);
-        float trace = old == 0 ? now.r : (old == 1 ? now.g : (old == 2 ? now.b : now.a));
+        float trace = LOOK (2, q * 0.4 / max (uGateMore.y, 0.03) + 0.5, 0.0).r;
         w = w * (1.0 - 0.35 * trace) + mix (glow, all3 (1.0), 0.45) * trace * trace * (0.95 + 0.35 * light);
-        c = mix (c, w, smoothstep (px, -px, d) * mix (1.0, there, 0.6));
+        c = mix (c, w, smoothstep (px, -px, d));
     }
     float thick = 0.010 + 0.010 * uSound.w + 0.7 * px;
-    return c + mix (glow, all3 (1.0), 0.55) * exp (-d * d / (thick * thick)) * (0.5 + 1.0 * light) * there;
+    return c + mix (glow, all3 (1.0), 0.55) * exp (-d * d / (thick * thick)) * (0.5 + 1.0 * light);
 }
 
-// a part of a keeper: its picture (0..1300 x 0..1150), 400 points for a unit; l: from its joint
-vec4 partOf (vec2 l, vec2 corner, vec2 joint, vec2 size)
+// a part of a keeper over what is there: `l`: from the joint it turns on, `way`: where its right is; its colour and, beside it,
+// which way it faces, how much sun gets there and what glows lie at `colour` and `look` on the sheet (1904 x 1600, 560 points for a unit)
+vec2 along (vec2 l, vec2 from, vec2 way)     { l -= from; return vec2 (dot (l, way), l.y * way.x - l.x * way.y); }
+vec3 part (vec3 c, vec2 l, vec2 joint, vec2 size, vec2 colour, vec2 look, vec2 way, float mirror, vec2 to, float glows)
 {
-    vec2 a = vec2 (l.x - joint.x, joint.y - l.y) * 400.0;
-    if (a.x < 1.0 || a.y < 1.0 || a.x > size.x - 1.0 || a.y > size.y - 1.0) return vec4 (0.0, 0.0, 0.0, 0.0);
-    return LOOK (0, (corner + a) / vec2 (1300.0, 1150.0), max (0.0, log2 (400.0 * REACH / (uGate.z * uRes.y)) - 0.30));
-}
-vec3 overLit (vec3 c, vec4 paint, vec4 look, vec2 way, float mirror, vec2 l, float eyes)
-{
+    vec2 a = vec2 (l.x - joint.x, joint.y - l.y) * 560.0;
+    float lod = max (0.0, log2 (560.0 * REACH / (uGate.z * uRes.y)) - 0.30), edge = 0.5 + exp2 (lod);         // (as coarse as it is seen, the next part would bleed in)
+    if (a.x < edge || a.y < edge || a.x > size.x - edge || a.y > size.y - edge) return c;
+    vec4 paint = LOOK (0, (colour + a) / vec2 (1904.0, 1600.0), lod);
     if (paint.a < 0.01) return c;
-    vec3 m = pow (paint.rgb / paint.a, all3 (2.2)), g = look.rgb / max (look.a, 0.01);
+    vec4 g = LOOK (0, (look + a) / vec2 (1904.0, 1600.0), lod);
+    g.rgb /= max (g.a, 0.01);
+    vec3 m = pow (paint.rgb / paint.a, all3 (2.2));
     vec2 t = g.xy * 2.0 - 1.0;
     t = vec2 (t.x * way.x - t.y * way.y, t.x * way.y + t.y * way.x);
-    vec3 n = vec3 (t.x * mirror, t.y, -sqrt (max (1.0 - dot (t, t), 0.0)));
-    float day = 1.0 - uGone.z;
-    vec3 light = vec3 (1.00, 0.80, 0.60) * 1.45 * max (dot (n, vec3 (-0.798, 0.339, -0.499)), 0.0) * day * (0.8 + 0.3 * uSky.w)
-               + vec3 (0.42, 0.66, 1.0) * 0.55 * max (dot (n, RIM), 0.0) * day + mix (vec3 (0.34, 0.15, 0.08), vec3 (0.50, 0.42, 0.40), 0.5 + 0.5 * n.y) * 0.62 * day + vec3 (0.050, 0.066, 0.115) * uGone.z;
+    vec3 n = vec3 (t.x * mirror, t.y, -sqrt (max (1.0 - dot (t, t), 0.0))), sun = vec3 (-0.798, 0.339, -0.499), rim = RIM;
+    float day = 1.0 - uGone.z, sees = min (g.z * 2.222, 1.0) * (1.0 - smoothstep (0.55, 0.80, g.z)), hot = smoothstep (0.55, 0.90, g.z);
+    vec3 light = vec3 (1.00, 0.80, 0.60) * 2.10 * max (dot (n, sun), 0.0) * sees * day * (0.8 + 0.3 * uSky.w)
+               + vec3 (0.42, 0.66, 1.0) * 0.50 * max (dot (n, rim), 0.0) * day + mix (vec3 (0.30, 0.13, 0.07), vec3 (0.46, 0.41, 0.42), 0.5 + 0.5 * n.y) * 0.62 * day + vec3 (0.050, 0.066, 0.115) * uGone.z;
     // the portal's light on them
-    vec2 to = vec2 ((ASIDE - l.x) * mirror, 0.60 - l.y);
-    light += gateLight () * uGateMore.x * 3.4 * max (dot (n, normalize (vec3 (to, -0.22))), 0.0) / (0.55 + 2.4 * dot (to, to));
-    vec3 own = m * light + vec3 (0.30, 0.95, 1.20) * smoothstep (0.30, 0.75, g.b) * eyes;
+    vec3 from = normalize (vec3 (to * vec2 (mirror, 1.0), -0.24));
+    float near_ = uGateMore.x / (0.42 + 2.3 * dot (to, to));
+    light += gateLight () * near_ * 3.6 * max (dot (n, from), 0.0);
+    // worn iron shines where it turns to either
+    float s1 = pow (max (dot (n, normalize (sun - vec3 (0.0, 0.0, 1.0))), 0.0), 22.0) * sees * day, s2 = pow (max (dot (n, normalize (from - vec3 (0.0, 0.0, 1.0))), 0.0), 22.0) * near_;
+    vec3 own = m * light + (vec3 (1.0, 0.86, 0.68) * 0.34 * s1 + gateLight () * 0.42 * s2) * (0.25 + 1.5 * m) + vec3 (0.30, 0.95, 1.20) * hot * glows;
     return mix (c, own, paint.a);
 }
-vec2 along (vec2 l, vec2 from, vec2 way)     { l -= from; return vec2 (dot (l, way), l.y * way.x - l.x * way.y); }
 
-vec3 keeperOver (vec2 p, vec3 c, int who)
+// the one of the two that stands on this side of the portal
+vec3 keeperOver (vec2 p, vec3 c)
 {
-    float U = uGate.z / REACH, mirror = who == 0 ? 1.0 : -1.0;
+    int who = p.x < uGate.x ? 0 : 1;
+    float U = uGate.z / REACH, mirror = who == 0 ? 1.0 : -1.0, k_ = float (who);
     vec2 l = vec2 ((p.x - uGate.x) * mirror / U + ASIDE, (uLens.y - p.y) / U);
-    if (l.x < -0.75 || l.x > 1.15 || l.y > 1.30 || l.y < -0.12) return c;
+    if (l.x < -0.75 || l.y > 1.36 || l.y < -0.05) return c;
     vec3 before = c;
     vec4 near_ = uKeeper (who * 3), far = uKeeper (who * 3 + 1), more = uKeeper (who * 3 + 2);
-    // the far arm, the body, the head, the near arm.  (Where each picture lies: MarsPictures.h, keeper)
-    vec2 S = vec2 (0.224, 0.575), way = normalize (far.xy - S), a = along (l, S, way);
-    vec2 armC = who == 0 ? vec2 (420.0, 710.0) : vec2 (420.0, 810.0), armN = armC + vec2 (300.0, 0.0), handC = who == 0 ? vec2 (0.0, 910.0) : vec2 (680.0, 910.0), handN = who == 0 ? vec2 (340.0, 910.0) : vec2 (0.0, 1030.0);
-    c = overLit (c, partOf (a, armC, vec2 (-0.12, 0.125), vec2 (300.0, 100.0)), partOf (a, armN, vec2 (-0.12, 0.125), vec2 (300.0, 100.0)), way, mirror, l, 0.0);
-    way = normalize (far.zw - far.xy); a = along (l, far.xy, way);
-    c = overLit (c, partOf (a, handC, vec2 (-0.10, 0.150), vec2 (340.0, 120.0)), partOf (a, handN, vec2 (-0.10, 0.150), vec2 (340.0, 120.0)), way, mirror, l, 0.0);
-    vec2 bodyC = who == 0 ? vec2 (0.0, 0.0) : vec2 (840.0, 0.0), bodyN = who == 0 ? vec2 (420.0, 0.0) : vec2 (0.0, 440.0);
-    c = overLit (c, partOf (l, bodyC, vec2 (-0.525, 1.0), vec2 (420.0, 440.0)), partOf (l, bodyN, vec2 (-0.525, 1.0), vec2 (420.0, 440.0)), vec2 (1.0, 0.0), mirror, l, 0.0);
-    // the lamps on its chest: how loud its channel is, seven steps of three decibels
-    vec2 k = vec2 (l.x - 0.155, l.y - 0.422) / vec2 (0.0165, 0.0262);
-    float step_ = floor (k.y + 0.5);
-    if (step_ > -0.5 && step_ < 6.5 && abs (k.x) < 1.2)
+    // the far arm, the body, the head, the near arm and the cap over its shoulder.  (Where each picture lies: MarsPictures.h, keeper)
+    vec2 lean = vec2 (cos (more.w), sin (more.w)), hip = vec2 (0.0, 0.06), to = vec2 (ASIDE - l.x, 0.60 - l.y), row = vec2 (0.0, 616.0 * k_), arms = vec2 (800.0 * k_, 1232.0), hands = vec2 (880.0 * k_, 1400.0);
+    vec2 up = vec2 (-lean.y, lean.x), farS = hip + lean * 0.241 + up * 0.565, nearS = hip - lean * 0.241 + up * 0.565, b = along (l, hip, lean) + hip;
+    float grip = uGateMore.x * uGateMore.w;
+    LOOP for (int i = 0; i < 7; ++i)
     {
-        float on = step (step_ + 0.5, more.y * 7.0), r = length (vec2 (k.x, (k.y - step_) * 2.6));
-        vec3 colour = step_ > 5.5 ? uHighLamp : (step_ > 3.5 ? vec3 (1.0, 0.62, 0.12) : gateLight ());
-        c = mix (c, colour * (0.05 + 2.4 * on), smoothstep (1.05, 0.75, r));
+        // where its joint is, where its right is, how much shorter it is seen (an arm that also comes towards us), and its pictures
+        vec2 S = farS, way = far.xy - farS, joint = vec2 (-0.13, 0.15), size = vec2 (400.0, 168.0), colour = arms, look = arms + vec2 (400.0, 0.0);
+        float glows = grip, whole = 0.46;
+        if (i == 4) { S = nearS; way = near_.xy - nearS; }
+        else if (i == 1 || i == 5) { S = i == 1 ? far.xy : near_.xy; way = (i == 1 ? far.zw : near_.zw) - S; whole = 0.56; joint = vec2 (-0.12, 0.17); size = vec2 (440.0, 200.0); colour = hands; look = hands + vec2 (440.0, 0.0); }
+        else if (i > 0) way = lean;
+        if (i == 2) { S = all2 (0.0); joint = vec2 (-0.60, 1.10); size = vec2 (672.0, 616.0); colour = row; look = row + vec2 (672.0, 0.0); }
+        if (i == 3) { S = hip + lean * 0.008 + up * 0.785; way = vec2 (cos (more.x), sin (more.x)); joint = vec2 (-0.2143, 0.468); size = vec2 (240.0, 324.0); colour = row + vec2 (1344.0, 0.0); look = row + vec2 (1584.0, 0.0); glows = more.z; }
+        if (i == 6) { S = nearS; joint = vec2 (-0.25, 0.26); size = vec2 (280.0, 280.0); colour = row + vec2 (1344.0, 330.0); look = row + vec2 (1624.0, 330.0); }
+        float long_ = max (length (way), 0.001);
+        way /= long_;
+        vec2 a = i == 2 ? b : along (l, S, way);
+        if (i < 2 || i == 4 || i == 5) a.x *= whole / long_;
+        c = part (c, a, joint, size, colour, look, way, mirror, to, glows);
+        if (i == 2)
+        {
+            // behind the window in its chest there is a fire: fiercer the louder it is
+            vec2 k = vec2 (b.x - 0.194, b.y - 0.525) / vec2 (0.034, 0.118);
+            float flame = TILE (1, vec2 (k.x * 0.11 + k_ * 0.5, k.y * 0.16 - uTime.x * 0.21), 0.0).b, high_ = 0.5 + 0.5 * k.y;
+            if (abs (k.x) < 1.0 && abs (k.y) < 1.0)
+                c += vec3 (1.0, 0.36, 0.07) * (0.10 + 2.0 * more.y + 0.8 * uSound.w * more.y) * uGateMore.w * smoothstep (0.30 + 0.45 * high_, 0.62 + 0.45 * high_, flame + 0.22) * smoothstep (1.0, 0.8, max (abs (k.x), abs (k.y)));
+        }
     }
-    vec2 neck = vec2 (0.02, 0.665), tilt = vec2 (cos (more.x), sin (more.x));
-    a = along (l, neck, tilt);
-    vec2 headC = who == 0 ? vec2 (420.0, 440.0) : vec2 (820.0, 440.0);
-    c = overLit (c, partOf (a, headC, vec2 (-0.25, 0.546), vec2 (200.0, 270.0)), partOf (a, headC + vec2 (200.0, 0.0), vec2 (-0.25, 0.546), vec2 (200.0, 270.0)), tilt, mirror, l, more.z);
-    S = vec2 (-0.224, 0.575); way = normalize (near_.xy - S); a = along (l, S, way);
-    c = overLit (c, partOf (a, armC, vec2 (-0.12, 0.125), vec2 (300.0, 100.0)), partOf (a, armN, vec2 (-0.12, 0.125), vec2 (300.0, 100.0)), way, mirror, l, 0.0);
-    way = normalize (near_.zw - near_.xy); a = along (l, near_.xy, way);
-    c = overLit (c, partOf (a, handC, vec2 (-0.10, 0.150), vec2 (340.0, 120.0)), partOf (a, handN, vec2 (-0.10, 0.150), vec2 (340.0, 120.0)), way, mirror, l, 0.0);
-    // far away as it is
-    c = mix (c, hazeAt (p.x), 0.10 * step (0.0001, dot (abs (c - before), all3 (1.0))));
+    // seven lamps along the plate of its shoulder: how loud its channel is, in steps of three decibels
+    vec2 s_ = along (l, nearS, lean);
+    if (dot (s_, s_) < 0.07) LOOP for (int i = 0; i < 7; ++i)
+    {
+        float a = 0.832 + 0.33 * float (i - 3), px = 1.0 / (U * uRes.y), far_ = length (s_ - 0.225 * vec2 (-0.170 - 0.4768 * cos (a) + 0.6784 * sin (a), 0.344 - 0.5418 * cos (a)));
+        vec3 lamp = i > 5 ? uHighLamp : (i > 3 ? vec3 (1.0, 0.62, 0.12) : gateLight ());
+        c = mix (c, lamp * (0.03 + 2.6 * step (float (i) + 0.5, more.y * 7.0)), smoothstep (0.024 + 0.6 * px, 0.024 - 0.6 * px, far_));
+    }
+    // far away as it is, more of it lost the lower it stands
+    c = mix (c, hazeAt (p.x), (0.05 + 0.20 * exp (-max (l.y, 0.0) * 4.5)) * step (0.0001, dot (abs (c - before), all3 (1.0))));
     // sand has blown up against it
-    float mound = 0.010 + 0.100 * exp (-l.x * l.x * 7.0) + 0.030 * (TILE (1, vec2 (l.x * 0.45 + float (who) * 0.4, 0.3), 0.0).r - 0.5) + 0.035 * smoothstep (-0.1, 0.5, l.x * mirror) * exp (-l.x * l.x * 5.0);
+    float mound = 0.006 + 0.068 * exp (-l.x * l.x * 6.0) + 0.030 * (TILE (1, vec2 (l.x * 0.45 + k_ * 0.4, 0.3), 0.0).r - 0.5) + 0.050 * exp (-(l.x + 0.30 * mirror) * (l.x + 0.30 * mirror) * 22.0);
     float slope = mix (1.04, 0.60, smoothstep (-0.30, 0.42, l.x * mirror)) * (0.80 + 0.45 * TILE (1, l * vec2 (0.9, 3.0), 0.0).b);
     vec3 sand = vec3 (0.40, 0.150, 0.066) * slope * (1.0 - 0.93 * uGone.z) + gateLight () * uGateMore.x * 0.10 * exp (-3.0 * abs (ASIDE - l.x));
-    return mix (c, mix (sand, hazeAt (p.x), 0.30), smoothstep (mound, mound - 0.012, l.y) * smoothstep (0.74, 0.30, abs (l.x)));
+    return mix (c, mix (sand, hazeAt (p.x), 0.30), smoothstep (mound, mound - 0.012, l.y) * smoothstep (0.78, 0.34, abs (l.x)));
 }
 
 // everything above the horizon
 vec3 gateOver (vec2 p)
 {
     vec2 q = (p - uGate.xy) / uGate.z * vec2 (1.0, -1.0), bent = p;
-    if (uGate.w > 0.01 && dot (q, q) < 4.0)
-    {
+    bool close = abs (q.x) < 1.9 && abs (q.y) < 1.7;
+    if (uGate.w > 0.01 && close)
         // what is close to its edge is seen bent around it
-        float d = tear (q, uFigure (0));
-        bent -= q * vec2 (1.0, -1.0) * uGate.z * 0.16 * uGate.w * exp (-max (d, 0.0) * 7.0);
-    }
+        bent -= q * vec2 (1.0, -1.0) * uGate.z * 0.16 * uGate.w * exp (-max (tear (q, uFigure), 0.0) * 7.0);
     vec3 c = skyAt (bent);
-    if (uGateMore.y > 0.5)
-    {
-        // what it was a moment ago
-        float off = (abs (p.x - uGate.x) - uGate.z / REACH * 1.80) / uGateMore.z, k = clamp (floor (off + 0.5), 0.0, uGateMore.y - 1.0), size = uGate.z * (0.80 - 0.13 * k);
-        vec2 at_ = vec2 (uGate.x + (p.x < uGate.x ? -1.0 : 1.0) * (uGate.z / REACH * 1.80 + k * uGateMore.z), uLens.y - size * 1.10);
-        c = oneGate (p, c, at_, size, int (k) + 1, 0.80 - 0.16 * k);
-    }
-    c = oneGate (p, c, uGate.xy, uGate.z, 0, 1.0);
-    c = keeperOver (p, c, 0);
-    c = keeperOver (p, c, 1);
+    if (close) c = gate (q, c);
+    c = keeperOver (p, c);
     float low = 1.0 - clamp ((uLens.y - p.y) / (uGate.z * 0.42), 0.0, 1.0), mist = pow (low, 2.4) * (0.62 + 0.6 * (TILE (1, vec2 (p.x / uSky.z * 0.55 + uTime.x * 0.004, low * 0.2), 0.0).b - 0.5));
     // (whatever stands there, dunes and mountains, has gone into it where the plain begins: no line between them)
     return mix (c, hazeLit (p.x), clamp (max (mist, smoothstep (0.72, 0.985, low)), 0.0, 1.0));

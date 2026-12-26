@@ -1,5 +1,3 @@
-#include "LogoShapes.h"
-
 namespace suite
 {
 
@@ -1123,65 +1121,8 @@ juce::Colour brandColour (const Theme& t)
     return juce::Colour (0xff2ee6ff);
 }
 
-namespace
-{
-    struct Logo
-    {
-        juce::Path visual, letters, wave, markLetters, markWave;
-        Logo()
-        {
-            auto from = [] (const char* text) { auto p = juce::Drawable::parseSVGPath (juce::String (text)); p.setUsingNonZeroWinding (false); return p; };
-            visual = juce::Drawable::parseSVGPath (juce::String (logo::visual));
-            letters = from (logo::letters);           wave = from (logo::wave);
-            markLetters = from (logo::markLetters);   markWave = from (logo::markWave);
-        }
-    };
-    const Logo& logoPaths()     { static const Logo l; return l; }
-}
-
-float titleWidth (float height)     { return logo::titleWidth * height * 0.01f; }
-
-void title (juce::Graphics& g, juce::Point<float> foot, float height, const Theme& t, float glitch, float wave)
-{
-    const auto& l = logoPaths();
-    const auto place = juce::AffineTransform::scale (height * 0.01f).translated (foot);
-    if (glitch > 0.01f)
-        for (auto [colour, dx, dy] : { std::tuple (0xff00e5ffu, -1.2f, 0.0f), std::tuple (0xffff2a4du, 1.2f, 0.4f) })
-        {
-            g.setColour (juce::Colour (colour).withAlpha (0.45f * glitch));
-            for (auto* p : { &l.visual, &l.letters, &l.wave }) g.fillPath (*p, place.translated (dx, dy));
-        }
-    g.setColour (t[Role::label]);
-    g.fillPath (l.visual, place);
-    g.fillPath (l.letters, place);
-    const auto colour = brandColour (t);
-    if (wave < 1.0f)
-    {
-        g.setColour (colour.withAlpha (0.22f));
-        g.fillPath (l.wave, place);
-        const auto all = l.wave.getBoundsTransformed (place);
-        const juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (all.withWidth (all.getWidth() * wave).getSmallestIntegerContainer());
-        g.setColour (colour);
-        g.fillPath (l.wave, place);
-        return;
-    }
-    g.setColour (colour);
-    g.fillPath (l.wave, place);
-}
-
-void mark (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t)
-{
-    const auto& l = logoPaths();
-    const float k = juce::jmin (area.getWidth() / logo::markWidth, area.getHeight() / logo::markHeight);
-    const auto place = juce::AffineTransform::translation (-logo::markLeft - logo::markWidth * 0.5f, -logo::markTop - logo::markHeight * 0.5f).scaled (k).translated (area.getCentre());
-    g.setColour (t[Role::label]);
-    g.fillPath (l.markLetters, place);
-    g.setColour (brandColour (t));
-    g.fillPath (l.markWave, place);
-}
-
-void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, double seconds, const juce::String& byline, const juce::String& footnote)
+void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, double seconds,
+             const juce::String& name1, const juce::String& name2, const juce::String& byline, const juce::String& footnote)
 {
     // background: the theme's body, darkened towards the edges
     const auto base = t[Role::chassis];
@@ -1192,19 +1133,42 @@ void splash (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, dou
     g.setGradientFill (vignette);
     g.fillRect (area);
 
-    // the name; the wave runs through its last three letters while the rest gets ready, and starts anew
-    const float height = juce::jlimit (22.0f, 78.0f, juce::jmin (area.getWidth() * 0.70f / titleWidth (1.0f), area.getHeight() * 0.22f));
+    // wordmark
+    const float size = juce::jlimit (26.0f, 84.0f, juce::jmin (area.getWidth() * 0.095f, area.getHeight() * 0.2f));
+    const auto font = titleFont (size);
+    const float w1 = textWidth (font, name1), w2 = textWidth (font, name2);
+    const float total = w1 + w2;
     const auto c = area.getCentre();
-    const juce::Point<float> foot (c.x - titleWidth (height) * 0.5f, c.y + height * 0.30f);
-    const float turn = juce::jmin (1.0f, (float) std::fmod (seconds, 1.5) / 0.95f);
-    title (g, foot, height, t, t.grit * 0.6f, turn * turn * (3.0f - 2.0f * turn));
+    const auto line = juce::Rectangle<float> (total + 4.0f, size * 1.3f).withCentre (c.translated (0.0f, -size * 0.25f));
+    glitchText (g, name1, line, t[Role::label], font, juce::Justification::centredLeft, t.grit * 0.6f);
+    glitchText (g, name2, line.withTrimmedLeft (w1), brandColour (t), font, juce::Justification::centredLeft, t.grit * 0.6f);
 
     // "by hyzer", smaller, centred under the name
-    const auto small = titleFont (juce::jmax (11.0f, height * 0.40f)).withExtraKerningFactor (0.12f);
+    const auto small = titleFont (juce::jmax (11.0f, size * 0.34f)).withExtraKerningFactor (0.12f);
     g.setFont (small);
     g.setColour (t[Role::labelDim]);
-    g.drawText (byline, juce::Rectangle<float> (area.getWidth(), small.getHeight() * 1.6f).withCentre ({ c.x, foot.y + height * 0.24f + small.getHeight() }),
+    g.drawText (byline, juce::Rectangle<float> (area.getWidth(), small.getHeight() * 1.6f).withCentre ({ c.x, line.getBottom() + small.getHeight() * 1.1f }),
                 juce::Justification::centred, false);
+
+    // a beam drawing itself under it: "getting ready"
+    const auto beamArea = juce::Rectangle<float> (total, size * 0.5f).withCentre ({ c.x, line.getBottom() + small.getHeight() * 3.2f });
+    const float progress = (float) std::fmod (seconds * 0.9, 1.0);
+    juce::Path wave;
+    const int steps = 64;
+    for (int i = 0; i <= steps; ++i)
+    {
+        const float u = (float) i / (float) steps;
+        if (u > progress) break;
+        const float env = std::sin (u * juce::MathConstants<float>::pi);
+        const float y = beamArea.getCentreY() - std::sin (u * 22.0f - animClock (seconds) * 6.0f) * beamArea.getHeight() * 0.45f * env;
+        const float x = beamArea.getX() + u * beamArea.getWidth();
+        if (i == 0) wave.startNewSubPath (x, y); else wave.lineTo (x, y);
+    }
+    if (! wave.isEmpty())
+    {
+        auto th = t; th.beamWidth = 1.4f;
+        beam (g, wave, t[Role::beam], th);
+    }
 
     if (footnote.isNotEmpty())
     {
