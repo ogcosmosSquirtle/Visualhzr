@@ -1343,6 +1343,27 @@ static void sceneFaults()
             float gap = 0.0f;
             for (const auto size : { juce::Point<int> (620, 420), { 960, 600 }, { 1900, 1000 }, { 300, 900 }, { 300, 560 }, { 972, 120 } }) gap = juce::jmax (gap, scene::roverGap ({ (float) size.x, (float) size.y }));
             check ("...no wheel hangs over the stone it climbs (points)", gap, 0.0, 0.5);
+            // ...and in the picture: right under the near front wheel, when it stands highest, is the stone, in the light, not its shadow
+            {
+                scene::State w;
+                juce::Image whole (juce::Image::RGB, W, H, true, juce::SoftwareImageType());
+                float top_ = 0.0f, lit = 0.0f, beside_ = 1.0f;
+                for (int i = 0; i < 60 * 14; ++i)
+                {
+                    in.seconds = 5.0 + i / 60.0; in.beat = 0.0f; in.level = 0.5f; in.low = 0.4f; in.mid = 0.5f;
+                    { scene::Canvas c (whole); w.target = &whole; w.targetXf = {}; w.softwareImages = true; scene::paint (c.g, { (float) W, (float) H }, rust, in, w, scene::rover, false); w.target = nullptr; }
+                    const float up = w.mars.feet[0][0];
+                    if (i < 120 || up <= top_) continue;
+                    top_ = up;
+                    const float metre = (float) H * 0.166f;                                    // (as the scene lays it out at this size)
+                    const auto rim = mars::seen (0.80f, up, -0.68f);
+                    const int x = (int) ((float) W * 0.56f + rim.x * metre), y = (int) ((float) H * 0.93f - rim.y * metre);
+                    auto bright = [&] (int x0) { float sum = 0.0f; for (int j = 4; j < 9; ++j) for (int k = -3; k <= 3; ++k) sum += whole.getPixelAt (x0 + k, y + j).getPerceivedBrightness(); return sum / 35.0f; };
+                    lit = bright (x); beside_ = bright (x + 26);
+                }
+                std::printf ("under the wheel on its stone (%.3f m): brightness %.2f, in the shadow beside it %.2f\n", top_, lit, beside_);
+                expectThat ("...the stone is seen under the wheel", top_ > 0.08f && lit > beside_ * 1.3f);
+            }
         }
         // two bands nearly as loud: it goes to the louder one after a moment, but not for a flicker
         {
