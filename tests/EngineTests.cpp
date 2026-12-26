@@ -698,8 +698,8 @@ static void lightGpuWorlds()
         for (int k = 0; k < 2; ++k)
         {
             for (size_t b = 0; b < now.bands.size(); ++b) now.bands[b] = (b < 12) == (k == 0) ? 0.9f : 0.0f;
-            // (blocks that show the last moments: the new sound first has to become one of them)
-            for (int i = 0; i < 20 && kind == scene::skyline; ++i)
+            // (blocks that show the last moments, mesas that rise and sink: the new sound first has to get there)
+            for (int i = 0; i < (kind == scene::skyline ? 20 : (kind == scene::rover ? 60 : 0)); ++i)
             {
                 now.seconds += 1.0 / 60.0;
                 juce::Graphics g (small);
