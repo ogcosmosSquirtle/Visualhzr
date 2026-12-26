@@ -291,7 +291,8 @@ void SceneRenderer::Impl::run()
     };
     for (int pass = 0; pass < firstWorld; ++pass)
         if (threadShouldExit() || ! prepare (pass, pass + 1, firstWorld + 1)) return;
-    bool haveSigns = false, haveUneven = false;
+    World platesOf = World::numWorlds;                                  // whose pictures lie on the card: Night Drive's signs, Rust's mesas
+    bool haveUneven = false;
     std::array<float, 40> stillFor {};                                  // (Night Drive: what the picture of all that never moves in the car was made for)
     World world = World::numWorlds;
 
@@ -400,16 +401,15 @@ void SceneRenderer::Impl::run()
             if (! prepare (firstWorld + (int) f.world, firstWorld + 1, firstWorld + 1)) return;
             if (f.world == World::road && ! prepare (standing, firstWorld + 1, firstWorld + 1)) return;
             bool ok = true;
-            if (f.world == World::road)
+            if ((f.world == World::road || f.world == World::mars) && platesOf != f.world)
             {
-                if (! haveSigns)
-                {
-                    const juce::Image::BitmapData px (signs, juce::Image::BitmapData::readOnly);
-                    ok = haveSigns = device->load (plates, px.data, px.lineStride, px.width, px.height);
-                }
+                const auto from = f.world == World::road ? signs : scene::mesaPictures();
+                const juce::Image::BitmapData px (from, juce::Image::BitmapData::readOnly);
+                ok = device->load (plates, px.data, px.lineStride, px.width, px.height);
+                platesOf = f.world;
             }
-            else if (! haveUneven)
-                ok = haveUneven = device->feed (uneven, unevenness (256).front().data(), 256, 256, true);
+            if (f.world != World::road && ! haveUneven)
+                ok = (haveUneven = device->feed (uneven, unevenness (256).front().data(), 256, 256, true)) && ok;
             if (! ok) { fail ("the graphics driver reported an error"); return; }
             world = f.world;
             detail.restart(); ms = 0.0f; reportIn = 0; slow = 0; drawn = 0;
@@ -452,6 +452,7 @@ void SceneRenderer::Impl::run()
         }
         device->begin();
         if (world == World::road)   device->draw (firstWorld + (int) world, picture, { plates, still }, u);
+        else if (world == World::mars) device->draw (firstWorld + (int) world, picture, { plates, uneven }, u);
         else if (f.relief.empty()) device->draw (firstWorld + (int) world, picture, { uneven, uneven }, u);
         else
         {

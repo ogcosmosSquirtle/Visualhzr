@@ -5448,8 +5448,8 @@ namespace
         m.light = smooth (m.light, level, dt, 260.0f);
         m.speed = smooth (m.speed, in.silent ? 0.0f : 0.45f + 1.7f * in.mid + 0.6f * level, dt, in.silent ? 900.0f : 500.0f);
         const double on = (double) (m.speed * dt);
-        m.goneX = std::fmod (m.goneX + on * std::cos ((double) mars::heading), 51200.0 * 0.0512 * 20.0);
-        m.goneZ = std::fmod (m.goneZ - on * std::sin ((double) mars::heading), 51200.0 * 0.0512 * 20.0);
+        m.goneX = std::fmod (m.goneX + on * std::cos ((double) mars::heading), 40960.0);
+        m.goneZ = std::fmod (m.goneZ - on * std::sin ((double) mars::heading), 40960.0);
         m.way = std::fmod (m.way + on, 4096.0);
         for (size_t b = 0; b < 24; ++b)
         {
@@ -5575,6 +5575,27 @@ namespace
         }
     }
 
+    /** The stones that lie about, the furthest first (metres from the rover): always the same ones, that come round again far off
+        to the side; none in its way. */
+    struct MarsStone { float x, z, size; int pic; };
+    std::vector<MarsStone> marsStones (Rectangle<float> r, const MarsLook& L, const State& st)
+    {
+        std::vector<MarsStone> lying;
+        const float wideOf = juce::jmax (14.0f, r.getWidth() / L.metre * 1.5f), deepOf = 26.0f, c = std::cos (mars::heading), s = std::sin (mars::heading);
+        const float nearest = mars::eyeAway * ((L.ground - L.horizon) / juce::jmax (1.0f, r.getBottom() - L.horizon) - 1.0f) - 1.4f;
+        const int many = juce::jlimit (14, 40, (int) (wideOf * 1.25f));
+        for (int i = 0; i < many; ++i)
+        {
+            auto round = [] (double v, float period) { const double q = std::fmod (v, (double) period); return (float) (q < 0.0 ? q + (double) period : q); };
+            const float x = round ((double) (hash (i * 3 + 501) * wideOf) - st.mars.goneX, wideOf) - wideOf * 0.5f, z = nearest + round ((double) (hash (i * 3 + 502) * deepOf) - st.mars.goneZ, deepOf);
+            const float beside = c * z + s * x, along = c * x - s * z;
+            if (std::abs (beside) < 1.25f && along > -9.0f) continue;                  // (in its way)
+            lying.push_back ({ x, z, (0.22f + 0.75f * std::pow (hash (i * 3 + 503), 3.0f)) * (z < -1.0f ? 0.6f : 1.0f), i % mars::stones });
+        }
+        std::sort (lying.begin(), lying.end(), [] (const auto& a, const auto& b) { return a.z > b.z; });
+        return lying;
+    }
+
     /** The time of day on Mars where its day begins (as here in Greenwich), from this computer's clock. */
     juce::String marsTime()
     {
@@ -5691,32 +5712,17 @@ namespace
             }
 
             // stones that go by: always the same ones, coming round again far off to the side; none in the rover's way
-            struct Lying { float z; Point<float> at; int pic; float scale; };
-            std::vector<Lying> lying;
-            {
-                const float wideOf = juce::jmax (14.0f, r.getWidth() / L.metre * 1.5f), deepOf = 26.0f, c = std::cos (mars::heading), s = std::sin (mars::heading);
-                const float nearest = mars::eyeAway * ((L.ground - L.horizon) / juce::jmax (1.0f, r.getBottom() - L.horizon) - 1.0f) - 1.4f;
-                const int many = juce::jlimit (14, 40, (int) (wideOf * 1.25f));
-                for (int i = 0; i < many; ++i)
-                {
-                    auto round = [] (double v, float period) { const double q = std::fmod (v, (double) period); return (float) (q < 0.0 ? q + (double) period : q); };
-                    const float x = round ((double) (hash (i * 3 + 501) * wideOf) - m.goneX, wideOf) - wideOf * 0.5f, z = nearest + round ((double) (hash (i * 3 + 502) * deepOf) - m.goneZ, deepOf);
-                    const float beside = c * z + s * x, along = c * x - s * z;
-                    if (std::abs (beside) < 1.25f && along > -9.0f) continue;                  // (in its way)
-                    const float size = (0.22f + 0.75f * std::pow (hash (i * 3 + 503), 3.0f)) * (z < -1.0f ? 0.6f : 1.0f), near_ = mars::eyeAway / (mars::eyeAway + z);
-                    lying.push_back ({ z, L.onGround (x, z), i % mars::stones, size / 0.42f * near_ });
-                }
-                std::sort (lying.begin(), lying.end(), [] (const auto& a, const auto& b) { return a.z > b.z; });
-            }
+            const auto lying = marsStones (r, L, st);
             auto stones = [&] (bool front)
             {
                 for (const auto& q : lying)
                 {
                     if ((q.z < -0.9f) != front) continue;
-                    const int size = juce::jlimit (0, 6, juce::roundToInt (std::log (juce::jmax (0.05f, q.scale) / 0.30f) / std::log (1.33f)));
+                    const float seenAs = q.size / 0.42f * mars::eyeAway / (mars::eyeAway + q.z);
+                    const int size = juce::jlimit (0, 6, juce::roundToInt (std::log (juce::jmax (0.05f, seenAs) / 0.30f) / std::log (1.33f)));
                     const auto& pic = m.rocks[(size_t) (q.pic * 7 + size)];
                     const float to = L.metre / mars::stoneMetre * 0.30f * std::pow (1.33f, (float) size) * mars::stoneMetre;
-                    stamp (g, st, pic, q.at + Point<float> (mars::stone.left, -mars::stone.top) * to, scale, lightOn);
+                    stamp (g, st, pic, L.onGround (q.x, q.z) + Point<float> (mars::stone.left, -mars::stone.top) * to, scale, lightOn);
                 }
             };
             stones (false);
@@ -10722,7 +10728,28 @@ namespace
         const auto L = marsLook (r, false);
         f.world = gpu::World::mars;
         commonFrame (f, t, in, (L.roverX - r.getX()) / H, (L.horizon - r.getY()) / H, L.focal() / H, aspect);
-        juce::ignoreUnused (st);
+        f.exposure = 0.78f;
+        const auto& m = st.mars;
+        f.numbers[1][3] = 1000.0f + (float) std::fmod ((double) f.seconds * 9.0, (double) pi * 2.0);          // the pennant
+        for (size_t b = 0; b < 24; ++b) f.numbers[40 + b / 4][b % 4] = m.mesas[b];              // (as the mesas stand: eased)
+        const float U = L.unit / H, day = 1.0f - m.night, beat = in.silent ? 0.0f : in.beat;
+        auto come = [] (double v) { v = std::fmod (v, 80.0); return (float) (v < 0.0 ? v + 80.0 : v); };
+        f.set (3, f.seconds, (float) std::fmod (m.way * 0.16, 64.0));
+        f.set (8, come (m.goneX), come (m.goneZ), m.night, L.eyeHeight());
+        const bool sleeps = m.night > 0.72f;
+        f.set (9, sleeps ? 0.70f : m.turn, sleeps ? -0.42f : -0.35f * m.nod, sleeps ? 1.30f : (m.mood == 0 ? 0.12f : (m.mood == 1 ? -0.40f : 0.62f)), 1.2f * juce::jlimit (0.0f, 1.0f, m.night * 2.2f) * (sleeps ? 0.0f : 1.0f));
+        f.set (10, m.lift, m.nose, m.lean, (float) std::fmod (m.way / 0.275, (double) pi * 2.0));
+        f.set (11, m.feet[0][0], m.feet[0][1], m.feet[0][2], (sleeps ? 0.0f : 1.0f) * (0.3f + 0.7f * beat));
+        f.set (12, m.feet[1][0], m.feet[1][1], m.feet[1][2], 0.0f);
+        // the mesas' pictures: how many of their points for the height of this one (as marsMake sizes them)
+        const float wide = L.step / mars::mesaStep, high = juce::jmax (wide, (L.rise + 6.0f) / 585.0f), across = juce::jmax (wide, juce::jmin (high / 1.5f, wide * 1.5f));
+        f.set (13, (L.left - r.getX()) / H, L.step / H, L.rise / H, H / across);
+        f.set (14, (L.sun.x - r.getX()) / H, (L.sun.y - r.getY()) / H, U, day * m.light);
+        f.set (15, (m.drone.x - r.getX()) / H, (m.drone.y - r.getY()) / H, L.metre * 0.62f / H, m.flying);
+        f.set (16, m.rotor, H / high, juce::jlimit (0.0f, 1.0f, m.speed * 0.30f + 0.55f * in.low * beat) * day, (float) std::fmod (m.way, 1.65));
+        const auto stones = marsStones (r, L, st);
+        for (size_t i = 0; i < 22; ++i)
+            if (i < stones.size()) { const auto& q = stones[stones.size() - 1 - i]; f.set ((int) (17 + i), q.x, q.z, q.size, (float) (q.pic + 1)); }
     }
 } // namespace
 
@@ -10769,6 +10796,8 @@ gpu::Frame worldFrame (int kind, juce::Rectangle<float> area, const Theme& t, co
     }
     return f;
 }
+
+juce::Image mesaPictures()             { return marsShots().getClippedImage ({ mars::mesa.x, mars::mesa.y, mars::mesa.w * mars::mesas, mars::mesa.h }).createCopy(); }
 
 //==============================================================================
 bool stillEmpty (const State& st)       { return st.dive != nullptr && st.dive->shown.image.isNull(); }

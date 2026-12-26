@@ -95,25 +95,12 @@ float grain3 (vec3 p)
 }
 float rough3 (vec3 p)   { return grain3 (p) * 0.5 + grain3 (p * 2.1) * 0.27 + grain3 (p * 4.3) * 0.15 + grain3 (p * 8.9) * 0.08; }
 
-float drone (vec3 p, out float what)
-{
-    vec2 b = vec2 (box (p - vec3 (0.0, 0.30, 0.0), vec3 (0.13, 0.095, 0.13), 0.03), 1.0);
-    b = nearer (b, box (p - vec3 (0.0, 0.245, 0.0), vec3 (0.135, 0.030, 0.135), 0.02), 3.0);
-    b = nearer (b, length (p - vec3 (0.125, 0.30, -0.04)) - 0.045, 5.0);
-    b = nearer (b, rod_ (p, vec3 (0.0, 0.38, 0.0), vec3 (0.0, 0.70, 0.0), 0.016), 2.0);
-    b = nearer (b, box (p - vec3 (0.0, 0.72, 0.0), vec3 (0.10, 0.010, 0.07), 0.006), 7.0);
-    vec3 q = vec3 (abs (p.x), p.y, abs (p.z));
-    b = nearer (b, rod_ (q, vec3 (0.10, 0.22, 0.10), vec3 (0.27, 0.0, 0.27), 0.011), 2.0);
-    what = b.y;
-    return b.x;
-}
-
 float cragged (vec3 p)      { return rough3 (p); }
 
 vec2 world (vec3 p)
 {
     if (uKind.x > 4.5) return vec2 (mesa (p, uKind.y), 9.0);
-    if (uKind.x > 3.5) { float w; float d = drone (toThing (p), w); return vec2 (d, w); }
+    if (uKind.x > 3.5) return drone (toThing (p));
     if (uKind.x > 2.5) return wheel (toThing (p) - vec3 (0.0, 0.0, 0.0), uBody.w, vec2 (100.0, 0.0));
     if (uKind.x > 0.5 && uKind.x < 1.5) return vec2 (stone (p - vec3 (0.0, 0.10 * uKind.z, 0.0), uKind.y, uKind.z), 8.0);
     return rover (toThing (p));

@@ -269,6 +269,9 @@ struct State
     void dropPictures();
 };
 
+/** Rust: the eight pictures of a mesa beside each other, as the graphics card needs them. */
+juce::Image mesaPictures();
+
 /** Whether a scene still waits for its first picture from a thread of its own (the fractal): until then it shows an empty ground. */
 bool stillEmpty (const State&);
 
