@@ -1,4 +1,4 @@
-// Tower Boot's world for the graphics card: a field of glass towers at night, on a dark polished floor.  Their heights
+// OG Towers's world for the graphics card: a field of glass towers at night, on a dark polished floor.  Their heights
 // are the scene's (the middle ones follow the bass, the outer ones the highs); the light inside each is its band now.
 #pragma once
 #include "GpuWorld.h"

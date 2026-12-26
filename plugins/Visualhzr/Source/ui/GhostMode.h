@@ -11,7 +11,8 @@ namespace visualhzr
     A global shortcut (works while another app has the focus, e.g. the browser;
     default Ctrl+Alt+V, changeable in Settings) makes every floating Visualhzr
     window faint and click-through, so whatever is behind it can be used
-    without moving it.  The same shortcut brings them back.
+    without moving it.  The same shortcut brings them back.  How faint: a
+    slider in Settings.
 */
 class GhostMode : public juce::ChangeBroadcaster,
                   private juce::Timer
@@ -31,14 +32,21 @@ public:
     /** Applies the current state to one floating window (alpha + mouse pass-through). */
     void applyTo (juce::Component& window) const;
 
-    static constexpr float ghostAlpha = 0.3f;
+    /** How much of what is behind shows through a window then, in per cent; remembered on this computer. */
+    int getClearness() const               { return clearness; }
+    void setClearness (int percent);
+    static constexpr int least = 10, most = 95, usual = 70;       // (never quite gone: one could not find it again)
+
+    /** While its slider is dragged: the windows show it, without letting the mouse through. */
+    void setTrying (bool);
 
 private:
     void timerCallback() override;
 
     juce::SharedResourcePointer<suite::ThemeManager> manager;   // suite-wide settings file
     juce::KeyPress key;
-    bool active = false, wasDown = false;
+    int clearness = usual;
+    bool active = false, trying = false, wasDown = false;
 };
 
 /** Keeps one floating window in step with the see-through mode (member of the window). */

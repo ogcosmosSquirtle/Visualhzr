@@ -25,7 +25,7 @@ namespace suite::gpu
 //==============================================================================
 struct SceneRenderer::Impl final : juce::Thread
 {
-    Impl() : juce::Thread ("Visualhzr graphics card") {}
+    Impl() : juce::Thread ("Visualhzr graphics card", 8 * 1024 * 1024) {}       // (the driver works on it too, and takes the room it likes: Windows gives 1 MB unasked)
     void run() override;
 
     mutable juce::CriticalSection lock;         // guards what the two threads share, never held while drawing
@@ -166,13 +166,23 @@ juce::StringArray cards()
 /** How finely a card draws: as finely as the time for one picture allows, at any size, from the first picture on. */
 struct Detail
 {
-    static constexpr float least = 0.34f, most = 1.6f, mostPoints = 3.2e6f;
-    static constexpr float shown = 0.18f;       // a point shown (glow, film, the way back into memory) against a point of the world
-    float budget = 5.0f;                        // ms a picture: a screen of 70 pictures a second gives 14, and everybody else's windows need the card too
+    static constexpr float least = 0.34f, mostPoints = 8.3e6f;
+    static constexpr float shown = 0.18f;       // where a card does not tell its time: a point shown (glow, film, the way back into memory) against a point of the world
     static constexpr float tooMuch = 13.0f;     // ms a picture, as coarse as it gets: not a card for this
+    float fixedBudget = 0.0f;                   // (tests)
     int pictures = 0;
 
-    void restart()                  { pictures = 0; cost = 0.0f; count = 0; now = 0.0f; calm = 0; width = height = 0; }
+    /** The card's time for a picture (ms).  A screen of 70 pictures a second gives 14.  Of that a small window takes little,
+        for everybody else's windows need the card too; one as large as a screen is what is being looked at. */
+    float budget (float points) const
+    {
+        if (fixedBudget > 0.0f) return fixedBudget;
+        return 5.0f + 4.0f * juce::jlimit (0.0f, 1.0f, (points - 0.6e6f) / 1.6e6f);
+    }
+    /** Finer than the screen: smooth edges.  On a large picture they do not show, and only warm the room. */
+    static float most (float points)    { return 1.6f - 0.6f * juce::jlimit (0.0f, 1.0f, (points - 0.4e6f) / 1.2e6f); }
+
+    void restart()                  { pictures = 0; world = rest = 0.0f; count = 0; now = 0.0f; calm = 0; width = height = 0; }
 
     float forSize (int w, int h)
     {
@@ -180,28 +190,29 @@ struct Detail
         const bool other = w != width || h != height;
         width = w; height = h;
         float wish;
-        if (cost <= 0.0f) wish = std::min (1.0f, std::sqrt (150000.0f / points));                  // unknown yet: a modest one
-        else              wish = std::sqrt (std::max (0.0f, budget / cost - shown * points) / points);
-        wish = juce::jlimit (least, juce::jlimit (least, most, std::sqrt (mostPoints / points)), wish);
+        if (world <= 0.0f) wish = std::min (1.0f, std::sqrt (150000.0f / points));                  // unknown yet: a modest one
+        else               wish = std::sqrt (std::max (0.0f, (budget (points) - rest * points) / world) / points);
+        wish = juce::jlimit (least, juce::jmax (least, juce::jmin (most (points), std::sqrt (mostPoints / points))), wish);
         if (other || now <= 0.0f || wish < now * 0.93f) { now = wish; calm = 0; }                   // at once
-        else if (wish > now * 1.12f) { if (++calm > 20) { now = std::min (wish, now * 1.4f); calm = 0; } }
+        else if (wish > now * 1.12f || (wish > now * 1.02f && wish >= most (points) * 0.999f)) { if (++calm > 20) { now = std::min (wish, now * 1.4f); calm = 0; } }
         else calm = 0;
         return now;
     }
-    void took (float milliseconds, int drawn, int seen)
+    /** What a picture cost: the world, for the points drawn, and the rest, for the points shown (ms). */
+    void took (float worldMs, float restMs, int drawn, int seen)
     {
         if (++pictures <= 2) return;                                    // (compiled and moved to the card with the first ones)
-        recent[(size_t) (count++ % 5)] = milliseconds / ((float) drawn + shown * (float) seen);
-        std::array<float, 5> sorted = recent;                           // the middle one: another program's hiccup is not our cost
+        const auto at = (size_t) (count++ % 5);
+        worlds[at] = worldMs / (float) drawn; rests[at] = restMs / (float) seen;
         const auto n = std::min (count, 5);
-        std::nth_element (sorted.begin(), sorted.begin() + n / 2, sorted.begin() + n);
-        cost = sorted[(size_t) (n / 2)];
+        auto middle = [n] (std::array<float, 5> of) { std::nth_element (of.begin(), of.begin() + n / 2, of.begin() + n); return of[(size_t) (n / 2)]; };
+        world = middle (worlds); rest = middle (rests);                 // (another program's hiccup is not our cost)
     }
 
 private:
-    std::array<float, 5> recent {};
+    std::array<float, 5> worlds {}, rests {};
     int count = 0, calm = 0, width = 0, height = 0;
-    float cost = 0.0f, now = 0.0f;              // ms a point; points drawn a point shown, one way
+    float world = 0.0f, rest = 0.0f, now = 0.0f;                        // ms a point drawn, ms a point shown; points drawn a point shown, one way
 };
 
 /** Clouds, rock and mist: a picture of four kinds of unevenness that repeats without a seam.  Red: soft and wide, green:
@@ -266,7 +277,7 @@ void SceneRenderer::Impl::run()
     if (device == nullptr) { fail (juce::String::fromUTF8 (why.c_str())); return; }
     card = juce::String::fromUTF8 (device->card.c_str());
 
-    enum Picture { plates, picture, glowA, glowB, wideA, wideB, result, relief, uneven };
+    enum Picture { plates, picture, glowA, glowB, wideA, wideB, result, relief, uneven, still };
     const auto opened = juce::Time::getMillisecondCounterHiRes();
     // (the first time, a driver may take seconds over each part: a window closed meanwhile: no more than this part)
     bool ready[numPasses] {};
@@ -281,6 +292,7 @@ void SceneRenderer::Impl::run()
     for (int pass = 0; pass < firstWorld; ++pass)
         if (threadShouldExit() || ! prepare (pass, pass + 1, firstWorld + 1)) return;
     bool haveSigns = false, haveUneven = false;
+    std::array<float, 40> stillFor {};                                  // (Night Drive: what the picture of all that never moves in the car was made for)
     World world = World::numWorlds;
 
     // how many points are drawn for a point shown (one way): more on a fast card (smooth edges), fewer on a slow one.  It
@@ -291,13 +303,78 @@ void SceneRenderer::Impl::run()
     juce::Point<int> noted;
     float ms = 0.0f, prepared = 0.0f;
     const bool adapts = ! device->pretend || budgetForTests > 0.0f;     // (a processor pretending to be a card is only for looking at the picture)
-    if (budgetForTests > 0.0f) detail.budget = budgetForTests;
+    detail.fixedBudget = budgetForTests;
     const bool judged = ! device->pretend || limitForTests > 0.0f;
     const float limit = limitForTests > 0.0f ? limitForTests : Detail::tooMuch;
     int slow = 0;                                                       // pictures over the limit (one within it takes three back)
 
+    // The card draws one picture while the one before is on its way into memory: large ones take as long for that as for the
+    // drawing, and the card stood idle meanwhile
+    struct Sent { juce::Image image; World world = World::numWorlds; float detail = 1.0f; int drawnPoints = 0; double since = 0.0; bool usual = true; };
+    std::deque<Sent> sent;
+    double lastArrival = 0.0;
+    // the oldest one under way: 1 it is here and shown, 0 not yet, -1 the card gave up (and that is said)
+    auto arrive = [&] (bool waitForIt)
+    {
+        auto& s = sent.front();
+        float worldMs = -1.0f, restMs = -1.0f;
+        int here = 0;
+        {
+            const juce::Image::BitmapData px (s.image, juce::Image::BitmapData::writeOnly);
+            here = device->receive (px.data, px.lineStride, waitForIt, worldMs, restMs);
+        }
+        if (here == 0) return 0;
+        if (here < 0) { fail ("the graphics driver reported an error"); return -1; }
+        const auto of = std::move (s);
+        sent.pop_front();
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        const int seen = of.image.getWidth() * of.image.getHeight();
+        if (worldMs < 0.0f)
+        {
+            // (it does not tell: what passed since it was free, shared out as such a picture usually is)
+            const auto took = (float) (now - juce::jmax (of.since, lastArrival));
+            worldMs = took * (float) of.drawnPoints / ((float) of.drawnPoints + Detail::shown * (float) seen);
+            restMs = took - worldMs;
+        }
+        lastArrival = now;
+        if (of.world != world) return 1;                                // (another theme meanwhile)
+        const float took = worldMs + restMs;
+        const bool first = detail.pictures == 0;                        // (the driver finishes its own preparations with it)
+        if (adapts && of.usual) detail.took (worldMs, restMs, of.drawnPoints, seen);
+        ms = ms <= 0.0f || first || detail.pictures < 3 ? took : ms + (took - ms) * 0.1f;
+        {
+            const juce::ScopedLock sl (lock);
+            shown = of.image; shownWorld = world;
+            status = { Status::State::running, card, {}, ms, of.detail, ++drawn, false };
+        }
+        if (judged && of.usual && (of.detail <= Detail::least * 1.03f || ! adapts))
+        {
+            slow = took > limit ? slow + 1 : juce::jmax (0, slow - 3);
+            if (slow > 90)
+            {
+                fail ("this graphics card is too slow for it in a window of this size (" + juce::String (ms, 0) + " ms a picture)");
+                const juce::ScopedLock sl (lock);
+                status.tooSlow = true;
+                return -1;
+            }
+        }
+        if (prepared <= 0.0f) prepared = (float) (now - opened) * 0.001f;
+        if (reportIn-- <= 0)
+        {
+            reportIn = 60;
+            setReport (card + ", first picture after " + juce::String (prepared, 1) + " s, " + juce::String (ms, 1) + " ms per picture of " + juce::String (of.image.getWidth()) + "x" + juce::String (of.image.getHeight()) + ", detail " + juce::String (juce::roundToInt (of.detail * 100.0f)) + "%");
+        }
+        return 1;
+    };
+
     while (! threadShouldExit())
     {
+        while (! sent.empty())
+        {
+            const int here = arrive (false);
+            if (here < 0) return;
+            if (here == 0) break;
+        }
         Frame f;
         bool go = false;
         {
@@ -306,17 +383,21 @@ void SceneRenderer::Impl::run()
             if (go) std::swap (f, next);
         }
         device->idle();
-        if (! go || f.width < 2 || f.height < 2) { wait (250); continue; }
+        if (! go || f.width < 2 || f.height < 2) { wait (sent.empty() ? 250 : 1); continue; }
+        if ((int) sent.size() >= Device::maxUnderWay && arrive (true) < 0) return;
 
         // another theme: only what it needs is prepared, when it is first shown
         if (f.world != world)
         {
+            world = World::numWorlds;                                   // (what is still under way shows the one before: no longer wanted)
+            while (! sent.empty()) if (arrive (true) < 0) return;
             {
                 const juce::ScopedLock sl (lock);
                 status = { Status::State::starting, card, {}, 0.0f, 1.0f, 0, false };
                 shown = {};
             }
             if (! prepare (firstWorld + (int) f.world, firstWorld + 1, firstWorld + 1)) return;
+            if (f.world == World::road && ! prepare (standing, firstWorld + 1, firstWorld + 1)) return;
             bool ok = true;
             if (f.world == World::road)
             {
@@ -342,8 +423,9 @@ void SceneRenderer::Impl::run()
             crashlog::note ("graphics card: " + juce::String (f.width) + " x " + juce::String (f.height) + ", drawn at " + juce::String (w) + " x " + juce::String (h));
         }
         const int gw = juce::jmax (4, f.width / 3), gh = juce::jmax (4, f.height / 3), ww = juce::jmax (4, f.width / 12), wh = juce::jmax (4, f.height / 12);
-        if (! (device->make (picture, w, h, true) && device->make (result, f.width, f.height, false)
-               && device->make (glowA, gw, gh, true) && device->make (glowB, gw, gh, true) && device->make (wideA, ww, wh, true) && device->make (wideB, ww, wh, true)))
+        using P = Device::Points;
+        if (! (device->make (picture, w, h, P::light) && device->make (result, f.width, f.height, P::bytes)
+               && device->make (glowA, gw, gh, P::light) && device->make (glowB, gw, gh, P::light) && device->make (wideA, ww, wh, P::light) && device->make (wideB, ww, wh, P::light)))
         { fail ("the graphics card is out of memory for this window"); return; }
 
         // 1. the world
@@ -351,13 +433,31 @@ void SceneRenderer::Impl::run()
         static_assert (sizeof (u) == sizeof (f.numbers));
         std::memcpy (u, f.numbers.data(), sizeof (u));
         u[0][0] = (float) w; u[0][1] = (float) h;
-        if (world == World::road)   device->draw (firstWorld + (int) world, picture, { plates }, u);
+        bool usual = true;
+        if (world == World::road)
+        {
+            // the dashboard stands still: its shape is looked for once, for this size, and only lit with every picture
+            std::array<float, 40> now {};
+            size_t n = 0;
+            now[n++] = (float) w; now[n++] = (float) h;
+            for (int i : { 46, 47, 48, 49, 57 }) for (int c = 0; c < (i == 47 ? 3 : 4); ++c) now[n++] = u[i][c];       // (all but the wheel's angle)
+            if (now != stillFor)
+            {
+                if (! device->make (still, w, h, P::exact)) { fail ("the graphics card is out of memory for this window"); return; }
+                device->draw (standing, still, {}, u);
+                stillFor = now;
+                usual = false;
+            }
+        }
+        device->begin();
+        if (world == World::road)   device->draw (firstWorld + (int) world, picture, { plates, still }, u);
         else if (f.relief.empty()) device->draw (firstWorld + (int) world, picture, { uneven, uneven }, u);
         else
         {
             if (! device->feed (relief, f.relief.front().data(), f.reliefWidth, f.reliefHeight, false)) { fail ("the graphics driver reported an error"); return; }
             device->draw (firstWorld + (int) world, picture, { relief, uneven }, u);
         }
+        device->worldDone();
 
         // 2. what is bright, blurred: near and far
         auto put = [&u] (int i, float a, float b, float c, float d) { u[i][0] = a; u[i][1] = b; u[i][2] = c; u[i][3] = d; };
@@ -385,42 +485,10 @@ void SceneRenderer::Impl::run()
         // 3. the film
         put (0, (float) f.width, (float) f.height, f.vanish.x, f.vanish.y);
         put (1, f.smear, f.exposure, f.seconds, f.beat);
+        put (2, (float) w, (float) h, k, 0.0f);
         device->draw (film, result, { picture, glowA, wideA }, u);
-
-        auto image = freeImage (f.width, f.height);
-        bool ok = false;
-        {
-            const juce::Image::BitmapData px (image, juce::Image::BitmapData::writeOnly);
-            ok = device->read (result, px.data, px.lineStride);
-        }
-        if (! ok) { fail ("the graphics driver reported an error"); return; }
-
-        const auto took = (float) (juce::Time::getMillisecondCounterHiRes() - t0);
-        const bool first = detail.pictures == 0;                        // (the driver finishes its own preparations with it)
-        if (adapts) detail.took (took, w * h, f.width * f.height);
-        ms = ms <= 0.0f || first || detail.pictures < 3 ? took : ms + (took - ms) * 0.1f;
-        {
-            const juce::ScopedLock sl (lock);
-            shown = image; shownWorld = world;
-            status = { Status::State::running, card, {}, ms, k, ++drawn, false };
-        }
-        if (judged && (k <= Detail::least * 1.03f || ! adapts))
-        {
-            slow = took > limit ? slow + 1 : juce::jmax (0, slow - 3);
-            if (slow > 90)
-            {
-                fail ("this graphics card is too slow for it in a window of this size (" + juce::String (ms, 0) + " ms a picture)");
-                const juce::ScopedLock sl (lock);
-                status.tooSlow = true;
-                return;
-            }
-        }
-        if (prepared <= 0.0f) prepared = (float) (juce::Time::getMillisecondCounterHiRes() - opened) * 0.001f;
-        if (reportIn-- <= 0)
-        {
-            reportIn = 60;
-            setReport (card + ", first picture after " + juce::String (prepared, 1) + " s, " + juce::String (ms, 1) + " ms per picture of " + juce::String (f.width) + "x" + juce::String (f.height) + ", detail " + juce::String (juce::roundToInt (k * 100.0f)) + "%");
-        }
+        if (! device->send (result)) { fail ("the graphics driver reported an error"); return; }
+        sent.push_back ({ freeImage (f.width, f.height), world, k, w * h, t0, usual });
     }
 }
 

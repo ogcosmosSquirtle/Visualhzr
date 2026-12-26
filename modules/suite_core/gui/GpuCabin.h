@@ -111,7 +111,7 @@ float wheelShape (vec3 p)
     return d * near_ * 0.9;
 }
 
-/** The nearest of it all; `part`: 0 the pad, 1 the front, 2 the hood, 3 rings and displays, 4 the console, 5 the wheel. */
+/** The nearest of all that stands still; `part`: 0 the pad, 1 the front, 2 the hood, 3 rings and displays, 4 the console (5: the wheel). */
 float cabinShape (vec3 p, RESULT(int) part)
 {
     float d = padShape (p), e = frontShape (p);
@@ -120,8 +120,66 @@ float cabinShape (vec3 p, RESULT(int) part)
     e = hoodShape (p);     if (e < d) { d = e; part = 2; }
     e = bezelShape (p);    if (e < d) { d = e; part = 3; }
     e = consoleShape (p);  if (e < d) { d = e; part = 4; }
-    e = wheelShape (p);    if (e < d) { d = e; part = 5; }
     return d;
+}
+)CODE";
+
+/** The dashboard's shape, looked for once for every point of a picture of this size and kept with it: how far it is, which way it
+    faces, how open it is there, which part it is and how much of the point it covers.  (Looked for with every picture, it was
+    most of the scene's work: up to 60 steps for each of half of all points, to find what had not moved.) */
+static const char* const cabinStanding = R"CODE(
+vec4 shade (vec2 pixel)
+{
+    vec2 at_ = vec2 (pixel.x, uRes.y - pixel.y) / uRes.y, u = (at_ - uCab.xy) / uCab.z;
+    float px = 1.0 / uRes.y / uCab.z;
+    if (u.y < 0.668) return vec4 (0.0, 0.0, 0.0, 0.0);
+    vec3 eye = vec3 (uEye.xy, -uEye.z), way = normalize (vec3 (u - uEye.xy, uEye.z));
+    float t = 0.66 * uEye.z / way.z, last = 1.9 * uEye.z / way.z, close = 1e3, at = t;
+    int part = 0;
+    bool found = false;
+    // what this look can meet at all: most of the dashboard's width is only the pad and the front, and far cheaper
+    float ex = abs (u.x - uDials.x);
+    bool hood = ex < uDials.y + uDials.z + 0.13 || (uDials.w > 0.5 && ex < 1.15);
+    bool middle = abs (u.x - uRadio.x) < uRadio.z + 0.30 || min (u.x, uCab.w - u.x) < 0.052 * uCab.w + 0.12;
+    LOOP for (int i = 0; i < 60; ++i)
+    {
+        int which = 0;
+        vec3 q = eye + way * t;
+        float d = padShape (q), e = frontShape (q);
+        if (e < d) { d = e; which = 1; }
+        if (hood)
+        {
+            e = hoodShape (q);   if (e < d) { d = e; which = 2; }
+            e = bezelShape (q);  if (e < d) { d = e; which = 3; }
+        }
+        if (middle) { e = consoleShape (q); if (e < d) { d = e; which = 4; } }
+        float rel = d / (px * t / uEye.z);
+        if (rel < close) { close = rel; at = t; part = which; }
+        if (d < 0.0006) { found = true; break; }
+        t += d * 0.92;
+        if (t > last) break;
+    }
+    float cover = found ? 1.0 : clamp (1.0 - close, 0.0, 1.0);
+    if (cover <= 0.004) return vec4 (0.0, 0.0, 0.0, 0.0);
+    // which way it faces (four looks around the point), then how open it is there (four looks away from it, the
+    // corners are darker): one loop, because a driver takes several seconds to prepare each copy of the shape
+    vec3 p = eye + way * at, n = all3 (0.0);
+    float open_ = 0.0, weight = 0.0, near_ = max (0.0010, px * 0.6);
+    LOOP for (int i = 0; i < 8; ++i)
+    {
+        int other;
+        if (i == 4) n = normalize (n);
+        float k = float (i - 3), s = 0.012 * k * k;
+        vec3 e = i < 4 ? near_ * vec3 (i == 0 || i == 3 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0, i == 1 || i == 3 ? 1.0 : -1.0) : n * s;
+        float d = cabinShape (p + e, other);
+        if (i < 4) n += e * d;
+        else { open_ += clamp (d / s, 0.0, 1.0) / k; weight += 1.0 / k; }
+    }
+    // the direction in one figure: folded onto a square, 12 bits each way
+    n /= abs (n.x) + abs (n.y) + abs (n.z);
+    vec2 fold = n.z >= 0.0 ? n.xy : (1.0 - abs (n.yx)) * vec2 (n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    vec2 g = floor (clamp (fold * 0.5 + 0.5, 0.0, 1.0) * 4095.0 + 0.5);
+    return vec4 (at, g.x * 4096.0 + g.y, open_ / weight, float (part) + cover * 0.996);
 }
 )CODE";
 
@@ -311,61 +369,62 @@ Stuff stuffAt (vec3 p, int part, float px, RESULT(vec3) bump)
     return m;
 }
 
-/** The solid part, seen at u (the dashboard's picture): its colour, and how much of this pixel it covers. */
-vec4 dashboard (vec2 u, float px)
+/** The wheel, which turns: looked for with every picture, but only where it can be.  Its colour, and how much of this pixel it covers. */
+vec4 steering (vec2 u, float px)
 {
     vec2 w = u - wheelMiddle();
-    float top = min (0.688, 2.0 - step (abs (length (w) - RIM), 0.045) * (2.0 - u.y));        // (the rim rises above the rest)
-    if (u.y < top - 0.02) return vec4 (0.0, 0.0, 0.0, 0.0);
+    if (abs (length (w) - RIM) > 0.045 && (abs (u.x - uDials.x) > 0.65 || u.y < 0.90)) return vec4 (0.0, 0.0, 0.0, 0.0);
     vec3 eye = vec3 (uEye.xy, -uEye.z), way = normalize (vec3 (u - uEye.xy, uEye.z));
-    float t = 0.66 * uEye.z / way.z, last = 1.9 * uEye.z / way.z, close = 1e3, at = t;
-    int part = 0;
+    float t = (uEye.z + wheelZ() - 0.075) / way.z, last = (uEye.z + wheelZ() + 0.075) / way.z, close = 1e3, at = t;
     bool found = false;
-    // what this look can meet at all: most of the dashboard's width is only the pad and the front, and far cheaper
-    float ex = abs (u.x - uDials.x), wr = length (w);
-    bool hood = ex < uDials.y + uDials.z + 0.13 || (uDials.w > 0.5 && ex < 1.15);
-    bool middle = abs (u.x - uRadio.x) < uRadio.z + 0.30 || min (u.x, uCab.w - u.x) < 0.052 * uCab.w + 0.12;
-    bool rim = abs (wr - RIM) < 0.045 || (ex < 0.65 && u.y > 0.90);
-    LOOP for (int i = 0; i < 60; ++i)
+    LOOP for (int i = 0; i < 26; ++i)
     {
-        int which = 0;
-        vec3 q = eye + way * t;
-        float d = padShape (q), e = frontShape (q);
-        if (e < d) { d = e; which = 1; }
-        if (hood)
-        {
-            e = hoodShape (q);   if (e < d) { d = e; which = 2; }
-            e = bezelShape (q);  if (e < d) { d = e; which = 3; }
-        }
-        if (middle) { e = consoleShape (q); if (e < d) { d = e; which = 4; } }
-        if (rim)    { e = wheelShape (q);   if (e < d) { d = e; which = 5; } }
-        float rel = d / (px * t / uEye.z);
-        if (rel < close) { close = rel; at = t; part = which; }
+        float d = wheelShape (eye + way * t), rel = d / (px * t / uEye.z);
+        if (rel < close) { close = rel; at = t; }
         if (d < 0.0006) { found = true; break; }
         t += d * 0.92;
         if (t > last) break;
     }
     float cover = found ? 1.0 : clamp (1.0 - close, 0.0, 1.0);
     if (cover <= 0.004) return vec4 (0.0, 0.0, 0.0, 0.0);
-    // which way it faces (four looks around the point), then how open it is there (four looks away from it, the
-    // corners are darker): one loop, because a driver takes several seconds to prepare each copy of the shape
     vec3 p = eye + way * at, n = all3 (0.0);
     float open_ = 0.0, weight = 0.0, near_ = max (0.0010, px * 0.6);
     LOOP for (int i = 0; i < 8; ++i)
     {
-        int other;
         if (i == 4) n = normalize (n);
         float k = float (i - 3), s = 0.012 * k * k;
         vec3 e = i < 4 ? near_ * vec3 (i == 0 || i == 3 ? 1.0 : -1.0, i >= 2 ? 1.0 : -1.0, i == 1 || i == 3 ? 1.0 : -1.0) : n * s;
-        float d = cabinShape (p + e, other);
+        float d = wheelShape (p + e);
         if (i < 4) n += e * d;
         else { open_ += clamp (d / s, 0.0, 1.0) / k; weight += 1.0 / k; }
     }
     open_ = open_ / weight;
     vec3 bump;
-    Stuff m = stuffAt (p, part, px, bump);
+    Stuff m = stuffAt (p, 5, px, bump);
     n = normalize (n + bump * (1.0 - 0.5 * abs (n.z)));
     return vec4 (lit (p, n, way, m, open_ * open_), cover);
+}
+
+vec4 over (vec4 a, vec4 b)          { return vec4 (mix (b.xyz, a.xyz, a.w), a.w + b.w * (1.0 - a.w)); }
+
+/** The solid part, seen at u (the dashboard's picture): its colour, and how much of this pixel it covers.  `pixel`: which one that is. */
+vec4 dashboard (vec2 u, float px, vec2 pixel)
+{
+    if (u.y < 0.55) return vec4 (0.0, 0.0, 0.0, 0.0);
+    vec4 wheel = steering (u, px);
+    if (wheel.w >= 0.996) return wheel;
+    vec4 kept = FETCH (1, pixel);                           // (cabinStanding)
+    float cover = min (fract (kept.w) / 0.996, 1.0);
+    if (cover <= 0.004) return wheel;
+    vec3 eye = vec3 (uEye.xy, -uEye.z), way = normalize (vec3 (u - uEye.xy, uEye.z)), p = eye + way * kept.x;
+    vec2 g = vec2 (floor (kept.y / 4096.0), mod (kept.y, 4096.0)) / 4095.0 * 2.0 - 1.0;
+    vec3 n = vec3 (g, 1.0 - abs (g.x) - abs (g.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs (n.yx)) * vec2 (n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    n = normalize (n);
+    vec3 bump;
+    Stuff m = stuffAt (p, int (kept.w), px, bump);
+    n = normalize (n + bump * (1.0 - 0.5 * abs (n.z)));
+    return over (wheel, vec4 (lit (p, n, way, m, kept.z * kept.z), cover));
 }
 )CODE";
 
@@ -422,7 +481,6 @@ vec3 behindUs (vec2 v)
     return c;
 }
 
-vec4 over (vec4 a, vec4 b)          { return vec4 (mix (b.xyz, a.xyz, a.w), a.w + b.w * (1.0 - a.w)); }
 
 float dieShape (vec3 p, float s)
 {
@@ -483,8 +541,8 @@ vec4 die (vec2 at, vec4 where, float size, bool red, float px)
 
 float segment (vec2 p, vec2 a, vec2 b)      { vec2 d = b - a; return length (p - a - d * clamp (dot (p - a, d) / dot (d, d), 0.0, 1.0)); }
 
-/** Everything between us and the road, at `at` (the whole picture, its height 1): colour, and how much of it is covered. */
-vec4 cabin (vec2 at)
+/** Everything between us and the road, at `at` (the whole picture, its height 1; `pixel`: the same as the card counts): colour, and how much of it is covered. */
+vec4 cabin (vec2 at, vec2 pixel)
 {
     float px = 1.0 / uRes.y, wide = uRes.x / uRes.y;
     vec4 c = vec4 (0.0, 0.0, 0.0, 0.0);
@@ -518,7 +576,7 @@ vec4 cabin (vec2 at)
     }
     if (c.w >= 1.0) return c;
     // the dashboard
-    c = over (c, dashboard ((at - uCab.xy) / uCab.z, px / uCab.z));
+    c = over (c, dashboard ((at - uCab.xy) / uCab.z, px / uCab.z, pixel));
     if (c.w >= 1.0 || uBonnet.z <= 0.0) return c;
     // the bonnet, in a tall window: the lamps slide over its wet paint
     float x = (at.x - uBonnet.x) / wide, shape = uBonnet.y + uBonnet.z * (0.55 * x * x + 0.9 * x * x * x * x);

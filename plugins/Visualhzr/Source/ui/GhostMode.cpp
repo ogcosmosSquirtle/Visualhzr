@@ -13,6 +13,7 @@ GhostMode::GhostMode()
     const auto stored = manager->getSuiteSettings().getValue ("ghostKey");
     key = stored.isNotEmpty() ? juce::KeyPress::createFromDescription (stored) : defaultKey();
     if (! key.isValid()) key = defaultKey();
+    clearness = juce::jlimit (least, most, manager->getSuiteSettings().getIntValue ("ghostClearness", usual));
     startTimerHz (25);
 }
 
@@ -24,6 +25,23 @@ void GhostMode::setKey (const juce::KeyPress& k)
     key = k;
     manager->getSuiteSettings().setValue ("ghostKey", k.getTextDescription());
     manager->getSuiteSettings().saveIfNeeded();
+    sendChangeMessage();
+}
+
+void GhostMode::setClearness (int percent)
+{
+    percent = juce::jlimit (least, most, percent);
+    if (percent == clearness) return;
+    clearness = percent;
+    manager->getSuiteSettings().setValue ("ghostClearness", percent);
+    manager->getSuiteSettings().saveIfNeeded();
+    sendChangeMessage();
+}
+
+void GhostMode::setTrying (bool b)
+{
+    if (b == trying) return;
+    trying = b;
     sendChangeMessage();
 }
 
@@ -43,7 +61,7 @@ void GhostMode::timerCallback()
 
 void GhostMode::applyTo (juce::Component& window) const
 {
-    window.setAlpha (active ? ghostAlpha : 1.0f);
+    window.setAlpha (active || trying ? 1.0f - 0.01f * (float) clearness : 1.0f);
     ghost::setClickThrough (window, active);
 }
 

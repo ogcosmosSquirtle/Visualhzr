@@ -20,6 +20,7 @@
 #include <ui/WindowGroup.h>
 #include <ui/Art3D.h>
 #include <ui/GraphicsCard.h>
+#include <ui/GhostMode.h>
 #include "CountingContext.h"
 
 /** CPU time this process has used (user + system), in seconds: what a run really costs, whatever the
@@ -704,7 +705,7 @@ public:
                 soakMs = 0.0; soakFrames = 0; soakMax = 0.0;
                 if (cycle)
                 {
-                    static const char* names[] = { "Fighter Jet", "Hyperdrive", "Tower Boot", "Comic Villain", "Boi Burro", "Night Drive", "Rust", "Dolphin", "Lab Cream", "Oscilloscope" };
+                    static const char* names[] = { "Fighter Jet", "Hyperdrive", "OG Towers", "Comic Villain", "Boi Burro", "Night Drive", "Rust", "Dolphin", "Lab Cream", "Oscilloscope" };
                     ++soakStep;
                     const auto want = juce::String (names[soakStep % 10]);
                     for (auto& t : themes->getAllThemes())
@@ -1203,6 +1204,30 @@ public:
 
         if (args.contains ("--selector-test")) startSelectorTest();
         if (args.contains ("--freeze-test")) startFreezeTest();
+        if (args.contains ("--ghost-test"))
+        {
+            // see-through mode: how clear the windows get, at once and only then
+            juce::Timer::callAfterDelay (1500, [this]
+            {
+                juce::SharedResourcePointer<visualhzr::GhostMode> ghost;
+                auto alphas = [this, &ghost] { ghost->dispatchPendingMessages(); juce::String all; for (auto* w : proc->getFloatingWindows()) all << juce::roundToInt (w->getAlpha() * 100.0f) << " "; return all.trim(); };
+                bool ok = true;
+                auto look = [&] (const char* what, const char* expected) { const auto is = alphas(); const bool good = is == expected; ok = ok && good; std::printf ("%-44s %s  %s\n", what, is.toRawUTF8(), good ? "ok" : "WRONG"); };
+                ghost->setActive (false); ghost->setClearness (70);
+                look ("as usual:", "100 100 100");
+                ghost->setActive (true);    look ("see-through, 70 % clear:", "30 30 30");
+                ghost->setClearness (40);   look ("40 % clear, at once:", "60 60 60");
+                ghost->setClearness (300);  look ("never quite gone (95 %):", "5 5 5");
+                ghost->setActive (false);   look ("back:", "100 100 100");
+                ghost->setClearness (55); ghost->setTrying (true);  look ("while its slider is dragged:", "45 45 45");
+                ghost->setTrying (false);   look ("let go:", "100 100 100");
+                juce::SharedResourcePointer<suite::ThemeManager> themes;
+                const bool kept = themes->getSuiteSettings().getIntValue ("ghostClearness") == 55;
+                std::printf ("%-44s %s\nghost-test: %s\n", "remembered:", kept ? "ok" : "WRONG", ok && kept ? "all ok" : "FAILED");
+                std::fflush (stdout);
+                quit();
+            });
+        }
         if (args.contains ("--resize-test")) startResizeTest (arg ("--resize-test", "20").getDoubleValue(), juce::StringArray::fromTokens (arg ("--themes"), ",", ""), arg ("--largest", "0").getIntValue());
 
         if (args.contains ("--insert-test"))

@@ -23,7 +23,7 @@ namespace
     Stages& stages()   { static Stages s; return s; }
 }
 
-Stage::Stage (const juce::String& name) : juce::Thread (name)
+Stage::Stage (const juce::String& name) : juce::Thread (name, 4 * 1024 * 1024)
 {
     {
         const juce::ScopedLock sl (stages().lock);

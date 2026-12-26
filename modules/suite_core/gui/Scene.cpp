@@ -10225,7 +10225,9 @@ namespace
         // ink of four colours, by how much of a point it covers
         // (while one work turns into the next, the old one's colours go first, and the new one's come last)
         const float grown = st.opNext < 0 ? 0.0f : st.opWipe * st.opWipe * (3.0f - 2.0f * st.opWipe), fresh = std::abs (1.0f - 2.0f * grown);
-        const Colour tints[] = { ink, t[Role::accent], t[Role::beamAlt], t[Role::meterHigh] };
+        // (bass, middle, highs; where the theme has one colour for the first and the last, the highs are its paler shade)
+        const auto bassC = t[Role::accent], highC = t[Role::meterHigh];
+        const Colour tints[] = { ink, bassC, t[Role::beamAlt], bassC == highC ? highC.interpolatedWith (juce::Colours::white, 0.5f) : highC };
         const float strength[] = { 0.0f, (0.15f + 0.85f * st.opBall[0]) * fresh, (0.15f + 0.85f * st.opBall[1]) * fresh, (0.15f + 0.85f * st.opBall[2]) * fresh };
         std::array<std::array<juce::PixelRGB, 256>, 4> look;
         for (size_t k = 0; k < 4; ++k)
@@ -10685,7 +10687,7 @@ namespace
                 f.relief[(size_t) (i * f.reliefWidth + c)] = { gpu::Frame::figure (h[(size_t) i][(size_t) c] / 16.0f), 0, 0, 0 };
     }
 
-    /** Tower Boot (GpuTowers.h). */
+    /** OG Towers (GpuTowers.h). */
     void towersFrame (gpu::Frame& f, Rectangle<float> r, const Theme& t, const Input& in, const State& st)
     {
         const float H = juce::jmax (1.0f, r.getHeight()), aspect = r.getWidth() / H;

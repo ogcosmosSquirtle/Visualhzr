@@ -205,7 +205,7 @@ jobs:
           cmake --build build --config Release --parallel 4 --target VisualhzrPreview
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $p = (Get-ChildItem -Recurse -Path build -Filter "Visualhzr Preview.exe" | Select-Object -First 1).FullName
-          $worlds = '"Night Drive,Hyperdrive,Tower Boot,Fighter Jet,Rust,Carbon,Dusk,Lab Cream"'
+          $worlds = '"Night Drive,Hyperdrive,OG Towers,Fighter Jet,Rust,Carbon,Dusk,Lab Cream"'
           $runs = [ordered]@{
             detached = '--theme "Night Drive" --page 0 --size 700x460 --float-view 8 --float-size 620x420 --gpu-test --gpu-any --gpu-budget 40 --resize-test 40'
             inside   = '--theme "Night Drive" --page 5 --size 900x600 --gpu-test --gpu-any --gpu-budget 40 --resize-test 40'

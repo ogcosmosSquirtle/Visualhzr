@@ -79,11 +79,19 @@ struct Direct3D final : Device
         Com<ID3D11RenderTargetView> target;
         Com<ID3D11ShaderResourceView> view;
         int w = 0, h = 0;
-        bool wide = false;
+        Points points = Points::bytes;
     };
     Picture pictures[maxPictures];
-    Com<ID3D11Texture2D> copy;                  // in memory both sides can read
-    int copyW = 0, copyH = 0;
+    /** A picture on its way: its copy in memory that both sides can read, and the card's own clock before, between and after. */
+    struct Way
+    {
+        Com<ID3D11Texture2D> copy;
+        Com<ID3D11Query> clock, start, middle, end;
+        int w = 0, h = 0;
+        bool timed = false;
+    };
+    Way ways[maxUnderWay];
+    int oldest = 0, underWay = 0;
 
     ~Direct3D() override { if (context != nullptr) { context->ClearState(); context->Flush(); } }
 
@@ -173,16 +181,16 @@ struct Direct3D final : Device
         return compile (id, code, why) && SUCCEEDED (device->CreatePixelShader (code.bytes, code.size, nullptr, passes[id].make()));
     }
 
-    bool make (int id, int width, int height, bool wide) override
+    bool make (int id, int width, int height, Points points) override
     {
         auto& p = pictures[id];
-        if (p.texture != nullptr && p.w == width && p.h == height && p.wide == wide) return true;
+        if (p.view != nullptr && p.w == width && p.h == height && p.points == points) return true;
         p.view.drop(); p.target.drop(); p.texture.drop();
-        p.w = width; p.h = height; p.wide = wide;
+        p.w = width; p.h = height; p.points = points;
         D3D11_TEXTURE2D_DESC d {};
         d.Width = (UINT) width; d.Height = (UINT) height;
         d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
-        d.Format = wide ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.Format = points == Points::exact ? DXGI_FORMAT_R32G32B32A32_FLOAT : (points == Points::light ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM);
         d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
         return SUCCEEDED (device->CreateTexture2D (&d, nullptr, p.texture.make()))
             && SUCCEEDED (device->CreateRenderTargetView (p.texture, nullptr, p.target.make()))
@@ -193,7 +201,7 @@ struct Direct3D final : Device
     {
         auto& p = pictures[id];
         p.view.drop(); p.target.drop(); p.texture.drop();
-        p.w = width; p.h = height; p.wide = false;
+        p.w = width; p.h = height; p.points = Points::bytes;
         D3D11_TEXTURE2D_DESC d {};
         d.Width = (UINT) width; d.Height = (UINT) height;
         d.ArraySize = d.SampleDesc.Count = 1;                   // (MipLevels 0: all the smaller copies)
@@ -212,7 +220,7 @@ struct Direct3D final : Device
         if (p.view == nullptr || p.w != width || p.h != height)
         {
             p.view.drop(); p.target.drop(); p.texture.drop();
-            p.w = width; p.h = height; p.wide = false;
+            p.w = width; p.h = height; p.points = Points::bytes;
             D3D11_TEXTURE2D_DESC d {};
             d.Width = (UINT) width; d.Height = (UINT) height;
             d.ArraySize = d.SampleDesc.Count = 1;
@@ -251,10 +259,31 @@ struct Direct3D final : Device
         context->Draw (3, 0);
     }
 
-    bool read (int id, void* pixels, int bytesPerLine) override
+    void begin() override
+    {
+        auto& way = ways[(oldest + underWay) % maxUnderWay];
+        way.timed = false;
+        if (way.clock == nullptr)
+        {
+            D3D11_QUERY_DESC q { D3D11_QUERY_TIMESTAMP_DISJOINT, 0 }, moment { D3D11_QUERY_TIMESTAMP, 0 };
+            if (FAILED (device->CreateQuery (&moment, way.start.make())) || FAILED (device->CreateQuery (&moment, way.middle.make()))
+                || FAILED (device->CreateQuery (&moment, way.end.make())) || FAILED (device->CreateQuery (&q, way.clock.make()))) { way.clock.drop(); return; }
+        }
+        context->Begin (way.clock);
+        context->End (way.start);
+        way.timed = true;
+    }
+
+    void worldDone() override
+    {
+        if (auto& way = ways[(oldest + underWay) % maxUnderWay]; way.timed) context->End (way.middle);
+    }
+
+    bool send (int id) override
     {
         const auto& p = pictures[id];
-        if (copy == nullptr || copyW != p.w || copyH != p.h)
+        auto& way = ways[(oldest + underWay) % maxUnderWay];
+        if (way.copy == nullptr || way.w != p.w || way.h != p.h)
         {
             D3D11_TEXTURE2D_DESC d {};
             d.Width = (UINT) p.w; d.Height = (UINT) p.h;
@@ -262,16 +291,49 @@ struct Direct3D final : Device
             d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
             d.Usage = D3D11_USAGE_STAGING;
             d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            if (FAILED (device->CreateTexture2D (&d, nullptr, copy.make()))) return false;
-            copyW = p.w; copyH = p.h;
+            if (FAILED (device->CreateTexture2D (&d, nullptr, way.copy.make()))) return false;
+            way.w = p.w; way.h = p.h;
         }
-        context->CopyResource (copy, p.texture);
+        context->CopyResource (way.copy, p.texture);
+        if (way.timed) { context->End (way.end); context->End (way.clock); }
+        context->Flush();
+        ++underWay;
+        return true;
+    }
+
+    int receive (void* pixels, int bytesPerLine, bool wait, float& world, float& rest) override
+    {
+        world = rest = -1.0f;
+        if (underWay == 0) return -1;
+        auto& way = ways[oldest];
         D3D11_MAPPED_SUBRESOURCE m {};
-        if (FAILED (context->Map (copy, 0, D3D11_MAP_READ, 0, &m))) return false;       // (waits for the card)
-        for (int y = 0; y < p.h; ++y)
-            std::memcpy (static_cast<char*> (pixels) + y * bytesPerLine, static_cast<const char*> (m.pData) + y * (int) m.RowPitch, (size_t) p.w * 4);
-        context->Unmap (copy, 0);
-        return device->GetDeviceRemovedReason() == S_OK;
+        const auto got = context->Map (way.copy, 0, D3D11_MAP_READ, wait ? 0u : (UINT) D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+        if (got == DXGI_ERROR_WAS_STILL_DRAWING) return 0;
+        oldest = (oldest + 1) % maxUnderWay; --underWay;
+        if (FAILED (got) || m.pData == nullptr) return -1;
+        for (int y = 0; y < way.h; ++y)
+            std::memcpy (static_cast<char*> (pixels) + y * bytesPerLine, static_cast<const char*> (m.pData) + y * (int) m.RowPitch, (size_t) way.w * 4);
+        context->Unmap (way.copy, 0);
+        if (way.timed)
+        {
+            // (the clock was read right after the copy that is here: its answers are there, or a moment away)
+            D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock {};
+            UINT64 at[3] {};
+            int patience = 60;
+            auto told = [&] (ID3D11Query* q, void* answer, UINT size)
+            {
+                HRESULT r = S_FALSE;
+                while ((r = context->GetData (q, answer, size, 0)) == S_FALSE && --patience > 0) Sleep (patience > 20 ? 0 : 1);
+                return r == S_OK;
+            };
+            if (told (way.clock, &clock, sizeof (clock)) && ! clock.Disjoint && clock.Frequency > 0
+                && told (way.start, &at[0], sizeof (UINT64)) && told (way.middle, &at[1], sizeof (UINT64)) && told (way.end, &at[2], sizeof (UINT64)) && at[1] >= at[0] && at[2] >= at[1])
+            {
+                world = (float) (1000.0 * (double) (at[1] - at[0]) / (double) clock.Frequency);
+                rest  = (float) (1000.0 * (double) (at[2] - at[1]) / (double) clock.Frequency);
+            }
+        }
+        return device->GetDeviceRemovedReason() == S_OK ? 1 : -1;
     }
 };
 

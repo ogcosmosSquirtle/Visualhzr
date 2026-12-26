@@ -138,6 +138,7 @@ private:
     };
     KeyCapture ghostKey;
     juce::ToggleButton ghostNow { "See-through now" };
+    juce::Slider ghostClearness;
 
     std::vector<Row> rows;
     juce::Viewport viewport;

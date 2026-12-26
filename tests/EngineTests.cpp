@@ -493,6 +493,28 @@ static void themeFiles()
         { ThemeManager m (home); yes ("...but not if a colour of it was changed", m.current().colours == old.colours); }
     }
     {
+        // a factory theme that has another name now, and one in new colours: whoever had it on has it on
+        auto kept = [&] (const juce::String& name, const std::array<juce::uint32, (size_t) suite::numRoles>& colours)
+        {
+            auto t = Theme::defaultTheme();
+            t.name = name;
+            for (size_t i = 0; i < colours.size(); ++i) t.colours[i] = juce::Colour (0xff000000u | colours[i]);
+            const auto home = folder.getChildFile ("earlier 2");
+            home.createDirectory();
+            home.getChildFile ("current-theme.json").replaceWithText (t.toJson());
+            ThemeManager m (home);
+            return m.current();
+        };
+        const std::array<juce::uint32, (size_t) suite::numRoles> towers { 0x05070F, 0x1A2140, 0x02040C, 0x0F1838, 0xDFE8FF, 0x6A7499, 0x9FB8FF, 0x8FB7FF, 0xC9A7FF, 0x3D7BFF, 0x6FE0FF, 0xFFD36A, 0xFF4F6D, 0x2B5CFF, 0x8FB7FF, 0xFF4F6D },
+                                                          signal { 0x000000, 0xFFFFFF, 0x000000, 0x3A3A3A, 0xFFFFFF, 0xC4C4C4, 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0xFFFF00, 0x00FF66, 0xFFAA00, 0xFF3355, 0x00FF66, 0xFFFF00, 0xFF3355 };
+        auto factory = [] (const juce::String& name) { for (auto& t : Theme::factoryPresets()) if (t.name == name) return t; return Theme(); };
+        yes ("Tower Boot kept by an earlier version is OG Towers now", kept ("Tower Boot", towers) == factory ("OG Towers") && factory ("OG Towers").artKind() == suite::scene::towers);
+        yes ("...and Signal has its new colours", kept ("Signal", signal) == factory ("Signal"));
+        auto own = towers; own[9] = 0x123456;
+        yes ("...but a colour of the user's own stays, with its name", kept ("Tower Boot", own).name == "Tower Boot" && kept ("Tower Boot", own).colours[9] == juce::Colour (0xff123456));
+        yes ("no factory theme is called Tower Boot any more", factory ("Tower Boot").name != "Tower Boot");
+    }
+    {
         ThemeManager blocked (fileOf ("blocked", "a file where the folder should be"));
         auto t = variation ("Lost", 0.5f);
         yes ("save where it cannot be written: said", blocked.saveUserTheme (t).failed());
@@ -649,7 +671,7 @@ static void lightGpuWorlds()
     gpu::SceneRenderer::allowSoftware = true;
     gpu::SceneRenderer card;
     auto previous = gpu::World::road;
-    for (auto* name : { "Tower Boot", "Hyperdrive", "Fighter Jet", "Carbon", "Lab Cream", "Dusk", "Rust" })
+    for (auto* name : { "OG Towers", "Hyperdrive", "Fighter Jet", "Carbon", "Lab Cream", "Dusk", "Rust" })
     {
         Theme theme;
         for (auto& t : Theme::factoryPresets()) if (t.name == name) theme = t;
@@ -793,7 +815,7 @@ static void art3d()
     juce::StringArray first;
     for (int w = 0; w < Art3D::numWorlds; ++w) if (Art3D::on ((gpu::World) w, 1.0e5f)) first.add (Art3D::name (w));
     std::printf ("on to begin with: %s\n", first.joinIntoString (", ").toRawUTF8());
-    expectThat ("3D to begin with: the four themes asked for", first == juce::StringArray { "Night Drive", "Tower Boot", "Hyperdrive", "Fighter Jet" });
+    expectThat ("3D to begin with: the four themes asked for", first == juce::StringArray { "Night Drive", "OG Towers", "Hyperdrive", "Fighter Jet" });
     // every theme is known by the world its scene has
     bool named = true;
     for (auto& t : Theme::factoryPresets())
@@ -852,7 +874,7 @@ static void gpuGrowing()
     gpu::SceneRenderer::allowSoftware = true;
     gpu::SceneRenderer::budgetForTests = 60.0f;
     Theme theme;
-    for (auto& t : Theme::factoryPresets()) if (t.name == "Tower Boot") theme = t;
+    for (auto& t : Theme::factoryPresets()) if (t.name == "OG Towers") theme = t;
     const int kind = theme.artKind();
     const auto world = *scene::worldOf (kind);
     scene::State st;

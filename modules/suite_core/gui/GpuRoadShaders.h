@@ -15,6 +15,7 @@ static const char* const glsl = R"CODE(#version 150
 #define atan2_ atan
 #define LOOK(i, uv, lod) textureLod (uTexture##i, uv, lod)
 #define TILE(i, uv, lod) textureLod (uTexture##i, uv, lod)
+#define FETCH(i, at) texelFetch (uTexture##i, ivec2 (at), 0)
 uniform vec4 uData[64];
 uniform sampler2D uTexture0, uTexture1, uTexture2;
 out vec4 outColour;
@@ -44,6 +45,7 @@ static const char* const hlsl = R"CODE(
 #define atan2_ atan2
 #define LOOK(i, uv, lod) uTexture##i.SampleLevel (uSmooth, uv, lod)
 #define TILE(i, uv, lod) uTexture##i.SampleLevel (uAgain, uv, lod)     /* a picture that repeats (Device::feed) */
+#define FETCH(i, at) uTexture##i.Load (int3 (int2 (at), 0))             /* one point as it is, not smoothed */
 cbuffer Numbers : register (b0) { float4 uData[64]; };
 Texture2D uTexture0 : register (t0);
 Texture2D uTexture1 : register (t1);
@@ -103,10 +105,12 @@ vec3 lampPos (int i)      { return vec3 (-6.4, 8.8, 42.0 - mod (uCam.z + 20.0, 4
 vec3 lampLight (vec3 p, vec3 n)
 {
     float s = 0.0;
-    LOOP for (int i = 0; i < 6; ++i)
+    // the nearest pole and its two neighbours: of the others, more than 60 m away, less than a thousandth arrives
+    int near_ = int (clamp (floor ((p.z - lampPos (0).z) / 42.0 + 0.5), 1.0, 4.0));
+    LOOP for (int i = 0; i < 3; ++i)
         LOOP for (int k = 0; k < 2; ++k)
         {
-            vec3 l = lampPos (i) - vec3 (4.4 * float (k), 0.0, 0.0) - p;
+            vec3 l = lampPos (near_ + i - 1) - vec3 (4.4 * float (k), 0.0, 0.0) - p;
             float d2 = dot (l, l), d = sqrt (d2);
             float down = max (l.y / d, 0.0);                       // the lamp's own hood
             s += max (dot (n, l) / d, 0.0) * down * down / d2;
@@ -546,9 +550,8 @@ float spark (vec3 l, vec3 ro, vec2 slope, float m, float size, float len)
     vec2 d = (slope - v.xy / v.z) * v.z;
     float w = max (size, 1.1 * v.z / (uLens.z * uRes.y));
     float dim = size / w;                                       // smaller than a pixel: fainter, never flickering
-    if (m > 0.0) return dim * exp (-dot (d, d) / (w * w));
-    float dy = d.y / (len * v.z + w);
-    return dim * exp (-d.x * d.x / (w * w * 1.6)) * exp (-dy * dy);
+    float dy = d.y / (len * v.z + w), far = m > 0.0 ? dot (d, d) / (w * w) : d.x * d.x / (w * w * 1.6) + dy * dy;
+    return far > 12.0 ? 0.0 : dim * exp (-far);                 // (nearly every point is beside nearly every light)
 }
 
 vec3 lightsOnTheWay (vec3 ro, vec3 rd, float m, float t)
@@ -617,7 +620,7 @@ vec4 shade (vec2 at)
     // the same lens as the processor's version, leaning about the same point
     vec2 px = vec2 (at.x, uRes.y - at.y) / uRes.y;
     // what is inside the car first: behind it there is nothing to draw
-    vec4 inside = cabin (px);
+    vec4 inside = cabin (px, at);
     if (inside.w >= 0.996) return vec4 (inside.xyz, 0.0);
     vec2 d = px - vec2 (uLens.x, uLens.w);
     float cs = cos (-uCam.y), sn = sin (-uCam.y);
@@ -647,7 +650,8 @@ vec4 shade (vec2 at)
         vec3 p = ro + rd * h.t;
         q = vec2 (p.x, p.z + uCam.z);
         float close = clamp (14.0 / h.t, 0.0, 1.0);
-        ripple = (vec2 (vnoise (q * 9.0), vnoise (q * 9.0 + 31.0)) - 0.5) * 0.035 + (vec2 (vnoise (q * 46.0), vnoise (q * 46.0 + 13.0)) - 0.5) * 0.05 * close;
+        ripple = (vec2 (vnoise (q * 9.0), vnoise (q * 9.0 + 31.0)) - 0.5) * 0.035;
+        if (close > 0.15) ripple += (vec2 (vnoise (q * 46.0), vnoise (q * 46.0 + 13.0)) - 0.5) * 0.05 * close;       // (further away too fine to be seen)
         vec3 n = normalize (vec3 (ripple.x * 0.5, 1.0, ripple.y) * vec3 (1.25 - wet, 1.0, 1.25 - wet));
         along = reflect (rd, n);
         along.y = abs (along.y) + 1e-3;
@@ -708,6 +712,22 @@ static const char* const film = R"CODE(
 #define uOut uData[0].xy
 #define uVanish uData[0].zw   /* where what comes at us comes from, 0..1, y down */
 #define uLook uData[1]        /* how far we move while the shutter is open, exposure, seconds, beat */
+#define uSource uData[2]      /* the size of the picture it comes from; that against this one's */
+// between the points of a coarser picture: along the curve through its neighbours, never beyond them (straight from one to
+// the next looks out of focus).  By five looks, the card smoothing in each (Catmull-Rom)
+vec3 sharp (vec2 uv)
+{
+    vec2 p = uv * uSource.xy, c = floor (p - 0.5) + 0.5, f = p - c;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2, m = (c + w2 / w12) / uSource.xy, a = (c - 1.0) / uSource.xy, b = (c + 2.0) / uSource.xy;
+    vec3 s = LOOK (0, m, 0.0).rgb * w12.x * w12.y;
+    s += LOOK (0, vec2 (m.x, a.y), 0.0).rgb * w12.x * w0.y + LOOK (0, vec2 (a.x, m.y), 0.0).rgb * w0.x * w12.y;
+    s += LOOK (0, vec2 (b.x, m.y), 0.0).rgb * w3.x * w12.y + LOOK (0, vec2 (m.x, b.y), 0.0).rgb * w12.x * w3.y;
+    s /= w12.x * w12.y + w12.x * w0.y + w0.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    vec2 t = 1.0 / uSource.xy, o = c / uSource.xy;
+    vec3 n0 = LOOK (0, o, 0.0).rgb, n1 = LOOK (0, o + vec2 (t.x, 0.0), 0.0).rgb, n2 = LOOK (0, o + vec2 (0.0, t.y), 0.0).rgb, n3 = LOOK (0, o + t, 0.0).rgb;
+    return clamp (s, min (min (n0, n1), min (n2, n3)), max (max (n0, n1), max (n2, n3)));
+}
 vec3 curve (vec3 x)   { return clamp ((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 vec4 shade (vec2 at)
 {
@@ -719,6 +739,7 @@ vec4 shade (vec2 at)
     vec4 here = LOOK (0, uv, 0.0);
     vec2 stride = away * min (here.a * uLook.x, 0.30);
     vec3 c = here.rgb;
+    if (uSource.z < 0.97 && length (stride * uOut) <= 3.0) c = sharp (uv);
     if (length (stride * uOut) > 1.0)
     {
         float jitter = hash2 (at + fract (uLook.z) * 61.0) - 0.5, n = 1.0;

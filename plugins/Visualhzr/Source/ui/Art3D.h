@@ -19,7 +19,7 @@ struct Art3D
 
     static const char* name (int world)
     {
-        static const char* const names[] = { "Night Drive", "Tower Boot", "Hyperdrive", "Fighter Jet", "Carbon", "Lab Cream", "Dusk", "Rust" };
+        static const char* const names[] = { "Night Drive", "OG Towers", "Hyperdrive", "Fighter Jet", "Carbon", "Lab Cream", "Dusk", "Rust" };
         return names[world];
     }
     static bool byDefault (int world)        { return world < 4; }

@@ -5,14 +5,17 @@ namespace suite
     (Only if it still has exactly the colours it had then: anything else is the user's own.) */
 static Theme broughtUpToDate (const Theme& kept)
 {
-    static const std::pair<const char*, std::array<juce::uint32, (size_t) numRoles>> before[] = {
-        { "Grime", { 0x141618, 0x2D3236, 0x0A0C0D, 0x1B2226, 0xCFD2C8, 0x6E756F, 0x9DB5A2, 0xE4FF5E, 0x3ED6C8, 0xFF5F1F, 0x8FD14F, 0xFFB000, 0xFF3B30, 0x6FBF4A, 0xE4FF5E, 0xFF3B30 } } };
-    for (auto& [name, colours] : before)
+    struct Before { const char* name; const char* now; std::array<juce::uint32, (size_t) numRoles> colours; };
+    static const Before before[] = {
+        { "Tower Boot", "OG Towers", { 0x05070F, 0x1A2140, 0x02040C, 0x0F1838, 0xDFE8FF, 0x6A7499, 0x9FB8FF, 0x8FB7FF, 0xC9A7FF, 0x3D7BFF, 0x6FE0FF, 0xFFD36A, 0xFF4F6D, 0x2B5CFF, 0x8FB7FF, 0xFF4F6D } },
+        { "Signal", "Signal", { 0x000000, 0xFFFFFF, 0x000000, 0x3A3A3A, 0xFFFFFF, 0xC4C4C4, 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0xFFFF00, 0x00FF66, 0xFFAA00, 0xFF3355, 0x00FF66, 0xFFFF00, 0xFF3355 } },
+        { "Grime", "Grime", { 0x141618, 0x2D3236, 0x0A0C0D, 0x1B2226, 0xCFD2C8, 0x6E756F, 0x9DB5A2, 0xE4FF5E, 0x3ED6C8, 0xFF5F1F, 0x8FD14F, 0xFFB000, 0xFF3B30, 0x6FBF4A, 0xE4FF5E, 0xFF3B30 } } };
+    for (auto& [name, now, colours] : before)
         if (kept.name == name)
         {
             bool same = true;
             for (size_t i = 0; i < colours.size(); ++i) same = same && (kept.colours[i].getARGB() & 0xffffffu) == colours[i];
-            if (same) for (auto& f : Theme::factoryPresets()) if (f.name == name) return f;
+            if (same) for (auto& f : Theme::factoryPresets()) if (f.name == now) return f;
         }
     return kept;
 }

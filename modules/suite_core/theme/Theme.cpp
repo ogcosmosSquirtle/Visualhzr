@@ -184,7 +184,7 @@ const std::vector<Theme>& Theme::factoryPresets()
                    Theme::plainFace, false, false, 3, 0, 4),
         withStyle (make ("Dolphin",      { 0x0A0B0E, 0x25272E, 0x03141A, 0x0A2C33, 0xD8E8FF, 0x6D7787, 0x58E8FF, 0x39E6FF, 0xFF4FD8, 0xFF2A2A, 0x39FFB0, 0xFFCF3A, 0xFF2A4A, 0x1FD1FF, 0x7CFF6A, 0xFF2A4A }, 0.85f, 1.6f, 0.60f, 10.0f, false, 0.04f, 0.0f, false),
                    Theme::glossyFace, true, false, 2, 1, 5),
-        withStyle (make ("Tower Boot",   { 0x05070F, 0x1A2140, 0x02040C, 0x0F1838, 0xDFE8FF, 0x6A7499, 0x9FB8FF, 0x8FB7FF, 0xC9A7FF, 0x3D7BFF, 0x6FE0FF, 0xFFD36A, 0xFF4F6D, 0x2B5CFF, 0x8FB7FF, 0xFF4F6D }, 0.95f, 1.5f, 0.70f, 4.0f, false, 0.10f, 0.0f, false),
+        withStyle (make ("OG Towers",    { 0x05070F, 0x1A2140, 0x02040C, 0x0F1838, 0xDFE8FF, 0x6A7499, 0x9FB8FF, 0x8FB7FF, 0xC9A7FF, 0x3D7BFF, 0x6FE0FF, 0xFFD36A, 0xFF4F6D, 0x2B5CFF, 0x8FB7FF, 0xFF4F6D }, 0.95f, 1.5f, 0.70f, 4.0f, false, 0.10f, 0.0f, false),
                    Theme::frostedFace, false, false, 1, 0, scene::towers),      // the light towers live behind the panels too
         // themes with a living scene (scene::Kind) behind the panels and in the Art monitor
         withStyle (make ("Hyperdrive",    { 0x120A1F, 0x3A2458, 0x07040F, 0x2A1848, 0xF2E6FF, 0x8C79A8, 0xC9B6FF, 0x29F0FF, 0xFF3FD2, 0xFF2E88, 0x3CFFB0, 0xFFD23F, 0xFF3355, 0x29F0FF, 0xC86BFF, 0xFF2E88 }, 0.95f, 1.6f, 0.70f, 2.0f, false, 0.15f, 10.0f, true),
@@ -197,13 +197,14 @@ const std::vector<Theme>& Theme::factoryPresets()
                    Theme::glossyFace, true, false, 2, 0, scene::highway),
         withStyle (make ("Fractal",       { 0x0B0A12, 0x2A2440, 0x05040A, 0x1D1830, 0xEDE7FF, 0x857DA3, 0xBFA8FF, 0x3DF5FF, 0xFF4FD8, 0xFFD84A, 0x4DFFA6, 0xFFB347, 0xFF4D6D, 0x3DF5FF, 0xB57BFF, 0xFF4FD8 }, 0.95f, 1.6f, 0.75f, 7.0f, false, 0.10f, 0.0f, false),
                    Theme::frostedFace, false, false, 2, 0, scene::fractal),
-        make ("Signal",     { 0x000000, 0xFFFFFF, 0x000000, 0x3A3A3A, 0xFFFFFF, 0xC4C4C4, 0xFFFFFF, 0xFFFF00, 0x00FFFF, 0xFFFF00, 0x00FF66, 0xFFAA00, 0xFF3355, 0x00FF66, 0xFFFF00, 0xFF3355 }, 0.0f,  2.0f, 0.30f, 2.0f, false, 0.0f,  0.0f, false),
+        // (black and white, like its Art, and one red: where the sound is loud, what is chosen, what is wrong)
+        make ("Signal",     { 0x000000, 0xFFFFFF, 0x000000, 0x333333, 0xFFFFFF, 0xB4B4B4, 0xFFFFFF, 0xFFFFFF, 0x9C9C9C, 0xFF2E2E, 0xFFFFFF, 0xFFB52E, 0xFF2E2E, 0x8A8A8A, 0xFFFFFF, 0xFF2E2E }, 0.0f,  2.0f, 0.30f, 0.0f, false, 0.0f,  0.0f, false),
       };
       // every theme has its own Art monitor
       const std::pair<const char*, int> arts[] = {
           { "Grime", scene::thermal }, { "Rust", scene::machine }, { "Lab Cream", scene::skyline }, { "Carbon", scene::sphere },
           { "Phosphor", scene::terminal }, { "Amber", scene::radar }, { "Arctic", scene::aurora }, { "Dusk", scene::tunnel },
-          { "Oscilloscope", scene::lissajous }, { "Tower Boot", scene::towers }, { "Signal", scene::opart } };
+          { "Oscilloscope", scene::lissajous }, { "OG Towers", scene::towers }, { "Signal", scene::opart } };
       for (auto& t : list)
           for (auto& [name, kind] : arts)
               if (t.name == name)

@@ -511,7 +511,7 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
     art3d.setTooltip ("The Art of some themes drawn in 3D by the graphics card, with more detail and less work for the processor. "
                       "If the card cannot keep up, the scene goes back to its basic version on its own. Remembered on this computer");
     art3d.onClick = [this] { Art3D::enable (art3d.getToggleState()); syncArt3D(); };
-    art3dThemes.setTooltip ("Which themes: Night Drive, Tower Boot, Hyperdrive and Fighter Jet to begin with; the 3D versions of Carbon, Lab Cream, Dusk and Rust can be tried here");
+    art3dThemes.setTooltip ("Which themes: Night Drive, OG Towers, Hyperdrive and Fighter Jet to begin with; the 3D versions of Carbon, Lab Cream, Dusk and Rust can be tried here");
     art3dThemes.onClick = [this]
     {
         juce::PopupMenu m;
@@ -535,6 +535,13 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
                          "so you can use what is behind them (works from any app). Click, then press the keys. Right-click: default (Ctrl+Alt+V)");
     ghostNow.setTooltip ("Detached monitors faint and click-through right now (same as the shortcut)");
     ghostNow.onClick = [this] { juce::SharedResourcePointer<GhostMode> g; g->setActive (ghostNow.getToggleState()); };
+    setupSlider (ghostClearness, GhostMode::least, GhostMode::most, 1.0, " %");
+    ghostClearness.setDoubleClickReturnValue (true, GhostMode::usual);
+    ghostClearness.setTooltip ("How much of what is behind them shows through the floating windows in see-through mode: they show it while you drag. "
+                               "Double-click: 70 %. Remembered on this computer");
+    ghostClearness.onValueChange = [this] { juce::SharedResourcePointer<GhostMode> g; g->setClearness (juce::roundToInt (ghostClearness.getValue())); };
+    ghostClearness.onDragStart   = [] { juce::SharedResourcePointer<GhostMode> g; g->setTrying (true); };
+    ghostClearness.onDragEnd     = [] { juce::SharedResourcePointer<GhostMode> g; g->setTrying (false); };
 
     rows = {
         { "Target",        &target,        28, "Loudness" },
@@ -550,6 +557,7 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
         { "",              &standby,       26, "" },
         { "Frame rate",    &fps,           26, "" },
         { "See-through",   &ghostKey,      28, "Floating windows" },
+        { "How clear",     &ghostClearness, 28, "" },
         { "",              &ghostNow,      26, "" },
         { "",              &art3d,         26, "3D" },
         { "Themes",        &art3dThemes,   28, "" },
@@ -608,6 +616,7 @@ void SettingsPanel::syncFromSettings()
         juce::SharedResourcePointer<GhostMode> g;
         ghostNow.setToggleState (g->isActive(), juce::dontSendNotification);
         ghostKey.refresh();
+        ghostClearness.setValue (g->getClearness(), juce::dontSendNotification);
     }
     version.setColour (juce::Label::textColourId, theme()[suite::Role::label]);
     repaint();

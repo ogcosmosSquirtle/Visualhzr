@@ -2,6 +2,7 @@
 #pragma once
 #include "GpuDevice.h"
 #include "GpuPasses.h"
+#include <cstddef>
 #include <dlfcn.h>
 
 namespace suite::gpu
@@ -117,7 +118,9 @@ struct GL
         FRAMEBUFFER_COMPLETE = 0x8CD5, VERTEX_SHADER = 0x8B31, FRAGMENT_SHADER = 0x8B30, COMPILE_STATUS = 0x8B81, LINK_STATUS = 0x8B82,
         TRIANGLES = 0x0004, RENDERER = 0x1F01, VERSION = 0x1F02, BLEND = 0x0BE2, DEPTH_TEST = 0x0B71, SCISSOR_TEST = 0x0C11,
         PACK_ROW_LENGTH = 0x0D02, PACK_ALIGNMENT = 0x0D05, UNPACK_ALIGNMENT = 0x0CF5, UNPACK_ROW_LENGTH = 0x0CF2,
-        RGBA16 = 0x805B, UNSIGNED_SHORT = 0x1403, REPEAT = 0x2901
+        RGBA16 = 0x805B, UNSIGNED_SHORT = 0x1403, REPEAT = 0x2901, RGBA32F = 0x8814, NEAREST = 0x2600,
+        PIXEL_PACK_BUFFER = 0x88EB, STREAM_READ = 0x88E1, MAP_READ_BIT = 0x0001, SYNC_GPU_COMMANDS_COMPLETE = 0x9117,
+        SYNC_FLUSH_COMMANDS_BIT = 0x00000001, TIMEOUT_EXPIRED = 0x911B, WAIT_FAILED = 0x911D, TIME_ELAPSED = 0x88BF, QUERY_RESULT = 0x8866
     };
 
    #define SUITE_GL_FUNCTIONS(X) \
@@ -159,7 +162,22 @@ struct GL
         X (void, UseProgram, (uint)) \
         X (int,  GetUniformLocation, (uint, const char*)) \
         X (void, Uniform1i, (int, int)) \
-        X (void, Uniform4fv, (int, int, const float*))
+        X (void, Uniform4fv, (int, int, const float*)) \
+        X (void, GenBuffers, (int, uint*)) \
+        X (void, DeleteBuffers, (int, const uint*)) \
+        X (void, BindBuffer, (uint, uint)) \
+        X (void, BufferData, (uint, std::ptrdiff_t, const void*, uint)) \
+        X (void*, MapBufferRange, (uint, std::ptrdiff_t, std::ptrdiff_t, uint)) \
+        X (unsigned char, UnmapBuffer, (uint)) \
+        X (void*, FenceSync, (uint, uint)) \
+        X (uint, ClientWaitSync, (void*, uint, unsigned long long)) \
+        X (void, DeleteSync, (void*))
+
+    // (newer than OpenGL 3.2: without them the card's own time is not known)
+    void (*GenQueries) (int, uint*) = nullptr;
+    void (*BeginQuery) (uint, uint) = nullptr;
+    void (*EndQuery) (uint) = nullptr;
+    void (*GetQueryObjectui64v) (uint, uint, unsigned long long*) = nullptr;
 
    #define X(result, name, args) result (*name) args = nullptr;
     SUITE_GL_FUNCTIONS (X)
@@ -171,6 +189,10 @@ struct GL
        #define X(result, name, args) name = (result (*) args) c.find ("gl" #name); all = all && name != nullptr;
         SUITE_GL_FUNCTIONS (X)
        #undef X
+        GenQueries = (decltype (GenQueries)) c.find ("glGenQueries");
+        BeginQuery = (decltype (BeginQuery)) c.find ("glBeginQuery");
+        EndQuery = (decltype (EndQuery)) c.find ("glEndQuery");
+        GetQueryObjectui64v = (decltype (GetQueryObjectui64v)) c.find ("glGetQueryObjectui64v");
         return all;
     }
    #undef SUITE_GL_FUNCTIONS
@@ -181,7 +203,10 @@ struct OpenGL final : Device
     OffscreenContext context;
     GL gl;
     struct Pass { GL::uint id = 0; int numbers = -1; } passes[maxPasses];
-    struct Picture { GL::uint texture = 0, buffer = 0; int w = 0, h = 0; bool wide = false; } pictures[maxPictures];
+    struct Picture { GL::uint texture = 0, buffer = 0; int w = 0, h = 0; Points points = Points::bytes; } pictures[maxPictures];
+    /** A picture on its way: its copy, how to hear that it is there, and the time that its two halves took. */
+    struct Way { GL::uint copy = 0, times[2] {}; void* done = nullptr; int w = 0, h = 0; bool timed = false; } ways[maxUnderWay];
+    int oldest = 0, underWay = 0;
     GL::uint corners = 0;
 
     // (pictures and passes go with the context)
@@ -244,16 +269,18 @@ struct OpenGL final : Device
         return true;
     }
 
-    bool make (int id, int width, int height, bool wide) override
+    bool make (int id, int width, int height, Points points) override
     {
         auto& p = pictures[id];
-        if (p.texture != 0 && p.w == width && p.h == height && p.wide == wide) return true;
+        if (p.texture != 0 && p.w == width && p.h == height && p.points == points) return true;
         drop (p);
-        p.w = width; p.h = height; p.wide = wide;
+        p.w = width; p.h = height; p.points = points;
+        const bool wide = points != Points::bytes;
         gl.GenTextures (1, &p.texture);
         gl.BindTexture (GL::TEXTURE_2D, p.texture);
-        gl.TexImage2D (GL::TEXTURE_2D, 0, (int) (wide ? GL::RGBA16F : GL::RGBA8), width, height, 0, GL::RGBA, wide ? GL::FLOAT : GL::UNSIGNED_BYTE, nullptr);
+        gl.TexImage2D (GL::TEXTURE_2D, 0, (int) (points == Points::exact ? GL::RGBA32F : (wide ? GL::RGBA16F : GL::RGBA8)), width, height, 0, GL::RGBA, wide ? GL::FLOAT : GL::UNSIGNED_BYTE, nullptr);
         smoothEdges (GL::LINEAR);
+        if (points == Points::exact) for (auto f : { GL::MIN_FILTER, GL::MAG_FILTER }) gl.TexParameteri (GL::TEXTURE_2D, f, (int) GL::NEAREST);
         gl.GenFramebuffers (1, &p.buffer);
         gl.BindFramebuffer (GL::FRAMEBUFFER, p.buffer);
         gl.FramebufferTexture2D (GL::FRAMEBUFFER, GL::COLOR_ATTACHMENT0, GL::TEXTURE_2D, p.texture, 0);
@@ -264,7 +291,7 @@ struct OpenGL final : Device
     {
         auto& p = pictures[id];
         drop (p);
-        p.w = width; p.h = height; p.wide = false;
+        p.w = width; p.h = height; p.points = Points::bytes;
         gl.GenTextures (1, &p.texture);
         gl.BindTexture (GL::TEXTURE_2D, p.texture);
         gl.PixelStorei (GL::UNPACK_ALIGNMENT, 4);
@@ -280,7 +307,7 @@ struct OpenGL final : Device
     {
         auto& p = pictures[id];
         const bool same = p.texture != 0 && p.w == width && p.h == height;
-        if (! same) { drop (p); p.w = width; p.h = height; p.wide = false; gl.GenTextures (1, &p.texture); }
+        if (! same) { drop (p); p.w = width; p.h = height; p.points = Points::bytes; gl.GenTextures (1, &p.texture); }
         gl.BindTexture (GL::TEXTURE_2D, p.texture);
         gl.PixelStorei (GL::UNPACK_ALIGNMENT, 4);
         if (same) gl.TexSubImage2D (GL::TEXTURE_2D, 0, 0, 0, width, height, GL::RGBA, GL::UNSIGNED_SHORT, figures);
@@ -307,14 +334,72 @@ struct OpenGL final : Device
         gl.DrawArrays (GL::TRIANGLES, 0, 3);
     }
 
-    bool read (int id, void* pixels, int bytesPerLine) override
+    void begin() override
+    {
+        auto& way = ways[(oldest + underWay) % maxUnderWay];
+        way.timed = false;
+        if (gl.GenQueries == nullptr || gl.BeginQuery == nullptr || gl.EndQuery == nullptr || gl.GetQueryObjectui64v == nullptr) return;
+        if (way.times[0] == 0) gl.GenQueries (2, way.times);
+        if (way.times[0] == 0) return;
+        gl.BeginQuery (GL::TIME_ELAPSED, way.times[0]);
+        way.timed = true;
+    }
+
+    void worldDone() override
+    {
+        auto& way = ways[(oldest + underWay) % maxUnderWay];
+        if (! way.timed) return;
+        gl.EndQuery (GL::TIME_ELAPSED);
+        gl.BeginQuery (GL::TIME_ELAPSED, way.times[1]);
+    }
+
+    bool send (int id) override
     {
         const auto& p = pictures[id];
+        auto& way = ways[(oldest + underWay) % maxUnderWay];
+        if (way.copy == 0) gl.GenBuffers (1, &way.copy);
+        gl.BindBuffer (GL::PIXEL_PACK_BUFFER, way.copy);
+        if (way.w != p.w || way.h != p.h)
+        {
+            gl.BufferData (GL::PIXEL_PACK_BUFFER, (std::ptrdiff_t) p.w * p.h * 4, nullptr, GL::STREAM_READ);
+            way.w = p.w; way.h = p.h;
+        }
         gl.BindFramebuffer (GL::FRAMEBUFFER, p.buffer);
         gl.PixelStorei (GL::PACK_ALIGNMENT, 4);
-        gl.PixelStorei (GL::PACK_ROW_LENGTH, bytesPerLine / 4);
-        gl.ReadPixels (0, 0, p.w, p.h, GL::BGRA, GL::UNSIGNED_INT_8_8_8_8_REV, pixels);
-        return gl.GetError() == 0;
+        gl.PixelStorei (GL::PACK_ROW_LENGTH, 0);
+        gl.ReadPixels (0, 0, p.w, p.h, GL::BGRA, GL::UNSIGNED_INT_8_8_8_8_REV, nullptr);
+        gl.BindBuffer (GL::PIXEL_PACK_BUFFER, 0);
+        if (way.timed) gl.EndQuery (GL::TIME_ELAPSED);
+        way.done = gl.FenceSync (GL::SYNC_GPU_COMMANDS_COMPLETE, 0);
+        ++underWay;
+        return way.done != nullptr && gl.GetError() == 0;
+    }
+
+    int receive (void* pixels, int bytesPerLine, bool wait, float& world, float& rest) override
+    {
+        world = rest = -1.0f;
+        if (underWay == 0) return -1;
+        auto& way = ways[oldest];
+        const auto state = gl.ClientWaitSync (way.done, GL::SYNC_FLUSH_COMMANDS_BIT, wait ? 30000000000ull : 0ull);
+        if (state == GL::TIMEOUT_EXPIRED && ! wait) return 0;
+        gl.DeleteSync (way.done);
+        way.done = nullptr;
+        oldest = (oldest + 1) % maxUnderWay; --underWay;
+        if (state == GL::TIMEOUT_EXPIRED || state == GL::WAIT_FAILED) return -1;
+        gl.BindBuffer (GL::PIXEL_PACK_BUFFER, way.copy);
+        const auto* from = static_cast<const char*> (gl.MapBufferRange (GL::PIXEL_PACK_BUFFER, 0, (std::ptrdiff_t) way.w * way.h * 4, GL::MAP_READ_BIT));
+        if (from != nullptr)
+            for (int y = 0; y < way.h; ++y)
+                std::memcpy (static_cast<char*> (pixels) + (std::ptrdiff_t) y * bytesPerLine, from + (std::ptrdiff_t) y * way.w * 4, (size_t) way.w * 4);
+        gl.UnmapBuffer (GL::PIXEL_PACK_BUFFER);
+        gl.BindBuffer (GL::PIXEL_PACK_BUFFER, 0);
+        if (way.timed)
+        {
+            unsigned long long ns[2] {};
+            for (int i = 0; i < 2; ++i) gl.GetQueryObjectui64v (way.times[i], GL::QUERY_RESULT, &ns[i]);
+            if (ns[0] > 0) { world = (float) ((double) ns[0] * 1.0e-6); rest = (float) ((double) ns[1] * 1.0e-6); }       // (some drivers count nothing)
+        }
+        return from != nullptr && gl.GetError() == 0 ? 1 : -1;
     }
 
 private:
