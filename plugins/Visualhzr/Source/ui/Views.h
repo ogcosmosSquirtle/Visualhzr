@@ -27,6 +27,8 @@ public:
         stopped it rests (~10 pictures a second), and wakes with the first frame of sound.  What does move without
         sound (the pictures, the dolphin, a read-out that follows the mouse) keeps the rhythm of the screen. */
     void nextFrame();
+    /** Its window is about to go, and another one to come in its place: what goes on there is left for it. */
+    virtual void leave()                        {}
     virtual ViewType type() const = 0;
 
     void paint (juce::Graphics&) override;
@@ -284,6 +286,7 @@ private:
 class ArtDisplay : public Display
 {
 public:
+    void leave() override;
     /** Scenes that wait for their next window keep their place in the picture; the graphics card is given back after some minutes. */
     static void rest (VisualhzrProcessor&);
     using Display::Display;
@@ -306,6 +309,7 @@ private:
     // the scene is drawn on a thread of its own (the meters never wait for it): every frame posts what to draw,
     // and shows the latest finished picture
     std::unique_ptr<suite::scene::Stage> stage;
+    bool gone = false;           // (it has been left to another window)
     double lastPostMs = 0.0;
     juce::Rectangle<float> pictureArea;         // where the pictures go: the glass, out to whole pixels
     bool roaming = false;        // this window is home to the animals that visit the others of its group

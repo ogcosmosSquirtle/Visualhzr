@@ -922,6 +922,8 @@ void Workspace::detachPanel (PanelFrame& f)
         screen = screen.constrainedWithin (d->userBounds.toNearestInt());
     auto spec = f.spec;
     spec.homePage = current;                 // closing the window puts it back here, in the same spot
+    if (f.content.display != nullptr) f.content.display->leave();        // (before the other one comes, which looks for it with its first frame)
+    f.setVisible (false);
     proc.detachPanel (spec.toVar(), screen);
     removePanel (f);
 }

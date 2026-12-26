@@ -619,8 +619,12 @@ void ArtDisplay::fillMenu (juce::PopupMenu& m)
     m.addItem ("Showing: " + suite::scene::names()[theme().artKind()] + "  (change it in the theme editor, T)", false, false, [] {});
 }
 
-ArtDisplay::~ArtDisplay()
+ArtDisplay::~ArtDisplay()      { leave(); }
+
+void ArtDisplay::leave()
 {
+    if (gone) return;
+    gone = true;
     endRoam();         // (the other windows clear themselves with their next frame)
     if (stage == nullptr || ! proc.editorOpen) return;
     auto handed = std::make_shared<Handed>();
@@ -735,6 +739,7 @@ bool ArtDisplay::pictureReady() const
 
 void ArtDisplay::frame()
 {
+    if (gone) return;
     const auto kind = theme().artKind();
     if (suite::scene::needsSpectrum (kind)) an.requestSpectrum();
     if (stage == nullptr)
