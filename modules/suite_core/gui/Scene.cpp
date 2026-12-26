@@ -10231,7 +10231,7 @@ namespace
         // (while one work turns into the next, the old one's colours go first, and the new one's come last)
         const float grown = st.opNext < 0 ? 0.0f : st.opWipe * st.opWipe * (3.0f - 2.0f * st.opWipe), fresh = std::abs (1.0f - 2.0f * grown);
         // (bass, middle, highs; where the theme has one colour for the first and the last, the highs are its paler shade)
-        const auto bassC = t[Role::accent], highC = t[Role::meterHigh];
+        const auto highC = t[Role::meterHigh], bassC = t[Role::accent].getSaturation() > 0.15f ? t[Role::accent] : highC;      // (a colour: where the theme's accent is none, that of what is loud)
         const Colour tints[] = { ink, bassC, t[Role::beamAlt], bassC == highC ? highC.interpolatedWith (juce::Colours::white, 0.5f) : highC };
         const float strength[] = { 0.0f, (0.15f + 0.85f * st.opBall[0]) * fresh, (0.15f + 0.85f * st.opBall[1]) * fresh, (0.15f + 0.85f * st.opBall[2]) * fresh };
         std::array<std::array<juce::PixelRGB, 256>, 4> look;
@@ -10874,6 +10874,9 @@ void State::dropPictures()
 
 void paint (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, const Input& in, State& st, int kind, bool asBackground, bool characters)
 {
+    // no window, no scene: every one of them divides by its size (a page squeezed to nothing closed the program in Signal, and
+    // Boi Burro never came to an end)
+    if (! (area.getWidth() >= 4.0f && area.getHeight() >= 4.0f && area.getWidth() < 1.0e5f && area.getHeight() < 1.0e5f)) return;
     // another theme: nothing of the one before (skies and walls are kept by their size alone)
     if (st.madeFor == 0) { st.madeFor = kind; st.look = t; }        // (the first picture: nothing before it)
     else if (st.madeFor != kind)
@@ -10882,6 +10885,7 @@ void paint (juce::Graphics& g, juce::Rectangle<float> area, const Theme& t, cons
         next.softwareImages = st.softwareImages;
         next.target = st.target;
         next.targetXf = st.targetXf;
+        next.helper = st.helper;
         next.world = st.world;
         next.madeFor = kind;
         next.look = t;

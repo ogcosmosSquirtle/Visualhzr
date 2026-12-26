@@ -265,6 +265,7 @@ jobs:
             inside   = '--theme "Night Drive" --page 5 --size 900x600 --gpu-test --gpu-any --gpu-budget 40 --resize-test 40'
             group    = '--theme "Night Drive" --page 0 --size 700x460 --float-group --screen-scale 1.5 --gpu-test --gpu-any --gpu-budget 40 --resize-test 30'
             worlds   = "--theme ""Night Drive"" --page 5 --size 900x600 --gpu-test --gpu-any --gpu-budget 40 --resize-test 50 --themes $worlds"
+            squeezed = '--theme "Signal" --page 5 --size 900x600 --resize-test 25 --largest 300000 --themes "Signal,Boi Burro,Grime,Fractal,Comic Villain"'
             basic    = "--theme ""Night Drive"" --page 0 --size 700x460 --float-view 8 --float-size 620x420 --resize-test 30 --themes $worlds"
           }
           $bad = 0

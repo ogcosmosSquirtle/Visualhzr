@@ -289,10 +289,13 @@ void Segmented::paint (juce::Graphics& g)
     const auto& t = theme();
     const auto fontH = fontHeight();
 
-    const auto trough = t.bodySeen.overlaidWith (t[Role::chassisEdge].withAlpha (0.5f));
+    // (its ground stays near the body's: half of a white edge on black is a grey that neither dark nor light letters read well on)
+    float edge = 0.5f;
+    while (edge > 0.15f && draw::contrast (t.bodySeen.overlaidWith (t[Role::chassisEdge].withAlpha (edge)), t.bodySeen) > 1.9f) edge -= 0.05f;
+    const auto trough = t.bodySeen.overlaidWith (t[Role::chassisEdge].withAlpha (edge));
     if (! tabStyle)
     {
-        g.setColour (t[Role::chassisEdge].withAlpha (0.5f));
+        g.setColour (t[Role::chassisEdge].withAlpha (edge));
         g.fillRoundedRectangle (getLocalBounds().toFloat(), juce::jmin (6.0f, t.cornerRadius));
     }
 

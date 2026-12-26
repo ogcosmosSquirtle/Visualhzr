@@ -329,6 +329,7 @@ void SceneRenderer::Impl::run()
         sent.pop_front();
         const auto now = juce::Time::getMillisecondCounterHiRes();
         const int seen = of.image.getWidth() * of.image.getHeight();
+        if (worldMs + restMs > (float) (now - of.since) + 1.0f) worldMs = -1.0f;         // (longer than it was away: some drivers count nonsense at first)
         if (worldMs < 0.0f)
         {
             // (it does not tell: what passed since it was free, shared out as such a picture usually is)

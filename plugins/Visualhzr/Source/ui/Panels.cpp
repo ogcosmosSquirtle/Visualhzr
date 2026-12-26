@@ -557,7 +557,7 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
         { "",              &standby,       26, "" },
         { "Frame rate",    &fps,           26, "" },
         { "See-through",   &ghostKey,      28, "Floating windows" },
-        { "How clear",     &ghostClearness, 28, "" },
+        { "Transparency",  &ghostClearness, 28, "" },
         { "",              &ghostNow,      26, "" },
         { "",              &art3d,         26, "3D" },
         { "Themes",        &art3dThemes,   28, "" },

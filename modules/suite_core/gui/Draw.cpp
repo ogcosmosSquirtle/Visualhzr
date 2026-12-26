@@ -1116,7 +1116,7 @@ juce::Colour brandColour (const Theme& t)
         const bool orange = h > 0.012f && h < 0.145f && sat > 0.4f;
         return ! orange && sat > 0.3f && v > 0.35f;
     };
-    for (auto r : { Role::accent, Role::beam, Role::beamAlt, Role::good })
+    for (auto r : { Role::accent, Role::beam, Role::beamAlt, Role::good, Role::meterHigh })
         if (usable (t[r])) return t[r];
     return juce::Colour (0xff2ee6ff);
 }

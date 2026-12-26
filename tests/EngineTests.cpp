@@ -1209,6 +1209,22 @@ static void sceneFaults()
         expectThat ("a bass tone does not light HIGH", lit == 0);
     }
 
+    // a page squeezed to nothing: no scene closes the program over it, or never comes to an end
+    {
+        juce::StringArray still;
+        for (auto& t : Theme::factoryPresets())
+            for (const bool behind : { true, false })
+                for (auto size : { juce::Point<float> (900.0f, 0.0f), { 900.0f, 0.4f }, { 0.0f, 300.0f }, { 3.0f, 700.0f }, { 1200.0f, 5.0f }, { 5.0f, 5.0f } })
+                {
+                    juce::Image img (juce::Image::RGB, juce::jmax (1, (int) size.x), juce::jmax (1, (int) size.y), true, juce::SoftwareImageType());
+                    scene::State st; scene::Input in;
+                    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                    for (int i = 0; i < 4; ++i) { music (in, 10.0 + i / 30.0); scene::Canvas c (img); scene::paint (c.g, { size.x, size.y }, t, in, st, behind ? t.scene : t.artKind(), behind); }
+                    if (juce::Time::getMillisecondCounterHiRes() - t0 > 1500.0) still.addIfNotAlreadyThere (t.name);
+                }
+        expectThat ("a page of no size: every scene lets it be", still.isEmpty());
+    }
+
     // every scene gets its spectrum, also when no other monitor asks for it
     {
         juce::StringArray without;

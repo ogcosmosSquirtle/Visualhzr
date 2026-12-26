@@ -728,6 +728,7 @@ void Workspace::frame (bool fullRate)
         if (f->isVisible()) f->frame (fullRate);
 
     if (! sceneActive()) { stage.reset(); return; }             // no scene: no thread
+    if (getWidth() < 8 || getHeight() < 8) return;              // (a window squeezed to its bars: no page, nothing behind it)
     if (stage == nullptr) stage = std::make_unique<suite::scene::Stage> ("Visualhzr scene");
 
     juce::RectangleList<int> gaps (getLocalBounds());

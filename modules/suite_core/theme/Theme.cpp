@@ -197,8 +197,8 @@ const std::vector<Theme>& Theme::factoryPresets()
                    Theme::glossyFace, true, false, 2, 0, scene::highway),
         withStyle (make ("Fractal",       { 0x0B0A12, 0x2A2440, 0x05040A, 0x1D1830, 0xEDE7FF, 0x857DA3, 0xBFA8FF, 0x3DF5FF, 0xFF4FD8, 0xFFD84A, 0x4DFFA6, 0xFFB347, 0xFF4D6D, 0x3DF5FF, 0xB57BFF, 0xFF4FD8 }, 0.95f, 1.6f, 0.75f, 7.0f, false, 0.10f, 0.0f, false),
                    Theme::frostedFace, false, false, 2, 0, scene::fractal),
-        // (black and white, like its Art, and one red: where the sound is loud, what is chosen, what is wrong)
-        make ("Signal",     { 0x000000, 0xFFFFFF, 0x000000, 0x333333, 0xFFFFFF, 0xB4B4B4, 0xFFFFFF, 0xFFFFFF, 0x9C9C9C, 0xFF2E2E, 0xFFFFFF, 0xFFB52E, 0xFF2E2E, 0x8A8A8A, 0xFFFFFF, 0xFF2E2E }, 0.0f,  2.0f, 0.30f, 0.0f, false, 0.0f,  0.0f, false),
+        // (black and white, like its Art, and one red, only for what is loud or wrong)
+        make ("Signal",     { 0x000000, 0xFFFFFF, 0x000000, 0x333333, 0xFFFFFF, 0xB4B4B4, 0xFFFFFF, 0xFFFFFF, 0x9C9C9C, 0xFFFFFF, 0xFFFFFF, 0xFFB52E, 0xFF2E2E, 0x8A8A8A, 0xFFFFFF, 0xFF2E2E }, 0.0f,  2.0f, 0.30f, 0.0f, false, 0.0f,  0.0f, false),
       };
       // every theme has its own Art monitor
       const std::pair<const char*, int> arts[] = {
