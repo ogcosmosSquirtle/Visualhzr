@@ -107,4 +107,10 @@ private:
     it.  A large one is shared with the helper, if there is one.  False if they are not such pictures: nothing done. */
 bool stretched (const juce::Image& from, juce::Image& to, const juce::Image& over = {}, juce::Point<int> corner = {}, RowHelper* = nullptr);
 
+/** `rows (first, last)` for all of `height` rows: a large picture (`width` x `height`) is shared with the helper, if there is one. */
+void byRows (int width, int height, RowHelper*, const std::function<void (int, int)>& rows);
+
+/** `over` (its point `corner` on the target's first one) on top of a picture of four bytes a pixel that hides everything. False: not such pictures, nothing done. */
+bool laidOver (juce::Image& target, const juce::Image& over, juce::Point<int> corner, RowHelper*);
+
 } // namespace suite::draw

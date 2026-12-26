@@ -650,7 +650,7 @@ suite::scene::Stage::Job ArtDisplay::makeJob()
     const bool byWindowsCard = suite::draw::paintedByCard (*this);
     const auto world = suite::scene::worldOf (j.kind);
     const float across = (float) pixels.getWidth(), down = (float) pixels.getHeight();
-    const bool drawnByCard = card != nullptr && world && card->latest (*world).isValid();
+    const bool drawnByCard = byCardNow = card != nullptr && world && card->latest (*world).isValid();
     float k = quality == 0 ? 1.0f : (quality == 1 ? 0.75f : 0.5f);
     if (drawnByCard)
         // at any size: as it is shown (the card chooses for itself how finely).  A window that a card paints as well
@@ -792,6 +792,16 @@ void ArtDisplay::adapt (float ms, float fixed)
 {
     // budget per picture: one for every frame of a 60 Hz screen, with some to spare
     const float budget = 12.0f;
+    if (byCardNow)
+    {
+        // the card chooses its own detail; here only the instruments are laid over its picture.  Every picture of the screen,
+        // unless that alone takes longer than two of them (a very large window on a slow computer)
+        costMs += (ms - costMs) * 0.1f;
+        if (quality != 0 && quality != 3) quality = 0;
+        if (quality == 0 && costMs > 26.0f) quality = 3;
+        else if (quality == 3 && costMs < 18.0f) quality = 0;
+        return;
+    }
     // the first frames after a start or a resize carry one-off costs (fonts, caches): ignore them
     if (warmup < 20) { ++warmup; fixedMs = fixed; return; }
     fixedMs += (fixed - fixedMs) * 0.1f;

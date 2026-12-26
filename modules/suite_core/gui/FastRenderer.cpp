@@ -1450,9 +1450,29 @@ bool stretched (const juce::Image& from, juce::Image& to, const juce::Image& ove
             }
         }
     };
-    const int middle = th / 2;
-    if (helper != nullptr && tw * th >= 400000 && helper->share ([&] { rows (0, middle); }, [&] { rows (middle, th); })) return true;
-    rows (0, th);
+    byRows (tw, th, helper, rows);
+    return true;
+}
+
+void byRows (int width, int height, RowHelper* helper, const std::function<void (int, int)>& rows)
+{
+    const int middle = height / 2;
+    if (helper != nullptr && (juce::int64) width * height >= 400000 && helper->share ([&] { rows (0, middle); }, [&] { rows (middle, height); })) return;
+    rows (0, height);
+}
+
+bool laidOver (juce::Image& target, const juce::Image& over, juce::Point<int> corner, RowHelper* helper)
+{
+    if (target.getFormat() != juce::Image::ARGB || over.getFormat() != juce::Image::ARGB) return false;
+    const Bitmap top (over, Bitmap::readOnly), to (target, Bitmap::readWrite);
+    if (top.pixelStride != 4 || to.pixelStride != 4) return false;
+    const int x0 = juce::jmax (0, -corner.x), x1 = juce::jmin (to.width, top.width - corner.x);
+    if (x1 > x0)
+        byRows (to.width, to.height, helper, [&] (int first, int last)
+        {
+            for (int y = juce::jmax (first, -corner.y); y < juce::jmin (last, top.height - corner.y); ++y)
+                layRow (to.getLinePointer (y) + x0 * 4, 4, top.getLinePointer (y + corner.y) + (x0 + corner.x) * 4, 4, x1 - x0, 256);
+        });
     return true;
 }
 

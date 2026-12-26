@@ -527,20 +527,23 @@ namespace
         if (st.target != nullptr && st.target->getBounds() == from.getBounds() && st.target->getFormat() == juce::Image::ARGB)
         {
             const juce::Image::BitmapData a (from, juce::Image::BitmapData::readOnly);
-            juce::Image::BitmapData b (*st.target, juce::Image::BitmapData::writeOnly);
-            for (int y = 0; y < a.height; ++y) std::memcpy (b.getLinePointer (y), a.getLinePointer (y), (size_t) a.width * 4);
+            const juce::Image::BitmapData b (*st.target, juce::Image::BitmapData::writeOnly);
+            draw::byRows (a.width, a.height, st.helper, [&] (int first, int last) { for (int y = first; y < last; ++y) std::memcpy (b.getLinePointer (y), a.getLinePointer (y), (size_t) a.width * 4); });
             return;
         }
         if (st.target != nullptr && st.target->getBounds() == from.getBounds() && st.target->getFormat() == juce::Image::RGB)
         {
             const juce::Image::BitmapData a (from, juce::Image::BitmapData::readOnly);
-            juce::Image::BitmapData b (*st.target, juce::Image::BitmapData::writeOnly);
-            for (int y = 0; y < a.height; ++y)
+            const juce::Image::BitmapData b (*st.target, juce::Image::BitmapData::writeOnly);
+            draw::byRows (a.width, a.height, st.helper, [&] (int first, int last)
             {
-                auto* s = reinterpret_cast<const juce::PixelARGB*> (a.getLinePointer (y));
-                auto* d = b.getLinePointer (y);
-                for (int x = 0; x < a.width; ++x, d += b.pixelStride) reinterpret_cast<juce::PixelRGB*> (d)->set (s[x]);
-            }
+                for (int y = first; y < last; ++y)
+                {
+                    auto* s = reinterpret_cast<const juce::PixelARGB*> (a.getLinePointer (y));
+                    auto* d = b.getLinePointer (y);
+                    for (int x = 0; x < a.width; ++x, d += b.pixelStride) reinterpret_cast<juce::PixelRGB*> (d)->set (s[x]);
+                }
+            });
             return;
         }
         g.setOpacity (1.0f);
@@ -7605,7 +7608,9 @@ namespace
         // the still parts are made once per size and colours, at the pixels they are shown at; with the card,
         // only the dials' scales are left for here
         {
-            const auto area = Rectangle<float> (X, Y + H * 0.66f, W, H * 0.34f).getIntersection (view.expanded (2.0f));
+            auto area = Rectangle<float> (X, Y + H * 0.66f, W, H * 0.34f).getIntersection (view.expanded (2.0f));
+            // (with the card only the two scales are in it: no more of the window than they take, or a screen full of nothing is laid over it)
+            if (card) area = area.getIntersection (Rectangle<float> (cab.dials[0], cab.dials[1]).expanded (gr * 1.3f));
             const auto key = Baked::keyFor (st, area);
             const auto ink = glowC.interpolatedWith (tickC, 0.5f).withMultipliedAlpha (card ? 0.99f : 1.0f);
             if (! st.dashImg.isValid() || st.dashFor != key || st.dashC != ink)

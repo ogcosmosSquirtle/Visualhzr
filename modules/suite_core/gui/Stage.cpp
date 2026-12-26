@@ -123,9 +123,10 @@ juce::Image Stage::draw (const Job& j)
         if (! im.isValid() || im.getFormat() != f || im.getWidth() != iw || im.getHeight() != ih || im.getReferenceCount() > 1)
             im = juce::Image (f, iw, ih, f == juce::Image::RGB, juce::SoftwareImageType());
     };
-    auto finish = [&j] (juce::Graphics& g)
+    auto finish = [&] (juce::Graphics& g, juce::Image& whole)
     {
         if (! j.veil.isTransparent()) { g.setColour (j.veil); g.fillAll(); }
+        if (j.overlay.isValid() && draw::laidOver (whole, j.overlay, j.overlayAt, &*helper)) return;
         if (j.overlay.isValid())      { g.setOpacity (1.0f);  g.drawImageAt (j.overlay, -j.overlayAt.x, -j.overlayAt.y); }
     };
     auto& canvas = same ? back : work;
@@ -141,6 +142,7 @@ juce::Image Stage::draw (const Job& j)
         state.softwareImages = true;
         state.target = &canvas;
         state.targetXf = xf;
+        state.helper = &*helper;
         scene::paint (c.g, j.area, j.theme, j.in, state, j.kind, j.background, j.characters);
         state.target = nullptr;
         if (world) j.card->submit (worldFrame (j.kind, j.area, j.theme, j.in, state, w, h));      // shown with the next picture
@@ -149,7 +151,7 @@ juce::Image Stage::draw (const Job& j)
     if (same)
     {
         Canvas c (canvas);
-        finish (c.g);
+        finish (c.g, canvas);
     }
     else
     {
@@ -160,7 +162,7 @@ juce::Image Stage::draw (const Job& j)
             Canvas c (back);
             c.g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
             if (! draw::stretched (canvas, back)) c.g.drawImage (canvas, back.getBounds().toFloat());
-            finish (c.g);
+            finish (c.g, back);
         }
     }
     // from one drawing of the scene to the other: no cut

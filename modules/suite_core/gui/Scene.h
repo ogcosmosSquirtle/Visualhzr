@@ -240,6 +240,7 @@ struct State
     // an offset), when the caller knows: a scene may then write pixels straight into it (a fast 2x upscale)
     juce::Image* target = nullptr;
     juce::AffineTransform targetXf;
+    draw::RowHelper* helper = nullptr;                // takes half of the rows of a large picture (Stage sets it)
 
     // pre-rendered skies (big gradients are expensive to fill every frame)
     juce::Image sky, skyNight;

@@ -311,6 +311,7 @@ private:
     std::array<float, 31> recentMs {};   // the last paint costs (a median ignores one-off spikes)
     int recentCount = 0, warmup = 0;
     float costMs = 0.0f, fixedMs = 0.0f;         // the median of the recent paint costs
+    bool byCardNow = false;      // the picture is the graphics card's: it chooses its own detail
     int quality = 0;             // 0 full resolution, 1 = 3/4, 2 = 1/2, 3 = 1/2 at half the frame rate
     int calmFrames = 0;          // frames in which full quality would fit (to step the quality back up)
     // a lowered quality is tried one step better now and then (a spike - another app busy for a second -
