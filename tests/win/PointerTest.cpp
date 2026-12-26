@@ -5,10 +5,16 @@
 // Our windows are in a process of their own (`--ours`), as in real life.  First it is shown that the test can see a pointer
 // that comes back at all; where it cannot, nothing is claimed.
 #include <windows.h>
+#include <dwmapi.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
+#include "../../plugins/Visualhzr/Source/ui/TopMost_win.h"
+#pragma comment (lib, "user32.lib")
+#pragma comment (lib, "gdi32.lib")
+#pragma comment (lib, "dwmapi.lib")
 
 namespace
 {
@@ -74,10 +80,21 @@ struct Layer
 
 /** For so long: how many of the looks found the pointer on the screen, and what the text field was told. */
 struct Seen { int shown = 0, looks = 0; };
+HWND unseen = nullptr;
+void unseenOnTop()
+{
+    if (unseen == nullptr) return;
+    HWND above = GetWindow (unseen, GW_HWNDPREV);
+    for (int k = 0; above != nullptr && k < 200; ++k, above = GetWindow (above, GW_HWNDPREV))
+    {
+        wchar_t title[16] {};
+        if (GetWindowTextW (above, title, 15) && lstrcmpW (title, L"layer") == 0) { SetWindowPos (unseen, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); return; }
+    }
+}
 Seen wait (DWORD ms)
 {
     Seen s;
-    for (const auto start = GetTickCount(); GetTickCount() - start < ms;) { pump(); Sleep (4); ++s.looks; if (showing()) ++s.shown; }
+    for (const auto start = GetTickCount(); GetTickCount() - start < ms;) { pump(); unseenOnTop(); Sleep (4); ++s.looks; if (showing()) ++s.shown; }
     return s;
 }
 void press (WORD k)
@@ -88,11 +105,74 @@ void press (WORD k)
     SendInput (2, key, sizeof (INPUT));
 }
 
+std::map<std::string, int> events;
+void CALLBACK happened (HWINEVENTHOOK, DWORD event, HWND w, LONG object, LONG, DWORD, DWORD)
+{
+    if (object != OBJID_WINDOW || w == nullptr) return;
+    char kind[64] {}, title[64] {};
+    GetClassNameA (w, kind, 63); GetWindowTextA (w, title, 63);
+    const char* what = event == EVENT_OBJECT_SHOW ? "shown" : event == EVENT_OBJECT_HIDE ? "hidden" : event == EVENT_OBJECT_REORDER ? "order" : event == EVENT_OBJECT_LOCATIONCHANGE ? "place" : event == EVENT_OBJECT_CREATE ? "made" : event == EVENT_OBJECT_DESTROY ? "gone" : nullptr;
+    if (what != nullptr) ++events[std::string (what) + "  " + title + "  (" + kind + ")"];
+}
+/** `PointerTest --with <command line>`: the real program beside a text field, for ten seconds. */
+int with (const char* command)
+{
+    const auto module = GetModuleHandleW (nullptr);
+    std::string line (command);
+    STARTUPINFOA start {}; start.cb = sizeof (start);
+    PROCESS_INFORMATION program {};
+    if (! CreateProcessA (nullptr, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &start, &program)) { std::printf ("cannot start %s\n", command); return 1; }
+    for (const auto from = GetTickCount(); GetTickCount() - from < 12000;) { pump(); Sleep (10); }
+    // a free place for the text field: none of its windows there
+    struct All { DWORD id; RECT r[64]; int n; } theirs { program.dwProcessId, {}, 0 };
+    EnumWindows ([] (HWND w, LPARAM p) -> BOOL { auto& t = *(All*) p; DWORD id = 0; GetWindowThreadProcessId (w, &id); if (id == t.id && IsWindowVisible (w) && t.n < 64) { GetWindowRect (w, &t.r[t.n]); char name[64] {}; GetWindowTextA (w, name, 63); std::printf ("its window: %s  %ld %ld %ld %ld\n", name, t.r[t.n].left, t.r[t.n].top, t.r[t.n].right, t.r[t.n].bottom); ++t.n; } return TRUE; }, (LPARAM) &theirs);
+    POINT at { -1, -1 };
+    for (int y = GetSystemMetrics (SM_CYSCREEN) - 110; y >= 0 && at.x < 0; y -= 20)
+        for (int x = GetSystemMetrics (SM_CXSCREEN) - 170; x >= 0 && at.x < 0; x -= 20)
+        {
+            RECT spot { x, y, x + 160, y + 60 }, shared {};
+            bool free = true;
+            for (int k = 0; k < theirs.n; ++k) if (IntersectRect (&shared, &spot, &theirs.r[k])) free = false;
+            if (free) at = { x, y };
+        }
+    int answer = 0;
+    if (at.x < 0) std::printf ("NOT CHECKED: no free place on this screen\n");
+    else
+    {
+        HWND app = CreateWindowExW (WS_EX_TOPMOST, L"PointerTest", L"another program", WS_POPUP | WS_VISIBLE, at.x, at.y, 160, 60, nullptr, nullptr, module, nullptr);
+        HWND text = CreateWindowExW (0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL, 0, 0, 160, 60, app, nullptr, module, nullptr);
+        editWas = (WNDPROC) SetWindowLongPtrW (text, GWLP_WNDPROC, (LONG_PTR) editProc);
+        SetCursorPos (at.x + 80, at.y + 30);
+        press (VK_MENU); SetForegroundWindow (app); SetFocus (text); wait (500);
+        auto hook = SetWinEventHook (EVENT_OBJECT_CREATE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, happened, program.dwProcessId, 0, WINEVENT_OUTOFCONTEXT);
+        moves = 0;
+        wait (10000);
+        const int m = moves;
+        UnhookWinEvent (hook);
+        int shown = 0, looks = 0;
+        for (int i = 0; i < 20; ++i) { press ('A'); wait (12); const auto seen = wait (300); shown += seen.shown; looks += seen.looks; }
+        std::printf ("the text field at %ld %ld: told of %d moves in 10 s with the mouse at rest; after a key the pointer is there %d %% of the time\n", at.x, at.y, m, shown * 100 / looks);
+        for (auto& e : events) std::printf ("   %5d x  %s\n", e.second, e.first.c_str());
+        answer = m > 3 ? 1 : 0;
+        std::printf ("%s\n", answer == 0 ? "PROGRAM LEAVES THE POINTER ALONE" : "PROGRAM MAKES THE POINTER BLINK");
+    }
+    std::fflush (stdout);
+    TerminateProcess (program.hProcess, 0);
+    return answer;
+}
+
 /** The process with our windows: paints until it is ended. */
 int ours (char** a)
 {
     // (kinds of window: with the arrow as its class's pointer; without one, as JUCE's; one that leaves the pointer alone)
     const int how = std::atoi (a[6]) % 100, kind = std::atoi (a[6]) / 100;
+    if (how == 12)
+    {
+        // three pinned windows as in the program: each looks twice a second whether another program covers it
+        HWND three[3];
+        for (int k = 0; k < 3; ++k) three[k] = CreateWindowExW (WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"PointerTest", L"layer", WS_POPUP | WS_VISIBLE, 820, 200 + 90 * k, 150, 80, nullptr, nullptr, GetModuleHandleW (nullptr), nullptr);
+        for (int turn = 0;; ++turn) { if (turn % 10 == 0) visualhzr::ghost::keepAboveOtherPrograms (three[turn / 10 % 3]); pump(); Sleep (14); }
+    }
     Layer layer (std::atoi (a[0]), std::atoi (a[1]), std::atoi (a[2]), std::atoi (a[3]), (BYTE) std::atoi (a[4]), (DWORD) std::atoi (a[5]), how != 11, kind == 0 ? L"PointerTest" : kind == 1 ? L"PointerNone" : L"PointerLeft");
     if (how != 9 && how != 11) layer.paint (1);
     for (;;) { layer.paint (how); pump(); Sleep (14); }
@@ -109,6 +189,14 @@ int main (int argc, char** argv)
     c.lpszClassName = L"PointerNone"; RegisterClassW (&c);
     c.lpszClassName = L"PointerLeft"; RegisterClassW (&c);
     if (argc == 9 && std::strcmp (argv[1], "--ours") == 0) return ours (argv + 2);
+
+    if (argc == 3 && std::strcmp (argv[1], "--with") == 0)
+    {
+        MOUSEKEYS k {}; k.cbSize = sizeof (k); SystemParametersInfoW (SPI_GETMOUSEKEYS, sizeof (k), &k, 0); k.dwFlags |= MKF_AVAILABLE | MKF_MOUSEKEYSON; k.iMaxSpeed = 40; k.iTimeToMaxSpeed = 3000;
+        SystemParametersInfoW (SPI_SETMOUSEKEYS, sizeof (k), &k, 0);
+        SystemParametersInfoW (SPI_SETMOUSEVANISH, 0, (void*) (INT_PTR) TRUE, 0);
+        return with (argv[2]);
+    }
 
     std::printf ("a mouse is there: %d, buttons %d, the pointer: %lx\n", GetSystemMetrics (SM_MOUSEPRESENT), GetSystemMetrics (SM_CMOUSEBUTTONS), pointer());
     // a computer without a mouse shows no pointer; with the mouse driven by the keyboard's number block it does
@@ -155,6 +243,8 @@ int main (int argc, char** argv)
         { "no class pointer, painted, pointer set",     380, 330, 180, 120, 255, 0, 107, false },
         { "leaves the pointer alone, never painted",    380, 330, 180, 120, 255, 0, 210, false },
         { "leaves the pointer alone, painted",          380, 330, 180, 120, 255, 0, 201, false },
+        { "three pinned, nothing over them",            0,   0,   10,  10,  255, 0, 12, false },
+        { "three pinned, an unseen window over them",   1,   0,   10,  10,  255, 0, 12, false },
     };
     char self[MAX_PATH] {};
     GetModuleFileNameA (nullptr, self, MAX_PATH);
@@ -171,6 +261,16 @@ int main (int argc, char** argv)
             start.cb = sizeof (start);
             CreateProcessA (nullptr, line, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &start, &child);
             wait (500);
+        }
+        if (k.how == 12 && k.x == 1)
+        {
+            unseen = CreateWindowExW (WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"PointerTest", L"unseen", WS_POPUP, 0, 0, 1000, 700, nullptr, nullptr, c.hInstance, nullptr);
+            BOOL yes = TRUE;
+            const auto hr = DwmSetWindowAttribute (unseen, 13 /* DWMWA_CLOAK */, &yes, sizeof (yes));
+            ShowWindow (unseen, SW_SHOWNOACTIVATE);
+            DWORD cloaked = 0;
+            DwmGetWindowAttribute (unseen, 14 /* DWMWA_CLOAKED */, &cloaked, sizeof (cloaked));
+            if (FAILED (hr) || cloaked == 0) std::printf ("(the unseen window could not be made: %lx, %lu)\n", hr, cloaked);
         }
         front(); nudge();
         moves = cursors = 0;

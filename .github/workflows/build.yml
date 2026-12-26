@@ -274,6 +274,15 @@ jobs:
         run: |
           cmake -S . -B build -DSUITE_BUILD_TESTS=ON -DSUITE_LTO=OFF
           cmake --build build --config Release --parallel 4 --target VisualhzrPreview
+      - name: The pointer beside the whole program
+        shell: bash
+        run: |
+          g++ -std=c++20 -O1 -static -o PointerTest.exe tests/win/PointerTest.cpp -ldwmapi -lgdi32
+          P=$(find build -name "Visualhzr Preview.exe" | head -1)
+          for windows in "--float-view 1 --float-size 300x150" "--top-set"; do
+            echo "== $windows"
+            MSYS_NO_PATHCONV=1 ./PointerTest.exe --with "\"$(cygpath -w "$P")\" --theme \"Night Drive\" --page 0 --size 640x420 $windows --bench-fps 90" || echo "BLINKS"
+          done
       - name: Drag
         shell: pwsh
         run: |
@@ -310,7 +319,7 @@ jobs:
         run: |
           mkdir -p out
           g++ -std=c++20 -O1 -static -o out/TopMostTest.exe tests/win/TopMostTest.cpp -ldwmapi -lgdi32
-          g++ -std=c++20 -O1 -static -o out/PointerTest.exe tests/win/PointerTest.cpp -lgdi32
+          g++ -std=c++20 -O1 -static -o out/PointerTest.exe tests/win/PointerTest.cpp -ldwmapi -lgdi32
       - name: Order of the windows, and what can be seen of them
         shell: bash
         run: out/TopMostTest.exe
