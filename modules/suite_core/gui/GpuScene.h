@@ -49,7 +49,8 @@ public:
     ~SceneRenderer();                       // never waits for a busy driver: what it is doing ends on its own
 
     void submit (Frame);                    // the newest frame wins; returns at once
-    juce::Image latest (World) const;       // the last finished picture (null until there is one of this world)
+    /** The last finished picture (null until there is one of this world), and which one that is, counted. */
+    juce::Image latest (World, int* number = nullptr) const;
 
     struct Status
     {

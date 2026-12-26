@@ -1583,7 +1583,7 @@ void FloatingPanel::onFrame (double refreshMs)
     pacer.follow (*this);
     // (moving liquid keeps the full rate, also at the 30 fps setting; without sound the window goes on at the same
     // pace, and each display decides whether it has something new to show)
-    if (! pacer.due (refreshMs, (proc.settings.getInt (id::fps) <= 30 && ! liquidMoving ? 30.0 : 60.0))) return;
+    if (! pacer.due (refreshMs, sight.rate (*this, proc.settings.getInt (id::fps) <= 30 && ! liquidMoving ? 30.0 : 60.0))) return;
     if (liquidMoving || liquidWasMoving) repaint();   // keep the liquid smooth (and clear it when done)
     liquidWasMoving = liquidMoving;
     ++frameIndex;

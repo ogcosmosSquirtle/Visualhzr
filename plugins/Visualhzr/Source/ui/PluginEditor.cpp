@@ -130,7 +130,7 @@ void VisualhzrEditor::onFrame (double refreshMs)
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
     pacer.follow (*this);
     // (the same pace without sound: only the meters rest then, each on its own)
-    if (! pacer.due (refreshMs, settings.getInt (id::fps) <= 30 ? 30.0 : 60.0)) return;
+    if (! pacer.due (refreshMs, sight.rate (*this, settings.getInt (id::fps) <= 30 ? 30.0 : 60.0))) return;
     ++frameIndex;
     const auto divider = 1u;
 

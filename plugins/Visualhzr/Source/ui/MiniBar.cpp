@@ -46,7 +46,7 @@ void MiniBar::onFrame (double refreshMs)
     const auto now = juce::Time::getMillisecondCounterHiRes();
     ++frameIndex;
     pacer.follow (*this);
-    if (pacer.due (refreshMs, proc.settings.getInt (id::fps) <= 30 ? 30.0 : 60.0))
+    if (pacer.due (refreshMs, sight.rate (*this, proc.settings.getInt (id::fps) <= 30 ? 30.0 : 60.0)))
     {
         proc.analyzer.requestSpectrum();
         proc.analyzer.tick();

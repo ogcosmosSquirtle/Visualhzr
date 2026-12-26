@@ -226,6 +226,7 @@ private:
     std::unique_ptr<Chrome> chrome;
     std::unique_ptr<RoamLayer> roamLayer;   // the visiting animals, over the content
     suite::draw::DrawingCache frame;        // the shadow and the body behind the content
+    OutOfSight sight;
     std::unique_ptr<juce::VBlankAttachment> vblank;
     uint32_t frameIndex = 0;
    #if JUCE_WINDOWS

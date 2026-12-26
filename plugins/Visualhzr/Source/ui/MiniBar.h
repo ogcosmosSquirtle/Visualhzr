@@ -43,6 +43,7 @@ private:
     suite::draw::ChassisCache body;       // its materials, painted once: it is redrawn with every frame
     suite::draw::DrawingCache glass;
     WindowGroupDrag groupDrag;
+    OutOfSight sight;
     juce::VBlankAttachment vblank;
     uint32_t topCheck = 0;
     uint32_t frameIndex = 0;

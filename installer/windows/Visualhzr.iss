@@ -28,6 +28,7 @@
 
 #define AppName "Visualhzr"
 #define Publisher "Visualhzr"
+#define Home "https://github.com/ogcosmosSquirtle/Visualhzr"
 
 [Setup]
 AppId={{6F1B7C2E-3D4A-4B8E-9A61-56C1D2E7A9F3}
@@ -35,22 +36,34 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 VersionInfoVersion={#AppVersion}
+; who made this and what it is: a file that says nothing of itself is the first thing that antivirus programs distrust
 VersionInfoDescription={#AppName} installer ({#BuildId})
+VersionInfoCompany={#Publisher}
+VersionInfoCopyright=Copyright (c) 2026 {#Publisher}
+VersionInfoProductName={#AppName}
+VersionInfoProductVersion={#AppVersion}
+VersionInfoOriginalFileName=Visualhzr-Setup-{#AppVersion}.exe
 AppPublisher={#Publisher}
+AppPublisherURL={#Home}
+AppSupportURL={#Home}/issues
+AppUpdatesURL={#Home}
+AppCopyright=Copyright (c) 2026 {#Publisher}
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputDir={#OutDir}
 OutputBaseFilename=Visualhzr-Setup-{#AppVersion}
-Compression=lzma2/max
-SolidCompression=yes
+; not compressed: antivirus programs then see the very files that get installed, instead of one block that nothing can be
+; told of (which is what malware hides in, and what they take it for).  The download is a zip anyway
+Compression=none
+SolidCompression=no
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
-; the DAW or the app may have the plugin open: find who uses the .exe / .vst3 and close it,
-; instead of leaving a mix of old and new files behind
-CloseApplications=force
+; the DAW or the app may have the plugin open: say which program it is and offer to close it, instead of leaving a mix of
+; old and new files behind.  Never by force: a project that was not saved would be lost
+CloseApplications=yes
 CloseApplicationsFilter=*.exe,*.dll,*.vst3
 RestartApplications=no
 ; tell Windows to refresh icons (taskbar / Start menu keep showing the old or a blank icon otherwise)
@@ -91,8 +104,13 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Visualhzr.exe"; Components: s
 Filename: "{app}\Visualhzr.exe"; Description: "Open the Visualhzr Standalone app now"; Components: standalone; Flags: nowait postinstall skipifsilent unchecked
 
 [InstallDelete]
-; a clean VST3 bundle every time (no stale files from older versions)
+; everything of an older version goes first (no stale files, no stale shortcuts).  Themes and settings live in the user's
+; AppData and stay.  (It used to start the old uninstaller, hidden: to an antivirus program, an unknown file that starts
+; another one out of sight)
 Type: filesandordirs; Name: "{commoncf64}\VST3\Visualhzr.vst3"
+Type: files; Name: "{app}\Visualhzr.exe"
+Type: filesandordirs; Name: "{group}"
+Type: files; Name: "{autodesktop}\{#AppName}.lnk"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commoncf64}\VST3\Visualhzr.vst3"
@@ -168,19 +186,8 @@ begin
     DawSummary := '- No DAW found in the usual places. Any DAW that supports VST3 will find Visualhzr after a plugin rescan.' + #13#10;
 end;
 
-//------------------------------------------------------------------------------
-// Upgrading: remove the installed version first (exactly like uninstalling by hand),
-// then install the new one.  Themes and settings live in the user's AppData and stay.
 const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F1B7C2E-3D4A-4B8E-9A61-56C1D2E7A9F3}_is1';
-
-function PreviousUninstaller: String;
-begin
-  Result := '';
-  if IsWin64 and RegQueryStringValue (HKLM64, UninstallKey, 'UninstallString', Result) then Exit;
-  if RegQueryStringValue (HKLM, UninstallKey, 'UninstallString', Result) then Exit;
-  RegQueryStringValue (HKCU, UninstallKey, 'UninstallString', Result);
-end;
 
 // "0.1.23" -> 23 (the build number); -1 if unknown
 function BuildOf (const V: String): Integer;
@@ -218,22 +225,6 @@ begin
     Result := MsgBox ('A newer Visualhzr is installed (' + Installed + ').' + #13#10 +
                       'This installer has an older one ({#AppVersion}).' + #13#10#13#10 +
                       'Install the older version anyway?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
-end;
-
-function PrepareToInstall (var NeedsRestart: Boolean): String;
-var
-  Uninstaller: String;
-  ResultCode: Integer;
-begin
-  Result := '';
-  Uninstaller := RemoveQuotes (PreviousUninstaller);
-  if (Uninstaller <> '') and FileExists (Uninstaller) then
-  begin
-    WizardForm.PreparingLabel.Caption := 'Removing the previous version of Visualhzr...';
-    if not Exec (Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      Log ('Could not run the previous uninstaller: ' + SysErrorMessage (ResultCode));
-    Sleep (500);
-  end;
 end;
 
 procedure InitializeWizard;

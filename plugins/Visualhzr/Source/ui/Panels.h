@@ -137,7 +137,7 @@ private:
         juce::SharedResourcePointer<GhostMode> ghost;
         bool capturing = false;
         KeyCapture()   { setWantsKeyboardFocus (true); refresh(); }
-        void refresh()   { setButtonText (capturing ? juce::String ("PRESS THE KEYS...") : ghost->getKey().getTextDescription().toUpperCase()); }
+        void refresh()   { setButtonText (capturing ? juce::String ("PRESS THE KEYS...") : ghost->getKey().getTextDescription().toUpperCase() + (ghost->isKeyTaken() ? "  (IN USE)" : "")); }
         void clicked() override   { capturing = true; refresh(); grabKeyboardFocus(); }
         void mouseDown (const juce::MouseEvent& e) override
         {

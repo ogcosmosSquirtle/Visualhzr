@@ -14,15 +14,18 @@ GhostMode::GhostMode()
     key = stored.isNotEmpty() ? juce::KeyPress::createFromDescription (stored) : defaultKey();
     if (! key.isValid()) key = defaultKey();
     clearness = juce::jlimit (least, most, manager->getSuiteSettings().getIntValue ("ghostClearness", usual));
-    startTimerHz (25);
+    hotKey.isOn = [this] { return active; };
+    hotKey.onChange = [this] (bool on) { setActive (on); };
+    hotKey.set (key);
 }
 
-GhostMode::~GhostMode()   { stopTimer(); }
+GhostMode::~GhostMode() = default;
 
 void GhostMode::setKey (const juce::KeyPress& k)
 {
     if (! k.isValid()) return;
     key = k;
+    hotKey.set (key);
     manager->getSuiteSettings().setValue ("ghostKey", k.getTextDescription());
     manager->getSuiteSettings().saveIfNeeded();
     sendChangeMessage();
@@ -50,13 +53,6 @@ void GhostMode::setActive (bool b)
     if (b == active) return;
     active = b;
     sendChangeMessage();
-}
-
-void GhostMode::timerCallback()
-{
-    const bool down = ghost::isComboDown (key);
-    if (down && ! wasDown) toggle();
-    wasDown = down;
 }
 
 void GhostMode::applyTo (juce::Component& window) const

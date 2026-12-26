@@ -175,6 +175,7 @@ private:
     int histW = 0, histH = 0;
     bool recolour = false;
     int writeX = 0;
+    float usualMs = 14.0f;                  // from one picture to the next, while the window is seen
     uint64_t lastFrame = 0;
     std::vector<juce::PixelARGB> lut;
 };

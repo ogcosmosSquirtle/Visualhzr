@@ -955,6 +955,12 @@ void SpectrogramDisplay::frame()
     const int bins = (int) spec.size();
     if (bins < 4 || an.binHz <= 0.0f) return;
 
+    // one column for a picture; when they come seldom (nobody sees the window) as many as belong to the time that passed, so
+    // that a second is as wide as ever
+    if (an.frameMs < 45.0f) usualMs += (an.frameMs - usualMs) * 0.05f;
+    const int columns = juce::jlimit (1, juce::jmin (12, w - 1), an.frameMs < 60.0f ? 1 : juce::roundToInt (an.frameMs / usualMs));
+    for (int more = 0; more < columns; ++more, writeX = (writeX + 1) % w)
+    {
     juce::Image::BitmapData bd (image, writeX, 0, 1, h, juce::Image::BitmapData::writeOnly);
     for (int y = 0; y < h; ++y)
     {
@@ -968,7 +974,7 @@ void SpectrogramDisplay::frame()
         history[(size_t) (y * w + writeX)] = level;
         bd.setPixelColour (0, y, juce::Colour (lut[level]));
     }
-    writeX = (writeX + 1) % w;
+    }
     repaint();
 }
 

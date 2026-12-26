@@ -17,6 +17,7 @@ juce_add_plugin(Visualhzr
     VERSION                   ${PROJECT_VERSION}
     COMPANY_NAME              "${SUITE_COMPANY_NAME}"
     COMPANY_WEBSITE           "${SUITE_COMPANY_URL}"
+    COMPANY_COPYRIGHT         "Copyright (c) 2026 ${SUITE_COMPANY_NAME}"
     BUNDLE_ID                 "${SUITE_BUNDLE_PREFIX}.visualhzr"
     PLUGIN_MANUFACTURER_CODE  ${SUITE_MANUFACTURER}
     PLUGIN_CODE               Vhz1

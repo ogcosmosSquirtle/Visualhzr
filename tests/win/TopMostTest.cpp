@@ -1,7 +1,9 @@
 // The order of the pinned windows on the screen, with real windows (Windows only): a pinned window comes back over
-// another program's, and never covers this program's own menu.  The "other program" is this one started again.
+// another program's, and never covers this program's own menu; and whether anything of a window can be seen.  The "other program" is this one started again.
 #include "../../plugins/Visualhzr/Source/ui/TopMost_win.h"
+#include "../../plugins/Visualhzr/Source/ui/Covered_win.h"
 #include <cstdio>
+#include <initializer_list>
 #include <cstring>
 
 static HWND make (const wchar_t* title, int x, int y, int w, int h)
@@ -65,6 +67,30 @@ int main (int argc, char** argv)
     keep (left);
     expect ("a pin that was taken away is put back", (GetWindowLongPtrW (left, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0 && isAbove (left, other) && isAbove (menu, left));
     TerminateProcess (pi.hProcess, 0);
+
+    {
+        using visualhzr::ghost::nothingShows;
+        auto base = make (L"base", 500, 420, 200, 150);
+        expect ("a window in the open can be seen", ! nothingShows (base));
+        auto lid = make (L"lid", 480, 400, 260, 200);
+        pump (50);
+        expect ("behind a larger one it cannot", nothingShows (base));
+        SetWindowPos (lid, nullptr, 480, 400, 120, 200, SWP_NOZORDER | SWP_NOACTIVATE);
+        expect ("half behind it: it can", ! nothingShows (base));
+        auto rest = make (L"rest", 600, 400, 140, 200);
+        pump (50);
+        for (auto w : { lid, rest }) SetWindowPos (w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        expect ("behind two that cover it together: it cannot", nothingShows (base));
+        SetWindowLongPtrW (rest, GWL_EXSTYLE, GetWindowLongPtrW (rest, GWL_EXSTYLE) | WS_EX_LAYERED);
+        SetLayeredWindowAttributes (rest, 0, 120, LWA_ALPHA);
+        expect ("one of them see-through: it can", ! nothingShows (base));
+        ShowWindow (rest, SW_HIDE); ShowWindow (lid, SW_HIDE);
+        expect ("nothing before it any more: it can", ! nothingShows (base));
+        ShowWindow (base, SW_MINIMIZE);
+        pump (50);
+        expect ("minimised: it cannot", nothingShows (base));
+        DestroyWindow (rest); DestroyWindow (lid); DestroyWindow (base);
+    }
     std::printf ("%s\n", failures == 0 ? "TOPMOST TEST PASSED" : "TOPMOST TEST FAILED");
     return failures == 0 ? 0 : 1;
 }

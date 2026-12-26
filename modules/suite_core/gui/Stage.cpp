@@ -112,7 +112,9 @@ juce::Image Stage::draw (const Job& j)
     const int w = juce::jmax (1, j.width), h = juce::jmax (1, j.height);
     const int sw = j.shownWidth > 0 ? j.shownWidth : w, sh = j.shownHeight > 0 ? j.shownHeight : h;
     const auto world = j.card != nullptr ? worldOf (j.kind) : std::nullopt;
-    state.world = world ? j.card->latest (*world) : juce::Image();         // (null until the card is ready, or if it cannot: drawn as usual)
+    int number = -1;
+    state.world = world ? j.card->latest (*world, &number) : juce::Image();         // (null until the card is ready, or if it cannot: drawn as usual)
+    const bool carded = state.world.isValid();
     // (the scenes draw straight into three bytes a pixel; over a picture from the card there are only instruments to draw)
     const auto shownFormat = j.argb ? juce::Image::ARGB : juce::Image::RGB, drawnFormat = state.world.isValid() ? shownFormat : juce::Image::RGB;
     const bool same = sw == w && sh == h && drawnFormat == shownFormat;            // what is drawn is what is shown
@@ -130,7 +132,13 @@ juce::Image Stage::draw (const Job& j)
         if (j.overlay.isValid())      { g.setOpacity (1.0f);  g.drawImageAt (j.overlay, -j.overlayAt.x, -j.overlayAt.y); }
     };
     auto& canvas = same ? back : work;
-    ready (canvas, drawnFormat, w, h);
+    // a picture of the card is ours to draw upon, once, if nothing else is to be done with it: at the size of a screen, copying
+    // it first took longer than drawing on it.  And without a new one there is nothing new to show: the scene only goes on
+    const bool upon = same && state.world.isValid() && byCard && ! before.isValid() && j.veil.isTransparent()
+                   && state.world.getFormat() == drawnFormat && state.world.getWidth() == w && state.world.getHeight() == h;
+    const bool idle = upon && number == worldSeen && front.isValid() && frontKind == j.kind && front.getWidth() == w && front.getHeight() == h;
+    if (upon && ! idle) canvas = state.world; else ready (canvas, drawnFormat, w, h);
+    worldSeen = state.world.isValid() ? number : -1;
     {
         Canvas c (canvas);
         const auto xf = juce::AffineTransform::translation (-j.area.getX(), -j.area.getY())
@@ -139,6 +147,7 @@ juce::Image Stage::draw (const Job& j)
         // behind the panels the scenes' cached pictures (skies, walls, glows) are resampled without filtering, at
         // half the cost: they are smooth, and there it shows no difference
         if (j.background) c.g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
+        if (idle) c.g.reduceClipRegion (juce::Rectangle<int>());
         state.softwareImages = true;
         state.target = &canvas;
         state.targetXf = xf;
@@ -146,7 +155,9 @@ juce::Image Stage::draw (const Job& j)
         scene::paint (c.g, j.area, j.theme, j.in, state, j.kind, j.background, j.characters);
         state.target = nullptr;
         if (world) j.card->submit (worldFrame (j.kind, j.area, j.theme, j.in, state, w, h));      // shown with the next picture
+        state.world = {};
     }
+    if (idle) { if (j.then) j.then(); return front; }
     const auto composed = juce::Time::getMillisecondCounterHiRes();
     if (same)
     {
@@ -167,7 +178,7 @@ juce::Image Stage::draw (const Job& j)
     }
     // from one drawing of the scene to the other: no cut
     constexpr double fadeMs = 350.0;
-    if (state.world.isValid() != byCard)
+    if (carded != byCard)
     {
         byCard = ! byCard;
         before = frontKind == j.kind ? front : juce::Image();           // (front is ours to read: only this thread replaces it)

@@ -526,6 +526,7 @@ namespace
     void showWorld (juce::Graphics& g, Rectangle<float> r, const State& st)
     {
         const auto& from = st.world;
+        if (g.isClipEmpty() || (st.target != nullptr && st.target->getPixelData() == from.getPixelData())) return;       // (it is what we draw upon)
         if (st.target != nullptr && st.target->getBounds() == from.getBounds() && st.target->getFormat() == juce::Image::ARGB)
         {
             const juce::Image::BitmapData a (from, juce::Image::BitmapData::readOnly);

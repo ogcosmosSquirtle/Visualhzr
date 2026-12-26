@@ -5,6 +5,7 @@
 #include "MeterBlocks.h"
 #include "Panels.h"
 #include "Workspace.h"
+#include "GhostMode.h"
 
 namespace visualhzr
 {
@@ -78,6 +79,7 @@ private:
 
     juce::Image chassisCache;
     juce::RectangleList<int> chassisMade;           // the parts of it that were needed when it was made
+    OutOfSight sight;
     juce::VBlankAttachment vblank;
     uint32_t frameIndex = 0;
     suite::draw::FramePacer pacer;

@@ -5,6 +5,26 @@
 namespace visualhzr
 {
 
+namespace ghost
+{
+    /** The shortcut that works whichever program has the focus (platform code). */
+    class HotKey
+    {
+    public:
+        HotKey();
+        ~HotKey();
+        void set (const juce::KeyPress&);
+        /** Another program has this shortcut: ours does not get it. */
+        bool isTaken() const;
+        std::function<bool()> isOn;                 // what it switches is on now
+        std::function<void (bool)> onChange;        // it was pressed: this is how it should be from now on
+    private:
+        struct Impl;
+        std::unique_ptr<Impl> impl;
+        JUCE_DECLARE_NON_COPYABLE (HotKey)
+    };
+}
+
 /**
     See-through mode for the detached monitors and the mini bar.
 
@@ -14,8 +34,7 @@ namespace visualhzr
     without moving it.  The same shortcut brings them back.  How faint: a
     slider in Settings.
 */
-class GhostMode : public juce::ChangeBroadcaster,
-                  private juce::Timer
+class GhostMode : public juce::ChangeBroadcaster
 {
 public:
     GhostMode();
@@ -28,6 +47,7 @@ public:
     juce::KeyPress getKey() const          { return key; }
     void setKey (const juce::KeyPress&);
     static juce::KeyPress defaultKey();
+    bool isKeyTaken() const                { return hotKey.isTaken(); }
 
     /** Applies the current state to one floating window (alpha + mouse pass-through). */
     void applyTo (juce::Component& window) const;
@@ -41,12 +61,11 @@ public:
     void setTrying (bool);
 
 private:
-    void timerCallback() override;
-
     juce::SharedResourcePointer<suite::ThemeManager> manager;   // suite-wide settings file
     juce::KeyPress key;
     int clearness = usual;
-    bool active = false, trying = false, wasDown = false;
+    bool active = false, trying = false;
+    ghost::HotKey hotKey;
 };
 
 /** Keeps one floating window in step with the see-through mode (member of the window). */
@@ -64,13 +83,33 @@ private:
 
 namespace ghost
 {
-    /** Is this key combination held right now, whichever app has the focus? (platform code) */
-    bool isComboDown (const juce::KeyPress&);
     /** Let mouse clicks pass through the window to whatever is behind it (platform code). */
     void setClickThrough (juce::Component& window, bool);
     /** Puts an always-on-top window back at the top of the always-on-top windows, without taking the
         focus (Windows can let another window cover it, e.g. one that turns itself topmost). */
     void keepOnTop (juce::Component& window);
+    /** Nothing of this window can be seen: minimised, on another desktop, or wholly behind other windows (platform code;
+        false where the system does not tell). */
+    bool nothingShows (juce::Component& window);
 }
+
+/** Whether a window is out of sight just now, asked a few times a second: nobody sees it move then, and a few pictures a
+    second are enough (its histories go on, and who records it from behind other windows still gets it). */
+class OutOfSight
+{
+public:
+    bool check (juce::Component& window)
+    {
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        if (now - asked < (hidden ? 60.0 : 300.0)) return hidden;
+        asked = now;
+        return hidden = ghost::nothingShows (window);
+    }
+    /** Pictures a second for a window: as wished, or hardly any. */
+    double rate (juce::Component& window, double wished)     { return check (window) ? 10.0 : wished; }
+private:
+    double asked = 0.0;
+    bool hidden = false;
+};
 
 } // namespace visualhzr

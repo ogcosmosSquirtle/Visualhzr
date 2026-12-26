@@ -596,7 +596,7 @@ SettingsPanel::SettingsPanel (VisualhzrProcessor& p) : proc (p)
     };
 
     ghostKey.setTooltip ("Shortcut that makes the detached monitors and the mini bar see-through and click-through, "
-                         "so you can use what is behind them (works from any app). Click, then press the keys. Right-click: default (Ctrl+Alt+V)");
+                         "so you can use what is behind them (works from any app). Click, then press the keys. Right-click: default (Ctrl+Alt+V). \"In use\": another program has these keys, choose others");
     ghostNow.setTooltip ("Detached monitors faint and click-through right now (same as the shortcut)");
     ghostNow.onClick = [this] { juce::SharedResourcePointer<GhostMode> g; g->setActive (ghostNow.getToggleState()); };
     setupSlider (ghostClearness, GhostMode::least, GhostMode::most, 1.0, " %");

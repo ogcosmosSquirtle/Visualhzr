@@ -33,6 +33,7 @@ struct SceneRenderer::Impl final : juce::Thread
     bool waiting = false;
     juce::Image shown;
     World shownWorld = World::numWorlds;
+    int shownNumber = 0;                        // (one more with every picture)
     Status status;
 
     juce::String wanted;                        // the card asked for (its name; empty: the system's first)
@@ -130,7 +131,12 @@ juce::String SceneRenderer::report()             { const juce::ScopedLock sl (re
 
 static void setReport (const juce::String& s)   { const juce::ScopedLock sl (reportLock()); reportText() = s; }
 
-juce::Image SceneRenderer::latest (World w) const            { const juce::ScopedLock sl (impl->lock); return impl->shownWorld == w ? impl->shown : juce::Image(); }
+juce::Image SceneRenderer::latest (World w, int* number) const
+{
+    const juce::ScopedLock sl (impl->lock);
+    if (number != nullptr) *number = impl->shownNumber;
+    return impl->shownWorld == w ? impl->shown : juce::Image();
+}
 SceneRenderer::Status SceneRenderer::status() const           { const juce::ScopedLock sl (impl->lock); return impl->status; }
 
 juce::int64 thisProcess()
@@ -179,8 +185,8 @@ struct Detail
         if (fixedBudget > 0.0f) return fixedBudget;
         return 5.0f + 4.0f * juce::jlimit (0.0f, 1.0f, (points - 0.6e6f) / 1.6e6f);
     }
-    /** Finer than the screen: smooth edges.  On a large picture they do not show, and only warm the room. */
-    static float most (float points)    { return 1.6f - 0.6f * juce::jlimit (0.0f, 1.0f, (points - 0.4e6f) / 1.2e6f); }
+    /** Finer than the screen, where there is time for it: smooth edges, and nothing that flickers in the distance. */
+    static float most (float points)    { return 1.6f - 0.2f * juce::jlimit (0.0f, 1.0f, (points - 0.4e6f) / 1.2e6f); }
 
     void restart()                  { pictures = 0; world = rest = 0.0f; count = 0; now = 0.0f; calm = 0; width = height = 0; }
 
@@ -346,7 +352,7 @@ void SceneRenderer::Impl::run()
         ms = ms <= 0.0f || first || detail.pictures < 3 ? took : ms + (took - ms) * 0.1f;
         {
             const juce::ScopedLock sl (lock);
-            shown = of.image; shownWorld = world;
+            shown = of.image; shownWorld = world; ++shownNumber;
             status = { Status::State::running, card, {}, ms, of.detail, ++drawn, false };
         }
         if (judged && of.usual && (of.detail <= Detail::least * 1.03f || ! adapts))
