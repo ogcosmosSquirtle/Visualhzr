@@ -12,6 +12,8 @@
   #define WIN32_LEAN_AND_MEAN
  #endif
  #include <windows.h>
+ #undef near                     // (words of 16-bit times, still taken)
+ #undef far
 #else
  #include <sys/resource.h>
 #endif
