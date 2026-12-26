@@ -104,7 +104,8 @@ juce_add_binary_data(suite_assets
         resources/fonts/Bangers-Regular.ttf
         resources/fonts/PlanetKosmos.ttf
         resources/icon/icon_256.png
-        resources/art/mars.webp)
+        resources/art/mars.webp
+        resources/art/scope.webp)
 set_target_properties(suite_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # ---- Plugins -------------------------------------------------------------------

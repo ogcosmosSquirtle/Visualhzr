@@ -14,9 +14,10 @@
 #undef openDevice
 #include <suite_core/gui/GpuMars.h>
 #include <suite_core/gui/MarsPictures.h>
-#include "scope.h"
+#include <suite_core/gui/ScopePictures.h>
 
 using namespace suite;
+#include "scope.h"
 
 struct Studio : gpu::OpenGL
 {
@@ -243,6 +244,15 @@ static bool write (const juce::Image& img, const juce::File& to)
 }
 
 
+static bool keep (const juce::Image& all, const juce::File& to)
+{
+    to.deleteFile();
+    juce::FileOutputStream out (to);
+    juce::WebPImageFormat webp;
+    webp.setQuality (0.90f);
+    return out.openedOk() && webp.writeImageToStream (all, out);
+}
+
 int main (int argc, char** argv)
 {
     if (argc < 3) { std::puts ("bake <rover|scope|look:...> <file.png> [scale]"); return 1; }
@@ -319,12 +329,9 @@ int main (int argc, char** argv)
             shoot (mars::mesa, 5, mars::mesaStep, (float) k + 1.0f);
             put (studio.take (thing, mars::mesa.w, mars::mesa.h, u, fine), mars::mesa.x + k * mars::mesa.w, mars::mesa.y);
         }
-        file.deleteFile();
-        juce::FileOutputStream out (file);
-        juce::WebPImageFormat webp;
-        webp.setQuality (0.90f);
-        return out.openedOk() && webp.writeImageToStream (all, out) ? 0 : 1;
+        return keep (all, file) ? 0 : 1;
     }
+    if (what == "scope") return keep (scopeParts (studio), file) ? 0 : 1;
 
     if (what == "look:rover")
     {
@@ -354,7 +361,6 @@ int main (int argc, char** argv)
         fresh (0.0f, 0.36f, 0.95f, 4);
         return write (studio.take (thing, px (300), px (260), u, 3), file) ? 0 : 1;
     }
-    if (what.startsWith ("look:")) if (auto img = scopePart (studio, what.fromFirstOccurrenceOf (":", false, false), scale); img.isValid()) return write (img, file) ? 0 : 1;
     std::puts ("nothing by that name");
     return 1;
 }

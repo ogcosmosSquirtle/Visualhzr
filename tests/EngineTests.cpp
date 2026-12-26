@@ -510,6 +510,8 @@ static void themeFiles()
         auto factory = [] (const juce::String& name) { for (auto& t : Theme::factoryPresets()) if (t.name == name) return t; return Theme(); };
         yes ("Tower Boot kept by an earlier version is OG Towers now", kept ("Tower Boot", towers) == factory ("OG Towers") && factory ("OG Towers").artKind() == suite::scene::towers);
         yes ("...and Signal has its new colours", kept ("Signal", signal) == factory ("Signal"));
+        const std::array<juce::uint32, (size_t) suite::numRoles> rust { 0x1A1512, 0x3A2C22, 0x0C0907, 0x2A1D14, 0xE8D7C3, 0x8C7560, 0xD9A066, 0xFF9A3D, 0x61C0B5, 0xFF4E1A, 0x9BCB5C, 0xFFC247, 0xFF3D2E, 0xB8742E, 0xFFB347, 0xFF3D2E };
+        yes ("...and Rust, whose Art is another one", kept ("Rust", rust) == factory ("Rust") && factory ("Rust").artKind() == suite::scene::rover);
         auto own = towers; own[9] = 0x123456;
         yes ("...but a colour of the user's own stays, with its name", kept ("Tower Boot", own).name == "Tower Boot" && kept ("Tower Boot", own).colours[9] == juce::Colour (0xff123456));
         yes ("no factory theme is called Tower Boot any more", factory ("Tower Boot").name != "Tower Boot");
@@ -1207,6 +1209,38 @@ static void sceneFaults()
         for (size_t k = 0; k < a.size(); ++k) lit += std::abs (a[k] - b[k]) > 0.2f ? 1 : 0;
         std::printf ("points of the panel that a leaking filter lights: %d\n", lit);
         expectThat ("a bass tone does not light HIGH", lit == 0);
+    }
+
+    // Rust: the mesas stand as high as their bands are loud, the helicopter is over the loudest, and the clock is right
+    {
+        const auto rust = preset ("Rust");
+        const int W = 960, H = 600;
+        auto shown = [&] (const std::array<float, 24>& bands, scene::State& st)
+        {
+            juce::Image img (juce::Image::RGB, W, H, true, juce::SoftwareImageType());
+            scene::Input in;
+            in.silent = false; in.level = 0.5f; in.bands = bands;
+            for (int i = 0; i < 150; ++i) { in.seconds = 10.0 + i / 30.0; scene::Canvas c (img); scene::paint (c.g, { (float) W, (float) H }, rust, in, st, scene::rover, false); }
+            return img;
+        };
+        std::array<float, 24> none {}, some {};
+        none[2] = some[2] = 0.95f;
+        for (size_t b = 7; b < 24; ++b) some[b] = 0.20f + 0.60f * (float) ((b * 7) % 11) / 10.0f;
+        scene::State a, b;
+        const auto before = shown (none, a), after = shown (some, b);
+        const float horizon = std::round ((float) H * 0.55f), rise = (float) H * 0.39f, step = (float) W * 0.95f / 24.0f, left = (float) W * 0.025f;
+        float worst = 0.0f;
+        for (size_t k = 7; k < 24; ++k)
+        {
+            const int x = (int) (left + step * ((float) k + 0.5f));
+            int top = 0;
+            auto other = [&] (int y) { const auto p = before.getPixelAt (x, y), q = after.getPixelAt (x, y); return std::abs (p.getRed() - q.getRed()) + std::abs (p.getGreen() - q.getGreen()) + std::abs (p.getBlue() - q.getBlue()) > 22; };
+            while (top < (int) horizon && ! (other (top) && other (top + 1) && other (top + 2))) ++top;
+            worst = juce::jmax (worst, std::abs ((horizon - (float) top) / rise - some[k]));
+        }
+        check ("Rust: a mesa's height against its band (of full height)", worst, 0.0, 0.025);
+        expectThat ("...the helicopter is over the loudest band", b.mars.loudest == 2 && std::abs (b.mars.drone.x - (left + step * 2.5f)) < step * 0.5f);
+        expectThat ("...and the time on Mars is the published one (6 January 2000: 23:59; 26 December 2026, 3:00 here: 13:13)", scene::marsClock (947116800000LL) == "23:59" && scene::marsClock (1798254000000LL) == "13:13");
     }
 
     // a page squeezed to nothing: no scene closes the program over it, or never comes to an end

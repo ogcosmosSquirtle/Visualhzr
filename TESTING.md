@@ -81,6 +81,8 @@ Quando algo falhar, abre um *Issue* no GitHub (modelo **Bug**) — ver o fim des
 - [ ] **Carbon em 3D, janela alta**: de nariz para cima; levanta do chão com o volume; no clip deita fogo pela ventoinha.
 - [ ] **Signal**: ao fim de 15 a 30 s de música uma obra derrete-se na seguinte (uns 3 s, sem corte nem borda a atravessar a imagem); ver as cinco.
 - [ ] **Comic Villain em faixa larga**: altifalante à esquerda, vilão com a cidade ao centro, olhos à direita; nada por cima da legenda.
+- [ ] **Rust (Marte)**: os montes seguem o espectro e o helicóptero está sobre o mais alto, com a frequência certa (toca um tom puro de 1 kHz: deve dizer perto de 1 kHz); no clip passa uma tempestade; ao parar a música anoitece e o rover adormece. Experimenta na faixa do topo, num quadrado, na vertical e na página Free, e em 3D (botão direito no Art).
+- [ ] **Oscilloscope**: o painel lê-se em todos os formatos, nada tapa nada; os botões mexem com a música, TRIG'D acende na batida.
 - [ ] **Mudar de tema**: na página Free, passar do Rust para vários outros, uns atrás dos outros: nunca fica nada do tema anterior no fundo.
 - [ ] **Night Drive, qualquer tamanho**: alargar e estreitar a janela devagar: grelhas, rádio, mostradores e botões nunca se tocam; o rádio aparece inteiro ou não aparece.
 - [ ] **Fighter Jet em coluna**: o aro da canópia é redondo em cima, com pernas quase direitas; as caixas SPD/ALT ficam dentro dele.

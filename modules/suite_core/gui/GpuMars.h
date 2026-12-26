@@ -329,7 +329,7 @@ vec3 mesasAt (vec2 p, vec3 c)
             vec3 own = pow (s.rgb / max (s.a, 0.01), all3 (2.2)) * 0.62;
             // the side towards the sun takes its colour
             own *= 1.0 + vec3 (0.02, 0.22, 0.42) * smoothstep (64.0, 14.0, at_.x) * exp (-abs (p.x - uSky.x) / uSky.z * 2.2) * (0.5 + uSky.w);
-            own = mix (own * (0.85 + 0.25 * uSky.w), hazeAt (p.x), odd == 0 ? 0.12 : 0.30) * (1.0 - 0.9 * uGone.z);
+            own = mix (own * (0.85 + 0.25 * uSky.w), hazeAt (p.x), odd == 0 ? 0.10 : 0.22) * (1.0 - 0.9 * uGone.z);
             c = mix (c, own, s.a);
         }
     float low = 1.0 - clamp ((uLens.y - p.y) / (uMesas.z * 0.42), 0.0, 1.0), mist = pow (low, 1.9) * (0.85 + 0.5 * (TILE (1, vec2 (p.x / uSky.z * 0.55 + uTime.x * 0.004, low * 0.2), 0.0).b - 0.5));

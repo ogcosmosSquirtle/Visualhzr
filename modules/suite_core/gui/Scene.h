@@ -183,6 +183,10 @@ struct State
     juce::Image dashImg;                       // night drive: the dashboard's still parts, at the target's pixels
     juce::Rectangle<float> dashFor;            // ...made for this area (target pixels or scene units)
     juce::Colour dashC;
+    std::array<int, 2> dialPlace { 4, 4 };     // vector scope: where the two large knobs have clicked into...
+    std::array<float, 2> dialShown { 0.45f, 0.45f };
+    std::vector<juce::Image> scopePics;        // ...pictures of the knobs in each step of a turn, and of the lit lamps
+    float scopeScale = 1.0f;
     juce::Image scopeImg;                      // vector scope: the panel, tube, graticule and knob faces (opaque)
     juce::Rectangle<float> scopeFor;
     juce::Colour scopeC;
@@ -268,6 +272,9 @@ struct State
     Theme look;
     void dropPictures();
 };
+
+/** Rust: the time of day on Mars where its day begins (its Greenwich), from this computer's clock (milliseconds since 1970). */
+juce::String marsClock (juce::int64 when);
 
 /** Rust: the eight pictures of a mesa beside each other, as the graphics card needs them. */
 juce::Image mesaPictures();

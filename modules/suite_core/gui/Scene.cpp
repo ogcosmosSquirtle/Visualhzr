@@ -1,6 +1,7 @@
 #include <complex>
 #include "Render3D.h"
 #include "MarsPictures.h"
+#include "ScopePictures.h"
 #if JUCE_INTEL
  #include <emmintrin.h>
 #elif defined (__aarch64__) || defined (_M_ARM64)
@@ -938,6 +939,152 @@ namespace
         juce::Image::BitmapData dd (*st.target, dst.getX(), dst.getY(), dst.getWidth(), dst.getHeight(), juce::Image::BitmapData::writeOnly);
         for (int y = 0; y < dst.getHeight(); ++y)
             std::memcpy (dd.getLinePointer (y), sd.getPixelPointer (dst.getX() - at.x, dst.getY() - at.y + y), (size_t) (dst.getWidth() * sd.pixelStride));
+    }
+
+    /** A soft round glow, `col` at the centre fading linearly to nothing at `radius`.  When the scene's target
+        picture is known it is blended straight into its pixels: a table of the fade indexed by the squared
+        distance, no square root, no anti-aliased outline (the glow is already nothing there) - about a third
+        of the renderer's radial gradient, which was more than half of the Rust scene. */
+    void softGlow (juce::Graphics& g, State& st, Point<float> centre, float radius, Colour col)
+    {
+        if (radius < 0.5f || col.getAlpha() == 0) return;
+        const auto& X = st.targetXf;
+        if (st.target != nullptr && st.target->getFormat() == juce::Image::RGB && std::abs (X.mat01) < 1.0e-4f && std::abs (X.mat10) < 1.0e-4f)
+        {
+            const auto c = centre.transformedBy (X);
+            const float rx = radius * std::abs (X.mat00), ry = radius * std::abs (X.mat11);
+            const auto box = Rectangle<float> (rx * 2.0f, ry * 2.0f).withCentre (c).getSmallestIntegerContainer().getIntersection (st.target->getBounds());
+            if (box.isEmpty()) return;
+            // the fade, by squared normalised distance: 256 steps over 0..1
+            constexpr int N = 256;
+            std::array<uint16_t, N + 1> lut;
+            const float a0 = col.getFloatAlpha();
+            for (int i = 0; i <= N; ++i)
+                lut[(size_t) i] = (uint16_t) juce::roundToInt (256.0f * a0 * juce::jmax (0.0f, 1.0f - std::sqrt ((float) i / (float) N)));
+            const int cr = col.getRed(), cg = col.getGreen(), cb = col.getBlue();
+            juce::Image::BitmapData d (*st.target, box.getX(), box.getY(), box.getWidth(), box.getHeight(), juce::Image::BitmapData::readWrite);
+            const float ix = 1.0f / (rx * rx), iy = 1.0f / (ry * ry);
+            for (int y = 0; y < box.getHeight(); ++y)
+            {
+                const float dy = (float) (box.getY() + y) + 0.5f - c.y;
+                const float yy = dy * dy * iy;
+                if (yy >= 1.0f) continue;
+                auto* px = reinterpret_cast<juce::PixelRGB*> (d.getLinePointer (y));
+                // only the span of this row inside the ellipse, the squared distance stepped along it
+                const float half = rx * std::sqrt (1.0f - yy);
+                const int xa = juce::jmax (0, (int) std::floor (c.x - half) - box.getX());
+                const int xb = juce::jmin (box.getWidth(), (int) std::ceil (c.x + half) - box.getX() + 1);
+                float dx = (float) (box.getX() + xa) + 0.5f - c.x;
+                float q = (dx * dx * ix + yy) * (float) N;
+                const float ixN = ix * (float) N;
+                for (int x = xa; x < xb; ++x)
+                {
+                    const int qi = (int) q;
+                    q += (2.0f * dx + 1.0f) * ixN;
+                    dx += 1.0f;
+                    if (qi >= N || qi < 0) continue;
+                    const int a = lut[(size_t) qi];
+                    auto& p = px[x];
+                    p = juce::PixelRGB ((uint8_t) (p.getRed()   + (((cr - p.getRed())   * a) >> 8)),
+                                        (uint8_t) (p.getGreen() + (((cg - p.getGreen()) * a) >> 8)),
+                                        (uint8_t) (p.getBlue()  + (((cb - p.getBlue())  * a) >> 8)));
+                }
+            }
+            return;
+        }
+        g.setGradientFill (juce::ColourGradient (col, centre, col.withAlpha (0.0f), centre.translated (radius, 0.0f), true));
+        g.fillEllipse (Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (centre));
+    }
+
+    /** A part of a picture, made smaller (or larger): every point of it counts, by how much of it a new point covers. */
+    juce::Image resized (const juce::Image& from, juce::Rectangle<int> part, int w, int h, Colour haze = Colour(), float hazy = 0.0f)
+    {
+        w = juce::jmax (1, w); h = juce::jmax (1, h);
+        juce::Image out (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
+        const juce::Image::BitmapData s (from, juce::Image::BitmapData::readOnly), d (out, juce::Image::BitmapData::writeOnly);
+        struct Span { int first; std::vector<float> w; };
+        auto spans = [] (int at, int size, int into)
+        {
+            std::vector<Span> all ((size_t) into);
+            const float step = (float) size / (float) into, reach = juce::jmax (1.0f, step);
+            for (int i = 0; i < into; ++i)
+            {
+                const float middle = ((float) i + 0.5f) * step;
+                const int a = juce::jlimit (0, size - 1, (int) std::floor (middle - reach)), b = juce::jlimit (a, size - 1, (int) std::ceil (middle + reach));
+                Span sp { at + a, {} };
+                float sum = 0.0f;
+                for (int k = a; k <= b; ++k) { const float v = juce::jmax (0.0f, 1.0f - std::abs ((float) k + 0.5f - middle) / reach); sp.w.push_back (v); sum += v; }
+                for (auto& v : sp.w) v /= juce::jmax (1.0e-6f, sum);
+                all[(size_t) i] = std::move (sp);
+            }
+            return all;
+        };
+        const auto across = spans (part.getX(), part.getWidth(), w), down = spans (part.getY(), part.getHeight(), h);
+        std::vector<std::array<float, 4>> rows ((size_t) (part.getHeight() * w));          // first across, then down
+        for (int y = 0; y < part.getHeight(); ++y)
+        {
+            const auto* line = s.getLinePointer (part.getY() + y);
+            for (int x = 0; x < w; ++x)
+            {
+                std::array<float, 4> sum {};
+                const auto& sp = across[(size_t) x];
+                for (size_t k = 0; k < sp.w.size(); ++k) { const auto* p = line + (sp.first + (int) k) * 4; for (size_t c = 0; c < 4; ++c) sum[c] += sp.w[k] * (float) p[c]; }
+                rows[(size_t) (y * w + x)] = sum;
+            }
+        }
+        const float hz[3] = { (float) haze.getBlue(), (float) haze.getGreen(), (float) haze.getRed() };
+        for (int y = 0; y < h; ++y)
+        {
+            auto* line = d.getLinePointer (y);
+            const auto& sp = down[(size_t) y];
+            for (int x = 0; x < w; ++x)
+            {
+                std::array<float, 4> sum {};
+                for (size_t k = 0; k < sp.w.size(); ++k) { const auto& p = rows[(size_t) ((sp.first - part.getY() + (int) k) * w + x)]; for (size_t c = 0; c < 4; ++c) sum[c] += sp.w[k] * p[c]; }
+                const float a = juce::jlimit (0.0f, 255.0f, sum[3]);
+                auto* o = line + x * 4;
+                for (size_t c = 0; c < 3; ++c) o[c] = (juce::uint8) juce::roundToInt (juce::jlimit (0.0f, a, sum[c] + (hz[c] * a / 255.0f - sum[c]) * hazy));
+                o[3] = (juce::uint8) juce::roundToInt (a);
+            }
+        }
+        return out;
+    }
+
+    /** Lays a picture over the target, `top` its corner in the scene; `light` 1: as it is, less: darker and bluer, as by night. */
+    void stamp (juce::Graphics& g, State& st, const juce::Image& img, Point<float> top, float scale, float light = 1.0f, int rowsFrom = 0, int rowsTo = -1)
+    {
+        if (! img.isValid()) return;
+        if (rowsTo < 0) rowsTo = img.getHeight();
+        if (rowsTo <= rowsFrom) return;
+        if (! directTarget (st))
+        {
+            juce::Graphics::ScopedSaveState s (g);
+            g.setOpacity (1.0f);
+            g.reduceClipRegion (Rectangle<float> (top.x, top.y + (float) rowsFrom / scale, (float) img.getWidth() / scale, (float) (rowsTo - rowsFrom) / scale).getSmallestIntegerContainer());
+            g.drawImage (img, Rectangle<float> ((float) img.getWidth() / scale, (float) img.getHeight() / scale).withPosition (top));
+            if (light < 0.99f) { g.setColour (Colour (0xff0b0d1c).withAlpha (1.0f - light)); g.reduceClipRegion (img, juce::AffineTransform::scale (1.0f / scale).translated (top)); g.fillAll(); }
+            return;
+        }
+        const auto at = top.transformedBy (st.targetXf).roundToInt();
+        const auto dst = juce::Rectangle<int> (at.x, at.y + rowsFrom, img.getWidth(), rowsTo - rowsFrom).getIntersection (st.target->getBounds());
+        if (dst.isEmpty()) return;
+        const juce::Image::BitmapData sd (img, juce::Image::BitmapData::readOnly);
+        juce::Image::BitmapData dd (*st.target, dst.getX(), dst.getY(), dst.getWidth(), dst.getHeight(), juce::Image::BitmapData::readWrite);
+        const int kr = juce::roundToInt (256.0f * juce::jmap (light, 0.10f, 1.0f)), kg = juce::roundToInt (256.0f * juce::jmap (light, 0.12f, 1.0f)), kb = juce::roundToInt (256.0f * juce::jmap (light, 0.22f, 1.0f));
+        const bool plain = light > 0.99f;
+        for (int y = 0; y < dst.getHeight(); ++y)
+        {
+            auto* p = reinterpret_cast<const juce::PixelARGB*> (sd.getPixelPointer (dst.getX() - at.x, dst.getY() - at.y + y));
+            auto* q = reinterpret_cast<juce::PixelRGB*> (dd.getLinePointer (y));
+            for (int x = 0; x < dst.getWidth(); ++x)
+            {
+                const auto a = p[x].getAlpha();
+                if (a == 0) continue;
+                auto c = p[x];
+                if (! plain) c = juce::PixelARGB ((uint8_t) a, (uint8_t) ((c.getRed() * kr) >> 8), (uint8_t) ((c.getGreen() * kg) >> 8), (uint8_t) ((c.getBlue() * kb) >> 8));
+                if (a == 255) q[x].set (c); else q[x].blend (c, juce::BlendMode::sourceOver);
+            }
+        }
     }
 
     /** A caption inside a scene: the first of the wordings (longest first) that fits `area` whole - none if none
@@ -4648,107 +4795,297 @@ namespace
         return pairs;
     }
 
-    void scopeKnob (juce::Graphics& g, Point<float> c, float R, float value01, const juce::String& label, const Theme& t, bool lightPanel,
-                    bool face = true, bool pointer = true)
+    //  The front panel (Oscilloscope): brushed metal, sections engraved on it, and the controls as pictures taken of 3D
+    //  models (ScopePictures.h).  Every one of them does something that can be told: the loudness turns INTENSITY, the highs
+    //  FOCUS, the lows VOLTS/DIV and the middle TIME/DIV (click by click), the balance POSITION, the beat LEVEL.
+    const juce::Image& scopeShots()
     {
-        const auto ink = t[Role::label], dim = t[Role::labelDim];
-        if (! face)
+        static const juce::Image all = []
         {
-            if (pointer)
+            juce::MemoryInputStream in (SuiteAssets::scope_webp, (size_t) SuiteAssets::scope_webpSize, false);
+            juce::WebPImageFormat webp;
+            auto img = webp.decodeImage (in);
+            if (! img.isValid() || img.getWidth() != scope::width || img.getHeight() != scope::height) return juce::Image (juce::Image::ARGB, scope::width, scope::height, true, juce::SoftwareImageType());
+            return juce::SoftwareImageType().convert (img.convertedToFormat (juce::Image::ARGB));
+        }();
+        return all;
+    }
+
+    /** What is where on the panel, for a panel of this size. */
+    struct ScopePanel
+    {
+        enum What { dial, knob, lever, socket, lamp, screw };
+        struct Item { What what; Point<float> at; float radius; int id; const char *name, *brief; float room, nameY; };       // room: how wide its name may be; nameY: where that begins
+        struct Section { Rectangle<float> box; const char* title; };
+        std::vector<Item> items;
+        std::vector<Section> sections;
+        float dialR = 0, knobR = 0, small = 0, text = 9.0f;
+
+        enum Id { intensity = 0, focus, volts, time, position, level, trig, ready, power, slope, ch1, ch2 };
+        struct Want { What what; int id; const char *name, *brief; };
+
+        /** A section: its large controls side by side (or below each other), its small ones in a row under them or beside them. */
+        struct Plan { Rectangle<float> box; const char* title; std::vector<Want> big, little; bool littleBeside; };
+
+        explicit ScopePanel (Rectangle<float> p)
+        {
+            if (p.getWidth() < 40.0f || p.getHeight() < 40.0f) return;
+            const Want INTENSITY { knob, intensity, "INTENSITY", "INT" }, FOCUS { knob, focus, "FOCUS", "FOC" }, VOLTS { dial, volts, "VOLTS/DIV", "V/DIV" }, TIME { dial, time, "TIME/DIV", "T/DIV" },
+                       POSITION { knob, position, "POSITION", "POS" }, LEVEL { knob, level, "LEVEL", "LEV" }, TRIG { lamp, trig, "TRIG'D", "TRIG" }, READY { lamp, ready, "READY", "RDY" },
+                       POWER { lever, power, "POWER", "PWR" }, SLOPE { lever, slope, "SLOPE", "SLP" }, CH1 { socket, ch1, "CH 1", "1" }, CH2 { socket, ch2, "CH 2", "2" };
+            const float w = p.getWidth(), h = p.getHeight(), gap = juce::jlimit (3.0f, 9.0f, juce::jmin (w, h) * 0.030f);
+            text = juce::jlimit (8.5f, 13.0f, juce::jmin (w * 0.040f, h * 0.045f));
+            auto area = p.reduced (gap * 1.6f, gap * 1.6f);
+            std::vector<Plan> plans;
+            const bool tiny = w < 150.0f || h < 92.0f;
+            if (tiny)
             {
-                const float a = juce::jmap (juce::jlimit (0.0f, 1.0f, value01), pi * 0.75f, pi * 2.25f);
-                const auto d = Point<float> (std::cos (a), std::sin (a));
-                g.setColour (juce::Colours::white.withAlpha (0.9f));
-                g.drawLine ({ c + d * (R * 0.15f), c + d * (R * 0.95f) }, juce::jmax (1.2f, R * 0.12f));
+                const bool over = h > w;
+                auto a = over ? area.removeFromTop (area.getHeight() * 0.5f) : area.removeFromLeft (area.getWidth() * 0.5f);
+                plans.push_back ({ a, "", { VOLTS }, {}, false });
+                plans.push_back ({ area, "", { TIME }, {}, false });
             }
-            return;
+            else if (w > h * 1.9f)
+            {
+                // beside a low screen: all in one row
+                const float unit = area.getWidth() / 9.5f;
+                plans.push_back ({ area.removeFromLeft (unit * 2.2f).withTrimmedRight (gap), "DISPLAY", { INTENSITY, FOCUS }, { POWER, READY, TRIG }, false });
+                plans.push_back ({ area.removeFromLeft (unit * 2.95f).withTrimmedRight (gap), "VERTICAL", { VOLTS, POSITION }, {}, false });
+                plans.push_back ({ area.removeFromLeft (unit * 2.95f).withTrimmedRight (gap), "SWEEP / TRIGGER", { TIME, LEVEL }, {}, false });
+                plans.push_back ({ area, "INPUT", {}, { CH1, CH2 }, false });
+            }
+            else if (w > h * 1.05f)
+            {
+                // under a tall screen
+                auto top = area.removeFromTop (area.getHeight() * 0.54f).withTrimmedBottom (gap);
+                plans.push_back ({ top.removeFromLeft (top.getWidth() * 0.5f).withTrimmedRight (gap * 0.5f), "VERTICAL", { VOLTS, POSITION }, {}, false });
+                plans.push_back ({ top.withTrimmedLeft (gap * 0.5f), "SWEEP / TRIGGER", { TIME, LEVEL }, {}, false });
+                plans.push_back ({ area.removeFromLeft (area.getWidth() * 0.62f).withTrimmedRight (gap * 0.5f), "DISPLAY", { INTENSITY, FOCUS }, { TRIG, READY }, true });
+                plans.push_back ({ area.withTrimmedLeft (gap * 0.5f), "INPUT", {}, { CH1, CH2 }, false });
+            }
+            else
+            {
+                // beside the screen
+                const float all = area.getHeight();
+                plans.push_back ({ area.removeFromTop (all * 0.200f).withTrimmedBottom (gap), "DISPLAY", { INTENSITY, FOCUS }, { READY, POWER }, true });
+                plans.push_back ({ area.removeFromTop (all * 0.305f).withTrimmedBottom (gap), "VERTICAL", { VOLTS, POSITION }, {}, false });
+                plans.push_back ({ area.removeFromTop (all * 0.305f).withTrimmedBottom (gap), "SWEEP / TRIGGER", { TIME, LEVEL }, {}, false });
+                plans.push_back ({ area, "INPUT", {}, { TRIG, SLOPE, CH1, CH2 }, false });
+            }
+
+            // the same size for all of a kind: as large as the tightest place allows
+            const float label = text * 1.25f;
+            dialR = knobR = small = 1.0e6f;
+            struct Cell { Rectangle<float> r; Want want; int row; };
+            std::vector<Cell> cells;
+            int rows = 0;
+            for (auto& s : plans)
+            {
+                sections.push_back ({ s.box, s.title });
+                auto in = s.box.reduced (gap * 0.6f, gap * 0.5f);
+                if (*s.title != 0) in.removeFromTop (text * 0.80f);
+                Rectangle<float> rest;
+                if (! s.big.empty() && ! s.little.empty())
+                    rest = s.littleBeside ? in.removeFromRight (in.getWidth() * 0.38f) : in.removeFromBottom (in.getHeight() * 0.40f);
+                else if (s.big.empty()) rest = in;
+                float parts = 0.0f;
+                for (auto& b : s.big) parts += b.what == dial ? 1.75f : 1.0f;
+                const float width = in.getWidth();
+                for (auto& b : s.big) cells.push_back ({ in.removeFromLeft (width * (b.what == dial ? 1.75f : 1.0f) / parts), b, rows });
+                if (s.littleBeside) --rows;                          // (all on one line)
+                const float each = rest.getWidth() / (float) juce::jmax ((size_t) 1, s.little.size());
+                for (auto& b : s.little) cells.push_back ({ rest.removeFromLeft (each), b, rows + 1 });
+                rows += 2;
+            }
+            // what each kind needs above its middle and below it (of its own radius): its scale, its front standing out, its name
+            const auto above = [this] (What w_) { return w_ == dial ? (dialR > 23.0f ? 1.58f : 1.24f) : (w_ == knob ? 1.20f : (w_ == socket ? 2.0f : 1.0f)); };
+            const auto below = [] (What w_)     { return w_ == dial ? 1.42f : (w_ == knob ? 1.44f : (w_ == socket ? 1.7f : (w_ == lever ? 1.72f : 1.45f))); };
+            for (auto& c : cells)
+            {
+                const float room = c.r.getHeight() - label;
+                if (c.want.what == dial)      dialR = juce::jmin (dialR, c.r.getWidth() * 0.335f, room / (room > 23.0f * 3.0f ? 3.0f : 2.66f));
+                else if (c.want.what == knob) knobR = juce::jmin (knobR, c.r.getWidth() * 0.36f, room / 2.64f);
+                else                          small = juce::jmin (small, c.r.getWidth() * 0.36f, room / (c.want.what == socket ? 3.7f : 2.75f));
+            }
+            knobR = juce::jmin (knobR, dialR * 0.74f);
+            small = juce::jmin (small, knobR * 0.70f);
+            // the names of a row stand on one line, and what they belong to right above them
+            std::vector<float> line ((size_t) (rows + 2), 0.0f);
+            const auto size = [this] (What w_) { return w_ == dial ? dialR : (w_ == knob ? knobR : small); };
+            for (auto& c : cells)
+            {
+                const float R = size (c.want.what), all = (above (c.want.what) + below (c.want.what)) * R + label;
+                line[(size_t) c.row] = juce::jmax (line[(size_t) c.row], c.r.getY() + juce::jmax (0.0f, c.r.getHeight() - all) * 0.5f + all - label);
+            }
+            for (auto& c : cells)
+            {
+                const float R = size (c.want.what), y = line[(size_t) c.row];
+                items.push_back ({ c.want.what, { c.r.getCentreX(), y - below (c.want.what) * R }, R, c.want.id, c.want.name, c.want.brief, c.r.getWidth() - 2.0f, c.want.what == socket ? y - (below (socket) + 1.35f) * R - label : y });
+            }
+            // screws in the corners, where nothing else is
+            const float s = juce::jlimit (2.2f, 7.0f, gap * 0.62f);
+            for (int i = 0; i < 4; ++i) items.push_back ({ screw, { i % 2 == 0 ? p.getX() + gap * 0.85f : p.getRight() - gap * 0.85f, i < 2 ? p.getY() + gap * 0.85f : p.getBottom() - gap * 0.85f }, s, i, "", "", 0.0f, 0.0f });
         }
-        // scale ticks
-        for (int i = 0; i <= 10; ++i)
+    };
+
+    /** The figures round a large knob, and how many places it clicks into. */
+    constexpr int dialPlaces = 10;
+    const char* const voltFigures[dialPlaces] = { "50", "20", "10", "5", "2", "1", ".5", ".2", ".1", "50m" };
+    const char* const timeFigures[dialPlaces] = { ".5s", ".2", ".1", "50", "20", "10", "5", "2", "1", ".5" };
+    float dialAngle (float v)                   { return juce::jmap (v, pi * 0.75f, pi * 2.25f); }
+
+    /** Metal that was brushed from side to side, a shade lighter at the top. */
+    void brushedPanel (juce::Image& img, Rectangle<int> part, Colour metal)
+    {
+        part = part.getIntersection (img.getBounds());
+        if (part.isEmpty()) return;
+        juce::Image::BitmapData d (img, part.getX(), part.getY(), part.getWidth(), part.getHeight(), juce::Image::BitmapData::readWrite);
+        juce::Random rng (11);
+        std::vector<float> hair ((size_t) part.getWidth());
+        for (int y = 0; y < part.getHeight(); ++y)
         {
-            const float a = juce::jmap ((float) i / 10.0f, pi * 0.75f, pi * 2.25f);
-            const auto d = Point<float> (std::cos (a), std::sin (a));
-            g.setColour (dim.withAlpha (0.8f));
-            g.drawLine ({ c + d * (R * 1.18f), c + d * (R * (i % 5 == 0 ? 1.42f : 1.3f)) }, 1.0f);
+            const float v = (float) y / (float) part.getHeight(), whole = (rng.nextFloat() - 0.5f) * 0.022f;
+            float run = 0.0f;
+            for (int x = 0; x < part.getWidth(); ++x)
+            {
+                if (rng.nextInt (46) == 0) run = (rng.nextFloat() - 0.5f) * 0.048f;                // (a scratch begins, and fades)
+                run *= 0.985f;
+                hair[(size_t) x] = hair[(size_t) x] * 0.35f + run;
+                const float u = (float) x / (float) part.getWidth(), sheen = 0.055f * std::exp (-(u - 0.30f) * (u - 0.30f) * 9.0f), light = 1.045f - 0.10f * v + sheen + whole + hair[(size_t) x];
+                auto* p = reinterpret_cast<juce::PixelRGB*> (d.getPixelPointer (x, y));
+                p->setARGB (255, (uint8_t) juce::jlimit (0.0f, 255.0f, (float) metal.getRed() * light), (uint8_t) juce::jlimit (0.0f, 255.0f, (float) metal.getGreen() * light), (uint8_t) juce::jlimit (0.0f, 255.0f, (float) metal.getBlue() * light));
+            }
         }
-        // skirt + cap
-        g.setColour (lightPanel ? Colour (0xff2a2d31) : Colour (0xff17191c));
-        g.fillEllipse (Rectangle<float> (R * 2.2f, R * 2.2f).withCentre (c));
-        g.setGradientFill (juce::ColourGradient (Colour (0xff4a4e55), c.translated (-R * 0.4f, -R * 0.5f), Colour (0xff101214), c.translated (R * 0.5f, R * 0.7f), true));
-        g.fillEllipse (Rectangle<float> (R * 1.6f, R * 1.6f).withCentre (c));
-        // knurling
-        for (int i = 0; i < 12; ++i)
+    }
+
+    /** The panel's still parts: engravings, names, screws, sockets with their cables. */
+    void scopePanelStill (juce::Graphics& g, Rectangle<float> panel, Rectangle<float> whole, const ScopePanel& P, const Theme& t, float scale)
+    {
+        const auto metal = t[Role::chassis], ink = t[Role::label], blue = t[Role::accent];
+        const bool light = t.isLightChassis();
+        const auto shine = light ? juce::Colours::white.withAlpha (0.65f) : juce::Colours::black.withAlpha (0.5f);
+        const auto titleFont = labelFont (P.text, true);
+        const auto print = draw::readable (blue, metal, 4.6f);
+        for (auto& s : P.sections)
         {
-            const float a = (float) i / 12.0f * 2.0f * pi;
-            const auto d = Point<float> (std::cos (a), std::sin (a));
-            g.setColour (Colour (0x40ffffff));
-            g.drawLine ({ c + d * (R * 0.82f), c + d * (R * 1.08f) }, 0.8f);
+            const auto b = s.box.withTrimmedTop (*s.title != 0 ? P.text * 0.45f : 0.0f);
+            const float corner = juce::jmin (7.0f, b.getHeight() * 0.10f), w = textWidth (titleFont, s.title) + 8.0f;
+            g.setColour (print.withAlpha (light ? 0.055f : 0.10f));
+            g.fillRoundedRectangle (b, corner);
+            // the frame is engraved, and leaves room for its title
+            Path frame;
+            const bool named = *s.title != 0 && w < b.getWidth() - corner * 2.0f - 8.0f;
+            const float from = b.getX() + corner + 5.0f;
+            if (named)
+            {
+                frame.startNewSubPath (from, b.getY());
+                frame.lineTo (b.getX() + corner, b.getY());
+                frame.addArc (b.getX(), b.getY(), corner * 2.0f, corner * 2.0f, 0.0f, -pi * 0.5f);
+                frame.lineTo (b.getX(), b.getBottom() - corner);
+                frame.addArc (b.getX(), b.getBottom() - corner * 2.0f, corner * 2.0f, corner * 2.0f, -pi * 0.5f, -pi);
+                frame.lineTo (b.getRight() - corner, b.getBottom());
+                frame.addArc (b.getRight() - corner * 2.0f, b.getBottom() - corner * 2.0f, corner * 2.0f, corner * 2.0f, pi, pi * 0.5f);
+                frame.lineTo (b.getRight(), b.getY() + corner);
+                frame.addArc (b.getRight() - corner * 2.0f, b.getY(), corner * 2.0f, corner * 2.0f, pi * 0.5f, 0.0f);
+                frame.lineTo (from + w, b.getY());
+            }
+            else frame.addRoundedRectangle (b, corner);
+            g.setColour (shine);
+            g.strokePath (frame, juce::PathStrokeType (1.0f), juce::AffineTransform::translation (0.7f, 0.9f));
+            g.setColour (print.withAlpha (0.75f));
+            g.strokePath (frame, juce::PathStrokeType (1.1f));
+            if (named)
+            {
+                g.setColour (print);
+                g.setFont (titleFont);
+                g.drawText (s.title, Rectangle<float> (from, b.getY() - titleFont.getHeight() * 0.5f, w, titleFont.getHeight()), juce::Justification::centred, false);
+            }
         }
-        if (pointer)
+        const auto nameFont = labelFont (P.text, true), figures = labelFont (juce::jlimit (7.0f, 11.0f, P.dialR * 0.24f), true);
+        const auto& all = scopeShots();
+        auto put = [&] (const scope::Shot& s, const ScopePanel::Item& i, int col)
         {
-            const float a = juce::jmap (juce::jlimit (0.0f, 1.0f, value01), pi * 0.75f, pi * 2.25f);
-            const auto d = Point<float> (std::cos (a), std::sin (a));
-            g.setColour (juce::Colours::white.withAlpha (0.9f));
-            g.drawLine ({ c + d * (R * 0.15f), c + d * (R * 0.95f) }, juce::jmax (1.2f, R * 0.12f));
+            const float to = i.radius / s.unit;
+            const auto pic = resized (all, { s.x + col * s.w, s.y, s.w, s.h }, juce::roundToInt ((float) s.w * to * scale), juce::roundToInt ((float) s.h * to * scale));
+            g.setOpacity (1.0f);
+            g.drawImage (pic, Rectangle<float> ((float) s.w * to, (float) s.h * to).withPosition (i.at - Point<float> (s.cx, s.cy) * to));
+        };
+        for (auto& i : P.items)
+        {
+            if (i.what == ScopePanel::dial || i.what == ScopePanel::knob)
+            {
+                // its scale: marks, and figures where they can be read
+                const bool large = i.what == ScopePanel::dial;
+                const bool written = large && P.dialR > 23.0f && (i.id == ScopePanel::volts || i.id == ScopePanel::time);
+                const int marks = large ? dialPlaces - 1 : 10;
+                Path thin, thick;
+                for (int k = 0; k <= marks; ++k)
+                {
+                    const float a = dialAngle ((float) k / (float) marks);
+                    const auto d = Point<float> (std::cos (a), std::sin (a));
+                    const bool major = large || k % 5 == 0;
+                    (major ? thick : thin).addLineSegment ({ i.at + d * (i.radius * 1.07f), i.at + d * (i.radius * (major ? 1.19f : 1.15f)) }, 1.0f);
+                    if (written)
+                    {
+                        const char* figure = i.id == ScopePanel::volts ? voltFigures[k] : timeFigures[k];
+                        const float out_ = k == marks ? 1.10f : 1.0f;                    // (the last one clear of the knob's shadow)
+                        const auto c = i.at + d * Point<float> (i.radius * 1.38f * out_ + textWidth (figures, figure) * 0.18f, i.radius * 1.36f);
+                        g.setColour (ink.withAlpha (0.92f));
+                        g.setFont (figures);
+                        g.drawText (figure, Rectangle<float> (40.0f, figures.getHeight()).withCentre (c), juce::Justification::centred, false);
+                    }
+                }
+                g.setColour (ink.withAlpha (0.60f)); g.fillPath (thin);
+                g.setColour (ink.withAlpha (0.95f)); g.fillPath (thick);
+            }
+            if (i.what == ScopePanel::dial || i.what == ScopePanel::knob) put (i.what == ScopePanel::dial ? scope::dial : scope::knob, i, 0);
+            if (i.what == ScopePanel::screw) put (scope::screw, i, i.id % 3);
+            if (i.what == ScopePanel::lever) put (scope::lever, i, i.id == ScopePanel::power ? 0 : 1);
+            if (i.what == ScopePanel::lamp)  put (scope::lamp, i, i.id == ScopePanel::trig ? 0 : 2);
+            if (i.what == ScopePanel::socket)
+            {
+                // the cable goes on, down and out of the picture
+                const float to = i.radius / scope::socket.unit;
+                const auto end = i.at + Point<float> (0.0f, ((float) scope::socket.h - scope::socket.cy) * to - 1.0f);
+                Path cable;
+                cable.startNewSubPath (end.translated (0.0f, -2.0f));
+                cable.cubicTo (end.translated (0.0f, i.radius * 0.9f), Point<float> (end.x + i.radius * (i.id == ScopePanel::ch1 ? -0.7f : 0.5f), whole.getBottom() - i.radius * 0.4f), Point<float> (end.x + i.radius * (i.id == ScopePanel::ch1 ? -1.0f : 0.8f), whole.getBottom() + 3.0f));
+                const float w = i.radius * 0.30f;
+                g.setColour (juce::Colours::black.withAlpha (0.28f));
+                g.strokePath (cable, juce::PathStrokeType (w * 1.25f), juce::AffineTransform::translation (w * 0.75f, w * 0.65f));
+                g.setColour (Colour (0xff17181a)); g.strokePath (cable, juce::PathStrokeType (w));
+                g.setColour (Colour (0xff4a4d52)); g.strokePath (cable, juce::PathStrokeType (w * 0.28f), juce::AffineTransform::translation (-w * 0.18f, 0.0f));
+                put (i.id == ScopePanel::ch1 ? scope::socket : scope::socket2, i, 0);
+            }
+            // its name: whole, else short, else none
+            if (*i.name != 0)
+                sceneText (g, { i.name, i.brief }, Rectangle<float> (i.at.x - i.room * 0.5f, i.nameY, i.room, nameFont.getHeight()), nameFont, ink, juce::Justification::centred);
         }
-        g.setColour (ink);
-        const float size = juce::jmax (8.5f, R * 0.5f);
-        g.setFont (labelFont (size));
-        g.drawText (label, Rectangle<float> (juce::jmax (R * 4.0f, 60.0f), size + 2.0f).withCentre (c.translated (0.0f, R * 1.35f + size * 0.75f)), juce::Justification::centred, false);
+        juce::ignoreUnused (panel);
     }
 
     void paintVectorScope (juce::Graphics& g, Rectangle<float> r, const Theme& t, const Input& in, State& st, bool bg)
     {
-        const bool lightPanel = t.isLightChassis();
         const auto panel = t[Role::chassis], edge = t[Role::chassisEdge];
         const auto phos = t[Role::beam];
         const auto screen = t[Role::screen];
 
-        // layout: the CRT on the left (or top), the front panel with the knobs beside it
+        // the screen on the left (or on top), the front panel beside it
         auto area = r;
-        Rectangle<float> crt, knobs;
+        Rectangle<float> crt, front;
         if (bg) crt = r;
         else
         {
-            const bool side = r.getWidth() > r.getHeight() * 1.25f;
-            const bool strip = r.getWidth() > r.getHeight() * 2.4f;    // a wide, low window: the knobs in one row
-            if (strip)     { knobs = area.removeFromRight (juce::jmin (r.getWidth() * 0.39f, r.getHeight() * 3.2f)); crt = area.reduced (6.0f); }
-            else if (side) { knobs = area.removeFromRight (juce::jmin (r.getWidth() * 0.3f, r.getHeight() * 0.75f)); crt = area.reduced (6.0f); }
-            else      { knobs = area.removeFromBottom (r.getHeight() * 0.28f); crt = area.reduced (6.0f); }
+            const float w = r.getWidth(), h = r.getHeight();
+            if (w > h * 2.4f)       front = area.removeFromRight (juce::jmin (w * 0.47f, h * 3.9f));         // a wide, low window
+            else if (w > h * 1.25f) front = area.removeFromRight (juce::jmin (w * 0.39f, h * 0.66f));
+            else                    front = area.removeFromBottom (juce::jmin (h * 0.42f, w * 0.95f));
+            const float rim = juce::jlimit (6.0f, 14.0f, juce::jmin (w, h) * 0.028f);
+            crt = area.reduced (rim);
         }
         const auto grat = crt.reduced (crt.getWidth() * 0.04f, crt.getHeight() * 0.05f);
-
-        // the front panel's grid follows its shape: one row of six (a wide strip), 3 x 2, or 2 x 3 (a column)
-        const bool havePanel = ! bg && ! knobs.isEmpty();
-        const float panelAspect = havePanel ? knobs.getWidth() / juce::jmax (1.0f, knobs.getHeight()) : 1.0f;
-        const bool wideWindow = r.getWidth() > r.getHeight() * 2.4f;       // a strip along the top: always six in a row
-        const int colsN = (wideWindow || panelAspect > 2.2f) ? 6 : (panelAspect > 1.1f ? 3 : 2);
-        const int rowsN = 6 / colsN;
-        const auto inner = knobs.reduced (8.0f, 10.0f);
-        // the column layout has room for the lamps and the inputs under the knobs - if their four names can be read there
-        const bool side = colsN == 2 && inner.getHeight() > 170.0f && inner.getWidth() > 4.3f * textWidth (labelFont (8.0f), "TRIG'D");
-        const auto knobArea = inner.withTrimmedBottom (side ? inner.getHeight() * 0.18f : 0.0f);
-        const float cellW = knobArea.getWidth() / (float) colsN, cellH = knobArea.getHeight() / (float) rowsN;
-        const float kr = juce::jmin (cellW * 0.28f, cellH * 0.26f, 22.0f);
-        // the knobs' names: whole if they fit side by side, else all six short, else none (never one over another)
-        const char* fullNames[]  = { "INTENSITY", "FOCUS", "VOLTS/DIV", "TIME/DIV", "POSITION", "LEVEL" };
-        const char* shortNames[] = { "INT", "FOC", "V/D", "T/D", "POS", "LVL" };
-        const auto nameFont = labelFont (juce::jmax (8.5f, kr * 0.5f));
-        const bool fullFit = textWidth (nameFont, "INTENSITY") < cellW - 2.0f, shortFit = textWidth (nameFont, "FOC") < cellW - 2.0f;
-        const char* names[6];
-        for (int i = 0; i < 6; ++i) names[i] = fullFit ? fullNames[i] : (shortFit ? shortNames[i] : "");
-        auto knobCentre = [&] (int i)
-        {
-            const int cx = i % colsN, cy = i / colsN;
-            const auto cell = Rectangle<float> (knobArea.getX() + knobArea.getWidth() * (float) cx / (float) colsN,
-                                                knobArea.getY() + knobArea.getHeight() * (float) cy / (float) rowsN,
-                                                knobArea.getWidth() / (float) colsN, knobArea.getHeight() / (float) rowsN);
-            return cell.getCentre().translated (0.0f, -kr * 0.4f);
-        };
-        const auto lampStrip = inner.withTrimmedTop (inner.getHeight() * 0.84f);
-        const Point<float> lampAt[] = { { lampStrip.getX() + lampStrip.getWidth() * 0.15f, lampStrip.getY() + kr * 0.3f },
-                                        { lampStrip.getX() + lampStrip.getWidth() * 0.42f, lampStrip.getY() + kr * 0.3f } };
-        const Colour lampCol[] = { Colour (0xff4dff7a), Colour (0xffffc040) };
+        const bool havePanel = ! bg && ! front.isEmpty();
+        const ScopePanel P (front);
 
         // everything that stands still - panel, bezel, tube, glow, graticule, knob faces, lamps (off), inputs -
         // made once per size and colours into an opaque picture at the target's pixels and copied in each frame
@@ -4762,14 +5099,20 @@ namespace
                 st.scopeFor = key;
                 st.scopeC = ckey;
                 st.scopeImg = juce::Image (juce::Image::RGB, juce::jmax (1, (int) key.getWidth()), juce::jmax (1, (int) key.getHeight()), true, juce::SoftwareImageType());
+                const float scale = key.getWidth() / juce::jmax (1.0f, r.getWidth());
+                if (! bg) brushedPanel (st.scopeImg, st.scopeImg.getBounds(), panel);
                 Canvas sgCanvas (st.scopeImg); auto& sg = sgCanvas.g;
                 Baked::prepare (sg, st, r, key, bg);
                 if (! bg)
                 {
-                    sg.setColour (panel);
-                    sg.fillRect (r);
-                    sg.setColour (edge.darker (0.4f));                         // the CRT bezel
-                    sg.fillRoundedRectangle (crt.expanded (3.0f), 10.0f);
+                    // the frame round the tube: a moulded ring, dark, lit from above
+                    const float rim = crt.getX() - r.getX();
+                    sg.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.35f), 0.0f, crt.getY(), juce::Colours::white.withAlpha (0.55f), 0.0f, crt.getBottom() + rim * 0.75f, false));
+                    sg.fillRoundedRectangle (crt.expanded (rim * 0.76f), 13.0f);
+                    sg.setGradientFill (juce::ColourGradient (Colour (0xff4c5157), 0.0f, crt.getY() - rim * 0.65f, Colour (0xff17191c), 0.0f, crt.getBottom() + rim * 0.65f, false));
+                    sg.fillRoundedRectangle (crt.expanded (rim * 0.62f), 12.0f);
+                    sg.setGradientFill (juce::ColourGradient (Colour (0xff0b0c0e), 0.0f, crt.getY() - rim * 0.3f, Colour (0xff3a3e44), 0.0f, crt.getBottom() + rim * 0.3f, false));
+                    sg.fillRoundedRectangle (crt.expanded (rim * 0.26f), 9.0f);
                 }
                 sg.setColour (screen);
                 sg.fillRoundedRectangle (crt, bg ? 0.0f : 8.0f);
@@ -4800,36 +5143,47 @@ namespace
                     sg.strokePath (gp, juce::PathStrokeType (0.8f));
                     sg.strokePath (minor, juce::PathStrokeType (0.8f));
                 }
+                if (! bg)
+                {
+                    // the glass: darker under the upper edge, a window's light on it
+                    juce::Graphics::ScopedSaveState clip (sg);
+                    Path glass;
+                    glass.addRoundedRectangle (crt, 8.0f);
+                    sg.reduceClipRegion (glass);
+                    sg.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.42f), 0.0f, crt.getY(), juce::Colours::transparentBlack, 0.0f, crt.getY() + juce::jmin (26.0f, crt.getHeight() * 0.14f), false));
+                    sg.fillRect (crt);
+                    Path shine;
+                    const float a = juce::jmin (crt.getHeight() * 0.9f, crt.getWidth() * 0.45f);
+                    shine.addQuadrilateral (crt.getX(), crt.getY(), crt.getX() + a, crt.getY(), crt.getX() + a * 0.42f, crt.getY() + a * 0.72f, crt.getX(), crt.getY() + a * 0.60f);
+                    sg.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.075f), crt.getX(), crt.getY(), juce::Colours::white.withAlpha (0.0f), crt.getX() + a * 0.6f, crt.getY() + a * 0.7f, false));
+                    sg.fillPath (shine);
+                }
+                st.scopePics.clear();
                 if (havePanel)
                 {
-                    for (int i = 0; i < 6; ++i)
-                        scopeKnob (sg, knobCentre (i), kr, 0.0f, names[i], t, lightPanel, true, false);
-                    if (side)
+                    scopePanelStill (sg, front, r, P, t, scale);
+                    // the parts that move, at this size: the knobs in every step of their turn, the lamps lit
+                    const auto& all = scopeShots();
+                    auto part = [&] (const scope::Shot& q, float R, int col, int row)
                     {
-                        // the four names share the strip's width: as large as they fit, 8 to 10 px
-                        const float lampText = juce::jlimit (8.0f, 10.0f, 9.0f * lampStrip.getWidth() / juce::jmax (1.0f, 4.0f * textWidth (labelFont (9.0f), "TRIG'D")));
-                        const char* lampNames[] = { "TRIG'D", "READY" };
-                        for (int k = 0; k < 2; ++k)
-                        {
-                            sg.setColour (lampCol[k].darker (0.8f).withAlpha (0.6f));
-                            sg.fillEllipse (Rectangle<float> (kr * 0.45f, kr * 0.45f).withCentre (lampAt[k]));
-                            sg.setColour (t[Role::labelDim]);
-                            sg.setFont (labelFont (lampText));
-                            sg.drawText (lampNames[k], Rectangle<float> (60.0f, lampText + 2.0f).withCentre (lampAt[k].translated (0.0f, kr * 0.3f + lampText * 0.7f)), juce::Justification::centred, false);
-                        }
-                        for (int k = 0; k < 2; ++k)          // the BNC inputs
-                        {
-                            const auto p = Point<float> (lampStrip.getX() + lampStrip.getWidth() * (0.67f + 0.23f * (float) k), lampStrip.getY() + kr * 0.3f);
-                            sg.setColour (Colour (0xffb8bcc2));
-                            sg.fillEllipse (Rectangle<float> (kr * 0.9f, kr * 0.9f).withCentre (p));
-                            sg.setColour (Colour (0xff2a2d31));
-                            sg.fillEllipse (Rectangle<float> (kr * 0.4f, kr * 0.4f).withCentre (p));
-                            sg.setColour (t[Role::labelDim]);
-                            sg.setFont (labelFont (lampText));
-                            sg.drawText (k == 0 ? "CH 1" : "CH 2", Rectangle<float> (60.0f, lampText + 2.0f).withCentre ({ p.x, lampAt[0].y + kr * 0.3f + lampText * 0.7f }), juce::Justification::centred, false);
-                        }
-                    }
+                        const float to = R / q.unit * scale;
+                        auto pic = resized (all, { q.x + col * q.w, q.y + row * q.h, q.w, q.h }, juce::roundToInt ((float) q.w * to), juce::roundToInt ((float) q.h * to));
+                        // (only the part itself: its shadow never moves, and lies on the panel already)
+                        const juce::Image::BitmapData px (pic, juce::Image::BitmapData::readWrite);
+                        const float k = 1.0f / (q.unit * to), down = &q == &scope::dial ? scope::dialFace * scope::tilt : (&q == &scope::knob ? scope::knobFace * scope::tilt : 0.0f), rim = &q == &scope::lamp ? 0.80f : 1.015f;
+                        for (int y = 0; y < px.height; ++y)
+                            for (int x = 0; x < px.width; ++x)
+                            {
+                                const float dx = ((float) x + 0.5f) * k - q.cx / q.unit, dy = ((float) y + 0.5f) * k - q.cy / q.unit;
+                                if (dx * dx + dy * dy > rim * rim && dx * dx + (dy - down) * (dy - down) > 0.93f * 0.93f) reinterpret_cast<juce::PixelARGB*> (px.getPixelPointer (x, y))->setARGB (0, 0, 0, 0);
+                            }
+                        st.scopePics.push_back (std::move (pic));
+                    };
+                    for (int i = 0; i < scope::dialSteps; ++i) part (scope::dial, P.dialR, i % 5, i / 5);
+                    for (int i = 0; i < scope::knobSteps; ++i) part (scope::knob, P.knobR, i, 0);
+                    part (scope::lamp, P.small, 1, 0); part (scope::lamp, P.small, 3, 0);
                 }
+                st.scopeScale = scale;
             }
             showOpaque (g, st, st.scopeImg, r, key);
         }
@@ -4869,13 +5223,13 @@ namespace
             constexpr float every = 0.115f;
             for (st.ridgeStep += st.dt; st.ridgeStep >= every; st.ridgeStep -= every) { st.ridges.insert (st.ridges.begin(), st.wireBands); if (st.ridges.size() > 15) st.ridges.pop_back(); }
             const int rows = juce::jmin ((int) st.ridges.size(), low_ ? 9 : 14), points = juce::jlimit (36, 110, (int) (grat.getWidth() / 5.5f));
-            const float front = grat.getBottom() - grat.getHeight() * 0.045f, back = grat.getY() + grat.getHeight() * (low_ ? 0.36f : 0.54f), tall_ = grat.getHeight() * (low_ ? 0.46f : 0.27f);
+            const float nearRow = grat.getBottom() - grat.getHeight() * 0.045f, back = grat.getY() + grat.getHeight() * (low_ ? 0.36f : 0.54f), tall_ = grat.getHeight() * (low_ ? 0.46f : 0.27f);
             const auto ground = screen.interpolatedWith (phos, 0.045f);
             for (int k = rows; k >= 0; --k)
             {
                 const auto& row = k == 0 ? st.wireBands : st.ridges[(size_t) (k - 1)];
                 const float far = k == 0 ? 0.0f : juce::jlimit (0.0f, 1.0f, ((float) (k - 1) + st.ridgeStep / every) / (float) (low_ ? 9 : 14));
-                const float persp = 1.0f / (1.0f + 1.7f * far), near_ = (persp - 1.0f / 2.7f) / (1.0f - 1.0f / 2.7f), y0 = back + (front - back) * near_, half = grat.getWidth() * 0.5f * (0.52f + 0.48f * persp);
+                const float persp = 1.0f / (1.0f + 1.7f * far), near_ = (persp - 1.0f / 2.7f) / (1.0f - 1.0f / 2.7f), y0 = back + (nearRow - back) * near_, half = grat.getWidth() * 0.5f * (0.52f + 0.48f * persp);
                 Path ridge;
                 for (int q = 0; q <= points; ++q)
                 {
@@ -4970,18 +5324,46 @@ namespace
         st.knobs[3] = smooth (st.knobs[3], 0.2f + 0.7f * in.mid, st.dt, 140.0f);     // time / div
         st.knobs[4] = smooth (st.knobs[4], 0.5f + 0.4f * in.balance, st.dt, 300.0f); // position
         st.knobs[5] = smooth (st.knobs[5], 0.2f + 0.7f * in.beat, st.dt, 80.0f);     // trigger level
-        for (int i = 0; i < 6; ++i)
-            scopeKnob (g, knobCentre (i), kr, st.knobs[(size_t) i], names[i], t, lightPanel, false, true);
-        if (side)
+        const float scale = st.scopeScale;
+        if (st.scopePics.size() < (size_t) (scope::dialSteps + scope::knobSteps + 2)) return;
+        for (const auto& i : P.items)
         {
-            const bool on[] = { in.beat > 0.4f, ! in.silent };
-            for (int k = 0; k < 2; ++k)
+            if (i.what == ScopePanel::dial || i.what == ScopePanel::knob)
             {
-                if (! on[k]) continue;
-                g.setColour (lampCol[k]);
-                g.fillEllipse (Rectangle<float> (kr * 0.45f, kr * 0.45f).withCentre (lampAt[k]));
-                g.setColour (lampCol[k].withAlpha (0.3f));
-                g.fillEllipse (Rectangle<float> (kr * 1.1f, kr * 1.1f).withCentre (lampAt[k]));
+                const bool large = i.what == ScopePanel::dial;
+                float v = juce::jlimit (0.0f, 1.0f, st.knobs[(size_t) i.id]);
+                if (large)
+                {
+                    // it clicks from place to place, and stays there until the sound clearly wants another
+                    auto& place = st.dialPlace[i.id == ScopePanel::volts ? 0 : 1];
+                    if (std::abs (v * (float) (dialPlaces - 1) - (float) place) > 0.66f) place = juce::roundToInt (v * (float) (dialPlaces - 1));
+                    auto& shown = st.dialShown[i.id == ScopePanel::volts ? 0 : 1];
+                    v = shown = smooth (shown, (float) place / (float) (dialPlaces - 1), st.dt, 38.0f);
+                }
+                const float a = dialAngle (v), period = 2.0f * pi / (large ? 10.0f : 16.0f), turn = (a - pi * 0.75f) / period;
+                const int steps = large ? scope::dialSteps : scope::knobSteps, step = (int) ((turn - std::floor (turn)) * (float) steps) % steps;
+                const auto& q = large ? scope::dial : scope::knob;
+                const float to = i.radius / q.unit;
+                stamp (g, st, st.scopePics[(size_t) ((large ? 0 : scope::dialSteps) + step)], i.at - Point<float> (q.cx, q.cy) * to, scale);
+                // its mark, on the front that stands out of the panel
+                const auto face = i.at.translated (0.0f, (large ? scope::dialFace : scope::knobFace) * scope::tilt * i.radius), d = Point<float> (std::cos (a), std::sin (a));
+                const float w = juce::jmax (1.2f, i.radius * (large ? 0.075f : 0.10f));
+                g.setColour (juce::Colours::white.withAlpha (0.95f));
+                g.drawLine ({ face + d * (i.radius * (large ? 0.68f : 0.58f)), face + d * (i.radius * (large ? 0.86f : 0.73f)) }, w);
+                if (! large) { g.setColour (Colour (0xff1b1d20)); g.drawLine ({ face + d * (i.radius * 0.14f), face + d * (i.radius * 0.54f) }, w * 0.8f); }
+            }
+            else if (i.what == ScopePanel::lamp)
+            {
+                const bool green = i.id == ScopePanel::trig;
+                const float on = green ? (in.silent ? 0.0f : juce::jlimit (0.0f, 1.0f, (in.beat - 0.15f) * 2.0f)) : (in.silent ? 0.0f : 1.0f);
+                if (on < 0.05f) continue;
+                const auto& q = scope::lamp;
+                const auto& pic = st.scopePics[(size_t) (scope::dialSteps + scope::knobSteps + (green ? 0 : 1))];
+                const float to = i.radius / q.unit;
+                g.setOpacity (on);
+                g.drawImage (pic, Rectangle<float> ((float) pic.getWidth(), (float) pic.getHeight()) .withSizeKeepingCentre ((float) q.w * to, (float) q.h * to).withPosition (i.at - Point<float> (q.cx, q.cy) * to));
+                g.setOpacity (1.0f);
+                softGlow (g, st, i.at, i.radius * 2.1f, (green ? Colour (0xff4dff7a) : Colour (0xffffc040)).withAlpha (0.34f * on));
             }
         }
     }
@@ -4993,63 +5375,6 @@ namespace
     //  frequency that is.  Rover, stones and mesas are pictures taken of 3D
     //  models (MarsPictures.h); the ground moves under it all in perspective.
     //==========================================================================
-    /** A soft round glow (col at the centre fading to nothing at radius).  (A cached alpha picture
-        stretched to size was measured slower than the radial gradient here: the gradient stays.) */
-    /** A soft round glow, `col` at the centre fading linearly to nothing at `radius`.  When the scene's target
-        picture is known it is blended straight into its pixels: a table of the fade indexed by the squared
-        distance, no square root, no anti-aliased outline (the glow is already nothing there) - about a third
-        of the renderer's radial gradient, which was more than half of the Rust scene. */
-    void softGlow (juce::Graphics& g, State& st, Point<float> centre, float radius, Colour col)
-    {
-        if (radius < 0.5f || col.getAlpha() == 0) return;
-        const auto& X = st.targetXf;
-        if (st.target != nullptr && st.target->getFormat() == juce::Image::RGB && std::abs (X.mat01) < 1.0e-4f && std::abs (X.mat10) < 1.0e-4f)
-        {
-            const auto c = centre.transformedBy (X);
-            const float rx = radius * std::abs (X.mat00), ry = radius * std::abs (X.mat11);
-            const auto box = Rectangle<float> (rx * 2.0f, ry * 2.0f).withCentre (c).getSmallestIntegerContainer().getIntersection (st.target->getBounds());
-            if (box.isEmpty()) return;
-            // the fade, by squared normalised distance: 256 steps over 0..1
-            constexpr int N = 256;
-            std::array<uint16_t, N + 1> lut;
-            const float a0 = col.getFloatAlpha();
-            for (int i = 0; i <= N; ++i)
-                lut[(size_t) i] = (uint16_t) juce::roundToInt (256.0f * a0 * juce::jmax (0.0f, 1.0f - std::sqrt ((float) i / (float) N)));
-            const int cr = col.getRed(), cg = col.getGreen(), cb = col.getBlue();
-            juce::Image::BitmapData d (*st.target, box.getX(), box.getY(), box.getWidth(), box.getHeight(), juce::Image::BitmapData::readWrite);
-            const float ix = 1.0f / (rx * rx), iy = 1.0f / (ry * ry);
-            for (int y = 0; y < box.getHeight(); ++y)
-            {
-                const float dy = (float) (box.getY() + y) + 0.5f - c.y;
-                const float yy = dy * dy * iy;
-                if (yy >= 1.0f) continue;
-                auto* px = reinterpret_cast<juce::PixelRGB*> (d.getLinePointer (y));
-                // only the span of this row inside the ellipse, the squared distance stepped along it
-                const float half = rx * std::sqrt (1.0f - yy);
-                const int xa = juce::jmax (0, (int) std::floor (c.x - half) - box.getX());
-                const int xb = juce::jmin (box.getWidth(), (int) std::ceil (c.x + half) - box.getX() + 1);
-                float dx = (float) (box.getX() + xa) + 0.5f - c.x;
-                float q = (dx * dx * ix + yy) * (float) N;
-                const float ixN = ix * (float) N;
-                for (int x = xa; x < xb; ++x)
-                {
-                    const int qi = (int) q;
-                    q += (2.0f * dx + 1.0f) * ixN;
-                    dx += 1.0f;
-                    if (qi >= N || qi < 0) continue;
-                    const int a = lut[(size_t) qi];
-                    auto& p = px[x];
-                    p = juce::PixelRGB ((uint8_t) (p.getRed()   + (((cr - p.getRed())   * a) >> 8)),
-                                        (uint8_t) (p.getGreen() + (((cg - p.getGreen()) * a) >> 8)),
-                                        (uint8_t) (p.getBlue()  + (((cb - p.getBlue())  * a) >> 8)));
-                }
-            }
-            return;
-        }
-        g.setGradientFill (juce::ColourGradient (col, centre, col.withAlpha (0.0f), centre.translated (radius, 0.0f), true));
-        g.fillEllipse (Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (centre));
-    }
-
     /** Unevenness that repeats every 256 points, 0..1: for materials that are worked out pixel by pixel. */
     float rough (float x, float y)
     {
@@ -5091,97 +5416,6 @@ namespace
             return juce::SoftwareImageType().convert (img.convertedToFormat (juce::Image::ARGB));
         }();
         return all;
-    }
-
-    /** A part of a picture, made smaller (or larger): every point of it counts, by how much of it a new point covers. */
-    juce::Image resized (const juce::Image& from, juce::Rectangle<int> part, int w, int h, Colour haze = Colour(), float hazy = 0.0f)
-    {
-        w = juce::jmax (1, w); h = juce::jmax (1, h);
-        juce::Image out (juce::Image::ARGB, w, h, true, juce::SoftwareImageType());
-        const juce::Image::BitmapData s (from, juce::Image::BitmapData::readOnly), d (out, juce::Image::BitmapData::writeOnly);
-        struct Span { int first; std::vector<float> w; };
-        auto spans = [] (int at, int size, int into)
-        {
-            std::vector<Span> all ((size_t) into);
-            const float step = (float) size / (float) into, reach = juce::jmax (1.0f, step);
-            for (int i = 0; i < into; ++i)
-            {
-                const float middle = ((float) i + 0.5f) * step;
-                const int a = juce::jlimit (0, size - 1, (int) std::floor (middle - reach)), b = juce::jlimit (a, size - 1, (int) std::ceil (middle + reach));
-                Span sp { at + a, {} };
-                float sum = 0.0f;
-                for (int k = a; k <= b; ++k) { const float v = juce::jmax (0.0f, 1.0f - std::abs ((float) k + 0.5f - middle) / reach); sp.w.push_back (v); sum += v; }
-                for (auto& v : sp.w) v /= juce::jmax (1.0e-6f, sum);
-                all[(size_t) i] = std::move (sp);
-            }
-            return all;
-        };
-        const auto across = spans (part.getX(), part.getWidth(), w), down = spans (part.getY(), part.getHeight(), h);
-        std::vector<std::array<float, 4>> rows ((size_t) (part.getHeight() * w));          // first across, then down
-        for (int y = 0; y < part.getHeight(); ++y)
-        {
-            const auto* line = s.getLinePointer (part.getY() + y);
-            for (int x = 0; x < w; ++x)
-            {
-                std::array<float, 4> sum {};
-                const auto& sp = across[(size_t) x];
-                for (size_t k = 0; k < sp.w.size(); ++k) { const auto* p = line + (sp.first + (int) k) * 4; for (size_t c = 0; c < 4; ++c) sum[c] += sp.w[k] * (float) p[c]; }
-                rows[(size_t) (y * w + x)] = sum;
-            }
-        }
-        const float hz[3] = { (float) haze.getBlue(), (float) haze.getGreen(), (float) haze.getRed() };
-        for (int y = 0; y < h; ++y)
-        {
-            auto* line = d.getLinePointer (y);
-            const auto& sp = down[(size_t) y];
-            for (int x = 0; x < w; ++x)
-            {
-                std::array<float, 4> sum {};
-                for (size_t k = 0; k < sp.w.size(); ++k) { const auto& p = rows[(size_t) ((sp.first - part.getY() + (int) k) * w + x)]; for (size_t c = 0; c < 4; ++c) sum[c] += sp.w[k] * p[c]; }
-                const float a = juce::jlimit (0.0f, 255.0f, sum[3]);
-                auto* o = line + x * 4;
-                for (size_t c = 0; c < 3; ++c) o[c] = (juce::uint8) juce::roundToInt (juce::jlimit (0.0f, a, sum[c] + (hz[c] * a / 255.0f - sum[c]) * hazy));
-                o[3] = (juce::uint8) juce::roundToInt (a);
-            }
-        }
-        return out;
-    }
-
-    /** Lays a picture over the target, `top` its corner in the scene; `light` 1: as it is, less: darker and bluer, as by night. */
-    void stamp (juce::Graphics& g, State& st, const juce::Image& img, Point<float> top, float scale, float light = 1.0f, int rowsFrom = 0, int rowsTo = -1)
-    {
-        if (! img.isValid()) return;
-        if (rowsTo < 0) rowsTo = img.getHeight();
-        if (rowsTo <= rowsFrom) return;
-        if (! directTarget (st))
-        {
-            juce::Graphics::ScopedSaveState s (g);
-            g.setOpacity (1.0f);
-            g.reduceClipRegion (Rectangle<float> (top.x, top.y + (float) rowsFrom / scale, (float) img.getWidth() / scale, (float) (rowsTo - rowsFrom) / scale).getSmallestIntegerContainer());
-            g.drawImage (img, Rectangle<float> ((float) img.getWidth() / scale, (float) img.getHeight() / scale).withPosition (top));
-            if (light < 0.99f) { g.setColour (Colour (0xff0b0d1c).withAlpha (1.0f - light)); g.reduceClipRegion (img, juce::AffineTransform::scale (1.0f / scale).translated (top)); g.fillAll(); }
-            return;
-        }
-        const auto at = top.transformedBy (st.targetXf).roundToInt();
-        const auto dst = juce::Rectangle<int> (at.x, at.y + rowsFrom, img.getWidth(), rowsTo - rowsFrom).getIntersection (st.target->getBounds());
-        if (dst.isEmpty()) return;
-        const juce::Image::BitmapData sd (img, juce::Image::BitmapData::readOnly);
-        juce::Image::BitmapData dd (*st.target, dst.getX(), dst.getY(), dst.getWidth(), dst.getHeight(), juce::Image::BitmapData::readWrite);
-        const int kr = juce::roundToInt (256.0f * juce::jmap (light, 0.10f, 1.0f)), kg = juce::roundToInt (256.0f * juce::jmap (light, 0.12f, 1.0f)), kb = juce::roundToInt (256.0f * juce::jmap (light, 0.22f, 1.0f));
-        const bool plain = light > 0.99f;
-        for (int y = 0; y < dst.getHeight(); ++y)
-        {
-            auto* p = reinterpret_cast<const juce::PixelARGB*> (sd.getPixelPointer (dst.getX() - at.x, dst.getY() - at.y + y));
-            auto* q = reinterpret_cast<juce::PixelRGB*> (dd.getLinePointer (y));
-            for (int x = 0; x < dst.getWidth(); ++x)
-            {
-                const auto a = p[x].getAlpha();
-                if (a == 0) continue;
-                auto c = p[x];
-                if (! plain) c = juce::PixelARGB ((uint8_t) a, (uint8_t) ((c.getRed() * kr) >> 8), (uint8_t) ((c.getGreen() * kg) >> 8), (uint8_t) ((c.getBlue() * kb) >> 8));
-                if (a == 255) q[x].set (c); else q[x].blend (c, juce::BlendMode::sourceOver);
-            }
-        }
     }
 
     /** Where things are on Mars, for the processor and for the graphics card. */
@@ -5558,7 +5792,7 @@ namespace
         const int rows = juce::jlimit (1, mars::mesa.h, (int) std::ceil ((L.rise + 6.0f) * k / high + (float) mars::perMetre * 0.0f + mars::mesa.top * mars::mesaStep));
         m.mesaUp = high;
         for (int i = 0; i < mars::mesas; ++i)
-            m.mesaPics.push_back (resized (all, { mars::mesa.x + i * mars::mesa.w, mars::mesa.y, mars::mesa.w, rows }, juce::roundToInt ((float) mars::mesa.w * across), juce::roundToInt ((float) rows * high), marsHaze, i % 2 == 0 ? 0.16f : 0.36f));
+            m.mesaPics.push_back (resized (all, { mars::mesa.x + i * mars::mesa.w, mars::mesa.y, mars::mesa.w, rows }, juce::roundToInt ((float) mars::mesa.w * across), juce::roundToInt ((float) rows * high), marsHaze, i % 2 == 0 ? 0.12f : 0.26f));
         // dust that hangs over the foot of the mesas
         const int deep = juce::jmax (2, juce::roundToInt (L.rise * k * 0.42f));
         m.mist = juce::Image (juce::Image::ARGB, w, deep, true, juce::SoftwareImageType());
@@ -5594,15 +5828,6 @@ namespace
         }
         std::sort (lying.begin(), lying.end(), [] (const auto& a, const auto& b) { return a.z > b.z; });
         return lying;
-    }
-
-    /** The time of day on Mars where its day begins (as here in Greenwich), from this computer's clock. */
-    juce::String marsTime()
-    {
-        const double days = (double) juce::Time::currentTimeMillis() / 86400000.0 + 2440587.5 + 69.184 / 86400.0;             // Julian date, by the clocks that know no leap seconds
-        const double sols = (days - 2405522.0028779) / 1.0274912517;
-        const int minutes = (int) ((sols - std::floor (sols)) * 1440.0);
-        return juce::String (minutes / 60).paddedLeft ('0', 2) + ":" + juce::String (minutes % 60).paddedLeft ('0', 2);
     }
 
     juce::String shortHertz (float hz)
@@ -5897,7 +6122,8 @@ namespace
             sceneText (g, { text }, box, font, alt.interpolatedWith (juce::Colours::white, 0.55f), juce::Justification::centred, plate);
         }
         const auto corner = r.reduced (10.0f, 8.0f).removeFromTop (font.getHeight()).removeFromRight (r.getWidth() * 0.42f);
-        if (! L.small) sceneText (g, { "MARS TIME " + marsTime(), "MARS " + marsTime() }, corner, font, ink.withAlpha (0.85f), juce::Justification::centredRight, plate);
+        const auto now = marsClock (juce::Time::currentTimeMillis());
+        if (! L.small) sceneText (g, { "MARS TIME " + now, "MARS " + now }, corner, font, ink.withAlpha (0.85f), juce::Justification::centredRight, plate);
     }
 
     //==========================================================================
@@ -10795,6 +11021,14 @@ gpu::Frame worldFrame (int kind, juce::Rectangle<float> area, const Theme& t, co
         default:         roadFrame (f, area, t, in, st); break;
     }
     return f;
+}
+
+juce::String marsClock (juce::int64 when)
+{
+    const double days = (double) when / 86400000.0 + 2440587.5 + 69.184 / 86400.0;              // Julian date, by the clocks that know no leap seconds
+    const double sols = (days - 2405522.0028779) / 1.0274912517;                                // days of Mars since the end of 1873
+    const int minutes = (int) ((sols - std::floor (sols)) * 1440.0);
+    return juce::String (minutes / 60).paddedLeft ('0', 2) + ":" + juce::String (minutes % 60).paddedLeft ('0', 2);
 }
 
 juce::Image mesaPictures()             { return marsShots().getClippedImage ({ mars::mesa.x, mars::mesa.y, mars::mesa.w * mars::mesas, mars::mesa.h }).createCopy(); }
