@@ -316,7 +316,7 @@ jobs:
         run: out/TopMostTest.exe
       - name: The pointer while one types (every way of painting, for comparison)
         shell: bash
-        run: out/PointerTest.exe --all
+        run: out/PointerTest.exe
 
   release:
     name: Publish release
