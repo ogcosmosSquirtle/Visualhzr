@@ -470,7 +470,7 @@ public:
         bodyTone.setStyle (false);
         bodyTone.setCapitals (false);
         bodyTone.setComponentID ("dark or light");
-        bodyTone.onChange = [this] (int) { owner.step(); wholeTheme (owner.themeManager().current()[Role::accent]); };
+        bodyTone.onChange = [this] (int) { owner.step(); wholeTheme (wholeColour()); };
         addChildComponent (bodyTone);
         surprise.setComponentID ("surprise");
         surprise.setTooltip ("A colour by chance, and a whole theme from it. Undo brings the last one back");
@@ -756,7 +756,7 @@ public:
         g.setFont (mono (11.0f));
         g.setColour (t.figures());
         const bool stronger = ! whole && t[part] != owner.themeManager().current()[part];
-        g.drawText (whole ? "The whole theme follows it" : stronger ? "Shown a little stronger, so that it reads" : getRoleInfo (part).help, help, juce::Justification::centredLeft, false);
+        g.drawText (whole ? (wholeColour() == owner.themeManager().current()[Role::accent] ? "The whole theme follows it" : "Its buttons are stronger, so that they show") : stronger ? "Shown a little stronger, so that it reads" : getRoleInfo (part).help, help, juce::Justification::centredLeft, false);
     }
 
     Role getPart() const                                { return part; }
@@ -820,7 +820,16 @@ private:
     {
         auto t = owner.themeManager().current();
         t.colours = Theme::derivedFrom (c, bodyTone.getSelected() == 1, t.name).colours;
+        picked = c;
+        pickedMade = t.colours;
         owner.edit (t);
+    }
+
+    /** The colour the whole theme was made from: the one picked (its buttons may have had to be made stronger), or the theme's own. */
+    juce::Colour wholeColour() const
+    {
+        const auto& t = owner.themeManager().current();
+        return t.colours == pickedMade ? picked : t[Role::accent];
     }
 
     void writeCode()
@@ -836,7 +845,7 @@ private:
         instrument.setChosen (tab == colours && ! whole ? (int) part : -1);
         bodyTone.setSelected (t.isLightChassis() ? 1 : 0, juce::dontSendNotification);
         chooser.setSwatches (whole ? wholeSwatches() : partSwatches(), ! whole);
-        chooser.show (whole ? t[Role::accent] : t[part]);
+        chooser.show (whole ? wholeColour() : t[part]);
         code.applyColourToAllText (owner.theme()[Role::label]);
         if (! code.unfinished) writeCode();
         repaint();
@@ -942,6 +951,8 @@ private:
         trail { "Trail", detail::End::noTrail, detail::End::trail, {} };
     juce::ToggleButton marks { "Corner marks" }, oldScreen { "Old television lines" }, digits { "Digital clock numbers" },
                        divisions { "Oscilloscope divisions" }, dolphin { "Dolphin when it is quiet" };
+    juce::Colour picked;
+    decltype (Theme::colours) pickedMade {};
     juce::Image artBehindPicture;
     juce::Rectangle<int> hint, title, help;
     std::vector<Caption> captions;
@@ -1056,7 +1067,11 @@ ThemeEditor::ThemeEditor()
     nameField.setText (themeManager().current().name, false);
     nameField.setIndents (8, 9);
     nameField.onTextChange = [this] { nameTyped = true; syncFooter(); };
-    nameField.onReturnKey = [this] { if (saveButton.isEnabled()) doSave(); grabKeyboardFocus(); };
+    nameField.onReturnKey = [this]
+    {
+        if (saveButton.isEnabled()) doSave();
+        if (asked.isEmpty()) grabKeyboardFocus();           // (a question: Return again answers it)
+    };
     nameField.onEscapeKey = [this] { nameTyped = false; showName(); grabKeyboardFocus(); };
     nameField.onFocusLost = [this]
     {
@@ -1110,7 +1125,7 @@ void ThemeEditor::adopt()
     if (isListed (now)) return;
     for (auto& d : h.drafts) if (d.theme == now) { h.draft = d.id; return; }
     // (one that another program is changing at this moment comes again and again: it is one theme, not many)
-    for (auto& d : h.drafts) if (d.found && d.theme.name == now.name) { d.theme = now; h.draft = d.id; return; }
+    for (auto& d : h.drafts) if (d.found && ! d.changedHere && d.theme.name == now.name) { d.theme = now; h.draft = d.id; return; }
     detail::ThemeHistory::Draft d { ++h.lastId, now, now, {}, true };
     for (auto& u : usersThemes) if (u.name.equalsIgnoreCase (now.name)) { d.from = u; d.replaces = u.name; }
     h.draft = d.id;
@@ -1165,6 +1180,7 @@ void ThemeEditor::edit (Theme t)
         const bool began = stepBegins;
         if (began) { remember (0); d = h.find (h.draft); }
         d->theme = t;
+        d->changedHere = true;
         // a drag: every window of the app is drawn anew with each change, so they get as many as leave half of the time to
         // the meters (thirty a second at the most); what is dragged follows the mouse
         const auto left = lastPut + apart - juce::Time::getMillisecondCounterHiRes();
@@ -1176,14 +1192,19 @@ void ThemeEditor::edit (Theme t)
     // the first change to a theme from the lists: from here on it is another one, with a name of its own
     detail::ThemeHistory::Draft d { ++h.lastId, {}, themeManager().current(), {} };
     const bool theirs = std::any_of (usersThemes.begin(), usersThemes.end(), [&t] (const Theme& u) { return u.name == t.name; });
-    if (theirs) d.replaces = t.name;
+    const auto typed = nameTyped ? typedName() : juce::String();
+    if (theirs)
+    {
+        d.replaces = t.name;
+        if (typed.isNotEmpty()) t.name = typed;         // (under another name it is a new one)
+    }
     else
     {
         const auto base = t.name;
         t = themeManager().asUserTheme (t);
         auto taken = [&h] (const juce::String& n) { return std::any_of (h.drafts.begin(), h.drafts.end(), [&n] (const auto& o) { return o.theme.name.equalsIgnoreCase (n); }); };
         for (int i = 2; taken (t.name); ++i) t.name = themeManager().freeName (base + " edit " + juce::String (i));
-        if (nameTyped && typedName().isNotEmpty() && typedName() != base) t.name = typedName();
+        if (typed.isNotEmpty() && typed != base) t.name = typed;
     }
     nameTyped = false;
     d.theme = t;
@@ -1218,7 +1239,9 @@ void ThemeEditor::undo()
     h.forward.push_back (asItIs (to.made));
     if (to.draft.id != 0 && h.find (to.draft.id) == nullptr) h.forward.back().ended = to.draft.id;       // (it had been saved: done again, it is again)
     if (to.made != 0) h.drop (to.made);         // (undone to the last step: nothing of it is left in the list)
+    const int last = h.lastId;
     restore (to);
+    if (h.lastId != last) h.forward.back().ended = h.draft;         // (a theme deleted since: back as one not saved, until this is done again)
 }
 
 void ThemeEditor::redo()

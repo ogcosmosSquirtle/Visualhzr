@@ -248,7 +248,10 @@ Theme Theme::derivedFrom (juce::Colour accent, bool light, const juce::String& n
     t[Role::screenText]  = hsb (h, 0.18f, 0.82f);
     t[Role::beam]        = hsb (h, s * 0.55f, 1.0f);
     t[Role::beamAlt]     = hsb (h + 0.5f, s * 0.6f, 1.0f - 0.38f * (1.0f - tint));
-    t[Role::accent]      = draw::readable (accent, t[Role::chassis], 1.8f);            // (a button as dark as the body would not be seen)
+    // (a button of the body's own colour would not be seen; any other colour is taken as it is)
+    const auto body = t[Role::chassis];
+    const auto away = juce::jmax (std::abs (accent.getFloatRed() - body.getFloatRed()), std::abs (accent.getFloatGreen() - body.getFloatGreen()), std::abs (accent.getFloatBlue() - body.getFloatBlue()));
+    t[Role::accent]      = away < 0.16f ? draw::readable (accent, body, 1.8f) : accent;
     t[Role::good]        = juce::Colour::fromHSV (0.36f, 0.55f, 0.80f, 1.0f);
     t[Role::warn]        = juce::Colour::fromHSV (0.11f, 0.75f, 0.95f, 1.0f);
     t[Role::bad]         = juce::Colour::fromHSV (0.01f, 0.78f, 0.95f, 1.0f);

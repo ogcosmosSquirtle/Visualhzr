@@ -15,6 +15,7 @@ struct ThemeHistory
         Theme from;                 // the theme it was made of
         juce::String replaces;      // the user's own theme that saving it changes (none: it is a new one)
         bool found = false;         // it was on when the editor came: what it was made of is not known (`from`: as it was found)
+        bool changedHere = false;   // since then
     };
     struct Step { Theme theme; Draft draft; int made = 0, ended = 0; };      // the draft that the step after this one began, or put away by saving it
 

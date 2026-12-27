@@ -2298,6 +2298,63 @@ static void themeEditor()
         settle();
         yes ("a deleted theme is not in the list as if it were there", find ("theme:" + made[1]) == nullptr);
 
+        // the second round of the review
+        {
+            start ("Rust");
+            auto mine = factory ("Arctic");
+            mine.name = made[0];
+            themes->saveUserTheme (mine);
+            if (themes->hasUserTheme (made[1])) themes->deleteUserTheme (made[1]);
+            start ("Rust");
+            click ("theme:" + made[0], { 0.5f, 0.3f });
+            press ("customise");
+            type ("name", made[1]);
+            select ("whole or part", 0);
+            press ("surprise");
+            const auto field = written ("name");
+            press ("save");
+            yes ("a new name for a theme of theirs, then a colour: a new theme, the old one untouched",
+                 field == made[1] && saved (made[0]) == mine && saved (made[1]).name == made[1] && now().name == made[1]);
+
+            start ("Signal");
+            press ("customise");
+            select ("whole or part", 0);
+            const auto white = now()[Role::accent];
+            select ("dark or light", 1);
+            const auto onLight = now()[Role::accent];
+            select ("dark or light", 0);
+            yes ("light and dark again: the colour is the same one", onLight != white && now()[Role::accent] == white);
+
+            int changed = 0;
+            for (bool light : { false, true })
+                for (float hue = 0.0f; hue < 1.0f; hue += 0.05f)
+                    for (float bri : { 0.6f, 1.0f })
+                    {
+                        const auto c = juce::Colour::fromHSV (hue, 0.7f, bri, 1.0f);
+                        changed += Theme::derivedFrom (c, light, "x")[Role::accent] == c ? 0 : 1;
+                    }
+            check ("real colours that are not taken as they are", changed, 0, 0.0);
+
+            // a theme left from the last run, changed here, then changed by another program
+            auto left = factory ("Rust");
+            left.name = "Left over";
+            left.glow = 0.5f;
+            editor.reset(); keeper.reset();
+            keeper = std::make_unique<ThemeThumbnailKeeper>();
+            themes->setCurrent (left);
+            settle();
+            editor = std::make_unique<ThemeEditor>();
+            editor->setSize (336, 624);
+            press ("customise"); select ("tabs", 2);
+            slide ("glow", 0.9);
+            const auto here = now();
+            left.glow = 0.2f;
+            themes->setCurrent (left);
+            settle();
+            press ("back");
+            yes ("changed here and then by another program: both in the list", count (*editor, "draft:") == 2 && ! (now() == here));
+        }
+
         // a name with a space where names end
         start ("Grime");
         press ("customise"); select ("tabs", 2); slide ("glow", 0.4);
