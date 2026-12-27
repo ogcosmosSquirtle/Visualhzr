@@ -5,22 +5,22 @@ const RoleInfo& getRoleInfo (Role r)
 {
     static const RoleInfo infos[numRoles] =
     {
-        { "chassis",     "Chassis",        "Surface",  "Main body of the plugin" },
-        { "chassisEdge", "Edges",          "Surface",  "Borders, separators and display bezels" },
-        { "screen",      "Display",        "Surface",  "Background of every display" },
-        { "grid",        "Grid",           "Surface",  "Grid lines and scales inside displays" },
-        { "label",       "Text",           "Text",     "Primary text on the chassis" },
-        { "labelDim",    "Text (dim)",     "Text",     "Secondary text, units, hints" },
-        { "screenText",  "Display text",   "Text",     "Numbers and scales inside displays" },
-        { "beam",        "Beam",           "Signal",   "Main trace: mid, left channel, spectrum" },
-        { "beamAlt",     "Beam (alt)",     "Signal",   "Second trace: side, right channel, peak hold" },
-        { "accent",      "Accent",         "Signal",   "Selection and active controls" },
-        { "good",        "OK",             "Status",   "Value is inside the target" },
-        { "warn",        "Caution",        "Status",   "Value is approaching a limit" },
-        { "bad",         "Over",           "Status",   "Clipping, phase problems, over target" },
-        { "meterLow",    "Meter low",      "Meters",   "Bottom of the meter gradient" },
-        { "meterMid",    "Meter mid",      "Meters",   "Middle of the meter gradient" },
-        { "meterHigh",   "Meter high",     "Meters",   "Top of the meter gradient" },
+        { "chassis",     "Body",          "The case, the panels and this page" },
+        { "chassisEdge", "Edges",         "Borders and dividing lines" },
+        { "screen",      "Display",       "The ground of every display" },
+        { "grid",        "Grid",          "The lines behind the curves" },
+        { "label",       "Main text",     "Names and numbers on the body" },
+        { "labelDim",    "Small text",    "Units and hints" },
+        { "screenText",  "Display text",  "Numbers inside the displays" },
+        { "beam",        "Main line",     "Spectrum, waveform, left channel" },
+        { "beamAlt",     "Second line",   "Peak hold, side, right channel" },
+        { "accent",      "Buttons",       "What is chosen or switched on" },
+        { "good",        "Light: good",   "On target" },
+        { "warn",        "Light: close",  "Close to a limit" },
+        { "bad",         "Light: over",   "Clipping, or over the target" },
+        { "meterLow",    "Meter: quiet",  "The bottom of the level meters" },
+        { "meterMid",    "Meter: middle", "The middle of the level meters" },
+        { "meterHigh",   "Meter: loud",   "The top of the level meters" },
     };
     return infos[juce::jlimit (0, numRoles - 1, (int) r)];
 }

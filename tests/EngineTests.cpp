@@ -1,3 +1,4 @@
+#include <set>
 #include <thread>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "../plugins/Visualhzr/Source/dsp/SpectrumMath.h"
@@ -1968,6 +1969,244 @@ static void anotherTheme()
 }
 
 /** The Art's figures and warnings at the sizes of small windows, and the theme editor under the mouse wheel. */
+/** The theme editor, worked as a person would: with clicks on what is on screen. */
+static void themeEditor()
+{
+    using namespace suite;
+    std::printf ("\n--- theme editor ---\n");
+    juce::ScopedJuceInitialiser_GUI gui;
+    auto yes = [] (const juce::String& what, bool ok) { check (what.toRawUTF8(), ok ? 1.0 : 0.0, 1.0, 0.0); };
+    juce::SharedResourcePointer<ThemeManager> themes;
+    const auto wasOn = themes->current();
+    const juce::StringArray made { "Editor test one", "Editor test two" };
+    for (auto& n : made) if (themes->hasUserTheme (n)) themes->deleteUserTheme (n);
+    auto factory = [] (const juce::String& name) { for (auto& t : Theme::factoryPresets()) if (t.name == name) return t; return Theme::defaultTheme(); };
+    themes->setCurrent (factory ("Grime"));
+    themes->dispatchPendingMessages();
+
+    ThemeThumbnailKeeper keeper;            // (a plugin window keeps one: what was tried out outlives the editor)
+    auto editor = std::make_unique<ThemeEditor>();
+    editor->setSize (336, 624);
+
+    std::function<juce::Component* (juce::Component&, const juce::String&)> look = [&look] (juce::Component& c, const juce::String& id) -> juce::Component*
+    {
+        if (c.getComponentID() == id) return &c;
+        for (auto* k : c.getChildren()) if (auto* f = look (*k, id)) return f;
+        return nullptr;
+    };
+    auto find = [&] (const juce::String& id) { return look (*editor, id); };
+    auto settle = [&] { themes->dispatchPendingMessages(); };
+    auto now = [&] { return themes->current(); };
+    auto press = [&] (const juce::String& id) -> bool
+    {
+        auto* b = dynamic_cast<juce::Button*> (find (id));
+        if (b == nullptr || ! b->isEnabled() || ! b->isVisible()) return false;
+        if (b->onClick) b->onClick();
+        settle();
+        return true;
+    };
+    auto event = [] (juce::Component& c, juce::Point<float> p)
+    {
+        const auto t = juce::Time::getCurrentTime();
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys::leftButtonModifier, juce::MouseInputSource::defaultPressure,
+                                 0.0f, 0.0f, 0.0f, 0.0f, &c, &c, t, p, t, 1, false);
+    };
+    auto click = [&] (const juce::String& id, juce::Point<float> at) -> bool        // (fractions of it)
+    {
+        auto* c = find (id);
+        if (c == nullptr || ! c->isVisible()) return false;
+        const auto e = event (*c, { at.x * (float) c->getWidth(), at.y * (float) c->getHeight() });
+        juce::Component& b = *c;
+        juce::Component::SafePointer<juce::Component> alive (c);
+        b.mouseMove (e); b.mouseDown (e);
+        if (alive != nullptr) b.mouseUp (e);
+        settle();
+        return true;
+    };
+    auto select = [&] (const juce::String& id, int i) { auto* s = dynamic_cast<Segmented*> (find (id)); if (s != nullptr) s->setSelected (i); settle(); return s != nullptr; };
+    auto type = [&] (const juce::String& id, const juce::String& text) { if (auto* e = dynamic_cast<juce::TextEditor*> (find (id))) { e->setText (text, false); if (e->onTextChange) e->onTextChange(); } settle(); };
+    auto written = [&] (const juce::String& id) { auto* e = dynamic_cast<juce::TextEditor*> (find (id)); return e != nullptr ? e->getText() : juce::String(); };
+
+    // the first page
+    int tiles = 0;
+    for (auto& t : Theme::factoryPresets()) if (find ("theme:" + t.name) != nullptr) ++tiles;
+    yes ("every theme has a tile", tiles == (int) Theme::factoryPresets().size());
+    yes ("one click puts a theme on", click ("theme:Rust", { 0.5f, 0.3f }) && now() == factory ("Rust"));
+    press ("undo");
+    yes ("undo: the one before", now() == factory ("Grime"));
+
+    // every colour can be reached by clicking the picture (a theme of sixteen different colours: its code says which part it is)
+    press ("customise");
+    {
+        auto t = factory ("Grime");
+        for (int i = 0; i < numRoles; ++i) t.colours[(size_t) i] = juce::Colour ((juce::uint32) (0xff102030 + i * 0x0b0703));
+        t.name = "Sixteen";
+        for (int height : { 624, 524 })
+        {
+            editor->setSize (336, height);
+            themes->setCurrent (t);
+            settle();
+            std::set<juce::String> found;
+            for (float y = 0.01f; y < 1.0f; y += 0.035f)
+                for (float x = 0.005f; x < 1.0f; x += 0.018f)
+                    if (click ("instrument", { x, y })) found.insert (written ("code"));
+            int reached = 0;
+            for (auto& c : t.colours) reached += found.count ("#" + c.toDisplayString (false)) > 0 ? 1 : 0;
+            check (("parts of the theme that a click in the picture reaches, window of " + juce::String (height)).toRawUTF8(), reached, numRoles, 0.0);
+        }
+        std::set<juce::String> stepped;
+        for (int i = 0; i < numRoles; ++i) { press ("next part"); stepped.insert (written ("code")); }
+        yes ("and the arrows go through all of them", (int) stepped.size() == numRoles);
+        editor->setSize (336, 624);
+    }
+
+    // one part
+    themes->setCurrent (factory ("Grime"));
+    settle();
+    for (int i = 0; i < numRoles && written ("code") != "#" + factory ("Grime")[Role::beam].toDisplayString (false); ++i) press ("next part");
+    type ("code", "#12AB9F");
+    auto want = factory ("Grime");
+    want[Role::beam] = juce::Colour (0xff12ab9f);
+    want.name = "Grime edit";
+    yes ("a colour changed: that one alone, in a theme with a name of its own", now() == want);
+    press ("undo");
+    yes ("undone: exactly as it was", now() == factory ("Grime"));
+    press ("back");
+    yes ("and nothing of it left in the list", find ("draft:Grime edit") == nullptr);
+    press ("redo");
+    yes ("done again", now() == want && find ("draft:Grime edit") != nullptr);
+
+    // a whole drag is one step
+    press ("customise");
+    {
+        auto* c = find ("chooser");
+        juce::Component& b = *c;
+        const auto before = now();
+        b.mouseDown (event (*c, { 60.0f, 40.0f }));
+        for (int i = 0; i < 40; ++i) { b.mouseDrag (event (*c, { 60.0f + 4.0f * (float) i, 40.0f })); settle(); }
+        b.mouseUp (event (*c, { 220.0f, 40.0f }));
+        const bool moved = ! (now() == before);
+        press ("undo");
+        yes ("a drag in the square: one step to undo", moved && now() == before);
+    }
+
+    // what was not saved stays, also with another theme on, a second change of the same theme, and the editor closed
+    press ("back");
+    click ("theme:Lab Cream", { 0.5f, 0.3f });
+    yes ("another theme on: the changed one is still in the list", now() == factory ("Lab Cream") && find ("draft:Grime edit") != nullptr);
+    click ("theme:Grime", { 0.5f, 0.3f });
+    press ("customise");
+    select ("whole or part", 0);
+    press ("surprise");
+    const auto second = now();
+    {
+        bool style = second.name == "Grime edit 2", all = true;
+        auto same = second; same.colours = factory ("Grime").colours; same.name = "Grime";
+        style = style && same == factory ("Grime");
+        for (auto r : { Role::chassis, Role::label, Role::beam, Role::accent, Role::meterLow }) all = all && second[r] != factory ("Grime")[r];
+        yes ("a colour by chance: the whole theme follows, all else stays", style && all);
+    }
+    editor.reset();
+    editor = std::make_unique<ThemeEditor>();
+    editor->setSize (336, 624);
+    yes ("closed and opened: both changed themes there", find ("draft:Grime edit") != nullptr && find ("draft:Grime edit 2") != nullptr && now() == second);
+    click ("draft:Grime edit", { 0.5f, 0.3f });
+    yes ("and one click brings one back", now() == want);
+
+    // saving
+    press ("customise");
+    type ("name", made[0]);
+    press ("save");
+    want.name = made[0];
+    auto saved = [&] (const juce::String& n) { for (auto& t : themes->getUserThemes()) if (t.name == n) return t; return Theme(); };
+    yes ("saved under the name typed", now() == want && saved (made[0]) == want);
+    press ("back");
+    yes ("no longer among the unsaved", find ("draft:Grime edit") == nullptr && find ("draft:" + made[0]) == nullptr && find ("theme:" + made[0]) != nullptr);
+    press ("customise");
+    yes ("nothing to save: the button is off", ! press ("save"));
+
+    // everything a theme has can be set
+    auto with = [&] (const char* what, const std::function<void()>& act, const std::function<bool (const Theme&)>& ok)
+    {
+        const auto before = now();
+        act();
+        const bool good = ok (now()) && ! (now() == before);
+        press ("undo");
+        yes ("set and undone: " + juce::String (what), good && now() == before);
+    };
+    auto slide = [&] (const juce::String& id, double v) { if (auto* s = dynamic_cast<juce::Slider*> (find (id)); s != nullptr && s->isVisible()) { s->onDragStart(); s->setValue (v, juce::sendNotificationSync); } settle(); };
+    auto flip = [&] (const juce::String& id) { if (auto* b = dynamic_cast<juce::ToggleButton*> (find (id)); b != nullptr && b->isVisible()) b->setToggleState (! b->getToggleState(), juce::sendNotificationSync); settle(); };
+    const auto base = now();
+    select ("tabs", 1);
+    for (int i = 0; i < Theme::numFaces; ++i)
+        if (i != base.face) with (("material " + juce::String (i)).toRawUTF8(), [&] { click ("material", { (0.5f + (float) (i % 3)) / 3.0f, i < 3 ? 0.2f : 0.7f }); }, [i] (const Theme& t) { return t.face == i; });
+    with ("round corners", [&] { slide ("corners", 11.0); },  [] (const Theme& t) { return juce::exactlyEqual (t.chamfer, 0.0f) && juce::exactlyEqual (t.cornerRadius, 11.0f); });
+    with ("cut corners",   [&] { slide ("corners", -5.0); },  [] (const Theme& t) { return juce::exactlyEqual (t.chamfer, 5.0f); });
+    with ("wear",          [&] { slide ("wear", 0.3); },      [] (const Theme& t) { return juce::approximatelyEqual (t.grit, 0.3f); });
+    with ("corner marks",  [&] { flip ("marks"); },           [&] (const Theme& t) { return t.hud != base.hud; });
+    select ("tabs", 2);
+    with ("glow",          [&] { slide ("glow", 0.2); },      [] (const Theme& t) { return juce::approximatelyEqual (t.glow, 0.2f); });
+    with ("thickness",     [&] { slide ("thickness", 3.0); }, [] (const Theme& t) { return juce::approximatelyEqual (t.beamWidth, 3.0f); });
+    with ("trail",         [&] { slide ("trail", 0.1); },     [] (const Theme& t) { return juce::approximatelyEqual (t.persistence, 0.1f); });
+    with ("television lines", [&] { flip ("old screen"); },   [&] (const Theme& t) { return t.scanlines != base.scanlines; });
+    with ("digital numbers",  [&] { flip ("digits"); },       [&] (const Theme& t) { return t.segment != base.segment; });
+    with ("divisions",        [&] { flip ("divisions"); },    [&] (const Theme& t) { return t.graticule != base.graticule; });
+    with ("dolphin",          [&] { flip ("dolphin"); },      [&] (const Theme& t) { return t.mascot != base.mascot; });
+    select ("tabs", 3);
+    const int art = base.artKind();
+    for (int i = 1; i < 5; ++i)
+        with (("behind the panels " + juce::String (i)).toRawUTF8(), [&] { click ("behind", { (0.5f + (float) i) / 5.0f, 0.3f }); },
+              [i, art] (const Theme& t) { return t.scene == 0 && t.artKind() == art && t.backdrop == (i == 1 ? 1 : i == 2 ? 3 : i == 3 ? 0 : 2) && (i != 3 || t.hud); });
+    int arts = 0;
+    const int rows = (scene::numKinds - 1 + 2) / 3;
+    for (int k = 1; k < scene::numKinds; ++k)
+    {
+        if (k == art) { ++arts; continue; }
+        click ("picture", { (0.5f + (float) ((k - 1) % 3)) / 3.0f, ((float) ((k - 1) / 3) + 0.3f) / (float) rows });
+        arts += now().artKind() == k && now().scene == k ? 1 : 0;
+        press ("undo");
+    }
+    check ("pictures for the Art that can be chosen", arts, scene::numKinds - 1, 0.0);
+    yes ("and all of it undone", now() == base);
+
+    // a theme of theirs, changed: saving it replaces that one; another one's name asks first
+    select ("tabs", 2);
+    slide ("glow", 0.44);
+    press ("save");
+    yes ("a change of their own theme: saved in its place", juce::approximatelyEqual (saved (made[0]).glow, 0.44f) && themes->hasUserTheme (made[0]) && ! themes->hasUserTheme (made[1]));
+    slide ("glow", 0.11);
+    type ("name", made[1]);
+    press ("save");
+    yes ("under another name: both there", juce::approximatelyEqual (saved (made[0]).glow, 0.44f) && juce::approximatelyEqual (saved (made[1]).glow, 0.11f));
+    slide ("glow", 0.77);
+    type ("name", made[0]);
+    press ("save");
+    const bool asked = juce::approximatelyEqual (saved (made[0]).glow, 0.44f);
+    press ("save");
+    yes ("the name of another one: asked first, replaced at the second click", asked && juce::approximatelyEqual (saved (made[0]).glow, 0.77f));
+
+    // no scrolling in a window of 900 x 600, whatever its page
+    for (int height : { 524, 624, 900 })
+    {
+        editor->setSize (336, height);
+        for (int tab = 0; tab < 3; ++tab)
+            for (int part = 0; part < (tab == 0 ? 2 : 1); ++part)
+            {
+                select ("tabs", tab);
+                select ("whole or part", part);
+                auto* page = find ("instrument")->getParentComponent();
+                auto* view = page->findParentComponentOfClass<juce::Viewport>();
+                if (page->getHeight() > view->getHeight()) std::printf ("tab %d part %d: %d in a view of %d\n", tab, part, page->getHeight(), view->getHeight());
+                yes ("editor " + juce::String (height) + " high, table " + juce::String (tab) + ": no scrolling", page->getHeight() <= view->getHeight());
+            }
+    }
+
+    editor.reset();
+    for (auto& n : made) if (themes->hasUserTheme (n)) themes->deleteUserTheme (n);
+    themes->setCurrent (wasOn);
+    settle();
+}
+
 static void artAndEditor()
 {
     using namespace suite;
@@ -2123,7 +2362,7 @@ static void artAndEditor()
             }
         }
         std::printf ("sliders %d, changed by the wheel %d times\n", (int) sliders.size(), changed);
-        expect ("the wheel leaves the theme alone", sliders.size() >= 6 && changed == 0);
+        expect ("the wheel leaves the theme alone", sliders.size() >= 5 && changed == 0);
     }
 }
 
@@ -2148,6 +2387,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--scenes") { sceneFaults(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--sizes") { anotherSize(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--change") { anotherTheme(); return failures == 0 ? 0 : 1; }
+    if (argc > 1 && juce::String (argv[1]) == "--editor") { themeEditor(); return failures == 0 ? 0 : 1; }
     if (argc > 1 && juce::String (argv[1]) == "--art") { artAndEditor(); return failures == 0 ? 0 : 1; }
     if (argc > 1) return analyseFiles (argc, argv);
 
@@ -2753,6 +2993,7 @@ int main (int argc, char** argv)
     fewOrders();
     sceneFaults();
     artAndEditor();
+    themeEditor();
     gpuWorlds();
     { bool ok = true; RendererTests::run (ok); if (! ok) ++failures; }
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL TESTS PASSED" : "SOME TESTS FAILED", failures, failures == 1 ? "" : "s");

@@ -156,6 +156,23 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
         case Icon::menu:
             for (float fy : { 0.2f, 0.5f, 0.8f }) { p.startNewSubPath (x, py (fy)); p.lineTo (r.getRight(), py (fy)); }
             break;
+        case Icon::undo:
+        case Icon::redo:
+        {
+            // an arrow that turns back
+            p.startNewSubPath (px (0.30f), py (0.10f)); p.lineTo (px (0.04f), py (0.36f)); p.lineTo (px (0.30f), py (0.62f));
+            p.startNewSubPath (px (0.06f), py (0.36f)); p.lineTo (px (0.64f), py (0.36f));
+            p.cubicTo (px (1.06f), py (0.36f), px (1.06f), py (0.92f), px (0.64f), py (0.92f));
+            p.lineTo (px (0.36f), py (0.92f));
+            if (icon == Icon::redo) p.applyTransform (juce::AffineTransform::scale (-1.0f, 1.0f, r.getCentreX(), r.getCentreY()));
+            break;
+        }
+        case Icon::back:
+            p.startNewSubPath (px (0.66f), py (0.10f)); p.lineTo (px (0.28f), py (0.5f)); p.lineTo (px (0.66f), py (0.90f));
+            break;
+        case Icon::forward:
+            p.startNewSubPath (px (0.34f), py (0.10f)); p.lineTo (px (0.72f), py (0.5f)); p.lineTo (px (0.34f), py (0.90f));
+            break;
         case Icon::chevron:
             p.startNewSubPath (px (0.08f), py (0.3f)); p.lineTo (px (0.5f), py (0.72f)); p.lineTo (px (0.92f), py (0.3f));
             break;
@@ -311,7 +328,7 @@ void Segmented::paint (juce::Graphics& g)
         {
             if (sel)
             {
-                g.setColour (t[Role::accent].withAlpha (0.14f));
+                g.setColour (capitals ? t[Role::accent].withAlpha (0.14f) : t[Role::label].withAlpha (0.08f));
                 g.fillRoundedRectangle (r.reduced (1.0f, 2.0f), juce::jmin (5.0f, t.cornerRadius));
                 g.setColour (t[Role::accent]);
                 g.fillRoundedRectangle (r.reduced (r.getWidth() * 0.2f, 0).removeFromBottom (2.0f), 1.0f);
@@ -324,14 +341,22 @@ void Segmented::paint (juce::Graphics& g)
         }
         else if (sel)
         {
-            g.setColour (t[Role::accent]);
+            // (the quiet kind: the chosen one is a lighter piece, not one more block of the strongest colour)
+            g.setColour (capitals ? t[Role::accent] : trough.overlaidWith (t[Role::label].withAlpha (0.16f)));
             g.fillRoundedRectangle (r.reduced (2.0f), juce::jmin (5.0f, t.cornerRadius));
         }
 
-        auto textCol = sel ? (tabStyle ? t[Role::label] : t[Role::accent].contrasting (0.9f))
+        auto textCol = sel ? (tabStyle || ! capitals ? t[Role::label] : t[Role::accent].contrasting (0.9f))
                            : (hov ? t[Role::label] : t[Role::labelDim]);
         if (! tabStyle && ! sel) textCol = draw::readable (textCol, trough, hov ? 6.0f : 4.8f);
-        draw::label (g, useShort ? shortItems[i] : items[i], r, textCol, fontH, juce::Justification::centred, sel);
+        if (capitals)
+            draw::label (g, useShort ? shortItems[i] : items[i], r, textCol, fontH, juce::Justification::centred, sel);
+        else
+        {
+            g.setColour (textCol);
+            g.setFont (mono (12.0f, sel));
+            g.drawText (items[i], r, juce::Justification::centred, false);
+        }
 
         if (showShortcuts && getHeight() > 26)
             draw::label (g, juce::String (i + 1), r.withTrimmedTop (r.getHeight() * 0.62f), t[Role::labelDim].withAlpha (0.6f), 8.0f, juce::Justification::centred, false);

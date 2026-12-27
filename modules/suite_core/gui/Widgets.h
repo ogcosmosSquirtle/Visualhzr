@@ -4,7 +4,7 @@ namespace suite
 {
 
 enum class Icon { palette, gear, popout, freeze, reset, split, help, close, save, importFile, exportFile, trash, wand, pin, target,
-                  speaker, mic, daw, layout, plus, unlink, windows, menu, chevron, minimise };
+                  speaker, mic, daw, layout, plus, unlink, windows, menu, chevron, minimise, undo, redo, back, forward };
 
 /** Draws one of the built-in vector icons, centred in r. */
 void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> r, juce::Colour c, float stroke = 1.5f);
@@ -43,6 +43,8 @@ public:
     /** Number shown as a small hint under each item (e.g. keyboard shortcut). */
     void setShowShortcuts (bool s)   { showShortcuts = s; repaint(); }
     void setStyle (bool asTabs)      { tabStyle = asTabs; repaint(); }
+    /** Off: the names as they are written, in the text's own letters. */
+    void setCapitals (bool c)        { capitals = c; measure(); repaint(); }
     void setItems (juce::StringArray newItems, juce::StringArray newTips = {})
     {
         items = std::move (newItems); tips = std::move (newTips);
@@ -75,7 +77,7 @@ private:
     bool useShort = false;
     juce::StringArray items, tips, shortItems;
     int selected = 0, hovered = -1;
-    bool showShortcuts = false, tabStyle = true;
+    bool showShortcuts = false, tabStyle = true, capitals = true;
 };
 
 //==============================================================================

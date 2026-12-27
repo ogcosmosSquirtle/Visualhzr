@@ -85,8 +85,9 @@ juce::Typeface::Ptr SuiteLookAndFeel::getTypefaceForFont (const juce::Font& f)
     return LookAndFeel_V4::getTypefaceForFont (f);
 }
 
-juce::Font SuiteLookAndFeel::getTextButtonFont (juce::TextButton&, int h)
+juce::Font SuiteLookAndFeel::getTextButtonFont (juce::TextButton& b, int h)
 {
+    if (b.getProperties()["plain"]) return mono (12.0f, b.getToggleState());        // (words as they are written, not an engraved label)
     return labelFont (juce::jmin (12.0f, (float) h * 0.45f));
 }
 
@@ -105,6 +106,13 @@ void SuiteLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b,
     g.drawRoundedRectangle (r, juce::jmin (t.cornerRadius, r.getHeight() * 0.5f), 1.0f);
 }
 
+/** The part of a slider or a switch that is not on: a theme whose edges are as bright as its accent showed no difference. */
+static juce::Colour restColour (const Theme& t)
+{
+    const auto edge = t[Role::chassisEdge];
+    return draw::contrast (edge, t[Role::accent]) < 1.4f ? t[Role::chassis].interpolatedWith (edge, 0.3f) : edge;
+}
+
 void SuiteLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool hi, bool)
 {
     // pill switch + label
@@ -113,7 +121,7 @@ void SuiteLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& 
     auto sw = r.removeFromLeft (30.0f).withSizeKeepingCentre (26.0f, 14.0f);
     const bool on = b.getToggleState();
 
-    g.setColour (on ? t[Role::accent] : t[Role::chassisEdge]);
+    g.setColour (on ? t[Role::accent] : restColour (t));
     g.fillRoundedRectangle (sw, 7.0f);
     if (hi) { g.setColour (juce::Colours::white.withAlpha (0.12f)); g.fillRoundedRectangle (sw, 7.0f); }
 
@@ -220,11 +228,12 @@ void SuiteLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w,
 
     const auto& t = theme();
     auto track = juce::Rectangle<float> ((float) x, (float) y + (float) h * 0.5f - 2.0f, (float) w, 4.0f);
-    g.setColour (t[Role::chassisEdge]);
+    g.setColour (restColour (t));
     g.fillRoundedRectangle (track, 2.0f);
     const auto active = s.isEnabled() ? t[Role::accent] : t[Role::labelDim].withAlpha (0.6f);      // switched off: grey, still readable
     g.setColour (active);
-    g.fillRoundedRectangle (track.withRight (pos), 2.0f);
+    const auto from = s.getProperties()["from centre"] ? track.getCentreX() : track.getX();         // (one with a middle: how far from it)
+    g.fillRoundedRectangle (track.withLeft (juce::jmin (from, pos)).withRight (juce::jmax (from, pos)), 2.0f);
 
     auto thumb = juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ pos, track.getCentreY() });
     g.setColour (t[Role::chassis].brighter (0.2f));

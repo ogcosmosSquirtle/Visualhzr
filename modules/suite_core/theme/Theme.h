@@ -32,9 +32,8 @@ constexpr int numRoles = (int) Role::numRoles;
 
 struct RoleInfo
 {
-    const char* id;
-    const char* label;
-    const char* group;
+    const char* id;         // in the theme files
+    const char* label;      // what people call it
     const char* help;
 };
 

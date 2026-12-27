@@ -337,6 +337,7 @@ bool VisualhzrEditor::keyPressed (const juce::KeyPress& k)
 {
     const auto c = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
 
+    if (themeEditor != nullptr && themeEditor->keyPressed (k)) return true;                 // undo and redo, wherever the focus is
     if (k == juce::KeyPress::escapeKey && overlay != Overlay::none) { setOverlay (Overlay::none); return true; }
     if (k == juce::KeyPress::escapeKey && firstSteps != nullptr)    { firstSteps.reset(); return true; }
     if (c >= '1' && c <= '9' && (int) (c - '1') < workspace.getNumPages()) { workspace.setPage ((int) (c - '1')); syncTabs(); return true; }

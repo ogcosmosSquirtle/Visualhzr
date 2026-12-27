@@ -1,3 +1,4 @@
+#include <set>
 // Visualhzr Preview — runs the plugin with a synthetic programme signal (no audio
 // device needed) and optionally saves screenshots.  Used for development,
 // visual regression checks and marketing images.
@@ -1373,6 +1374,15 @@ public:
         if (auto k = arg ("--key"); k.isNotEmpty())
             juce::Timer::callAfterDelay (400, [this, k] { editor->keyPressed (juce::KeyPress (k[0], 0, k[0])); });
 
+        // --press "customise;tabs@0.4,0.5;instrument@0.3,0.4": clicks, a third of a second apart, on the components with these
+        // IDs (@: where on them, as fractions).  "over:..." only brings the mouse there
+        if (auto press = arg ("--press"); press.isNotEmpty())
+        {
+            int at = 1500;
+            for (auto& what : juce::StringArray::fromTokens (press, ";", ""))
+                juce::Timer::callAfterDelay (at += 330, [this, what] { pressOn (*editor, what); });
+        }
+
         if (auto shot = arg ("--shot"); shot.isNotEmpty())
         {
             const auto after = juce::jmax (0.5, arg ("--after", "4").getDoubleValue());
@@ -1932,16 +1942,94 @@ private:
             pick();
             selectorTimer->startTimer (800);
         });
+        // the second page: a colour dragged at the rate of a quick mouse, then the pictures of the Art table
         at (16.2, [this, phase, cards]
         {
             selectorTimer.reset();
             phase ({});
+            selectorListed = (int) cards().size();
+            pressOn (*editor, "customise");
+        });
+        at (16.8, [this, phase]
+        {
+            phase ("dragging a colour");
+            selectorStep = 0;
+            auto* c = withID (*editor, "chooser");
+            if (c == nullptr) return;
+            const auto drag = [c] (int k, int what)
+            {
+                const auto a = (float) k * 0.05f;
+                const juce::Point<float> p ((0.5f + 0.4f * std::cos (a)) * (float) c->getWidth(), (0.3f + 0.2f * std::sin (a)) * (float) c->getHeight());
+                const auto now = juce::Time::getCurrentTime();
+                const juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys::leftButtonModifier, juce::MouseInputSource::defaultPressure,
+                                          0.0f, 0.0f, 0.0f, 0.0f, c, c, now, p, now, 1, true);
+                if (what == 0) c->mouseDown (e); else if (what == 1) c->mouseDrag (e); else c->mouseUp (e);
+            };
+            drag (0, 0);
+            selectorDragged = juce::SharedResourcePointer<suite::ThemeManager>()->current().name;
+            selectorTimer = std::make_unique<LambdaTimer> ([this, drag] { drag (++selectorStep, 1); });
+            selectorTimer->startTimer (4);
+        });
+        at (20.8, [this, phase]
+        {
+            selectorTimer.reset();
+            phase ("the Art table's pictures");
+            pressOn (*editor, "tabs@0.93,0.5");
+            selectorLast = 0.0;
+            const auto opened = juce::Time::getMillisecondCounterHiRes();
+            selectorTimer = std::make_unique<LambdaTimer> ([this, opened]
+            {
+                auto* c = withID (*editor, "picture");
+                if (c == nullptr || selectorPictures > 0.0) return;
+                const auto shot = c->createComponentSnapshot (c->getLocalBounds().withHeight (juce::jmin (c->getHeight(), 300)), true, 1.0f);
+                int there = 0;
+                for (int k = 0; k < 9; ++k)
+                {
+                    std::set<juce::uint32> colours;
+                    for (int x = 0; x < 80; x += 2) colours.insert (shot.getPixelAt (k % 3 * (c->getWidth() + 8) / 3 + 6 + x, k / 3 * 80 + 30).getARGB());
+                    there += colours.size() > 4 ? 1 : 0;
+                }
+                if (there >= 8) selectorPictures = juce::Time::getMillisecondCounterHiRes() - opened;
+            });
+            selectorTimer->startTimer (50);
+        });
+        at (25.0, [this, phase]
+        {
+            selectorTimer.reset();
+            phase ({});
             // (a test that finds no theme to choose measures nothing: it once passed like that)
-            const bool ok = cards().size() >= suite::Theme::factoryPresets().size() && selectorChosen == 5;
-            std::printf ("selector-test: %d themes in the list, %d of 5 chosen: %s\n", (int) cards().size(), selectorChosen, ok ? "ok" : "FAILED");
+            const bool ok = selectorListed >= (int) suite::Theme::factoryPresets().size() && selectorChosen == 5 && selectorStep > 200 && selectorPictures > 0.0;
+            std::printf ("SELECTOR %d moves of the mouse; the first pictures of the Art table all there after %.0f ms\n", selectorStep, selectorPictures);
+            std::printf ("selector-test: %d themes in the list, %d of 5 chosen: %s\n", selectorListed, selectorChosen, ok ? "ok" : "FAILED");
             std::fflush (stdout);
             quit();
         });
+    }
+
+    static juce::Component* withID (juce::Component& c, const juce::String& id)
+    {
+        if (c.getComponentID() == id && c.isShowing()) return &c;
+        for (auto* child : c.getChildren()) if (auto* found = withID (*child, id)) return found;
+        return nullptr;
+    }
+
+    static void pressOn (juce::Component& root, juce::String what)
+    {
+        const bool only = what.startsWith ("over:");
+        if (only) what = what.substring (5);
+        auto* c = withID (root, what.upToFirstOccurrenceOf ("@", false, false));
+        if (c == nullptr) { std::printf ("press: no \"%s\" on screen\n", what.toRawUTF8()); std::fflush (stdout); return; }
+        if (auto* b = dynamic_cast<juce::Button*> (c)) { if (b->isEnabled()) b->triggerClick(); else std::printf ("press: \"%s\" is off\n", what.toRawUTF8()); return; }
+        const auto at = juce::StringArray::fromTokens (what.fromFirstOccurrenceOf ("@", false, false), ",", "");
+        const juce::Point<float> p ((float) c->getWidth() * (at.size() > 1 ? at[0].getFloatValue() : 0.5f), (float) c->getHeight() * (at.size() > 1 ? at[1].getFloatValue() : 0.5f));
+        const auto now = juce::Time::getCurrentTime();
+        const juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys::leftButtonModifier, juce::MouseInputSource::defaultPressure,
+                                  0.0f, 0.0f, 0.0f, 0.0f, c, c, now, p, now, 1, false);
+        juce::Component::SafePointer<juce::Component> alive (c);
+        c->mouseMove (e);
+        if (only) return;
+        c->mouseDown (e);
+        if (alive != nullptr) c->mouseUp (e);
     }
 
     juce::Viewport* selectorViewport()
@@ -1956,7 +2044,9 @@ private:
     juce::String selectorPhase;
     double selectorLast = 0.0;
     std::vector<double> selectorGaps;
-    int selectorStep = 0, selectorChosen = 0;
+    int selectorStep = 0, selectorChosen = 0, selectorListed = 0;
+    double selectorPictures = 0.0;
+    juce::String selectorDragged;
     std::unique_ptr<LambdaTimer> selectorTimer;
 
     std::unique_ptr<FrameDriver> frameDriver;
