@@ -1984,7 +1984,7 @@ static void themeEditor()
     themes->setCurrent (factory ("Grime"));
     themes->dispatchPendingMessages();
 
-    ThemeThumbnailKeeper keeper;            // (a plugin window keeps one: what was tried out outlives the editor)
+    auto keeper = std::make_unique<ThemeThumbnailKeeper>();      // (a plugin window keeps one: what was tried out outlives the editor)
     auto editor = std::make_unique<ThemeEditor>();
     editor->setSize (336, 624);
 
@@ -2169,6 +2169,10 @@ static void themeEditor()
     check ("pictures for the Art that can be chosen", arts, scene::numKinds - 1, 0.0);
     yes ("and all of it undone", now() == base);
 
+    press ("back");
+    press ("customise");
+    yes ("customise opens on the colours, whatever was open last", find ("chooser")->isVisible() && find ("instrument")->isVisible());
+
     // a theme of theirs, changed: saving it replaces that one; another one's name asks first
     select ("tabs", 2);
     slide ("glow", 0.44);
@@ -2182,8 +2186,155 @@ static void themeEditor()
     type ("name", made[0]);
     press ("save");
     const bool asked = juce::approximatelyEqual (saved (made[0]).glow, 0.44f);
+    juce::Thread::sleep (750);
     press ("save");
     yes ("the name of another one: asked first, replaced at the second click", asked && juce::approximatelyEqual (saved (made[0]).glow, 0.77f));
+
+    // what an independent review found, each as it was found
+    {
+        auto start = [&] (const juce::String& theme)
+        {
+            editor.reset();
+            keeper.reset();                                             // (a new plugin window: nothing remembered)
+            keeper = std::make_unique<ThemeThumbnailKeeper>();
+            themes->setCurrent (factory (theme));
+            settle();
+            editor = std::make_unique<ThemeEditor>();
+            editor->setSize (336, 624);
+        };
+        std::function<int (juce::Component&, const juce::String&)> count = [&count] (juce::Component& c, const juce::String& id)
+        {
+            int n = c.getComponentID().startsWith (id) ? 1 : 0;
+            for (auto* k : c.getChildren()) n += count (*k, id);
+            return n;
+        };
+        auto wait = [] { juce::Thread::sleep (750); };          // (longer than a double click)
+        const auto gridOf = [&] (const juce::String& n) { return saved (n).graticule; };
+
+        // a saved theme changed twice: the older change does not replace the newer one unasked
+        start ("Rust");
+        click ("theme:" + made[0], { 0.5f, 0.3f });
+        const auto first = now();
+        press ("customise"); select ("tabs", 2); slide ("glow", 0.31); press ("back");              // A, not saved
+        click ("theme:" + made[0], { 0.5f, 0.3f });
+        press ("customise"); select ("tabs", 2); slide ("glow", 0.62); flip ("divisions"); press ("save"); press ("back");      // B, saved
+        const bool newer = juce::approximatelyEqual (saved (made[0]).glow, 0.62f);
+        const bool grid = gridOf (made[0]);
+        click ("draft:" + made[0], { 0.5f, 0.3f });
+        press ("customise"); press ("save");
+        yes ("an older change of a theme saved since: asked before replacing it", newer && gridOf (made[0]) == grid && juce::approximatelyEqual (saved (made[0]).glow, 0.62f));
+        press ("save");
+        yes ("a double click is not an answer", juce::approximatelyEqual (saved (made[0]).glow, 0.62f));
+        wait(); press ("save");
+        yes ("a second click is", juce::approximatelyEqual (saved (made[0]).glow, 0.31f));
+        juce::ignoreUnused (first);
+
+        // everything undone, another theme looked at: it can still be done again
+        start ("Grime");
+        press ("customise"); select ("tabs", 2);
+        for (double v : { 0.1, 0.2, 0.3 }) slide ("glow", v);
+        const auto last = now();
+        for (int i = 0; i < 3; ++i) press ("undo");
+        press ("back");
+        click ("theme:Rust", { 0.5f, 0.3f });
+        for (int i = 0; i < 3; ++i) press ("redo");
+        yes ("all undone, another theme on: what was done can be done again", now() == last && find ("draft:Grime edit") != nullptr);
+
+        // saved, undone, done again: nothing half-finished left in the list
+        press ("customise"); type ("name", made[1]); wait(); press ("save"); wait(); press ("save");
+        press ("undo"); press ("redo"); press ("back");
+        yes ("saved, undone and done again: nothing unsaved left", now().name == made[1] && count (*editor, "draft:") == 0);
+
+        // a white, a grey and a black make greys
+        for (auto c : { juce::Colour (0xffffffff), juce::Colour (0xff808080), juce::Colour (0xff000000) })
+            for (bool light : { false, true })
+            {
+                const auto t = Theme::derivedFrom (c, light, "x");
+                float most = 0.0f;
+                for (int i = 0; i < numRoles; ++i) if ((Role) i < Role::good || ((Role) i > Role::bad && (Role) i != Role::meterHigh)) most = juce::jmax (most, t.colours[(size_t) i].getSaturation());
+                check (("a theme made of " + c.toDisplayString (false) + (light ? ", light" : ", dark") + ": colour in it").toRawUTF8(), most, 0.0, 0.03);
+                yes ("... and its buttons can be seen", draw::contrast (t[Role::accent], t[Role::chassis]) > 1.7f && t[Role::beam] != t[Role::beamAlt]);
+            }
+
+        // the same place of the slider, the same theme, wherever it came from
+        start ("Arctic");
+        press ("customise"); select ("tabs", 1);
+        slide ("corners", -8.0);
+        const auto straight = now();
+        press ("undo");
+        if (auto* s = dynamic_cast<juce::Slider*> (find ("corners"))) { s->onDragStart(); for (double v = 8.0; v >= -8.0; v -= 0.5) { s->setValue (v, juce::sendNotificationSync); juce::Thread::sleep (2); } s->onDragEnd(); }
+        settle();
+        yes ("corners cut slowly or at once: the same", now() == straight);
+
+        // many changed themes: none goes
+        start ("Grime");
+        for (int i = 0; i < 16; ++i)
+        {
+            press ("customise"); select ("tabs", 2);
+            slide ("glow", 0.02 + 0.04 * i);
+            press ("back");
+            click ("theme:Grime", { 0.5f, 0.3f });
+        }
+        check ("sixteen changed themes, none saved: in the list", count (*editor, "draft:"), 16, 0.0);
+
+        // another program changes the theme, again and again
+        start ("Grime");
+        for (int i = 0; i < 8; ++i)
+        {
+            auto t = factory ("Rust");
+            t.name = "Rust edit";
+            t.glow = 0.1f + 0.05f * (float) i;
+            themes->setCurrent (t);
+            settle();
+        }
+        check ("eight changes made by another program: one theme in the list", count (*editor, "draft:"), 1, 0.0);
+
+        // on, changed and changed back, then deleted: gone, and off
+        start ("Rust");
+        click ("theme:" + made[1], { 0.5f, 0.3f });
+        press ("customise"); select ("tabs", 2); flip ("digits"); flip ("digits");
+        press ("back");
+        themes->deleteUserTheme (made[1]);
+        settle();
+        yes ("a deleted theme is not in the list as if it were there", find ("theme:" + made[1]) == nullptr);
+
+        // a name with a space where names end
+        start ("Grime");
+        press ("customise"); select ("tabs", 2); slide ("glow", 0.4);
+        const auto longName = made[1] + juce::String::repeatedString ("x", 47 - made[1].length()) + " yz";
+        type ("name", longName);
+        press ("save");
+        const auto kept = now().name;
+        yes ("a name of 48 letters that ends in a space: saved once, and the button is off", kept.length() == 47 && ! press ("save"));
+        themes->deleteUserTheme (kept);
+
+        // the chosen half of a switch reads on every body
+        int bad = 0;
+        for (auto& f : Theme::factoryPresets())
+            for (auto c : { juce::Colour (0xfff2ece0), juce::Colour (0xff101418), juce::Colour (0xff808890), juce::Colour (0xffc05030) })
+            {
+                auto t = f;
+                t[Role::chassis] = c;
+                t.name = "x";
+                const auto l = t.legible();
+                float edge = 0.5f;
+                while (edge > 0.15f && draw::contrast (l.bodySeen.overlaidWith (l[Role::chassisEdge].withAlpha (edge)), l.bodySeen) > 1.9f) edge -= 0.05f;
+                const auto ground = l.bodySeen.overlaidWith (l[Role::chassisEdge].withAlpha (edge)).overlaidWith (l[Role::label].withAlpha (0.16f));
+                themes->setCurrent (t);
+                settle();
+                Segmented s { { "One", "Two" } };
+                s.setStyle (false);
+                s.setCapitals (false);
+                s.setSize (200, 28);
+                const auto pic = s.createComponentSnapshot (s.getLocalBounds(), true, 2.0f);
+                float most = 0.0f;
+                for (int y = 8; y < 48; ++y) for (int x = 60; x < 140; ++x) most = juce::jmax (most, draw::contrast (l.bodySeen.overlaidWith (pic.getPixelAt (x, y)), ground));
+                if (most < 4.0f) ++bad;
+            }
+        check ("bodies on which the chosen half of a switch does not read", bad, 0, 0.0);
+        start ("Grime");
+        press ("customise");
+    }
 
     // no scrolling in a window of 900 x 600, whatever its page
     for (int height : { 524, 624, 900 })
@@ -2202,6 +2353,7 @@ static void themeEditor()
     }
 
     editor.reset();
+    keeper.reset();
     for (auto& n : made) if (themes->hasUserTheme (n)) themes->deleteUserTheme (n);
     themes->setCurrent (wasOn);
     settle();
@@ -2340,9 +2492,12 @@ static void artAndEditor()
         std::vector<juce::Slider*> sliders;
         std::function<void (juce::Component&)> look = [&] (juce::Component& c)
         {
+            if (auto* b = dynamic_cast<juce::Button*> (&c); b != nullptr && b->getComponentID() == "customise") b->onClick();       // (they are on its second page)
             if (auto* s = dynamic_cast<juce::Slider*> (&c)) sliders.push_back (s);
-            for (auto* child : c.getChildren()) look (*child);
+            for (int i = 0; i < c.getNumChildComponents(); ++i) look (*c.getChildComponent (i));
         };
+        look (editor);
+        sliders.clear();
         look (editor);
         int changed = 0;
         for (auto* s : sliders)

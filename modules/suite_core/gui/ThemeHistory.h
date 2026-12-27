@@ -14,8 +14,9 @@ struct ThemeHistory
         Theme theme;
         Theme from;                 // the theme it was made of
         juce::String replaces;      // the user's own theme that saving it changes (none: it is a new one)
+        bool found = false;         // it was on when the editor came: what it was made of is not known (`from`: as it was found)
     };
-    struct Step { Theme theme; Draft draft; int made = 0; };     // `made`: the draft that the step after this one began
+    struct Step { Theme theme; Draft draft; int made = 0, ended = 0; };      // the draft that the step after this one began, or put away by saving it
 
     std::vector<Step> back, forward;
     std::vector<Draft> drafts;
@@ -37,8 +38,8 @@ struct ThemeHistory
     {
         if (auto* there = find (d.id)) { *there = d; return; }
         drafts.push_back (d);
-        // (the oldest goes, never the one that is on)
-        if (drafts.size() > 12) drafts.erase (drafts.begin() + (drafts.front().id == draft ? 1 : 0));
+        // (the oldest goes, never the one that is on: far more than anyone makes without saving one)
+        if (drafts.size() > 100) drafts.erase (drafts.begin() + (drafts.front().id == draft ? 1 : 0));
     }
 };
 

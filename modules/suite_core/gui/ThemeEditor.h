@@ -45,6 +45,7 @@ public:
     std::function<void()> onClose;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;       // undo and redo
 
@@ -64,6 +65,7 @@ private:
     void open (bool workshopPage);
     void showTab (int);
     void layoutPage();
+    void bringIntoView (int top, int bottom);       // of the page
     void syncFooter();
     void showActive();                      // scrolls the list to the theme that is on
     void showMore();
@@ -75,6 +77,7 @@ private:
     void undo();
     void redo();
     void remember (int made);
+    detail::ThemeHistory::Step asItIs (int made) const;
     void restore (const detail::ThemeHistory::Step&);
     void put (const Theme&);
     void catchUp();                         // the last change of a drag, if it was still to come
@@ -82,6 +85,9 @@ private:
     void readLists();
     bool isListed (const Theme&) const;     // one of ours, or saved, exactly as it is
     const Theme& themeBefore() const;       // what the theme that is on was made of
+    std::pair<Theme, bool> cameFrom (int draft) const;      // where throwing it away leads, and whether it was made of that one
+    juce::String typedName() const;
+    void showName();
 
     void doSave();
     void doImport();
@@ -96,7 +102,9 @@ private:
 
     juce::SharedResourcePointer<detail::ThemeHistory> history;
     std::optional<Theme> waiting;
-    double lastPut = 0.0;
+    double lastPut = 0.0, apart = 32.0;     // when the last one was made, and the least time between two while dragging (ms)
+    bool toBeShown = false, nameTyped = false;      // (`nameTyped`: a name was typed that is not the theme's yet)
+    double askedAt = 0.0;
     std::vector<Theme> usersThemes;         // as they were when last read (every look at them reads the files)
 
     IconButton closeButton { Icon::close, "Close the themes (T)" }, backButton { Icon::back, "Back to the themes" },

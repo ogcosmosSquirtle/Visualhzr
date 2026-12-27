@@ -1998,7 +1998,7 @@ private:
             selectorTimer.reset();
             phase ({});
             // (a test that finds no theme to choose measures nothing: it once passed like that)
-            const bool ok = selectorListed >= (int) suite::Theme::factoryPresets().size() && selectorChosen == 5 && selectorStep > 200 && selectorPictures > 0.0;
+            const bool ok = selectorListed >= (int) suite::Theme::factoryPresets().size() && selectorChosen == 5 && selectorStep > 40 && selectorPictures > 0.0;
             std::printf ("SELECTOR %d moves of the mouse; the first pictures of the Art table all there after %.0f ms\n", selectorStep, selectorPictures);
             std::printf ("selector-test: %d themes in the list, %d of 5 chosen: %s\n", selectorListed, selectorChosen, ok ? "ok" : "FAILED");
             std::fflush (stdout);

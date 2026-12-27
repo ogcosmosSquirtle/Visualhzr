@@ -349,6 +349,7 @@ void Segmented::paint (juce::Graphics& g)
         auto textCol = sel ? (tabStyle || ! capitals ? t[Role::label] : t[Role::accent].contrasting (0.9f))
                            : (hov ? t[Role::label] : t[Role::labelDim]);
         if (! tabStyle && ! sel) textCol = draw::readable (textCol, trough, hov ? 6.0f : 4.8f);
+        if (! tabStyle && sel && ! capitals) textCol = draw::readable (textCol, trough.overlaidWith (t[Role::label].withAlpha (0.16f)), 4.8f);
         if (capitals)
             draw::label (g, useShort ? shortItems[i] : items[i], r, textCol, fontH, juce::Justification::centred, sel);
         else

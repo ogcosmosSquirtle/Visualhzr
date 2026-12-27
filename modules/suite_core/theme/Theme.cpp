@@ -7,7 +7,7 @@ const RoleInfo& getRoleInfo (Role r)
     {
         { "chassis",     "Body",          "The case, the panels and this page" },
         { "chassisEdge", "Edges",         "Borders and dividing lines" },
-        { "screen",      "Display",       "The ground of every display" },
+        { "screen",      "Display",       "The background of every display" },
         { "grid",        "Grid",          "The lines behind the curves" },
         { "label",       "Main text",     "Names and numbers on the body" },
         { "labelDim",    "Small text",    "Units and hints" },
@@ -232,9 +232,10 @@ Theme Theme::defaultTheme()
 
 Theme Theme::derivedFrom (juce::Colour accent, bool light, const juce::String& newName)
 {
-    const auto h = accent.getHue();
-    const auto s = juce::jlimit (0.35f, 1.0f, accent.getSaturation());
-    auto hsb = [] (float hue, float sat, float bri) { return juce::Colour::fromHSV (std::fmod (hue + 1.0f, 1.0f), sat, bri, 1.0f); };
+    // (white, grey and black have no colour of their own: they make a theme of greys, not a red one)
+    const auto h = accent.getHue(), its = accent.getSaturation(), tint = juce::jmin (1.0f, its * 6.0f);
+    const auto s = juce::jmax (its, 0.35f * tint);
+    auto hsb = [tint] (float hue, float sat, float bri) { return juce::Colour::fromHSV (std::fmod (hue + 1.0f, 1.0f), sat * tint, bri, 1.0f); };
 
     Theme t;
     t.name = newName;
@@ -246,11 +247,11 @@ Theme Theme::derivedFrom (juce::Colour accent, bool light, const juce::String& n
     t[Role::labelDim]    = light ? hsb (h, 0.12f, 0.48f) : hsb (h, 0.10f, 0.55f);
     t[Role::screenText]  = hsb (h, 0.18f, 0.82f);
     t[Role::beam]        = hsb (h, s * 0.55f, 1.0f);
-    t[Role::beamAlt]     = hsb (h + 0.5f, s * 0.6f, 1.0f);
-    t[Role::accent]      = accent;
-    t[Role::good]        = hsb (0.36f, 0.55f, 0.80f);
-    t[Role::warn]        = hsb (0.11f, 0.75f, 0.95f);
-    t[Role::bad]         = hsb (0.01f, 0.78f, 0.95f);
+    t[Role::beamAlt]     = hsb (h + 0.5f, s * 0.6f, 1.0f - 0.38f * (1.0f - tint));
+    t[Role::accent]      = draw::readable (accent, t[Role::chassis], 1.8f);            // (a button as dark as the body would not be seen)
+    t[Role::good]        = juce::Colour::fromHSV (0.36f, 0.55f, 0.80f, 1.0f);
+    t[Role::warn]        = juce::Colour::fromHSV (0.11f, 0.75f, 0.95f, 1.0f);
+    t[Role::bad]         = juce::Colour::fromHSV (0.01f, 0.78f, 0.95f, 1.0f);
     t[Role::meterLow]    = hsb (h, s * 0.7f, 0.75f);
     t[Role::meterMid]    = hsb (h + 0.08f, s * 0.5f, 1.0f);
     t[Role::meterHigh]   = t[Role::bad];
